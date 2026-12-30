@@ -9,6 +9,8 @@ type ButtonProps = {
   icon?: IconName
   kind?: 'primary' | 'plain' | 'quiet'
   label?: string
+  /** More about a button than its name, on hover and for a screen reader. */
+  hint?: string
   id?: string
   disabled?: boolean
   expanded?: boolean
@@ -17,10 +19,10 @@ type ButtonProps = {
 }
 
 /** Without onClick it submits its form. `label` names a button that shows only an icon. */
-export function Button({ children, icon, kind = 'plain', label, id, disabled, expanded, class: extra = '', onClick }: ButtonProps) {
+export function Button({ children, icon, kind = 'plain', label, hint, id, disabled, expanded, class: extra = '', onClick }: ButtonProps) {
   return (
     <button id={id} type={onClick ? 'button' : 'submit'} class={`button ${kind} ${extra}`} disabled={disabled}
-      aria-label={label} title={label} aria-expanded={expanded} onClick={onClick}
+      aria-label={label} title={hint ?? label} aria-expanded={expanded} onClick={onClick}
       // A key held since another button had the focus is no press on this one.
       onKeyDown={event => { if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault() }}>
       {icon && <Icon name={icon} />}{children && <span>{children}</span>}

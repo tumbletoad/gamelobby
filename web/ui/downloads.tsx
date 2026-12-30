@@ -49,6 +49,7 @@ export function Downloads({ lobby, state: { catalog, saving, cores, files, deskt
           <span>Game files</span>
           <p>{held?.persistent === false ? 'Kept until you close this window.' : 'Kept so a map you played opens faster.'} {desktop
             ? 'The app has its own copy, so clearing them costs no download.' : 'Clearing them only means a new download.'}</p>
+          {!desktop && <p>{sizes}</p>}
           {failed && <p class="mistake" role="alert">The files could not be cleared. Close other GameLobby windows and try again.</p>}
         </div>
         <div class="row">
@@ -63,6 +64,7 @@ export function Downloads({ lobby, state: { catalog, saving, cores, files, deskt
 type AheadProps = { game: Game; lobby: Lobby; saving: State['saving']; held: boolean }
 
 const failure = 'The download did not finish.'
+const sizes = 'Sizes show the space on this device. A download can be smaller.'
 
 /** One game a browser can fetch before the first match. */
 function Ahead({ game, lobby, saving, held }: AheadProps) {
@@ -122,7 +124,7 @@ function Fetch({ game, lobby, saving, label, mapId }: Omit<AheadProps, 'held'> &
       {active && <progress value={own!.progress} aria-label={`Downloading ${game.name}`} />}
       {active && <span class="value">{Math.round(own!.progress * 100)}%</span>}
       <span class="place" ref={place}><Button key={active ? 'cancel' : 'fetch'} label={active ? `Cancel the ${game.name} download` : failed ? `Try again: ${game.name}` : label ?? `Download ${game.name}`}
-        disabled={!active && saving?.state === 'busy'}
+        hint={mapId && !active && !failed ? sizes : undefined} disabled={!active && saving?.state === 'busy'}
         onClick={() => active ? lobby.cancelSaving() : void lobby.saveGame(game.id, mapId)}>
         {active ? 'Cancel' : failed ? 'Try again' : label ?? 'Download'}
       </Button></span>
