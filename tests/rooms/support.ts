@@ -8,7 +8,7 @@ import type { Catalog, Game, Match } from '../../sdk/catalog.ts'
 import { attachRooms } from '../../server/rooms.ts'
 import type { AuthoritySource } from '../../server/room/host.ts'
 import { matchHeader, packet, type Control, type Notice, type Room } from '../../shared/protocol.ts'
-import { readNotice } from '../../web/network/validate.ts'
+import { noticeReader } from '../../web/network/validate.ts'
 
 const sides = [{ id: 'sun', name: 'Sun', color: '#af8112' }, { id: 'sea', name: 'Sea', color: '#1e88ad' }]
 const map = {
@@ -38,13 +38,14 @@ export class Client {
   id = ''
   token = ''
   constructor(readonly socket: WebSocket) {
+    const read = noticeReader(catalog)
     socket.on('message', (raw, binary) => {
       if (binary) {
         assert(Buffer.isBuffer(raw))
         this.messages.push(new Uint8Array(raw))
         return
       }
-      const notice = readNotice(catalog, raw.toString())
+      const notice = read(raw.toString())
       assert(notice, 'Browser rejected a server message')
       if (notice.type === 'session') {
         this.token = notice.token

@@ -4,7 +4,7 @@ import {
   allowance, controlLimit, inputLimit, inputRate, matchHeader, packet, readPacket, reconnectWindow, revisionChanged, snapshotLimit,
   type Command, type Event, type Room
 } from '../shared/protocol'
-import { readNotice } from './network/validate'
+import { noticeReader } from './network/validate'
 import { guestRoute, type Admission } from './network/internet'
 
 export interface Handlers {
@@ -93,7 +93,7 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
     retry = setTimeout(open, Math.min(150 * 2 ** attempts++, 2000, deadline - now))
   }
 
-  function receive(data: unknown) {
+  function receive(data: unknown, read: ReturnType<typeof noticeReader>) {
     lastMessage = performance.now()
     if (data instanceof ArrayBuffer) {
       if (!active || phase !== 'playing' || deadline) return
@@ -101,7 +101,7 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
       if (payload) handlers.onEvent({ type: 'data', sender: 'server', matchId: active.id, payload })
       return
     }
-    const event = typeof data === 'string' && readNotice(catalog, data)
+    const event = typeof data === 'string' && read(data)
     if (!event) return stop('The host sent an invalid message. Reload GameLobby.')
     if (event.type === 'pulse') return
     if (event.type === 'session') {
@@ -169,9 +169,10 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
       // Never send a room command until the scoped host pipe is connected.
       ws.send(guest.hello(!!token))
     }
+    const read = noticeReader(catalog)
     ws.onmessage = ({ data }) => {
       if (socket !== ws) return
-      if (paired) return receive(data)
+      if (paired) return receive(data, read)
       if (!guest?.paired(data)) return stop(lost)
       lastMessage = performance.now()
       ready()

@@ -1,7 +1,7 @@
 import { validSettings, type Catalog, type Game, type MapDefinition } from '../../sdk/catalog'
 import {
   partyLimit, record, scoreRoster, stateLimit, tokenPattern, validName, validResult, validRoundInfo, validScores,
-  type ErrorEvent, type Match, type Notice, type Player, type Result, type Room, type Settings
+  type ErrorEvent, type Match, type Notice, type Player, type Result, type Room, type Settings, type StateNotice
 } from '../../shared/protocol'
 
 const utf8 = new TextEncoder()
@@ -12,6 +12,7 @@ const playerFields = new Set(['id', 'name', 'team', 'settings'])
 const matchFields = new Set([...selectedFields, 'id'])
 const scoreFields = ['match', 'scores', 'teamScores', 'computerPlayers', 'practice']
 const resultFields = new Set([...scoreFields, 'winner', 'stats'])
+const liveFields = new Set(['type', 'base', 'ping', 'scores', 'teamScores'])
 const roomFields = new Set([...selectedFields, ...scoreFields, 'code', 'phase', 'ready', 'disconnected', 'ping',
   'startedAt', 'result', 'note'])
 
@@ -89,8 +90,26 @@ function validRoom(catalog: Catalog, value: unknown, selfId: string): value is R
   return phase === 'playing' && ready.length === ids.size && Number.isSafeInteger(startedAt)
 }
 
+/** One reader per socket. An interrupted or replaced connection needs a full
+ * room again. Keep the reference separate from objects handed to the app. */
+export function noticeReader(catalog: Catalog) {
+  let base: StateNotice | undefined
+  return (text: string): Notice | null => {
+    const event = readNotice(catalog, text, base)
+    if (!event || event.type === 'session') base = undefined
+    if (event?.type !== 'state') return event
+    base = event.base ? event : undefined
+    return { type: 'state', selfId: event.selfId, room: base ? structuredClone(event.room) : event.room }
+  }
+}
+
+function column(keys: { id: string }[], values: unknown, keepNull = false) {
+  if (!Array.isArray(values) || values.length !== keys.length) return
+  return Object.fromEntries(keys.flatMap(({ id }, i) => keepNull || values[i] !== null ? [[id, values[i]]] : []))
+}
+
 /** A desktop guest may connect to another person's server. Validate before touching UI or game state. */
-export function readNotice(catalog: Catalog, text: string): Notice | null {
+export function readNotice(catalog: Catalog, text: string, base?: StateNotice): Notice | null {
   if (text.length > stateLimit || utf8.encode(text).length > stateLimit) return null
   let value: unknown
   try { value = JSON.parse(text) } catch { return null }
@@ -110,8 +129,26 @@ export function readNotice(catalog: Catalog, text: string): Notice | null {
       break
     case 'state':
       if (typeof value.selfId === 'string' && validRoom(catalog, value.room, value.selfId)) {
-        return { type: 'state', selfId: value.selfId, room: value.room }
+        if (value.base === undefined) return { type: 'state', selfId: value.selfId, room: value.room }
+        if (value.room.phase === 'playing' && typeof value.base === 'string' && uuid.test(value.base)) {
+          return { type: 'state', selfId: value.selfId, room: value.room, base: value.base }
+        }
       }
+      break
+    case 'live': {
+      if (!base?.base || base.base !== value.base || !only(value, liveFields) ||
+          base.room.phase !== 'playing' || !base.room.match) return null
+      const { selfId, room } = base
+      const selected = selection(catalog, { ...room })
+      if (!selected) return null
+      const update = {
+        ...room,
+        ping: column(room.players, value.ping, true),
+        scores: column(scoreRoster(base.room.match, room), value.scores),
+        teamScores: column(selected.map.teams, value.teamScores)
+      }
+      return validRoom(catalog, update, selfId) ? { type: 'state', selfId, room: update, base: base.base } : null
+    }
   }
   return null
 }

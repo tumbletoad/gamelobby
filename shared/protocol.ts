@@ -70,7 +70,18 @@ export type Event =
 
 // These messages stay inside the transport. The app and game never receive a seat credential.
 export type Control = Exclude<Command, { type: 'data' }> | { type: 'resume'; token: string } | { type: 'session-ack' }
-export type Notice = Exclude<Event, DataEvent> | { type: 'session'; token: string } | { type: 'pulse' }
+export type StateNotice = Extract<Event, { type: 'state' }> & { base?: string }
+export type Notice = StateNotice | ErrorEvent | { type: 'session'; token: string } | { type: 'pulse' }
+
+/** All three columns replace their previous values. The last full playing
+ * state fixes the order of current players, scoring players and map teams. */
+export interface LiveNotice {
+  type: 'live'
+  base: string
+  ping: (number | null)[]
+  scores: (number | null)[]
+  teamScores: (number | null)[]
+}
 
 export const inputLimit = 16 * 1024
 export const inputRate = 90

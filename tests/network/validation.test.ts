@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { defaults } from '../../sdk/catalog.ts'
 import { stateLimit, validScores, type Room } from '../../shared/protocol.ts'
-import { readNotice } from '../../web/network/validate.ts'
+import { noticeReader, readNotice } from '../../web/network/validate.ts'
 import { catalog } from '../rooms/support.ts'
 
 const selfId = 'c6053aa3-93ea-4163-b727-a68e95b28646'
@@ -59,6 +59,64 @@ test('guests check the complete frozen match before handing it to a game', () =>
     change(room)
     assert.equal(state(room), null, String(change))
   }
+})
+
+test('live values are complete replacements bound to the latest full playing room', () => {
+  const read = noticeReader(catalog)
+  const base = '1c2a00c3-85e3-49ec-8e74-88bd546ad997'
+  const room = fixture()
+  room.computerPlayers = [{ id: 'bot-1', name: 'Iris', team: null }]
+  const full = JSON.stringify({ type: 'state', selfId, room, base })
+  const live = { type: 'live', base, ping: [6, null], scores: [null, 0, 1.5], teamScores: [] }
+  const text = JSON.stringify(live)
+  assert.equal(read(text), null)
+  const original = read(full)
+  assert(original?.type === 'state')
+  assert.deepEqual(original, { type: 'state', selfId, room })
+  original.room.players[0].name = 'Local edit'
+  const latest = read(text)
+  assert(latest?.type === 'state')
+  assert.deepEqual(latest.room, {
+    ...room, ping: { [selfId]: 6, [otherId]: null }, scores: { [otherId]: 0, 'bot-1': 1.5 }
+  })
+  // The host may clear every score and a late reader may have missed an update.
+  const cleared = JSON.stringify({ ...live, scores: [null, null, null] })
+  const other = noticeReader(catalog)
+  other(full)
+  const next = read(cleared)
+  assert(next?.type === 'state')
+  assert.deepEqual(next.room.scores, {})
+  assert.deepEqual(next, other(cleared))
+  assert.deepEqual(latest.room.scores, { [otherId]: 0, 'bot-1': 1.5 })
+  assert(read(JSON.stringify({ type: 'state', selfId, room, base: room.match!.id })))
+  assert.equal(read(text), null)
+  assert(read(full))
+  assert(read(JSON.stringify({ type: 'session', token: 'a'.repeat(43) })))
+  assert.equal(read(text), null)
+  assert(read(full))
+  assert(read(JSON.stringify({ type: 'state', selfId, room })))
+  assert.equal(read(text), null)
+})
+
+test('live updates reject invalid columns, unknown fields and an absent or malformed reference', () => {
+  const room = fixture()
+  const base = room.match!.id
+  const full = { type: 'state', selfId, room, base }
+  const update = { type: 'live', base, ping: [5, 6], scores: [10, 4], teamScores: [] }
+  for (const change of [
+    { base: undefined }, { base: selfId }, { extra: 'unexpected' }, { scores: {} }, { scores: [0] },
+    { scores: [0, true] }, { scores: [0, 1, 2] }, { scores: [0, '1'] }, { scores: [[], 0] },
+    { ping: [] }, { ping: [1, 2.5] }, { ping: [-1, null] }, { ping: [1, 2, 3] }, { ping: [null, 2 ** 53] },
+    { teamScores: [0] }, { teamScores: undefined }
+  ]) {
+    const read = noticeReader(catalog)
+    assert(read(JSON.stringify(full)))
+    assert.equal(read(JSON.stringify({ ...update, ...change })), null, JSON.stringify(change))
+  }
+  const read = noticeReader(catalog)
+  assert.equal(read(JSON.stringify({ ...full, base: 'bad' })), null)
+  assert(read(JSON.stringify(full)))
+  assert.equal(read(JSON.stringify(update).replace('[10,4]', '[1e400,4]')), null)
 })
 
 test('loading cannot contain scores or transfer the frozen host', () => {

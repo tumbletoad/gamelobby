@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { accepts, defaults, type Catalog, type Game, type MapDefinition } from '../../sdk/catalog'
 import {
   launchBlocker, loadingIdleMs, loadingLimitMs, matchHeader, packet, readPacket, inputLimit, reconnectWindow, validName,
-  scoreRoster, validResult, validRoundInfo, validScores, type Control, type ErrorEvent, type Notice, type Room,
+  scoreRoster, validResult, validRoundInfo, validScores, type Control, type ErrorEvent, type LiveNotice, type Notice, type Room,
   type Scores, type Settings
 } from '../../shared/protocol'
 import { resultDetail } from './diagnostic'
@@ -10,7 +10,7 @@ import type { Dispatch, Host } from './host'
 import type { Report } from './simulation'
 
 export interface Peer {
-  write(message: Notice | Uint8Array): void
+  write(message: Notice | LiveNotice | Uint8Array): void
   close(code: number): void
   rtt: number | null
 }
@@ -51,6 +51,7 @@ export class Party {
   private readonly progress = new Map<string, number>()
   private dispatch?: Dispatch
   private header?: Uint8Array
+  private base?: string
 
   constructor(code: string, hostId: string, private readonly catalog: Catalog,
               private selected: Choice, private readonly host: Host) {
@@ -63,7 +64,25 @@ export class Party {
   }
 
   private broadcast() {
-    for (const [selfId, { peer }] of this.members) peer?.write({ type: 'state', selfId, room: this.room })
+    // A reconnect, departure or any other structural change gets a new reference.
+    this.base = this.room.phase === 'playing' ? randomUUID() : undefined
+    for (const [selfId, { peer }] of this.members) peer?.write({ type: 'state', selfId, room: this.room, base: this.base })
+  }
+
+  private broadcastLive() {
+    const { match, players, ping, scores, teamScores } = this.room
+    if (!this.base || !match || this.room.phase !== 'playing') return this.broadcast()
+    // A player can leave a running match and still have a score. A computer
+    // has a place on the scoreboard but never a connection.
+    const column = (values: Scores, keys: { id: string }[]) =>
+      keys.map(({ id }) => Object.hasOwn(values, id) ? values[id] : null)
+    const message: LiveNotice = {
+      type: 'live', base: this.base,
+      ping: players.map(p => ping[p.id]),
+      scores: column(scores, scoreRoster(match, this.room)),
+      teamScores: column(teamScores, this.selected.map.teams)
+    }
+    for (const { peer } of this.members.values()) peer?.write(message)
   }
 
   refreshPing() {
@@ -75,7 +94,7 @@ export class Party {
       this.room.ping[id] = current
       changed = true
     }
-    if (changed) this.broadcast()
+    if (changed) this.broadcastLive()
   }
 
   add(member: Member, name: string, saved?: Settings) {
@@ -247,7 +266,7 @@ export class Party {
         if (sameScores(room.scores, event.scores) && sameScores(room.teamScores, event.teamScores)) return
         room.scores = event.scores
         room.teamScores = event.teamScores
-        break
+        return this.broadcastLive()
       case 'finish': {
         const { scores, teamScores, winner, stats } = event
         const { computerPlayers, practice } = room

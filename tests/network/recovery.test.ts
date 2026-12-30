@@ -132,6 +132,37 @@ test('a 60 Hz game can send the twelve inputs accumulated during a 200 ms hitch'
   } finally { close() }
 })
 
+test('a guest missing a score change gets the whole room on resume, then follows new updates', async t => {
+  const { leader, id, routes, games, matchId, playing, close, errors, counts } = await pair(t)
+  try {
+    const { output } = games[0]
+    let updated = playing()
+    output.update({ [id]: 1 })
+    assert.deepEqual((await leader.state('playing')).scores, { [id]: 1 })
+    const first = await updated
+    assert.deepEqual(first.scores, { [id]: 1 })
+
+    // Drop the link after the host sends the next score, before this client sees it.
+    routes[0].cork()
+    output.update({ [id]: 2 })
+    assert.deepEqual((await leader.state('playing')).scores, { [id]: 2 })
+    const resumed = playing()
+    routes[0].destroy()
+    assert.deepEqual((await leader.state('playing')).disconnected, [id])
+    const full = await leader.state('playing')
+    assert.deepEqual(await resumed, full)
+    assert.equal(full.match?.id, matchId)
+    assert.deepEqual(full.scores, { [id]: 2 })
+    assert.deepEqual(counts(), { opens: 2, drops: 1 })
+
+    updated = playing()
+    output.update({ [leader.id]: 3 })
+    assert.deepEqual(await updated, await leader.state('playing'))
+    assert.deepEqual(first.scores, { [id]: 1 })
+    assert.deepEqual(errors, [])
+  } finally { close() }
+})
+
 for (const mode of ['second interruption', 'watchdog retry']) {
   test('a ' + mode + ' before the first resume reply preserves the same seat and round', async t => {
     const { leader, guest, id, routes, games, matchId, playing, close, errors, counts } = await pair(t, true)
