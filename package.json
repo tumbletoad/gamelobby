@@ -16,7 +16,7 @@
     "package:relay": "node --import tsx scripts/package-relay.mjs",
     "start": "node dist/server.mjs",
     "test": "node --import tsx --test \"tests/**/*.test.ts\"",
-    "test:app": "node --import tsx tests/app/lobby.ts",
+    "test:app": "node tests/app/check.mjs",
     "test:example": "node --import tsx tests/play/example-browser.mjs",
     "test:network": "node --import tsx tests/network/browser.ts",
     "test:relay": "node --import tsx --test tests/relay/browser.ts",

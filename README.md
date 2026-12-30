@@ -92,7 +92,7 @@ Stop the browser host before rebuilding. If Arena or the [SDK](sdk/index.ts) cha
 | `npm run try:game -- ../gamelobby-arena --trust-game arena --players 2` | [Try your own SDK game](docs/integration.md#try-your-game-in-a-private-party) with two Chrome players on this computer |
 | `npm run test:example` | [Build Bell Garden first](docs/integration.md#verify-the-integration), then play both maps in Chrome |
 | `npm test` | Schema, packaging, parties, simulation and networking |
-| `npm run test:app` | Live lobby flows, settings, invitations, recovery and local history |
+| `npm run test:app` | Live lobby flows, settings, invitations, recovery, local history, confirmations and slow loading |
 | `npm run test:network` | Browser transport interruption, resumption, host transfer and a background tab |
 | `npm run test:relay` | Two guests, release changes and reconnection over a temporary local HTTPS relay |
 | `npm run test:internet -- --fixture` | Desktop host and Chrome through the relay, including a one-use invitation, renewal, rematch, release change and stop |
