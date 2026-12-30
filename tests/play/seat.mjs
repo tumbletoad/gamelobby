@@ -58,7 +58,10 @@ export async function visit(browser, url, name, { driver, lag, captures, viewpor
     if (!input) return report('Undecodable Arena input')
     for (const cmd of input.commands) {
       m.buttons |= cmd.buttons
-      m.moved ||= !!(cmd.forward || cmd.right)
+      if (!m.moved && (cmd.forward || cmd.right)) {
+        m.moved = true
+        m.firstMovement = performance.now()
+      }
     }
   }
   if (lag) {

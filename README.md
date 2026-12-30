@@ -76,11 +76,12 @@ Stop the browser host before rebuilding. If Arena or the [SDK](sdk/index.ts) cha
 | `npm run test:internet -- --fixture` | Desktop host and Chrome through the relay, including a one-use invitation, renewal, rematch, release change and stop |
 | `npm run test:internet` | The same sequence with a full Arena round from the staged build |
 | `npm run test:packages` | Two test games, separate maps, verified caching, failure and recovery in Chrome |
-| `npm run test:browser` | Two separate Chrome sessions playing Arena through the real lobby |
-| `npm run test:browser -- --full --capture` | A completed game, comparable results, a rematch and local screenshots under `.audit/screens/` |
+| `npm run test:browser` | Two separate Chrome sessions, the first movement after the countdown and a visit to every Arena map |
+| `npm run test:browser -- --full --capture` | Finish Heliostat, compare results, try a rematch and save screenshots under `.audit/screens/` |
+| `npm run test:browser -- --tour` | Play every map to the end at its shortest settings, compare the map's own statistics and rematch without downloading anything again |
 | `npm run test:browser -- --four --delay` | Four seats with 45 ms of added delay each way on one guest |
 | `npm run test:browser -- --http` | The plain HTTP rendering path on a local test hostname |
-| `npm run test:soak` | Four scripted Arena clients on real sockets, two maps, lost connections and a change of leader |
+| `npm run test:soak` | Four scripted Arena clients on real sockets, every map, lost connections and a change of leader |
 | `npm run test:soak -- --players=8 --rounds=6 --complete` | Play each match to its conclusion. Check the same results reach all eight players |
 | `npm run test:soak -- --players=8 --delay=45` | Add 45 ms both ways on every connection and measure the resulting latency, snapshot gaps and recovery |
 

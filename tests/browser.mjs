@@ -3,22 +3,23 @@ import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { chromium, firefox, webkit } from 'playwright-core'
 import { host } from './host.mjs'
-import { arena } from './play/arena.mjs'
+import { arena, matchBudgetMs, shortMatchRules } from './play/arena.mjs'
 import { visit, button, label, exercise } from './play/seat.mjs'
 import { fileURL } from '../shared/package.ts'
 
 const { values } = parseArgs({ options: {
-  full: { type: 'boolean' }, four: { type: 'boolean' }, delay: { type: 'boolean' },
+  tour: { type: 'boolean' }, full: { type: 'boolean' }, four: { type: 'boolean' }, delay: { type: 'boolean' },
   capture: { type: 'boolean' }, http: { type: 'boolean' }, dist: { type: 'string', default: 'dist' }
 } })
 const engine = process.env.BROWSER || 'chromium'
 const captures = values.capture ? join('.audit', 'screens', engine + (values.http ? '-http' : '')) : undefined
 const viewport = values.four ? { width: 992, height: 640 } : { width: 1280, height: 800 }
-const { driver } = await arena(resolve(values.dist))
+const { driver, game } = await arena(resolve(values.dist))
 assert.ok(driver.unpackInput && driver.Button, 'Rebuild Arena and the lobby to include the input decoder')
 const service = await host(resolve(values.dist))
 const start = values.http ? service.base.replace('127.0.0.1', 'local-fixture.test') : service.base
 const party = []
+const played = new Set()
 let browser
 
 async function manifest(map) {
@@ -54,6 +55,8 @@ async function launch(map, action, expected) {
   const games = await Promise.all(party.map(s => s.entered(map)))
   const ms = Math.round(performance.now() - t)
   const id = party[0].room().match.id
+  assert.ok(!played.has(id), 'Each launch has its own match ID')
+  played.add(id)
   const timing = []
   for (const seat of party) {
     const room = seat.room()
@@ -61,7 +64,7 @@ async function launch(map, action, expected) {
     assert.equal(room.ready.length, party.length)
     assert.equal(room.match.players.length, party.length)
     assert.equal(room.match.mapId, map)
-    assert.deepEqual(new Set(seat.files.splice(0)), new Set(expected), seat.name + ' package selection')
+    assert.deepEqual(seat.files.splice(0).sort(), [...expected].sort(), seat.name + ' fetches the missing files once')
     const { loading, fetched, ready } = seat.matches.at(-1)
     assert.ok(loading <= fetched && fetched <= ready, 'All bytes verified before ready')
     timing.push({ name: seat.name, downloadAndVerifyMs: Math.round(fetched - loading), initializeMs: Math.round(ready - fetched) })
@@ -73,8 +76,9 @@ async function launch(map, action, expected) {
 
 try {
   assert.ok(!values.http || engine === 'chromium', 'The HTTP fixture uses Chromium host mapping')
-  const [sluice, heliostat] = await Promise.all([manifest('sluice'), manifest('heliostat')])
-  assert.deepEqual(sluice.core, heliostat.core)
+  const plans = await Promise.all(game.maps.map(map => manifest(map.id)))
+  const downloaded = new Set()
+  for (const plan of plans) assert.deepEqual(plan.core, plans[0].core)
   browser = await { chromium, firefox, webkit }[engine].launch(engine === 'chromium' ? {
     channel: process.env.BROWSER_CHANNEL || 'chrome',
     args: ['--disable-background-timer-throttling', '--disable-renderer-backgrounding',
@@ -99,46 +103,60 @@ try {
   }
   assert.ok(party.every(s => s.files.length === 0), 'No game payloads while in the party')
   await leader.picture('party')
-  const initial = [...sluice.core, ...sluice.map]
-  const first = await launch('sluice', 'Launch', initial)
-  console.log('First page to all players in the match:', Math.round(performance.now() - startVisit), 'ms')
-  if (values.http) assert.ok(first.every(g => g.info.backend === 'webgl2' && !g.info.secure))
-  await exercise(party[1], first[1])
-  await leader.picture('sluice')
-  await endRound(page)
-  await choose(page, 'Heliostat')
-  if (values.full) {
-    for (const [field, value] of [['Points to win', '20'], ['Time limit', '4']]) {
-      const input = page.getByRole('spinbutton', { name: field })
-      await input.fill(value)
-      await input.press('Enter')
-      assert.equal(await input.inputValue(), value)
+  for (const [i, map] of game.maps.entries()) {
+    if (leader.room().mapId !== map.id) await choose(page, map.name)
+    const complete = values.tour || (values.full && map.id === 'heliostat')
+    const fields = complete ? shortMatchRules(map) : []
+    for (const { label, min } of fields) {
+      const field = page.getByRole('spinbutton', { name: label })
+      await field.fill(String(min))
+      await field.press('Enter')
+      assert.equal(await field.inputValue(), String(min))
     }
-  }
-  await leader.picture('heliostat-party')
-  const second = await launch('heliostat', 'Launch', heliostat.map.filter(path => !initial.includes(path)))
-  await leader.picture('heliostat')
-  assert.notEqual(leader.matches[0].id, leader.matches[1].id)
-  if (values.full) {
-    assert.equal(leader.room().match.mapSettings.minutes, 4)
-    assert.equal(leader.room().match.mapSettings.target, 20)
-    await exercise(leader, second[0])
-    await Promise.all(party.map(s => s.page.getByRole('region', { name: 'Scores' }).waitFor({ timeout: 310_000 })))
-    const { result } = leader.room()
-    assert.ok(result && result.match.id === leader.matches[1].id)
-    assert.ok(result.stats && Object.keys(result.stats).length >= party.length)
-    for (const s of party) assert.deepEqual(s.room().result, result)
-    await leader.picture('result')
-    console.log('PASS  All seats agree on winner, scores and individual statistics')
-    await launch('heliostat', 'Rematch', [])
+    await leader.picture(map.id + '-party')
+    const all = new Set([...plans[i].core, ...plans[i].map])
+    const missing = [...all].filter(path => !downloaded.has(path))
+    const current = await launch(map.id, 'Launch', missing)
+    for (const path of all) downloaded.add(path)
+    if (!i) console.log('First page to all players in the match:', Math.round(performance.now() - startVisit), 'ms')
+    if (values.http) assert.ok(current.every(g => g.info.backend === 'webgl2' && !g.info.secure))
+    const match = leader.room().match
+    for (const { id, min } of fields) assert.equal(match.mapSettings[id], min)
+    for (const s of party) assert.deepEqual(s.room().match, match)
+    if (!i || complete) {
+      const pilot = i % 2 ? 0 : 1
+      await exercise(party[pilot], current[pilot])
+      if (!i) {
+        const first = party[pilot].matches.at(-1).firstMovement
+        assert.ok(first > startVisit)
+        console.log('First page to guest movement sent after countdown:', Math.round(first - startVisit), 'ms')
+      }
+    }
+    await leader.picture(map.id)
+    if (complete) {
+      const timeout = matchBudgetMs(match.mapSettings)
+      await Promise.all(party.map(s => s.page.getByRole('region', { name: 'Scores' }).waitFor({ timeout })))
+      const { result } = leader.room()
+      assert.equal(result?.match.id, match.id)
+      assert.ok(result.stats && Object.keys(result.stats).length >= party.length)
+      for (const s of party) {
+        assert.deepEqual(s.room().result, result)
+        for (const { label } of [...(game.stats ?? []), ...(map.stats ?? [])]) {
+          await s.page.getByRole('columnheader', { name: label, exact: true }).waitFor()
+        }
+      }
+      await leader.picture(map.id + '-result')
+      console.log('PASS ', map.id, 'winner, scores and individual statistics agree on all seats')
+      await launch(map.id, 'Rematch', [])
+    }
     await endRound(page)
-  } else await endRound(page)
+  }
   for (const s of party) {
     assert.equal(await s.page.locator('iframe').count(), 0)
     assert.deepEqual(s.errors, [])
   }
   assert.equal(await label(page, 'Invite link').inputValue(), link)
-  console.log('PASS  Same invitation, two map rulesets, verified cache and teardown')
+  console.log('PASS  Same invitation,', game.maps.length, 'map rulesets, verified cache and teardown')
 } catch (error) {
   for (const seat of party) {
     if (seat.page.isClosed()) continue

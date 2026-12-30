@@ -4,7 +4,7 @@ import { createConnection, createServer } from 'node:net'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
-import { arena } from './arena.mjs'
+import { arena, matchBudgetMs, shortMatchRules } from './arena.mjs'
 import { host } from '../host.mjs'
 import { connectRoom } from '../../web/network.ts'
 
@@ -12,7 +12,7 @@ import { connectRoom } from '../../web/network.ts'
 // the input device. Arena supplies a player that reacts to the last snapshot.
 const { values } = parseArgs({ options: {
   dist: { type: 'string', default: 'dist' }, map: { type: 'string' },
-  rounds: { type: 'string', default: '2' }, players: { type: 'string', default: '4' },
+  rounds: { type: 'string' }, players: { type: 'string', default: '4' },
   delay: { type: 'string', default: '0' },
   seconds: { type: 'string', default: '30' }, complete: { type: 'boolean' }
 } })
@@ -20,7 +20,7 @@ const out = resolve(values.dist)
 const { catalog, game, driver: { createHeadlessClient } } = await arena(out)
 const maps = game.maps.filter(map => !values.map || map.id === values.map)
 assert.ok(maps.length, 'Unknown Arena map')
-const count = Number(values.players), rounds = Number(values.rounds), seconds = Number(values.seconds)
+const count = Number(values.players), rounds = Number(values.rounds ?? Math.max(2, maps.length)), seconds = Number(values.seconds)
 const oneWay = Number(values.delay)
 assert.ok(Number.isInteger(count) && count >= 2 && count <= 8)
 assert.ok(Number.isInteger(rounds) && rounds >= 1)
@@ -167,7 +167,7 @@ async function play(map, number) {
     host.socket.send({ type: 'select', gameId: 'arena', mapId: map.id })
     await until('Selecting map', () => all(s => s.room.mapId === map.id))
   }
-  for (const { id, min } of map.settings.filter(s => s.id === 'minutes' || s.id === 'target')) {
+  for (const { id, min } of shortMatchRules(map)) {
     if (host.room.mapSettings[id] === min) continue
     host.socket.send({ type: 'setting', scope: 'map', id, value: min })
     await until('Changing ' + id, () => all(s => s.room.mapSettings[id] === min))
@@ -212,12 +212,11 @@ async function play(map, number) {
   }, 16)
   try {
     let next = 2500
-    // A tied Sluice can play another 90 seconds, plus countdown and results.
-    const limit = values.complete ? (match.mapSettings.minutes ?? 10) * 60 + 140 : seconds
+    const limit = values.complete ? matchBudgetMs(match.mapSettings) : seconds * 1000
     while (all(s => s.room.phase === 'playing')) {
       if (fault) throw fault
       const elapsed = performance.now() - started
-      if (elapsed >= limit * 1000) {
+      if (elapsed >= limit) {
         assert.ok(!values.complete, map.id + ' timed out at tick ' + host.net?.serverTick)
         host.socket.send({ type: 'return' })
         break
