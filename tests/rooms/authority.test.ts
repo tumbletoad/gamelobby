@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { availableParallelism } from 'node:os'
 import { setImmediate } from 'node:timers/promises'
 import { test } from 'node:test'
 import { matchHeader, packet, snapshotLimit } from '../../shared/protocol.ts'
@@ -67,6 +68,41 @@ test('after cancellation, an eight-seat retry starts in reverse ready order with
   for (const [i, client] of clients.entries()) {
     assert.deepEqual(await client.next(), packet(matchHeader(matchId), Uint8Array.of(42, i)))
   }
+})
+
+test('a full party can retry a refused start when another round frees its slot', async t => {
+  const { connect, clients, games, leader } = await lobby(t, 8)
+  const limit = Math.max(1, Math.min(8, availableParallelism() - 1))
+  const occupied = []
+  for (let i = 0; i < limit; i++) {
+    const solo = await connect()
+    solo.send({ type: 'create', name: 'Solo' })
+    await solo.state('lobby')
+    await play([solo])
+    occupied.push(solo)
+  }
+  const matchId = await launch(clients)
+  leader.send({ type: 'preparing', matchId, percent: 99 })
+  assert.deepEqual(await leader.drain(), [])
+  for (const seat of clients.slice(1)) {
+    seat.send({ type: 'ready', matchId })
+    const room = await state(clients, 'loading')
+    assert.equal(room.ready.at(-1), seat.id)
+  }
+  leader.send({ type: 'ready', matchId })
+  const back = await state(clients, 'lobby')
+  assert.match(back.note, /too many/)
+  assert.equal(back.match, null)
+  assert.deepEqual(back.ready, [])
+  assert.equal(back.loading, undefined)
+  assert.equal(games.length, limit)
+
+  occupied[0].send({ type: 'return' })
+  await occupied[0].state('lobby')
+  const retry = await play(clients)
+  assert.notEqual(retry, matchId)
+  assert.equal(games.length, limit + 1)
+  assert.equal(games[limit].match.id, retry)
 })
 
 test('browsers cannot send state or scores, old packets cannot control a rematch', async t => {

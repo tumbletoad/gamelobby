@@ -5,7 +5,7 @@ import { test, type TestContext } from 'node:test'
 import { WebSocket as Wire } from 'ws'
 import type { Room } from '../../shared/protocol.ts'
 import { connectRoom } from '../../web/network.ts'
-import { catalog, lobby } from '../rooms/support.ts'
+import { catalog, lobby, service, state, type Client } from '../rooms/support.ts'
 
 /** One raw host and the browser connection implementation on a loopback WebSocket. */
 async function pair(t: TestContext, holdFirstResume = false) {
@@ -184,6 +184,68 @@ test('a reconnect sends just the latest loading milestone and never displaces re
     assert.deepEqual(errors, [])
   } finally {
     guest.close()
+    for (const route of routes) route.destroy()
+  }
+})
+
+test('an owner who reconnects last can queue ready and send input as soon as play starts', async t => {
+  const { connect, url, games, server } = await service(t)
+  const seen = new EventEmitter()
+  const routes: Duplex[] = []
+  server.on('upgrade', (_req, socket) => { routes.push(socket) })
+  let ownerId = '', matchId = '', drops = 0
+  const errors: string[] = []
+  const owner = connectRoom(catalog, {
+    onOpen() { if (!ownerId) owner.send({ type: 'create', name: 'Owner' }) },
+    onEvent(event) {
+      if (event.type === 'error') errors.push(event.code)
+      if (event.type !== 'state') return
+      const { room, selfId } = event
+      if (!ownerId) {
+        ownerId = selfId
+        seen.emit('created', room.code)
+      }
+      if (room.phase === 'loading' && room.ready.length === 7 && !drops) routes[0].destroy()
+      if (room.phase === 'playing') {
+        owner.send({ type: 'data', matchId, payload: Uint8Array.of(42) })
+        owner.send({ type: 'return' }) // Close the round after the input on the same connection.
+      }
+    },
+    onReconnecting() {
+      drops++
+      owner.send({ type: 'ready', matchId })
+    },
+    onClose(reason) { errors.push(reason) }
+  }, url)
+  try {
+    const [code] = await once(seen, 'created', { signal: AbortSignal.timeout(6000) })
+    const guests: Client[] = []
+    for (let i = 0; i < 7; i++) {
+      const guest = await connect()
+      guests.push(guest)
+      guest.send({ type: 'join', name: 'Guest ' + i, code })
+      await state(guests, 'lobby')
+    }
+    owner.send({ type: 'launch' })
+    matchId = (await state(guests, 'loading')).match!.id
+    for (const guest of guests) {
+      guest.send({ type: 'ready', matchId })
+      assert.equal((await state(guests, 'loading')).ready.at(-1), guest.id)
+    }
+    assert.deepEqual((await state(guests, 'loading')).disconnected, [ownerId])
+    assert.deepEqual((await state(guests, 'loading')).disconnected, [])
+    const ready = await state(guests, 'loading')
+    assert.deepEqual(ready.ready, [...guests.map(g => g.id), ownerId])
+    const playing = await state(guests, 'playing')
+    assert.equal(playing.match?.id, matchId)
+    assert.equal(playing.hostId, ownerId)
+    await state(guests, 'lobby')
+    assert.equal(games.length, 1)
+    assert.deepEqual(games[0].inputs.map(i => [i.id, [...i.payload]]), [[ownerId, [42]]])
+    assert.equal(drops, 1)
+    assert.deepEqual(errors, [])
+  } finally {
+    owner.close()
     for (const route of routes) route.destroy()
   }
 })
