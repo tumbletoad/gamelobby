@@ -7,6 +7,7 @@ import { stage } from '../../scripts/stage.ts'
 import { fileURL } from '../../shared/package.ts'
 import { host } from '../host.mjs'
 import { makeFixture } from './fixture.ts'
+import { restart } from './restart.mjs'
 
 const scratch = await realpath(tmpdir())
 const temp = await mkdtemp(join(scratch, 'gamelobby-test-'))
@@ -369,10 +370,13 @@ async function exercise(url, secure) {
 try {
   await stage(out, await Promise.all(['signal', 'orbit'].map(id => makeFixture(join(temp, id), id))))
   service = await host(out, '127.0.0.1', path => visited.push(path))
-  browser = await { chromium, firefox, webkit }[engine].launch(engine === 'chromium' ? {
+  const type = { chromium, firefox, webkit }[engine]
+  const options = engine === 'chromium' ? {
     channel: process.env.BROWSER_CHANNEL || 'chrome',
     args: ['--host-resolver-rules=MAP local-fixture.test 127.0.0.1', '--no-proxy-server']
-  } : {})
+  } : {}
+  await restart(temp, type, options)
+  browser = await type.launch(options)
   console.log(engine, browser.version())
   if (engine === 'webkit') pointerAvailable = await checkWebKitPointer()
   await overlap()

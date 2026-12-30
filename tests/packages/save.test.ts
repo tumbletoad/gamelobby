@@ -99,7 +99,8 @@ test('a stream drop reloads just that asset and counts its progress once', async
 test('resume an interrupted file, accept a full fallback and reject misplaced or corrupt bytes', async t => {
   const core = resource('', 'core')
   const map = resource('', 'game')
-  const cases = ['resume', 'fallback', 'offset', 'corrupt', 'compressed']
+  const cases = ['resume', 'fallback', 'offset', 'corrupt', 'compressed', 'truncated', 'twice']
+  const failures = new Map([['offset', /range/i], ['corrupt', /verification/], ['twice', /incomplete/i]])
   const visits = new Map<string, number>()
   const progress: number[] = []
   let mode = ''
@@ -111,17 +112,20 @@ test('resume an interrupted file, accept a full fallback and reject misplaced or
     const count = (visits.get(mode) ?? 0) + 1
     visits.set(mode, count)
     const range = new Headers(options.headers).get('range')
+    const gzip = ['compressed', 'truncated', 'twice'].includes(mode)
     if (count === 1) {
       assert.equal(range, null)
       const headers = new Headers({ 'accept-ranges': 'bytes' })
-      if (mode === 'compressed') headers.set('content-encoding', 'gzip')
+      if (gzip) headers.set('content-encoding', 'gzip')
+      if (mode === 'truncated' || mode === 'twice') return new Response('ga', { headers })
       return new Response(new ReadableStream({
         start(controller) { controller.enqueue(new TextEncoder().encode('ga')) },
         pull(controller) { controller.error(new TypeError('Connection dropped')) }
       }), { headers })
     }
-    assert.equal(range, mode === 'compressed' ? null : 'bytes=2-')
-    if (mode === 'fallback' || mode === 'compressed') return new Response('game')
+    assert.equal(range, gzip ? null : 'bytes=2-')
+    if (mode === 'twice') return new Response('ga')
+    if (mode === 'fallback' || gzip) return new Response('game')
     return new Response(mode === 'corrupt' ? 'xx' : 'me', {
       status: 206, headers: { 'content-range': mode === 'offset' ? 'bytes 1-2/4' : 'bytes 2-3/4' }
     })
@@ -130,8 +134,9 @@ test('resume an interrupted file, accept a full fallback and reject misplaced or
     await clearPackageCache()
     progress.length = 0
     const done = download(river, new AbortController().signal, value => progress.push(value))
-    if (mode === 'offset' || mode === 'corrupt') {
-      await assert.rejects(done, mode === 'offset' ? /range/i : /verification/)
+    const expected = failures.get(mode)
+    if (expected) {
+      await assert.rejects(done, expected)
       assert.equal((await packageStorage()).bytes, 4)
       assert.ok(!progress.includes(1))
     } else {

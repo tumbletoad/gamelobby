@@ -21,13 +21,16 @@ function validate(files: Resource[]) {
 const request = { mode: 'same-origin', redirect: 'error' } as const
 let pruned = false
 
+class IncompleteFile extends Error {}
+
 // A brief network break during loading should not send the whole party back.
 // Retry a dropped GET once. A rejected HTTP response or bad digest is final.
 async function retryDrop<T>(signal: AbortSignal, read: () => Promise<T>): Promise<T> {
   try { return await read() }
   catch (error) {
     signal.throwIfAborted()
-    if (!(error instanceof TypeError || (error instanceof DOMException && error.name === 'NetworkError'))) throw error
+    const network = error instanceof TypeError || (error instanceof DOMException && error.name === 'NetworkError')
+    if (!network && !(error instanceof IncompleteFile)) throw error
     await new Promise<void>((resolve, reject) => {
       const cancel = () => { clearTimeout(timer); reject(signal.reason) }
       const timer = setTimeout(() => { signal.removeEventListener('abort', cancel); resolve() }, 750)
@@ -99,7 +102,9 @@ async function verified(file: Resource, signal: AbortSignal, progress: (n: numbe
         reported = written
       }
     }
-    if (written !== file.bytes) throw new Error('Incomplete file')
+    // Firefox can finish a truncated gzip stream with done: true. We still
+    // know how many decoded bytes a complete file must contain.
+    if (written !== file.bytes) throw new IncompleteFile('Incomplete file')
   })
   if (!await matches(buffer.buffer, file)) throw new Error('File did not pass verification')
   if (!signal.aborted) await remember(file, buffer.buffer)
