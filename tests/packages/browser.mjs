@@ -604,7 +604,11 @@ try {
   await delayedStart()
   await preferencesDuringLoad()
   await exercise(service.base, true)
-  if (engine === 'chromium') await exercise(service.base.replace('127.0.0.1', 'local-fixture.test'), false)
+  if (engine === 'chromium') {
+    const plain = service.base.replace('127.0.0.1', 'local-fixture.test')
+    await exercise(plain, false)
+    await overlappingReleases(browser, plain)
+  }
   await upgrade(signal, orbit)
   await localParty()
 } catch (error) {

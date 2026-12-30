@@ -48,11 +48,17 @@ export async function overlappingReleases(browser, base) {
     await old.route(base + 'files.json', route => send(route, JSON.stringify({ signal: [digest('other')] })))
     await assert.rejects(update(old))
     assert.ok(await held(next))
+
+    // Losing just the ownership list must not discard a reusable download.
+    await old.route(base + 'files.json', route => route.abort(), { times: 1 })
+    await assert.rejects(update(old))
+    assert.ok(await held(next))
     await next.evaluate(() => storage.clearPackageCache())
     assert.equal(await held(old), false)
     await update(next)
     assert.equal(requests, 2, 'clearing files also clears the inventory')
-    console.log('PASS  A delayed tab and a different release left the current download intact.')
+    console.log('PASS  A delayed tab and a different release left the current download intact.',
+      await next.evaluate(() => isSecureContext) ? 'Secure' : 'HTTP')
   } finally {
     gate.resolve()
     await context.close()
