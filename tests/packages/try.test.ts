@@ -44,6 +44,7 @@ test('a private test host checks every game before listening', { timeout: 60_000
   await rejected(/game folder containing game\.json/, '--trust-game=signal')
   const first = definition()
   first.maps.pop() // Only the second game will offer Double.
+  first.maps[0].minPlayers = 2
   await makeFixture(folder, first)
   const entry = join(folder, 'dist', 'index.html')
   const markup = await readFile(entry)
@@ -55,6 +56,9 @@ test('a private test host checks every game before listening', { timeout: 60_000
   await rejected(/Wrong game for orbit/, '--trust-game=orbit')
   await rejected(/Unknown map\. Choose relay$/m, '--trust-game=signal', '--players=1', '--map=missing')
 
+  await rejected(/Relay needs at least 2 players/, '--trust-game=signal', '--verify', '--players=1')
+  await rejected(/--trust-game/, '--verify')
+  await rejected(/Unknown map\. Choose relay$/m, '--trust-game=signal', '--verify', '--map=missing')
   const second = join(work, 'Second Game')
   await rejected(/--trust-game/, '--trust-game=signal', second)
   await rejected(/Duplicate game ID: signal/, '--trust-game=signal', folder, '--trust-game=signal')

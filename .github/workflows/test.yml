@@ -33,6 +33,7 @@ jobs:
           npm --prefix examples/bell-garden run build
           npm --prefix examples/bell-garden test
           npm run test:example
+          npm run try:game -- examples/bell-garden --trust-game bell-garden --map eclipse --verify
       - name: Check desktop sources
         working-directory: desktop
         run: |

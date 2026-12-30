@@ -9,8 +9,13 @@ export function host(out, address = '127.0.0.1', onMessage, probe = './packages/
 
 // An author's test is always private to the computer that launched it.
 // Ignore any LAN, port or extra host settings from an existing setup.
-export function localHost(out) {
-  return start(out, '127.0.0.1', '0', { names: '', forward: true })
+export async function localHost(out, verify = false) {
+  const closures = []
+  const service = await start(out, '127.0.0.1', '0', {
+    names: '', forward: true, probe: './play/verify-worker.mjs',
+    onMessage: verify ? message => closures.push(message) : undefined
+  })
+  return { ...service, closures }
 }
 
 async function start(out, address, port, { names, onMessage, probe, forward }) {

@@ -11,6 +11,7 @@ import { openParty } from '../play/party.mjs'
 import { host } from '../host.mjs'
 import { beginGameBuild } from '../../sdk/build.mjs'
 import { preparation } from './preparation.mjs'
+import { authorChecks } from './verify.mjs'
 import { makeFixture } from './fixture.ts'
 import { restart } from './restart.mjs'
 import { overlappingReleases } from './storage.mjs'
@@ -605,6 +606,7 @@ try {
   await preferencesDuringLoad()
   await exercise(service.base, true)
   if (engine === 'chromium') {
+    await authorChecks(browser, temp)
     const plain = service.base.replace('127.0.0.1', 'local-fixture.test')
     await exercise(plain, false)
     await overlappingReleases(browser, plain)

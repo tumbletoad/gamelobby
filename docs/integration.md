@@ -77,6 +77,16 @@ The first command prints a local address. Open it in your browser and create a p
 
 The second opens two independent Chrome windows and brings both into the same party. Each has a separate cache, preferences and history. **Player 1** chooses the settings and launches the match. Change a binding for Player 2, play to a result, then switch maps with the party still together. You can ask for one to four automatic players, up to the map’s capacity. Without `--map` the party starts on the first map. You can change it in the lobby.
 
+To check a build before inviting anyone, add `--verify`. For example, with Chrome installed and [Bell Garden](../examples/bell-garden/README.md#play-it) built, run this from GameLobby.
+
+```sh
+npm run try:game -- examples/bell-garden --trust-game bell-garden --map eclipse --verify
+```
+
+This starts two players in headless Chrome. Use `--players` to choose another count within the map’s limits, up to four. It launches twice with the same party. Each player must receive the same match and load only the core and the chosen map. The second launch should reuse all the files. During the first round the check briefly cuts one guest’s connection and checks that they keep their seat. It reports when a solo or very short round skips this step.
+
+The host ends each round after a short check. If the game finishes by itself first, all players must receive the same result. The check waits for each simulation to exit, so an error in `dispose()` also fails the run. The command exits with a nonzero status on failure. Play a full round yourself to check controls, scoring and how the game feels.
+
 You can test a change of games in the same party. Build [Bell Garden](../examples/bell-garden/README.md#play-it) and Arena with the same SDK. Pair each folder with its own `--trust-game` ID, in order.
 
 ```sh
