@@ -30,7 +30,7 @@ npm run test:timer            # check such a package
 This needs 64-bit Windows, the C++ x64 tools of Visual Studio or its Build Tools, and a Windows SDK. Nothing is downloaded, and no other command here needs a compiler.
 
 - **What it gives.** In our tests on one computer, with two players and four bots, 99 percent of the updates arrived within about 17 ms of the one before. With JavaScript timers that was 31 ms.
-- **What it costs.** The host used 1 to 4 percent of one processor core more for each running round, and about 0.5 MB of memory.
+- **What it costs.** In the same tests the host used 1 to 5 percent more of one processor core for a running round. The program itself takes about 0.5 MB of memory.
 - **How it stays contained.** The package holds the size and digest of the file it was built with. The server looks in the app's own `resources` folder only and starts nothing that differs. The program takes no input, opens no files or connections, and ends with the round. It only says when to look at the clock, never how far the round has come.
 - **When it runs.** Only in a 120 Hz round of the party made in this app. If it is missing, changed or late, the round goes on with JavaScript timers.
 

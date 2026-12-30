@@ -10,7 +10,8 @@ function running(pid) {
   try {
     return process.kill(pid, 0)
   } catch (error) {
-    return error.code !== 'ESRCH'
+    // It exists but belongs to another account. Any other answer means there is no such process.
+    return error.code === 'EPERM'
   }
 }
 
