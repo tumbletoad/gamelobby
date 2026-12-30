@@ -8,6 +8,7 @@
   },
   "scripts": {
     "setup": "node scripts/check.mjs",
+    "setup:desktop": "node scripts/check.mjs --desktop",
     "check": "tsc --noEmit",
     "build": "npm run check && node --import tsx scripts/build.mjs",
     "start": "node dist/server.mjs",

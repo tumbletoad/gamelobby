@@ -22,3 +22,9 @@ for (const project of [arena, new URL('../', import.meta.url)]) {
   await run(project, 'test')
   await run(project, 'run', 'build')
 }
+
+if (process.argv.includes('--desktop')) {
+  const desktop = new URL('../desktop/', import.meta.url)
+  await run(desktop, 'ci', '--no-fund', '--no-audit')
+  await run(desktop, 'run', 'package')
+}

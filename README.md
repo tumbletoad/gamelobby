@@ -35,7 +35,9 @@ npm run setup
 
 ### Desktop
 
-From `gamelobby/` run the following commands. The app copies the built lobby and games. Keep the whole output folder together.
+On Windows, double-click **GameLobby.cmd** from the checkout. The first launch builds both projects and the desktop app. Later launches open that build directly. Hosting starts on your computer only. Turn on **Open to your network** when you want to share.
+
+On any supported desktop, `npm run setup:desktop` in `gamelobby/` builds the complete app from both checkouts. If you already built the lobby with `npm run setup`, only the following steps remain. Keep the whole output folder together.
 
 ```sh
 cd desktop
