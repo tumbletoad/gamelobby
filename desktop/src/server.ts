@@ -27,6 +27,8 @@ export function createLobby(entry: string, ports: number[], on: {
   let exits: number[] = []
   let child: UtilityProcess | undefined
   let running = false
+  /** The last thing a server said about its trouble. It can arrive after the exit it explains. */
+  let said = ''
 
   async function launch() {
     const wanted = port || await pick(ports)
@@ -46,6 +48,7 @@ export function createLobby(entry: string, ports: number[], on: {
       settled = true
       clearTimeout(timer)
       port = bound
+      said = ''
       on.started()
       on.ready(port)
     }
@@ -70,12 +73,12 @@ export function createLobby(entry: string, ports: number[], on: {
     })
     server.stderr?.on('data', chunk => {
       if (!app.isPackaged) process.stderr.write(chunk)
-      log = (log + chunk).slice(-2000)
+      said = log = (log + chunk).slice(-2000)
     })
     server.on('exit', code => {
       const now = Date.now()
       exits = [...exits.filter(at => at > now - 60_000), now]
-      if (exits.length > 3) return give(log.trim() || `The server stopped with code ${code}.`)
+      if (exits.length > 3) return give(said.trim() || `The server stopped with code ${code}.`)
       clearTimeout(timer)
       void launch()
     })
@@ -86,6 +89,7 @@ export function createLobby(entry: string, ports: number[], on: {
       if (port) return on.ready(port)
       if (running) return
       running = true
+      said = ''
       void launch()
     },
     stop() {

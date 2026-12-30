@@ -4,9 +4,11 @@ An Electron window around the lobby. It runs the lobby server on the player's ow
 
 ## Run, package and test
 
-Build the lobby in the repository root first. The app copies the whole `dist/` folder and changes nothing in it.
+Install and build the lobby in the repository root first. The app takes only the files of that release from `dist/`, and stops when they are incomplete or differ from the sources here. Build the root again after every change to it.
 
 ```sh
+npm ci
+npm run build
 cd desktop
 npm install
 npm start             # run from source
@@ -16,7 +18,7 @@ npm run test:package  # the same tests against a packaged build
 npm run icon          # redraw the icon files after editing icon/icon.svg
 ```
 
-The tests use `playwright-core` and `ws` from the root `node_modules` and their own small lobby in `tests/lobby`. On Windows they run on a private desktop, so no window appears and nothing takes focus. Elsewhere the window stays hidden and the fullscreen test is skipped. Everything listens on 127.0.0.1.
+The tests need no lobby build. They use `playwright-core` and `ws` from the root `node_modules` and their own small lobby in `tests/lobby`. On Windows they run on a private desktop, so no window appears and nothing takes focus. Elsewhere the window stays hidden and the fullscreen test is skipped. Everything listens on 127.0.0.1.
 
 | Variable | Use |
 |---|---|

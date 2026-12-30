@@ -13,8 +13,8 @@
     "start": "npm run build && electron .",
     "package": "npm run build && node scripts/package.mjs",
     "icon": "electron scripts/icon.mjs",
-    "test": "npm run build && node tests/run.mjs",
-    "test:package": "npm run package && node tests/run.mjs --packaged"
+    "test": "tsc --noEmit && node tests/run.mjs",
+    "test:package": "tsc --noEmit && node tests/run.mjs --packaged"
   },
   "devDependencies": {
     "@electron/fuses": "2.1.3",
