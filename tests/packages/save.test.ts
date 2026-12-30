@@ -40,6 +40,31 @@ test('a saved core never requests a map, and a new version cannot inherit its st
   assert.equal((await packageStorage()).bytes, 0)
 })
 
+test('a missing index does not turn a completed download into an empty inventory', async t => {
+  const core = [resource('', 'core')]
+  let index = () => Response.json({ sample: core })
+  t.after(clearPackageCache)
+  t.mock.method(globalThis, 'fetch', async (path: string) => {
+    if (path === '/cores.json') return index()
+    if (path === fileURL(core[0].digest)) return new Response('core')
+    throw Error('Unexpected request')
+  })
+  await saveCore('sample', new AbortController().signal)
+  for (index of [
+    () => { throw Error('Offline') },
+    () => new Response(null, { status: 503 }),
+    () => new Response('{'),
+    () => Response.json([]),
+    () => Response.json({ sample: [] })
+  ]) {
+    assert.deepEqual(await packageStorage(), { bytes: 4, persistent: false, cores: null })
+  }
+  index = () => Response.json({ sample: core })
+  assert.deepEqual((await packageStorage()).cores, ['sample'])
+  await clearPackageCache()
+  assert.deepEqual((await packageStorage()).cores, [])
+})
+
 test('cancellation and a launch each stop a pending save, and errors can be retried', async t => {
   const core = [resource('', 'core')]
   const map = [resource('', 'map')]

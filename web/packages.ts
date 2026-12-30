@@ -126,6 +126,7 @@ async function coreFiles(signal: AbortSignal): Promise<Record<string, Resource[]
   const response = await fetch('/cores.json', { ...request, signal, cache: 'no-store' })
   if (!response.ok) throw new Error('Game list unavailable')
   const cores = await response.json()
+  if (!cores || typeof cores !== 'object' || Array.isArray(cores)) throw new Error('Invalid game list')
   for (const files of Object.values(cores)) size(files as Resource[])
   return cores
 }
@@ -150,7 +151,9 @@ export async function packageStorage() {
   const { bytes, persistent, has } = await inventory()
   const cores: string[] = []
   if (bytes) {
-    const current = await coreFiles(AbortSignal.timeout(5000)).catch((): Record<string, Resource[]> => ({}))
+    // A missing index tells us nothing about whether a recent download is complete.
+    const current = await coreFiles(AbortSignal.timeout(5000)).catch(() => null)
+    if (!current) return { bytes, persistent, cores: null }
     for (const [id, files] of Object.entries(current)) if (files.every(has)) cores.push(id)
   }
   return { bytes, persistent, cores }
