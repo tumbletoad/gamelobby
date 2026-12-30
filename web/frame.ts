@@ -98,7 +98,7 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
     if (event.data === 'gamelobby:load:2' && !loader) {
       loader = event.ports[0]
       loader.onmessage = fail
-      void download(route, loading.signal, progress).then(result => {
+      void download(match, loading.signal, progress).then(result => {
         if (loading.signal.aborted) return
         assets = result.assets
         loader?.postMessage(result.scripts)

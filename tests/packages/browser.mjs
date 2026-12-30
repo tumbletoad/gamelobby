@@ -124,6 +124,50 @@ async function changeMap(index) {
   await button('Launch').waitFor()
 }
 
+// Keep one real request open from Settings until the game starts to fetch its map.
+// The lobby must neither cancel the first request nor send a second one.
+async function overlap() {
+  const { core, map } = await (await fetch(service.base + 'play/signal/relay/package.json')).json()
+  const held = fileURL(core[0].digest)
+  const release = Promise.withResolvers()
+  const requests = []
+  page = await browser.newPage()
+  page.setDefaultTimeout(12_000)
+  page.on('pageerror', e => faults.push(e.message))
+  page.on('request', r => {
+    const path = new URL(r.url()).pathname
+    if (path.startsWith('/files/')) requests.push(path)
+  })
+  await page.route('**' + held, async route => {
+    await release.promise
+    await route.continue()
+  })
+  try {
+    await page.goto(service.base)
+    await page.getByLabel('Your name').fill('Piper')
+    await button('Settings').click()
+    const started = page.waitForRequest('**' + held)
+    await button('Download Signal').click()
+    await started
+    await button('Games').click()
+    await button('Create party').first().click()
+    for (const file of map) assert.ok(!requests.includes(fileURL(file.digest)))
+    assert.equal(await page.locator('iframe').count(), 0)
+    const fetchingMap = page.waitForResponse('**' + fileURL(map[0].digest))
+    await button('Launch').click()
+    await fetchingMap
+    release.resolve()
+    await page.frameLocator('iframe').locator('body[data-started=true]').waitFor()
+    const expected = [...new Set([...core, ...map].map(file => fileURL(file.digest)))]
+    assert.deepEqual(requests.sort(), expected.sort())
+    assert.deepEqual(faults, [])
+    console.log('PASS  Launch kept a live core request and fetched only the chosen map.')
+  } finally {
+    release.resolve()
+    await page.close()
+  }
+}
+
 async function exercise(url, secure) {
   visited.length = 0
   page = await browser.newPage({ viewport: { width: 1320, height: 900 } })
@@ -270,6 +314,7 @@ try {
   } : {})
   console.log(engine, browser.version())
   if (engine === 'webkit') pointerAvailable = await checkWebKitPointer()
+  await overlap()
   await exercise(service.base, true)
   if (engine === 'chromium') await exercise(service.base.replace('127.0.0.1', 'local-fixture.test'), false)
 } catch (error) {
