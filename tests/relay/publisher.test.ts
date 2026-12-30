@@ -91,12 +91,18 @@ test('joining consumes one invitation, keeps the full Ping path and resumes in t
   guest.socket.pong(nonce)
   assert((await input(3)).rttMs > 0)
   const { id, token } = guest
+  const scores = { [owner.id]: 0, [id]: 2 }
+  games[0].output.update(scores)
+  assert.deepEqual((await state([owner, guest], 'playing')).scores, scores)
   guest.socket.terminate()
   assert.deepEqual((await owner.state('playing')).disconnected, [id])
+  games[0].output.update({ [id]: 3 })
+  assert.deepEqual((await owner.state('playing')).scores, { [id]: 3 })
   const back = await connectRemote(true)
   back.send({ type: 'resume', token })
   const resumed = await state([owner, back], 'playing')
   assert.equal(resumed.match?.id, match)
+  assert.deepEqual(resumed.scores, { [id]: 3 })
   assert.equal(back.id, id)
   assert.notEqual(back.token, token)
   assert.deepEqual(games[0].events, ['lost ' + id, 'back ' + id])

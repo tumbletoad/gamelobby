@@ -97,6 +97,13 @@ test('two invited browser contexts play and recover together over scoped loopbac
   await a.page.waitForFunction(() => window.visitor.state.opens === 2)
   assert.equal(await a.page.evaluate(() => window.visitor.state.id), first)
   assert.deepEqual((await owner.state('playing')).disconnected, [])
+  const scores = { [first]: 2, [room.hostId]: 0 }
+  games[0].output.update(scores)
+  assert.deepEqual((await owner.state('playing')).scores, scores)
+  for (const page of pages) {
+    await page.waitForFunction(id => window.visitor.state.room?.scores[id] === 2, first)
+    assert.deepEqual((await phase(page, 'playing')).scores, scores)
+  }
   await a.page.evaluate(() => window.visitor.play(29))
   const signal = AbortSignal.timeout(6000)
   while (games[0].inputs.length < 2) await wait(10, undefined, { signal })
