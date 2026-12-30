@@ -177,11 +177,11 @@ export class Lobby {
   }
 
   readonly show = (page: Page) => {
-    if (this.state.elsewhere) this.withdraw()
+    this.withdraw()
     this.set({ page, problem: '' })
   }
   readonly dismiss = () => {
-    if (this.state.elsewhere) this.withdraw()
+    this.withdraw()
     this.set({ problem: '' })
   }
   readonly forgetInvitation = () => this.leave()
@@ -376,16 +376,13 @@ export class Lobby {
     this.connect({ type: 'join', name: name.trim(), code }, { url })
   }
 
-  /** Ends the check of an invitation, and the offer to open it in a browser. A late answer about either counts no more. */
-  private withdraw() {
+  /** Ends the check of an invitation, and the offer to open it in a browser. The player changed the link or went elsewhere,
+   *  so the app neither joins it nor talks about it, however late the answer comes. */
+  readonly withdraw = () => {
+    if (!this.state.elsewhere && this.checking !== this.attempt) return
     this.attempt++
     void this.state.desktop?.leaveHost()
     this.set({ link: 'offline', elsewhere: '', problem: '' })
-  }
-
-  /** The link in the field is another one now. The app neither joins the last one nor talks about it. */
-  readonly redraft = () => {
-    if (this.state.elsewhere || this.checking === this.attempt) this.withdraw()
   }
 
   /** Opens the invitation the app could not join. False if no browser came. */

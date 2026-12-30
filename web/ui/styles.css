@@ -135,7 +135,7 @@ b {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 0 6px 8px;
+  padding: 8px 6px;
 }
 
 .rail button {
@@ -598,7 +598,7 @@ img {
   width: 100%;
 }
 
-.games {
+.cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
   gap: 16px;
@@ -656,7 +656,7 @@ img {
   padding: 24px 32px;
 }
 
-.games:not(:has(> :only-child)) {
+.cards:not(:has(> :only-child)) {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
   row-gap: 0;
   margin-top: 8px;

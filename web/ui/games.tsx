@@ -88,14 +88,14 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
             <label for="invitation">Join a friend</label>
             <div class="row">
               <input id="invitation" ref={invitationField} class="field" autocomplete="off" spellcheck={false} placeholder="Invitation link"
-                value={invitation} onInput={event => { setInvitation(event.currentTarget.value); lobby.redraft() }} />
+                value={invitation} onInput={event => { setInvitation(event.currentTarget.value); lobby.withdraw() }} />
               <Button disabled={busy || !invitation.trim()}>Join</Button>
             </div>
           </form>
         </div>
       )}
       {!games.length && <p class="lead">This host has no games installed.</p>}
-      <div class="games">
+      <div class="cards">
         {games.map(item => (
           <GameCard key={item.id} game={item} included={!!state.desktop} busy={busy || isGuest} inParty={!!room}
             onCreate={() => item.maps[0] && create(item.id, item.maps[0].id)}

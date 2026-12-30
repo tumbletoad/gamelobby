@@ -163,6 +163,15 @@ async function joinOtherBuild(base: string, friend: Host) {
     await app.locator('form button:enabled').waitFor()
     await release()
     assert.deepEqual([await notice.count(), await app.locator('h1').innerText()], [0, 'Games'])
+    // Whoever goes to another page hears nothing about it there, nor back on this one.
+    await hold()
+    await join(link)
+    await app.locator('form button:disabled').waitFor()
+    await button(app, 'Settings').click()
+    await release()
+    assert.deepEqual([await notice.count(), await app.locator('h1').innerText()], [0, 'Settings'])
+    await button(app, 'Games').click()
+    assert.deepEqual([await notice.count(), await app.locator('h1').innerText()], [0, 'Games'])
   }
   await app.evaluate('same = false')
   // Turning the offer down ends it, and so does another page.

@@ -94,6 +94,12 @@ function measure() {
   // Cards beside each other keep every line of one kind level.
   const cards = [...scope.querySelectorAll('.game')].map(card => [card.offsetTop, [...card.querySelectorAll('.tag, h2, h2 + p, .facts, .row')].map(line => Math.round(line.getBoundingClientRect().top))])
   if (cards.some(([top, lines]) => cards.some(([other, others]) => top === other && String(lines) !== String(others)))) lost.push('the cards level')
+  // The tabs look alike and stand in one line. Only Settings may keep its distance.
+  const tabs = [...scope.querySelectorAll('.rail button')].map(tab => [tab, ...[tab, tab.querySelector('.icon'), tab.querySelector('span')].map(part => part.getBoundingClientRect())])
+  const across = tabs.length > 1 && tabs[0][1].top === tabs[1][1].top
+  if (tabs.some(([, box, icon, text]) => Math.abs(box.height - tabs[0][1].height) > 0.5 || Math.abs(icon.top - box.top - tabs[0][2].top + tabs[0][1].top) > 0.5 ||
+    Math.abs(text.top - icon.bottom - tabs[0][3].top + tabs[0][2].bottom) > 0.5) ||
+    tabs.slice(1).some(([tab, box], i) => across ? Math.abs(box.top - tabs[0][1].top) > 0.5 : !tab.matches('.settings') && Math.abs(box.top - tabs[i][1].bottom - 4) > 0.5)) lost.push('the tabs alike')
   // The last row of a result comes out from under the launch bar.
   const last = scope.querySelector('.scores tbody:last-child tr:last-child')
   if (last) {
