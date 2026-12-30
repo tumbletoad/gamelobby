@@ -307,10 +307,17 @@ async function preferencesDuringLoad() {
     await page.goto(service.base)
     await page.getByLabel('Your name').fill('Piper')
     await button('Create party').first().click()
+    // Orbit waits for all its files before beginning preparation.
+    await changeMap(2)
     await button('Launch').click()
     await page.frameLocator('iframe').locator('body[data-map]').waitFor({ state: 'attached' })
-    const frame = page.frames().find(f => f.url().endsWith('/play/signal/relay/'))
+    const frame = page.frames().find(f => f.url().endsWith('/play/orbit/relay/'))
     await frame.waitForFunction(() => window.waiting?.session.localSettings.volume === 0.5)
+    const bar = page.getByRole('progressbar', { name: 'Preparation' })
+    assert.equal(await bar.getAttribute('value'), null, 'No measurement yet')
+    await frame.evaluate(() => window.waiting.session.progress(0))
+    await page.getByText('Preparing 0%', { exact: true }).waitFor()
+    assert.equal(await bar.getAttribute('value'), '0')
     await button('Preferences').click()
     const volume = page.getByRole('spinbutton', { name: 'Volume' })
     for (const step of [0.6, 0.7]) {

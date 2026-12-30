@@ -44,6 +44,7 @@ globalThis.enter = async map => {
   root.local = JSON.stringify(localSettings)
   root.rules = JSON.stringify(match.mapSettings)
   root.player = JSON.stringify(match.players.find(p => p.id === session.selfId).settings)
+  globalThis.beforeAssets?.(session)
   root.core = new TextDecoder().decode(await session.asset('core', 'media/fixture.bin'))
   const [one, two] = await Promise.all([session.asset('map', 'fixture.bin'), session.asset('map', 'fixture.bin')])
   if (one === two) throw Error('Each caller needs its own buffer')
