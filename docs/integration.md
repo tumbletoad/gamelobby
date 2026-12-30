@@ -79,7 +79,7 @@ The loader verifies SHA-384 digests even when reusing local files. Files are sto
 
 **Settings → Downloads** shows the amount saved and lets players clear it. Saving a game here uses the core inventory at `/cores.json` and requests no map files. In the party, **Download now** also saves the selected map. The browser reads the same package descriptor as a launch to count the missing bytes. Neither action runs game code. A player who changes browser or host address may have to download again.
 
-If the party launches during a matching download, the lobby reuses completed files and shares outstanding requests. Stopping either operation leaves the other running. Changing maps cancels a party download. A core download from Settings can serve any map in the game. Launching another game cancels it. Two assets with the same digest and length travel once, even if they have different names in the core and map. The two package limits still apply independently.
+If the party launches during a matching download, the lobby reuses completed files and shares outstanding requests. Stopping either operation leaves the other running. When the party changes maps in the same game, the browser drops the old map and finishes the requested core. It waits for a new request before starting the new map. A core download from Settings can serve any map in the game. Launching another game cancels it. Two assets with the same digest and length travel once, even if they have different names in the core and map. The two package limits still apply independently.
 
 ## Write the host simulation
 

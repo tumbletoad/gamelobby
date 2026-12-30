@@ -32,7 +32,7 @@ Omit `--expect-timer` for the standard package. Repeat with `--internet` to chec
 | Change to Heliostat. Play to the end. | The lobby replaces team choices and pump rules with individual scoring. Only the new map downloads. Watch a contested beam and check that scores change as the rules describe. |
 | Open History. Turn recording off, play again and clear the game files. | Completed rounds appear once. The opt-out sticks. Clearing downloads leaves settings and past results intact. |
 
-In another run, change maps during the download. The old map should stop, leaving verified files intact. The browser should show how much of the new choice is missing and wait for **Download now** or **Launch**. Try the core-only download in Settings too. It should leave only the selected map to fetch.
+In another run, change maps during the download. The old map should stop, leaving verified files intact. The game core should finish without repeating a request. Leaving the party or choosing Cancel should stop that transfer. The browser should show how much of the new choice is missing and wait for **Download now** or **Launch**. Try the core-only download in Settings too. It should leave only the selected map to fetch.
 
 Repeat with different players hosting. Try solo practice, an odd number of players and a full room. Try keyboard-only lobby navigation, dark appearance, a narrow window and 200% zoom. Ask a first-time player to describe the objective, the team of the nearest player and why the last death happened before explaining any of them.
 

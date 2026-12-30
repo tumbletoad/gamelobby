@@ -384,6 +384,73 @@ test('launch catches a party save mid-map, and choosing a different map frees th
   }
 })
 
+test('changing maps preserves a partial core file beyond the first batch and drops the old map', async t => {
+  const small = Array.from({ length: 10 }, (_, n) => 'cap' + n)
+  const data = 'z'.repeat(1000)
+  const core = [resource('', 'run'), ...small.map(x => resource(x, x)), resource('big', data)]
+  const map = resource('', 'old')
+  const bank = { ...river, mapId: 'bank' }
+  t.after(clearPackageCache)
+  let coreGets = 0, oldMap: AbortSignal, held: AbortSignal, pending: ReadableStreamDefaultController<Uint8Array>
+  let oldBegan: () => void
+  t.mock.method(globalThis, 'fetch', async (path: string, init: RequestInit) => {
+    if (path === '/cores.json') return Response.json({ sample: core })
+    if (path === '/play/sample/river/package.json') return Response.json({ core, map: [map] })
+    if (path === '/play/sample/bank/package.json') return Response.json({ core, map: [resource('', 'new')] })
+    const signal = init.signal!
+    if (path === fileURL(digest(data))) {
+      held = signal
+      coreGets++
+      return new Response(new ReadableStream({
+        start(body) {
+          pending = body
+          body.enqueue(new TextEncoder().encode(data.slice(0, 900)))
+          signal.addEventListener('abort', () => body.error(signal.reason))
+        }
+      }))
+    }
+    if (path === fileURL(map.digest)) {
+      oldMap = signal
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason))
+        oldBegan()
+      })
+    }
+    for (const x of ['run', 'new', ...small]) if (path === fileURL(digest(x))) return new Response(x)
+    throw Error('Unexpected request')
+  })
+
+  for (const change of ['core', 'map', 'launch', 'cancel']) {
+    await clearPackageCache()
+    coreGets = 0
+    const began = new Promise<void>(resolve => { oldBegan = resolve })
+    const cancel = new AbortController()
+    const first = saveCore('sample', new AbortController().signal, undefined, 'river')
+    await began
+    const dropped = assert.rejects(first, { name: 'AbortError' })
+    const next = change === 'launch'
+      ? download(bank, cancel.signal)
+      : saveCore('sample', cancel.signal, undefined, change === 'map' ? 'bank' : undefined)
+    await dropped
+    assert.ok(oldMap!.aborted)
+    assert.equal(held!.aborted, false, 'the replacement still needs the core')
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(coreGets, 1, change)
+    if (change === 'cancel') {
+      cancel.abort()
+      await assert.rejects(next, { name: 'AbortError' })
+      assert.equal(held!.aborted, true)
+      assert.equal((await packageStorage(river)).remaining, data.length + 3)
+    } else {
+      pending!.enqueue(new TextEncoder().encode(data.slice(900)))
+      pending!.close()
+      await next
+      assert.equal((await packageStorage(bank)).remaining, change === 'core' ? 3 : 0)
+      assert.equal((await packageStorage(river)).remaining, 3)
+    }
+  }
+})
+
 test('a repeated asset has one transfer, independent names and one verified length', async t => {
   const shared = resource('hat', 'art')
   const core = [resource('', 'core'), shared, { ...shared, path: 'cap' }]

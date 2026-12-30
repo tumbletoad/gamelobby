@@ -221,7 +221,26 @@ async function transfer(groups: Resource[][], cancel: AbortSignal, onProgress?: 
 }
 
 type Selection = { gameId: string; mapId: string }
-let saving: { gameId: string; mapId?: string; controller: AbortController } | undefined
+type Save = { gameId: string; mapId?: string; controller: AbortController; core?: Resource[] }
+let saving: Save | undefined
+
+// When a party changes maps, the old map must stop now. Keep readers on the
+// common core until the replacement reaches those files, even in a later batch.
+// These readers never start requests, hold bytes or report progress themselves.
+function replaceSave(gameId: string, signal: AbortSignal) {
+  const prior = saving
+  const core = prior?.gameId === gameId ? prior.core : undefined
+  const hold = new AbortController()
+  if (core) {
+    const until = AbortSignal.any([signal, hold.signal])
+    for (const file of core) {
+      const current = pending.get(file.digest)
+      if (current) void current.read(until, () => {}).catch(() => {})
+    }
+  }
+  prior?.controller.abort()
+  return { core, release: () => hold.abort() }
+}
 
 async function launchFiles({ gameId, mapId }: Selection, signal: AbortSignal) {
   const route = playURL(gameId, mapId)
@@ -235,8 +254,18 @@ async function launchFiles({ gameId, mapId }: Selection, signal: AbortSignal) {
 
 export async function download(selection: Selection, signal: AbortSignal, onProgress?: (fraction: number) => void) {
   // A core save can serve any map in this game. A party save serves exactly one.
-  if (saving && (saving.gameId !== selection.gameId ||
-      (saving.mapId !== undefined && saving.mapId !== selection.mapId))) saving.controller.abort()
+  signal.throwIfAborted()
+  const replace = saving && (saving.gameId !== selection.gameId ||
+    (saving.mapId !== undefined && saving.mapId !== selection.mapId))
+  const previous = replace && replaceSave(selection.gameId, signal)
+  try {
+    return await prepare(selection, signal, onProgress)
+  } finally {
+    if (previous) previous.release()
+  }
+}
+
+async function prepare(selection: Selection, signal: AbortSignal, onProgress?: (fraction: number) => void) {
   const groups = await launchFiles(selection, signal)
   const assets: Assets = { core: new Map(), map: new Map() }
   const scripts: string[] = []
@@ -271,21 +300,25 @@ async function coreOnly(gameId: string, signal: AbortSignal) {
 export async function saveCore(gameId: string, cancel: AbortSignal, onProgress?: (fraction: number) => void,
     mapId?: string) {
   cancel.throwIfAborted()
-  saving?.controller.abort()
   const controller = new AbortController()
-  saving = { gameId, mapId, controller }
   const signal = AbortSignal.any([controller.signal, cancel, AbortSignal.timeout(loadingLimitMs)])
+  const previous = replaceSave(gameId, signal)
+  const current: Save = { gameId, mapId, controller, core: previous.core }
+  saving = current
   try {
     const groups = mapId === undefined
       ? await coreOnly(gameId, signal)
       : await launchFiles({ gameId, mapId }, signal)
+    signal.throwIfAborted()
+    validate(groups[0])
+    current.core = groups[0]
     await transfer(groups, signal, onProgress)
     const { has } = await inventory()
     if (!groups.every(files => files.every(file => !file.bytes || has(file)))) throw new Error('Could not retain all files')
     signal.throwIfAborted()
   } finally {
     controller.abort()
-    if (saving?.controller === controller) saving = undefined
+    if (saving === current) saving = undefined
   }
 }
 
