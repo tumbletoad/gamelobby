@@ -256,6 +256,8 @@ export function createOperator({ revision, capacity, releaseBytes, revoked }: {
             if (!answered) return control.terminate()
             answered = false
             control.ping()
+            const now = performance.now()
+            for (const slot of mine.slots.values()) slot.active?.check(now)
           }, pulseMs)
         }
         const allowed = budget(20, 128)

@@ -102,6 +102,35 @@ test('only the browser itself answers a Ping from the desktop', async t => {
   assert.equal(guest.pings.length, 2)
 })
 
+test('a responsive control link does not keep a stalled guest pipe alive', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { publish, seat, greet } = await relay(t)
+  const host = await publish()
+  const silent = await seat(host, { autoPong: false })
+  const active = await seat(host)
+  let now = performance.now()
+  t.mock.method(performance, 'now', () => now)
+  for (let i = 0; i < 3; i++) {
+    silent.pipe.socket.ping('12345678')
+    silent.guest.socket.pong('87654321')
+    active.pipe.socket.ping('abcdefgh')
+    await once(active.pipe.socket, 'pong', { signal: AbortSignal.timeout(4000) })
+    now += 5000
+    t.mock.timers.tick(5000)
+    await once(host.socket, 'ping', { signal: AbortSignal.timeout(4000) })
+    await host.settled()
+  }
+  assert.equal(await silent.pipe.closed(), 1012)
+  assert.equal(await silent.guest.closed(), 1012)
+  active.guest.send('uninterrupted')
+  assert.equal(await active.pipe.text(), 'uninterrupted')
+  const back = await greet({ key: silent.pass.key })
+  const request = await host.hear('pair')
+  assert(request.resume && request.slot === silent.slot)
+  await host.dial(request.pair)
+  assert.equal(await back.text(), paired)
+})
+
 test('guests cannot reach each other, and losing one leaves the other alone', async t => {
   const { publish, seat, http, greet, refused } = await relay(t)
   const host = await publish()

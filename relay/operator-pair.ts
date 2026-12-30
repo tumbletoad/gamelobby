@@ -26,6 +26,7 @@ export class Pair {
   over = false
   private pipe?: WebSocket
   private probe?: Buffer
+  private lastAnswer = 0
   private verdict?: number
 
   constructor(private readonly guest: WebSocket, private readonly up: Allowance, private readonly down: Allowance,
@@ -39,8 +40,14 @@ export class Pair {
   get attached() { return !!this.pipe }
   get waiting() { return !this.pipe && this.guest.readyState === WebSocket.OPEN }
 
+  /** The desktop normally detects silence first. Its control link can survive a stalled pipe. */
+  check(now: number) {
+    if (this.pipe && !this.over && now - this.lastAnswer >= 12_000) this.end(1012)
+  }
+
   attach(pipe: WebSocket) {
     this.pipe = pipe
+    this.lastAnswer = performance.now()
     pipe.on('error', () => {})
     pipe.on('message', (data, binary) => this.forward(this.guest, data, binary, this.down))
     // The desktop measures the whole path. Only the browser's own Pong may answer its Ping.
@@ -52,6 +59,7 @@ export class Pair {
     this.guest.on('pong', nonce => {
       if (!this.probe?.equals(nonce)) return
       this.probe = undefined
+      this.lastAnswer = performance.now()
       if (pipe.readyState === WebSocket.OPEN) pipe.pong(nonce)
     })
     pipe.once('close', code => {
