@@ -9,6 +9,7 @@ export const createAuthority: AuthorityFactory = (match, out) => {
   let points = 0
   return {
     tickRate: 120,
+    computerPlayers: match.mapId === 'bots' ? [{ id: 'bot-1', name: 'Iris', team: 'sea' }] : undefined,
     tick(n) {
       tick = n
       if (player && points === 3) {
@@ -30,6 +31,8 @@ export const createAuthority: AuthorityFactory = (match, out) => {
         }
         case 3: throw new Error('Synthetic authority failure')
         case 4: process.exit(1)
+        case 5: out.update({ 'bot-1': 2 }, { sea: 2 }); break
+        case 6: out.finish({ 'bot-1': 3 }, { sea: 3 }, 'sea', { 'bot-1': { jumps: 1 } }); break
       }
     }
   }

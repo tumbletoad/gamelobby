@@ -1,6 +1,6 @@
 import { validSettings, type Catalog, type Game, type MapDefinition } from '../../sdk/catalog'
 import {
-  partyLimit, record, stateLimit, tokenPattern, validName, validResult, validScores,
+  partyLimit, record, scoreRoster, stateLimit, tokenPattern, validName, validResult, validRoundInfo, validScores,
   type Match, type Notice, type Player, type Result, type Room
 } from '../../shared/protocol'
 
@@ -47,6 +47,8 @@ function validRoom(catalog: Catalog, value: unknown, selfId: string): value is R
   if (!selected) return false
   const { game, map } = selected
   const { players, hostId, match, phase, ready, disconnected, ping, scores, teamScores, startedAt, result } = value
+  const info = { computerPlayers: value.computerPlayers, practice: value.practice }
+  if (phase !== 'playing' && (info.computerPlayers !== undefined || info.practice !== undefined)) return false
   if (!validRoster(players, game, map, partyLimit(catalog))) return false
   const ids = new Set(players.map(p => p.id))
   const subset = (list: unknown): list is string[] => Array.isArray(list) && list.length <= ids.size &&
@@ -61,7 +63,8 @@ function validRoom(catalog: Catalog, value: unknown, selfId: string): value is R
   }
   if (!validMatch(catalog, match) || match.gameId !== game.id || match.mapId !== map.id || result !== null ||
       !players.every(p => match.players.some(m => m.id === p.id)) ||
-      !validScores(scores, match.players) || !validScores(teamScores, map.teams)) return false
+      !validRoundInfo(info, match, map) ||
+      !validScores(scores, scoreRoster(match, info)) || !validScores(teamScores, map.teams)) return false
   if (phase === 'loading') return startedAt === null && players.length === match.players.length
   return phase === 'playing' && ready.length === ids.size && Number.isSafeInteger(startedAt)
 }

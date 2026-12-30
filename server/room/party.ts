@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { accepts, defaults, type Catalog, type Game, type MapDefinition } from '../../sdk/catalog'
 import {
   launchBlocker, loadingIdleMs, loadingLimitMs, matchHeader, packet, readPacket, inputLimit, reconnectWindow, validName,
-  validResult, validScores, type Control, type ErrorEvent, type Notice, type Room, type Settings
+  scoreRoster, validResult, validRoundInfo, validScores, type Control, type ErrorEvent, type Notice, type Room, type Settings
 } from '../../shared/protocol'
 import type { Dispatch, Host } from './host'
 import type { Report } from './simulation'
@@ -153,6 +153,8 @@ export class Party {
     const room = this.room
     room.phase = 'lobby'
     room.match = null
+    delete room.computerPlayers
+    delete room.practice
     room.ready = []
     room.scores = {}
     room.teamScores = {}
@@ -203,6 +205,12 @@ export class Party {
     const { map, game } = this.selected
     switch (event.type) {
       case 'online':
+        if (!validRoundInfo(event, match, map)) {
+          this.reset('The game returned invalid round information.')
+          break
+        }
+        room.computerPlayers = event.computerPlayers
+        room.practice = event.practice
         this.stopLoading()
         room.phase = 'playing'
         room.startedAt = Date.now()
@@ -218,13 +226,14 @@ export class Party {
         return
       }
       case 'update':
-        if (!validScores(event.scores, match.players) || !validScores(event.teamScores, map.teams)) return
+        if (!validScores(event.scores, scoreRoster(match, room)) || !validScores(event.teamScores, map.teams)) return
         room.scores = event.scores
         room.teamScores = event.teamScores
         break
       case 'finish': {
         const { scores, teamScores, winner, stats } = event
-        const result = { match, scores, teamScores, winner, stats }
+        const { computerPlayers, practice } = room
+        const result = { match, scores, teamScores, winner, stats, computerPlayers, practice }
         if (validResult(result, game, map)) {
           this.reset('')
           room.result = result

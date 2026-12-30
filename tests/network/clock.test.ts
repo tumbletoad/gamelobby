@@ -35,6 +35,7 @@ test('a worker reports only the active bytes even if a game reuses an encoding b
     output = sink
     return { tickRate: 60, tick() {}, input() {} }
   }, {} as Match, report => reports.push(report))
+  assert.equal(reports.shift()?.type, 'online')
   post({ type: 'start' })
   const backing = new Uint8Array(4096).fill(17)
   output!.send(backing.subarray(100, 105))
@@ -56,6 +57,7 @@ test('a trailing score survives coalescing, a final result bypasses the update l
     output = sink
     return { tickRate: 120, tick(n) { ticks = n }, input() {} }
   }, {} as Match, report => received.push(report))
+  assert.equal(received.shift()?.type, 'online')
   post({ type: 'start' })
   output!.update({ a: 1 })
   output!.update({ a: 2 })

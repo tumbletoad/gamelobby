@@ -1,16 +1,23 @@
+import type { ComputerPlayer } from '../sdk/authority'
 import type { Catalog, Game, MapDefinition, Match, Player, Scores, Selection, Settings, Value } from '../sdk/catalog'
-export type { Match, Player, Scores, Selection, Settings, Value }
+export type { ComputerPlayer, Match, Player, Scores, Selection, Settings, Value }
 
-export interface Result {
+/** Declared by the authority once. Computers never occupy seats or acquire profiles. */
+export interface RoundInfo {
+  computerPlayers?: ComputerPlayer[]
+  practice?: boolean
+}
+
+export interface Result extends RoundInfo {
   match: Match
   scores: Scores
   teamScores: Scores
-  /** A player or team id. A draw has no winner. */
+  /** A human, computer or team ID. Draws and practice rounds have no winner. */
   winner: string | null
   stats?: Record<string, Scores>
 }
 
-export interface Room extends Selection {
+export interface Room extends Selection, RoundInfo {
   code: string
   hostId: string
   players: Player[]
@@ -105,9 +112,32 @@ export function validScores(values: unknown, keys: { id: string }[]): values is 
     keys.some(k => k.id === key) && Number.isFinite(n))
 }
 
+export function validRoundInfo(info: { computerPlayers?: unknown; practice?: unknown },
+                               match: Match, map: MapDefinition): info is RoundInfo {
+  const { computerPlayers, practice } = info
+  if (practice !== undefined && typeof practice !== 'boolean') return false
+  if (computerPlayers === undefined) return true
+  if (!Array.isArray(computerPlayers) || match.players.length + computerPlayers.length > map.maxPlayers) return false
+  const ids = new Set([...match.players, ...map.teams].map(p => p.id))
+  for (const p of computerPlayers) {
+    if (!record(p) || Object.keys(p).length !== 3 ||
+        typeof p.id !== 'string' || !/^bot-[a-z0-9-]{1,32}$/.test(p.id) || ids.has(p.id) ||
+        typeof p.name !== 'string' || !validName(p.name) ||
+        (map.teams.length ? !map.teams.some(team => team.id === p.team) : p.team !== null)) return false
+    ids.add(p.id)
+  }
+  return true
+}
+
+export function scoreRoster(match: Match, info: RoundInfo) {
+  return info.computerPlayers ? [...match.players, ...info.computerPlayers] : match.players
+}
+
 /** Validate against the frozen roster, even if a player left before the final point. */
 export function validResult(result: Result, game: Game, map: MapDefinition): boolean {
-  const { match: { players }, scores, teamScores, winner, stats } = result
+  const { match, scores, teamScores, winner, stats } = result
+  if (!validRoundInfo(result, match, map) || (result.practice && winner !== null)) return false
+  const players = scoreRoster(match, result)
   return validScores(scores, players) && validScores(teamScores, map.teams) &&
     (winner === null || players.some(p => p.id === winner) || map.teams.some(t => t.id === winner)) &&
     (stats === undefined || (record(stats) && Object.entries(stats).every(([id, values]) =>

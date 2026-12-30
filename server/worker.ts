@@ -15,4 +15,3 @@ port.on('message', (request: Request) => {
   dispatch(request)
   if (request.type === 'stop') port.close()
 })
-port.postMessage({ type: 'online' })

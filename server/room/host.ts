@@ -57,7 +57,6 @@ export class Host {
           local(request.type === 'input' ? { ...request, payload: new Uint8Array(request.payload) } : request)
           if (request.type === 'stop') this.active--
         }
-        queueMicrotask(() => receive({ type: 'online' }))
       } else {
         const worker = new Worker(new URL('./worker.mjs', import.meta.url), {
           workerData: { match, url: source },

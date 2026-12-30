@@ -1,5 +1,5 @@
 import type { AuthorityFactory } from '../../sdk/authority'
-import { snapshotLimit, type Match, type Scores } from '../../shared/protocol'
+import { snapshotLimit, type Match, type RoundInfo, type Scores } from '../../shared/protocol'
 import { startClock } from './clock'
 
 export type Request =
@@ -8,7 +8,8 @@ export type Request =
   | { type: 'disconnect' | 'reconnect'; id: string }
 
 export type Report =
-  | { type: 'online' | 'alive' | 'failed' }
+  | ({ type: 'online' } & RoundInfo)
+  | { type: 'alive' | 'failed' }
   | { type: 'data'; payload: Uint8Array; playerId?: string }
   | { type: 'update'; scores: Scores; teamScores: Scores }
   | { type: 'finish'; scores: Scores; teamScores: Scores; winner: string | null; stats?: Record<string, Scores> }
@@ -47,6 +48,8 @@ export function simulation(factory: AuthorityFactory, match: Match, emit: Report
       emit({ type: 'finish', scores, teamScores, winner, stats })
     }
   })
+  // Both host transports clone synchronously, before the game can change its roster.
+  emit({ type: 'online', computerPlayers: game.computerPlayers, practice: game.practice })
   const failed = () => emit({ type: 'failed' })
 
   return (request: Request) => {
