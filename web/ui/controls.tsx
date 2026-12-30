@@ -13,14 +13,15 @@ type ButtonProps = {
   disabled?: boolean
   expanded?: boolean
   class?: string
-  onClick?: () => void
+  onClick?: (event: MouseEvent) => void
 }
 
 /** Without onClick it submits its form. `label` names a button that shows only an icon. */
 export function Button({ children, icon, kind = 'plain', label, id, disabled, expanded, class: extra = '', onClick }: ButtonProps) {
   return (
     <button id={id} type={onClick ? 'button' : 'submit'} class={`button ${kind} ${extra}`} disabled={disabled}
-      aria-label={label} title={label} aria-expanded={expanded} onClick={onClick}>
+      aria-label={label} title={label} aria-expanded={expanded} onClick={onClick}
+      onKeyDown={event => { if (event.repeat && event.key === 'Enter') event.preventDefault() }}>
       {icon && <Icon name={icon} />}{children && <span>{children}</span>}
     </button>
   )

@@ -1,4 +1,4 @@
-import type { Catalog, ComputerPlayer, Game, Player, Selection } from '../sdk/index'
+import type { Catalog, ComputerPlayer, Game, InputMethod, Player, Selection } from '../sdk/index'
 
 export { launchBlocker } from '../shared/protocol'
 
@@ -16,6 +16,27 @@ export function findGame(catalog: Catalog, gameId: string): Game | undefined {
 
 export function findMap(catalog: Catalog, { gameId, mapId }: Pick<Selection, 'gameId' | 'mapId'>): GameMap | undefined {
   return findGame(catalog, gameId)?.maps.find(map => map.id === mapId)
+}
+
+const inputNames: Record<InputMethod, string> = {
+  'keyboard-mouse': 'keyboard and mouse', keyboard: 'keyboard', pointer: 'mouse', gamepad: 'gamepad', touch: 'touch'
+}
+
+/** What a game is played with, or nothing when it does not say. */
+export const playedWith = ({ inputs = [] }: Game) => inputs.map(input => inputNames[input]).join(' or ')
+
+/** A caution for a touch screen without a mouse. Only the player knows what else is connected, so it never stops anyone. */
+export function inputCaution(game: Game | undefined): string {
+  if (!game?.inputs?.length || game.inputs.some(input => input === 'touch' || input === 'gamepad')) return ''
+  if (!matchMedia('(any-pointer: coarse)').matches || matchMedia('(any-pointer: fine)').matches) return ''
+  return `${game.name} needs a ${playedWith(game)}. This device may not have one.`
+}
+
+/** A hint after a game failed to start, not proof: a game may use WebGPU instead. */
+export function has3d(): boolean {
+  const context = document.createElement('canvas').getContext('webgl2')
+  context?.getExtension('WEBGL_lose_context')?.loseContext()
+  return !!context
 }
 
 // Codes leave out the characters people confuse when they read one aloud.

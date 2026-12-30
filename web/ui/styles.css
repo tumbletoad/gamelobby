@@ -1563,9 +1563,30 @@ kbd {
     min-height: min(140px, 26vh);
   }
 
-  /* What is happening comes before what the map looks like. */
-  .loading > :is(progress, .step) {
-    order: -1;
+  /* The players and the result need the room more than the picture does. */
+  .main .stage {
+    grid-template-columns: 112px minmax(0, 1fr);
+  }
+
+  .main .stage .art {
+    min-height: 0;
+  }
+
+  .main .stage > div {
+    padding: 8px 16px;
+  }
+
+  .main .stage :is(.tag, .about) {
+    display: none;
+  }
+
+  .main .stage .actions {
+    margin-top: 4px;
+  }
+
+  /* What is happening and what to press come before what the map looks like. */
+  .loading > .stage {
+    order: 1;
   }
 
   .loading progress {
@@ -1582,6 +1603,31 @@ kbd {
 
   .page {
     padding-top: 16px;
+  }
+}
+
+/* A small window at 200% zoom. The result of a round still shows without scrolling. */
+@media (max-height: 440px) {
+  .page {
+    padding-top: 8px;
+  }
+
+  .page > h1 {
+    font-size: 20px;
+    line-height: 28px;
+  }
+
+  .columns {
+    margin-top: 8px;
+    gap: 8px;
+  }
+
+  .main {
+    gap: 8px;
+  }
+
+  .main .stage .facts {
+    display: none;
   }
 }
 

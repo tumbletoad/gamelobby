@@ -33,8 +33,9 @@ export const catalog: Catalog = {
         { value: 'auto', label: 'Automatic' }, { value: 'high', label: 'High' }, { value: 'low', label: 'Low' }] },
       ...([['forward', 'Move forward', 'KeyW'], ['back', 'Move back', 'KeyS'], ['left', 'Move left', 'KeyA'], ['right', 'Move right', 'KeyD'],
         ['jump', 'Jump', 'Space'], ['dash', 'Dash', 'ShiftLeft'], ['fire', 'Fire', 'Mouse0'], ['alternate', 'Alternate fire', 'Mouse2'],
-        ['next', 'Next weapon', 'WheelDown']] as const).map(([id, label, key]) => ({ id, label, kind: 'key' as const, default: key }))
+        ['ram', 'Ram', 'KeyE'], ['next', 'Next weapon', 'WheelDown'], ['previous', 'Previous weapon', 'WheelUp'], ['board', 'Show scores', 'Tab']] as const).map(([id, label, key]) => ({ id, label, kind: 'key' as const, default: key }))
     ],
+    inputs: ['keyboard-mouse'],
     stats: [{ id: 'kills', label: 'Kills' }, { id: 'deaths', label: 'Deaths' }, { id: 'accuracy', label: 'Hit %' }],
     maps: [
       { id: 'sluice', name: 'Sluice', format: 'Two teams', minPlayers: 1, maxPlayers: 8, bytes: 21_300_000,
@@ -82,6 +83,7 @@ const inParty = (value: Room, patch: Partial<State> = {}): State => ({
 })
 const desktop = {} as State['desktop']
 const team = room(4)
+const browserHost: Partial<State> = { inviteUrl: 'http://192.168.1.20:4200/#join=QK7MX2RD' }
 const minutes = (n: number) => Date.now() + n * 60_000
 /** The longest name of one part a host may have. */
 const unbroken = 'a'.repeat(63) + '.example'
@@ -148,7 +150,8 @@ export const states: Record<string, State> = {
   'party-problem': inParty(team, { problem: 'That map is not available any more. Choose another one.' }),
   'guest-lost': inParty(team, { selfId: 'p1', link: 'reconnecting' }),
   'games-lost': inParty(solo, { page: 'games', link: 'reconnecting' }),
-  'party-solo': inParty(solo),
+  'party-solo': inParty(solo, browserHost),
+  'party-unable': inParty({ ...solo, note: 'Morgan could not load the game.' }, { problem: 'Arena could not start on this device. 3D graphics may be off. Turn on hardware acceleration or use another browser.' }),
   'party-lost': inParty(solo, { link: 'reconnecting' }),
   'results-teams': inParty({ ...team, result: { match: matchOf(team), scores, teamScores: { ebb: 61, flood: 100 }, winner: 'flood', stats } }),
   // The host already chose the next map. The columns belong to the one just played.

@@ -3,7 +3,7 @@ import type { Player, Team } from '../../sdk/index'
 import type { Room } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
 import { fitSettings } from '../profile'
-import { findGame, findMap, launchBlocker, type GameMap } from '../rules'
+import { findGame, findMap, inputCaution, launchBlocker, type GameMap } from '../rules'
 import { Confirm } from './confirm'
 import { Button, DeviceFields, Fields, Notice, Segments, Switch } from './controls'
 import { PartyDownload } from './downloads'
@@ -22,6 +22,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
   const map = findMap(catalog, room)
   if (!game || !map) return <Notice text="This party plays something your version does not have. Reload GameLobby." />
 
+  const caution = inputCaution(game)
   const result = view === 'result' ? room.result : null
   const isHost = room.hostId === selfId
   const host = room.players.find(player => player.id === room.hostId)
@@ -41,7 +42,8 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
               <p class="tag">{game.name}</p>
               <h2 tabIndex={-1}>{map.name}</h2>
               <p class="facts">{map.format}<i />{playerCount(map)}</p>
-              <p>{map.description}</p>
+              <p class="about">{map.description}</p>
+              {caution && <p class="mistake">{caution}</p>}
               <div class="row actions">
                 {isHost && <Button icon="swap" disabled={!online} onClick={() => setPicking(true)}>Change map</Button>}
                 {!state.desktop && <PartyDownload lobby={lobby} state={state} game={game} />}
@@ -171,7 +173,7 @@ function Invite({ lobby, state: { inviteUrl, hosting, sharing, internet, created
         <div class="setting">
           <div>
             <label for="invite-sharing">Open to your network</label>
-            {!sharing?.on && <p>Turn this on to get a link.</p>}
+            <p>{sharing?.on ? 'Friends on the same network can join with this link.' : 'Turn this on to get a link for friends on the same network.'}</p>
             {sharing?.error && <p class="mistake">{sharing.error}</p>}
           </div>
           <Switch id="invite-sharing" checked={!!sharing?.on} onChange={on => void lobby.share(on)} />
@@ -192,10 +194,14 @@ function Invite({ lobby, state: { inviteUrl, hosting, sharing, internet, created
       )}
       <p class="note" role="status">{refused && `Link selected. Press ${copyKeys} to copy.`}</p>
       {onlyHere && <p class="note">This link works on this computer only.</p>}
+      {!hosting && nearby.test(inviteUrl) && <p class="note">This link works on the same network only.</p>}
       {internet && created && <InternetInvite lobby={lobby} internet={internet} />}
     </section>
   )
 }
+
+/** Addresses that mean nothing outside a home or office. */
+const nearby = /^http:\/\/(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[f[cd]|[^/:]+\.local[:/])/
 
 /** Plain HTTP on a LAN has no clipboard API, so fall back to copying the selected field. */
 async function copy(field: HTMLInputElement): Promise<boolean> {

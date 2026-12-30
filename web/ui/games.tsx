@@ -2,7 +2,7 @@ import { useRef, useState } from 'preact/hooks'
 import type { Game } from '../../sdk/index'
 import { validName } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
-import { megabytes } from '../rules'
+import { inputCaution, megabytes, playedWith } from '../rules'
 import { Button, Notice } from './controls'
 import { disclosure } from './internet'
 
@@ -31,6 +31,8 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
   const create = (gameId: string, mapId: string) => room
     ? (lobby.send({ type: 'select', gameId, mapId }), lobby.show('party'))
     : named(() => lobby.create(gameId, mapId))
+  // Which game the party plays shows after joining, unless there is only one.
+  const caution = games.length === 1 ? inputCaution(games[0]) : ''
   const isGuest = !!room && room.hostId !== state.selfId
 
   const name = (
@@ -39,7 +41,7 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
       <input id="player-name" ref={nameField} class="field" maxLength={24} data-start={invited || guest || !profile.name ? true : undefined} autocomplete="nickname" spellcheck={false}
         value={profile.name} aria-invalid={nameless} aria-describedby={[nameless && 'name-missing', guest && !room && 'guest-notice'].filter(Boolean).join(' ') || undefined}
         onInput={event => { setNameless(false); lobby.remember({ name: event.currentTarget.value }) }} />
-      {nameless && <p id="name-missing" class="mistake">Friends need a name to recognise you.</p>}
+      {nameless && <p id="name-missing" class="mistake">Choose a name first.</p>}
     </div>
   )
 
@@ -58,6 +60,7 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
       <h1 tabIndex={-1}>You are invited</h1>
       <p id={guest ? 'guest-notice' : undefined} class="lead">A friend asked you to join their party.{guest && ' ' + disclosure(guest.host)}</p>
       {problem && <Notice text={problem} />}
+      {caution && <Notice text={caution} mistake={false} />}
       {name}
       <div class="row">
         <Button kind="primary" disabled={busy}>{busy ? 'Joining' : 'Join party'}</Button>
@@ -116,7 +119,8 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
 
 function GameCard({ game, busy, inParty, onCreate, onMaps }:
   { game: Game; busy: boolean; inParty: boolean; onCreate: () => void; onMaps?: () => void }) {
-  const seats = Math.max(...game.maps.map(map => map.maxPlayers))
+  const seats = { minPlayers: Math.min(...game.maps.map(map => map.minPlayers)), maxPlayers: Math.max(...game.maps.map(map => map.maxPlayers)) }
+  const inputs = playedWith(game)
   return (
     <article class="game">
       <img class="art" src={game.image} alt="" />
@@ -124,7 +128,7 @@ function GameCard({ game, busy, inParty, onCreate, onMaps }:
         <p class="tag">{game.genre}</p>
         <h2>{game.name}</h2>
         <p>{game.description}</p>
-        <p class="facts">{count(game.maps.length, 'map')}<i />Up to {seats} players<i />{megabytes(game.coreBytes)} once, plus each map you play</p>
+        <p class="facts">{count(game.maps.length, 'map')}<i />{players(seats)}{inputs && <><i />{inputs[0]!.toUpperCase() + inputs.slice(1)}</>}<i />{megabytes(game.coreBytes)} once, plus each map you play</p>
         <div class="row">
           <Button kind="primary" disabled={busy} onClick={onCreate}>{inParty ? 'Choose game' : 'Create party'}</Button>
           {onMaps && <Button kind="quiet" onClick={onMaps}>See maps</Button>}

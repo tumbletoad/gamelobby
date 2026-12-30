@@ -214,11 +214,15 @@ const scenarios: Record<string, () => Promise<void>> = {
     await page.goto(link)
     await button(page, 'Join party').waitFor()
     await page.reload()
+    await button(page, 'Join party').waitFor()
+    // Long enough to press Not now on a busy computer.
+    delay = 2500
     await button(page, 'Join party').click()
     await page.waitForTimeout(150)
     assert.equal(await button(page, 'Joining').isDisabled(), true, 'one join at a time')
     await button(page, 'Not now').click()
-    await page.waitForTimeout(1000)
+    await page.waitForTimeout(3000)
+    delay = 0
     await heading(page, 'Games').waitFor()
     assert.equal(await other.locator('.board .name').count(), 1, 'not now means not now')
 
@@ -657,7 +661,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     assert.match(await page.locator('#' + await page.getByLabel('Your name').getAttribute('aria-describedby')).innerText(), /relay\.example.*IP addresses/)
     const join = button(page, 'Join party')
     await join.click()
-    await page.getByText('Friends need a name').waitFor()
+    await page.getByText('Choose a name first.').waitFor()
     await page.getByLabel('Your name').fill('Lot')
     await join.click()
     await page.getByRole('alert').filter({ hasText: 'busy right now' }).waitFor()
@@ -667,7 +671,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     await button(host, 'Launch').click()
     await playing(host)
     await join.click()
-    await page.getByRole('alert').filter({ hasText: 'Wait for the party' }).waitFor()
+    await page.getByRole('alert').filter({ hasText: 'A round is still going.' }).waitFor()
     await button(host, 'End match').click()
     await button(host, 'End for everyone?').click()
     await heading(host, 'Your party').waitFor()
@@ -930,6 +934,99 @@ const scenarios: Record<string, () => Promise<void>> = {
     assert.equal(await guest.locator('.rounds li').count(), 0, 'a round that never started here is not a loss')
   },
 
+  /** What goes wrong for someone who is here for the first time. */
+  async first() {
+    const cut = await open('', base + '#join=ABC')
+    await cut.getByRole('alert').filter({ hasText: 'This invitation is incomplete.' }).waitFor()
+    assert.equal(new URL(cut.url()).hash, '')
+    await cut.evaluate(() => { location.hash = '#join=ABCDEFGH' })
+    await heading(cut, 'You are invited').waitFor()
+    await cut.evaluate(() => { location.hash = '#join=ABC' })
+    await heading(cut, 'Games').waitFor()
+    await cut.getByRole('alert').filter({ hasText: 'This invitation is incomplete.' }).waitFor()
+    await cut.evaluate(() => { location.hash = '#join=ABCDEFGH' })
+    await cut.getByLabel('Your name').fill('Fee')
+    await button(cut, 'Join party').click()
+    await cut.getByRole('alert').filter({ hasText: 'This party is no longer there.' }).waitFor()
+
+    const host = await create('Ada')
+    const link = await host.getByLabel('Invite link').inputValue()
+    // A phone, as far as the page can tell. This host has one game, so its needs are known before joining.
+    const phone = await open()
+    await phone.addInitScript(() => {
+      window.matchMedia = query => ({ matches: query === '(any-pointer: coarse)', addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList
+    })
+    await phone.route('**/catalog.json', async route => {
+      const catalog = await (await route.fetch()).json()
+      const games = catalog.games.filter((game: { id: string }) => game.id === 'signal').map((game: object) => ({ ...game, inputs: ['keyboard-mouse'] }))
+      await route.fulfill({ json: { ...catalog, games } })
+    })
+    await phone.goto('about:blank')
+    await phone.goto(link)
+    const caution = phone.getByText('Signal needs a keyboard and mouse. This device may not have one.')
+    await caution.waitFor()
+    await phone.getByLabel('Your name').fill('Teun')
+    await button(phone, 'Join party').click()
+    await heading(phone, "Ada's party").waitFor()
+    await caution.waitFor()
+
+    // Only one computer cannot run the game. It learns why, and the party goes on.
+    await phone.route(/\/files\//, route => route.abort())
+    await button(host, 'Launch').click()
+    await phone.getByRole('alert').filter({ hasText: 'Signal could not start on this device.' }).waitFor()
+    await host.getByText(/could not load the game/).waitFor()
+    await phone.evaluate(() => { HTMLCanvasElement.prototype.getContext = () => null })
+    await button(host, 'Launch').click()
+    await phone.getByRole('alert').filter({ hasText: '3D graphics may be off' }).waitFor()
+    await button(phone, 'Leave').click()
+    await button(phone, 'Leave the party?').click()
+    await host.locator('.board .name', { hasText: 'Teun' }).waitFor({ state: 'detached' })
+
+    const guest = await invite(host, 'Mo')
+    await button(host, 'Launch').click()
+    await Promise.all([playing(host), playing(guest)])
+    // A double-click and Escape both leave the round alone. The question would withdraw by itself only after four seconds.
+    const soon = { timeout: 2000 }
+    await button(host, 'End match').dblclick()
+    await button(host, 'End for everyone?').waitFor()
+    await host.keyboard.press('Escape')
+    await button(host, 'End match').waitFor(soon)
+    await host.keyboard.press('Enter')
+    assert.equal(await host.locator('iframe').count(), 1)
+    await button(guest, 'Leave').click()
+    await button(guest, 'Leave the party?').waitFor()
+    await button(guest, 'Preferences').focus()
+    await button(guest, 'Leave').waitFor(soon)
+
+    // The browser asks before a reload ends the round here. After that only the next round is open.
+    const asked: string[] = []
+    let stay = true
+    guest.on('dialog', dialog => { asked.push(dialog.type()); void (stay ? dialog.dismiss() : dialog.accept()) })
+    // So does this page for another invitation, or for Back to an earlier one.
+    const own = guest.url()
+    await guest.evaluate(() => { setTimeout(() => { location.hash = '#join=ABCDEFGH' }) })
+    for (let i = 0; i < 50 && (guest.url() !== own || !asked.length); i++) await guest.waitForTimeout(100)
+    assert.deepEqual(asked, ['confirm'])
+    await guest.evaluate(() => { setTimeout(() => location.reload()) })
+    for (let i = 0; i < 50 && asked.length < 2; i++) await guest.waitForTimeout(100)
+    assert.deepEqual(asked, ['confirm', 'beforeunload'])
+    await guest.waitForTimeout(300)
+    assert.equal(await guest.locator('iframe').count(), 1)
+    stay = false
+    // Not from the page itself: Firefox drops that after somebody chose to stay.
+    await guest.reload()
+    await heading(guest, 'You are invited').waitFor()
+    await button(guest, 'Join party').click()
+    await guest.getByRole('alert').filter({ hasText: 'A round is still going.' }).waitFor()
+    await button(host, 'End match').click()
+    await button(host, 'End for everyone?').click()
+    await heading(host, 'Your party').waitFor()
+    await button(guest, 'Join party').click()
+    await heading(guest, "Ada's party").waitFor()
+    await guest.reload()
+    assert.equal(asked.length, 3, 'nothing asks between rounds')
+  },
+
   async refusals() {
     const page = await open()
     // The host updates between the page and its list of games.
@@ -943,7 +1040,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     await button(page, 'Try again').click()
     await heading(page, 'Games').waitFor()
     await button(page, 'Create party').first().click()
-    await page.getByText('Friends need a name to recognise you.').waitFor()
+    await page.getByText('Choose a name first.').waitFor()
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'player-name')
     await page.keyboard.type('Noor')
     await page.getByLabel('Join a friend').fill('nonsense')

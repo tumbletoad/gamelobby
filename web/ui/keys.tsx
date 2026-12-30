@@ -73,13 +73,19 @@ function swallowClick() {
   }
 }
 
-/** Every action and its key, for someone about to play for the first time. */
+/** Enough to start with. A game lists its most important keys first. */
+const firstKeys = 9
+
+/** For someone about to play for the first time. */
 export function KeyList({ fields, values }: { fields: Setting[]; values: Settings }) {
   const keys = fields.filter(field => field.kind === 'key')
   if (!keys.length) return null
   return (
+    <>
     <dl class="keys" aria-label="Controls">
-      {keys.map(field => <div key={field.id}><dt>{field.label}</dt><dd><kbd>{keyName(String(values[field.id] ?? field.default))}</kbd></dd></div>)}
+      {keys.slice(0, firstKeys).map(field => <div key={field.id}><dt>{field.label}</dt><dd><kbd>{keyName(String(values[field.id] ?? field.default))}</kbd></dd></div>)}
     </dl>
+    {keys.length > firstKeys && <p class="note">All controls are under Preferences.</p>}
+    </>
   )
 }
