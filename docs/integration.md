@@ -75,7 +75,15 @@ The first command prints a local address. Open it in your browser and create a p
 
 The second opens two independent Chrome windows and brings both into the same party. Each has a separate cache, preferences and history. **Player 1** chooses the settings and launches the match. Change a binding for Player 2, play to a result, then switch maps with the party still together. You can ask for one to four automatic players, up to the map’s capacity. Without `--map` the party starts on the first map. You can change it in the lobby.
 
-Both commands use a temporary build containing only the named game. They check the ID and SDK receipt, listen on loopback on a free port, leave the regular build alone and ignore LAN settings. No game is added to the catalog you ship. Press Ctrl+C to stop the host and remove the temporary build. If you opened automatic players, closing all of their windows also stops it. Restart the command after rebuilding your game.
+You can test a change of games in the same party. Build [Bell Garden](../examples/bell-garden/README.md#play-it) and Arena with the same SDK. Pair each folder with its own `--trust-game` ID, in order.
+
+```sh
+npm run try:game -- examples/bell-garden --trust-game bell-garden ../gamelobby-arena --trust-game arena --players 2 --map eclipse
+```
+
+The first game supplies the starting map. Finish Eclipse and select **Change game or map** in the party. Pick a map in Arena. The same two people should still be there, with Arena's controls and no bell settings. Return to Bell Garden to check that its controls still work.
+
+The launcher checks the ID and SDK receipt of **every** named game before it starts a host. It uses a temporary build, listens only on this computer and ignores LAN settings. The regular library stays as it was. Press Ctrl+C to stop the host and remove the temporary build. With automatic players, closing all their windows also stops it. Restart the command after rebuilding a game.
 
 For a reviewed build to share with friends, follow the registration steps below.
 

@@ -5,10 +5,10 @@ import { mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
-import { makeFixture } from './fixture.ts'
+import { definition, makeFixture } from './fixture.ts'
 import { beginGameBuild } from '../../sdk/build.mjs'
 
-test('only an explicitly trusted SDK game can start a private test host', { timeout: 45_000 }, async t => {
+test('a private test host checks every game before listening', { timeout: 60_000 }, async t => {
   const parent = await realpath(tmpdir())
   const work = await mkdtemp(join(parent, 'gamelobby-creator-'))
   t.after(async () => {
@@ -42,7 +42,9 @@ test('only an explicitly trusted SDK game can start a private test host', { time
   await rejected(/--players/, '--trust-game=signal', '--players=1.5')
   await rejected(/--map/, '--trust-game=signal', '--map=relay')
   await rejected(/game folder containing game\.json/, '--trust-game=signal')
-  await makeFixture(folder)
+  const first = definition()
+  first.maps.pop() // Only the second game will offer Double.
+  await makeFixture(folder, first)
   const entry = join(folder, 'dist', 'index.html')
   const markup = await readFile(entry)
   await rm(entry)
@@ -51,31 +53,47 @@ test('only an explicitly trusted SDK game can start a private test host', { time
   await rejected(/Rebuild signal with the current GameLobby SDK\.$/m, '--trust-game=signal')
   await finish(join(folder, 'dist'))
   await rejected(/Wrong game for orbit/, '--trust-game=orbit')
-  await rejected(/Unknown map.*relay.*double/, '--trust-game=signal', '--players=1', '--map=missing')
-  const { child, stdout, exit, output } = run('--trust-game=signal')
-  const base = await Promise.race([
-    new Promise<string>(resolve => stdout.on('data', () => {
-      const match = /http:\/\/127\.0\.0\.1:\d+\//.exec(output())
-      if (match) resolve(match[0])
-    })),
-    exit.then(() => { throw new Error(output()) })
-  ])
-  const { games } = await (await fetch(base + 'catalog.json')).json() as { games: { id: string }[] }
-  assert.deepEqual(games.map(game => game.id), ['signal'])
-  assert.match(output(), /Ctrl\+C/)
-  if (process.platform === 'win32') {
-    // Node's kill() on Windows terminates immediately, unlike Ctrl+C.
-    child.disconnect()
-  } else {
-    // A terminal and npm can both deliver the interrupt. Either way the
-    // folder and the host must be gone when the command exits.
-    child.kill('SIGINT')
-    await new Promise(resolve => setTimeout(resolve, 3))
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGINT')
+  await rejected(/Unknown map\. Choose relay$/m, '--trust-game=signal', '--players=1', '--map=missing')
+
+  const second = join(work, 'Second Game')
+  await rejected(/--trust-game/, '--trust-game=signal', second)
+  await rejected(/Duplicate game ID: signal/, '--trust-game=signal', folder, '--trust-game=signal')
+  await rejected(/game folder containing game\.json/, '--trust-game=signal', second, '--trust-game=orbit')
+  const complete = await beginGameBuild()
+  await makeFixture(second, 'orbit')
+  await rejected(/Rebuild orbit with the current GameLobby SDK/, '--trust-game=signal', second, '--trust-game=orbit')
+  await complete(join(second, 'dist'))
+  await rejected(/Wrong game for comet/, '--trust-game=signal', second, '--trust-game=comet')
+  await rejected(/Unknown map\. Choose relay$/m, '--trust-game=signal', second, '--trust-game=orbit', '--players=1', '--map=double')
+  await privateHost(['signal'])
+  await privateHost(['signal', 'orbit'], second, '--trust-game=orbit')
+
+  async function privateHost(expected: string[], ...extra: string[]) {
+    const { child, stdout, exit, output } = run('--trust-game=signal', ...extra)
+    const base = await Promise.race([
+      new Promise<string>(resolve => stdout.on('data', () => {
+        const match = /http:\/\/127\.0\.0\.1:\d+\//.exec(output())
+        if (match) resolve(match[0])
+      })),
+      exit.then(() => { throw new Error(output()) })
+    ])
+    const { games } = await (await fetch(base + 'catalog.json')).json() as { games: { id: string }[] }
+    assert.deepEqual(games.map(game => game.id), expected)
+    assert.match(output(), /Ctrl\+C/)
+    if (process.platform === 'win32') {
+      // Node's kill() on Windows terminates immediately, unlike Ctrl+C.
+      child.disconnect()
+    } else {
+      // A terminal and npm can both deliver the interrupt. Either way the
+      // folder and the host must be gone when the command exits.
+      child.kill('SIGINT')
+      await new Promise(resolve => setTimeout(resolve, 3))
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGINT')
+    }
+    const [code, signal] = await exit
+    assert.ok(code === 0 || (process.platform !== 'win32' && signal === 'SIGINT'), output())
+    await assert.rejects(fetch(base))
+    assert.equal((await readdir(work)).some(name => name.startsWith('gamelobby-try-')), false)
+    assert.equal(await stat(dist).then(s => s.ino, () => undefined), prior)
   }
-  const [code, signal] = await exit
-  assert.ok(code === 0 || (process.platform !== 'win32' && signal === 'SIGINT'), output())
-  await assert.rejects(fetch(base))
-  assert.equal((await readdir(work)).some(name => name.startsWith('gamelobby-try-')), false)
-  assert.equal(await stat(dist).then(s => s.ino, () => undefined), prior)
 })

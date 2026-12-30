@@ -8,26 +8,26 @@ import { localHost } from '../host.mjs'
 import { openParty } from './party.mjs'
 
 const usage = [
-  'npm run try:game -- <folder> --trust-game <game ID> [--players <1–4> [--map <map ID>]]',
+  'npm run try:game -- <folder> --trust-game <game ID> [<folder> --trust-game <game ID> ...] [--players <1–4> [--map <map ID>]]',
   'Run only SDK games you wrote or reviewed. The host code can access your computer.',
   'Use npm run check:game to inspect a build without running it.',
-  'Without --players, open the printed address in a browser. Automatic players use Chrome.'
+  'Without --players, open the printed address in a browser. Automatic players use Chrome and start on the first game.'
 ].join('\n')
 
 async function tryGame() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
-    'trust-game': { type: 'string' }, players: { type: 'string' }, map: { type: 'string' }, help: { type: 'boolean' }
+    'trust-game': { type: 'string', multiple: true }, players: { type: 'string' }, map: { type: 'string' }, help: { type: 'boolean' }
   } })
   if (values.help) return console.log(usage)
-  const id = values['trust-game']
-  if (positionals.length !== 1 || !id) throw new Error(usage)
+  const ids = values['trust-game'] ?? []
+  if (!ids.length || ids.length !== positionals.length || ids.some(id => !id)) throw new Error(usage)
+  const registrations = positionals.map((folder, i) => ({ id: ids[i], root: resolve(folder), sdk: true }))
   if (values.players !== undefined && !/^[1-4]$/.test(values.players)) {
     throw new Error('Use --players with a number from 1 to 4, or open your own browser windows.')
   }
   const count = Number(values.players ?? 0)
   if (values.map !== undefined && !count) throw new Error('Use --map with --players or choose a map in the lobby.')
 
-  const root = resolve(positionals[0])
   const parent = await realpath(tmpdir())
   const out = await mkdtemp(join(parent, 'gamelobby-try-'))
   let server, browser, finish
@@ -41,9 +41,9 @@ async function tryGame() {
   if (process.connected) signals.push('disconnect')
   for (const signal of signals) process.on(signal, finish)
   try {
-    // The local command supplies the expected ID. Never edit the regular
-    // release, discover other games or take the host registration from a link.
-    const { games: [game] } = await stage(out, [{ id, root, sdk: true }])
+    // Each folder needs an explicit ID. Check all of them before listening.
+    // Never edit the regular release or take a registration from a link.
+    const { games: [game] } = await stage(out, registrations)
     const index = values.map === undefined ? 0 : game.maps.findIndex(map => map.id === values.map)
     if (index < 0) throw new Error('Unknown map. Choose ' + game.maps.map(m => m.id).join(', '))
     const map = game.maps[index]
@@ -72,11 +72,15 @@ async function tryGame() {
   } catch (error) {
     // A terminal interrupt can reach the compiler before packaging finishes.
     if (!stopped || lostHost) {
-      if (error.code === 'ENOENT' && error.path === join(root, 'game.json')) {
-        throw new Error('Choose the game folder containing game.json.')
-      }
-      if (error.code === 'ENOENT' && error.path === join(root, 'dist', 'index.html')) {
-        throw new Error('Build ' + id + ' first. The game folder needs dist/index.html.')
+      if (error.code === 'ENOENT') {
+        for (const { id, root } of registrations) {
+          if (error.path === join(root, 'game.json')) {
+            throw new Error('Choose the ' + id + ' game folder containing game.json.')
+          }
+          if (error.path === join(root, 'dist', 'index.html')) {
+            throw new Error('Build ' + id + ' first. The game folder needs dist/index.html.')
+          }
+        }
       }
       throw error
     }

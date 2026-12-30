@@ -14,7 +14,7 @@ Test mixed connections, slow laptops and a host leaving. Aim for under thirty se
 
 ## 2. A friend brings a game
 
-Give invited creators a local test launcher with multiple player views. Let them validate their manifest, launch an unlisted test with friends, inspect messages and reproduce disconnects. Allow breaking protocol changes while the games can move together.
+Start with [the SDK tutorial](../examples/bell-garden/README.md) and [the local launcher](integration.md#try-your-game-in-a-private-party). An invited creator should be able to check the game, try it from several seats and change games without losing the party. Then test a reviewed build with friends on separate devices. Give authors a way to inspect their own game messages and reproduce disconnects. Allow breaking protocol changes while the games can move together.
 
 Use [Command](https://github.com/tumbletoad/gamelobby-command) to test command ordering, deterministic replay and recovery. Use [Circuit](https://github.com/tumbletoad/gamelobby-circuit) to test steering prediction, item hits and photo finishes. Start each game's implementation separately when there is capacity to playtest it.
 

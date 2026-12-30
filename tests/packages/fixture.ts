@@ -95,8 +95,9 @@ export function createAuthority(match, out) {
   }
 }`
 
-export async function makeFixture(root: string, id = 'signal', loadLast?: string[]) {
-  const manifest = definition(id)
+export async function makeFixture(root: string, game: string | GameDefinition = 'signal', loadLast?: string[]) {
+  const manifest = typeof game === 'string' ? definition(game) : game
+  const { id } = manifest
   if (loadLast) manifest.loadLast = loadLast
   const dist = join(root, 'dist')
   const art = join(dist, 'art')
