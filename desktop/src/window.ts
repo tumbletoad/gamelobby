@@ -41,6 +41,7 @@ export function createWindow() {
       preload: join(import.meta.dirname, 'preload.cjs'),
       additionalArguments: ['--app-version=' + app.getVersion()],
       contextIsolation: true, sandbox: true, nodeIntegration: false,
+      nodeIntegrationInSubFrames: true, // Runs the preload in game frames. It gives them no Node.
       devTools: !app.isPackaged, spellcheck: false
     }
   })

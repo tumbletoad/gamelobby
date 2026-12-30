@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { launch, root, until, windows } from './app.mjs'
 
+const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
+
 let app, page, home
 before(async () => {
   const data = await mkdtemp(join(root, 'build/test/data-'))
@@ -25,22 +27,25 @@ test('loads its own page with WebGPU and a frozen bridge', async () => {
   }))
   assert.match(seen.worker, /^worker read \d+ bytes$/)
   assert.deepEqual({ ...seen, worker: '' }, { secure: true, gpu: true, node: 'undefinedundefined', frozen: true,
-    platform: process.platform, version: '0.0.1', worker: '', width: 900, onScreen: true })
+    platform: process.platform, version, worker: '', width: 900, onScreen: true })
 })
 
 test('gives the game frame nothing', async () => {
   assert.deepEqual(await page.evaluate(() => fromGame),
     { bridge: 'undefined', origin: 'null', node: 'undefinedundefined', popup: 'null', socket: 'refused' })
-  const candidates = await page.frames()[1].evaluate(async () => {
-    const peer = new RTCPeerConnection()
-    let found = 0
-    peer.onicecandidate = ({ candidate }) => { if (candidate) found++ }
-    peer.createDataChannel('out')
-    await peer.setLocalDescription(await peer.createOffer())
-    await new Promise(resolve => setTimeout(resolve, 1000))
-    return found
+  // Never open a connection here to prove it works: that makes Windows ask about its firewall.
+  // A blank frame inside the game keeps WebRTC, which the README states. It never gets the bridge.
+  await page.frames()[1].evaluate(() => { document.body.append(document.createElement('iframe')) })
+  const has = names => names.filter(name => name in globalThis)
+  assert.deepEqual(await page.frames()[1].evaluate(has, ['RTCPeerConnection', 'webkitRTCPeerConnection', 'gamelobby']), [])
+  assert.equal(page.frames().length, 3)
+  assert.deepEqual(await page.frames()[2].evaluate(has, ['gamelobby', 'require', 'process']), [])
+  const transport = await page.frames()[1].evaluate(async () => {
+    const link = new WebTransport('https://127.0.0.1:9/')
+    link.closed.catch(() => {})
+    return link.ready.then(() => 'open', () => 'refused')
   })
-  assert.equal(candidates, 0, 'WebRTC finds no way out')
+  assert.equal(transport, 'refused')
 })
 
 test('refuses navigation, popups, foreign requests and permissions', async () => {

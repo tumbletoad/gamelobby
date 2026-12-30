@@ -18,8 +18,15 @@ const bridge: DesktopBridge = {
   setPlaying: (playing, fullscreen) => ipcRenderer.send('set-playing', playing, fullscreen)
 }
 
-// Preloads run only in the main frame. The status page has no use for the bridge.
-if (location.protocol === 'http:' && location.pathname === '/') {
+// This also runs in the game's frame, before the game. It does not run in a blank frame a game adds itself.
+// WebRTC opens ports on the network, which no
+// Content-Security-Policy forbids and which makes Windows ask the player about its firewall.
+contextBridge.executeInMainWorld({ func: () => {
+  for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection']) Reflect.deleteProperty(globalThis, name)
+} })
+
+// Only the page itself gets the bridge. The status page has no use for it.
+if (process.isMainFrame && location.protocol === 'http:' && location.pathname === '/') {
   contextBridge.exposeInMainWorld('gamelobby', bridge)
   ipcRenderer.on('fullscreen', (_, on: boolean) => document.documentElement.toggleAttribute('data-fullscreen', on))
 }

@@ -42,7 +42,7 @@ export function guardSession(session: Session, ui: () => string, friend: () => s
 }
 
 export function guardContents(contents: WebContents, ui: () => string) {
-  // No Content-Security-Policy covers WebRTC. Without this a game could send UDP past connect-src 'none'.
+  // A second line behind the preload, which takes WebRTC away from the page and the game.
   contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
   contents.on('will-frame-navigate', event => {
     const url = URL.parse(event.url)
