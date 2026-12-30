@@ -1,20 +1,35 @@
-import { build } from 'esbuild'
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
+import { stage } from './stage.ts'
 
-const shared = { bundle: true, minify: true, legalComments: 'eof' }
-await Promise.all([
-  build({ ...shared, entryPoints: ['web/main.ts'], outfile: 'dist/app.js', target: 'es2022', format: 'esm' }),
-  build({ ...shared, entryPoints: ['server/main.ts'], outfile: 'dist/server.mjs', platform: 'node',
-    format: 'esm', packages: 'external', target: 'node22' })
-])
-const arena = new URL('../../gamelobby-arena/', import.meta.url)
-const game = JSON.parse(await readFile(new URL('game.json', arena), 'utf8'))
-if (game.id !== 'arena' || game.protocolVersion !== 1 || game.entryPoint !== 'index.html') {
-  throw new Error('Expected the Arena protocol v1 build')
+// Only this build-time list can add code to the local game host.
+const games = [{ id: 'arena', root: resolve('../gamelobby-arena') }]
+const root = await realpath('.')
+const dist = join(root, 'dist')
+const audit = join(root, '.audit')
+await mkdir(audit, { recursive: true })
+if (await realpath(audit) !== audit) throw new Error('Expected a local staging directory')
+const temp = await mkdtemp(join(audit, 'build-'))
+const next = join(temp, 'next')
+const previous = join(temp, 'previous')
+try {
+  const catalog = await stage(next, games)
+  // Keep the last working build until validation and packaging both succeed.
+  const current = await realpath(dist).catch(error => {
+    if (error.code !== 'ENOENT') throw error
+  })
+  if (current && current !== dist) throw new Error('Expected a local dist directory')
+  if (current) await rename(dist, previous)
+  try {
+    await rename(next, dist)
+  } catch (error) {
+    if (current) await rename(previous, dist)
+    throw error
+  }
+  for (const game of catalog.games) {
+    console.log(`${game.name} core: ${game.coreBytes} bytes`)
+    for (const map of game.maps) console.log(`  ${map.name}: ${map.bytes} bytes`)
+  }
+} finally {
+  if (dirname(await realpath(temp)) === audit) await rm(temp, { recursive: true, force: true })
 }
-await mkdir('dist/arena', { recursive: true })
-for (const name of ['index.html', 'game.js']) {
-  await copyFile(new URL('dist/' + name, arena), 'dist/arena/' + name)
-}
-const html = await readFile('web/index.html', 'utf8')
-await writeFile('dist/index.html', html.replace('data-arena="false"', 'data-arena="true"'))

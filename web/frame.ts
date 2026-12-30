@@ -1,43 +1,90 @@
-import type { Command, Event, Match } from '../shared/protocol'
-import { handshake } from '../sdk/connect'
+import type { Command, DataEvent, Match, Settings } from '../shared/protocol'
+import { inputLimit } from '../shared/protocol'
+import { handshake, type Assets } from '../sdk/connect'
+import { playURL } from '../shared/package'
+import { download } from './packages'
 
-// Only the current game's private port can deliver messages for this round.
-// Game code never receives the invitation, a socket, or lobby control commands.
-export function mountGame(match: Match, selfId: string, send: (msg: Command) => void) {
+interface FrameOptions {
+  title?: string
+  onProgress?: (fraction: number) => void
+}
+
+export function mountGame(match: Match, selfId: string, send: (msg: Command) => void,
+    localSettings: Settings, options: FrameOptions = {}) {
+  const route = playURL(match.gameId, match.mapId)
   const frame = document.createElement('iframe')
-  frame.title = 'Arena'
+  const app = document.getElementById('app')!
+  frame.title = options.title ?? 'Game'
   frame.sandbox.add('allow-scripts', 'allow-pointer-lock')
   frame.referrerPolicy = 'no-referrer'
-  frame.src = '/arena/'
-  frame.style.cssText = 'position:fixed;inset:48px 0 0;width:100%;height:calc(100% - 48px);border:0;background:#101316'
-  let port: MessagePort | undefined
-  let started = false
-  let ready = false
-  const matchId = match.id
+  frame.src = route
+  frame.style.cssText = 'position:fixed;left:0;width:100%;border:0;background:#101316'
+  function capture(engaged: boolean) {
+    app.hidden = engaged
+    frame.style.top = engaged ? '0' : 'var(--bar, 48px)'
+    frame.style.height = engaged ? '100%' : 'calc(100% - var(--bar, 48px))'
+  }
+  capture(false)
 
-  function accept(event: MessageEvent) {
-    if (event.source !== frame.contentWindow || event.origin !== 'null' ||
-        event.data !== handshake || event.ports.length !== 1 || port) return
-    port = event.ports[0]
-    port.onmessage = ({ data }) => {
-      if (!data || typeof data !== 'object') return
-      if (data.type === 'capture') {
-        // Let the game use the entire viewport until the player presses Escape.
-        const engaged = data.active === true
-        document.getElementById('app')!.hidden = engaged
-        frame.style.top = engaged ? '0' : '48px'
-        frame.style.height = engaged ? '100%' : 'calc(100% - 48px)'
-      } else if (data.type === 'ready' && !ready) {
-        ready = true
-        send({ type: 'ready', matchId })
-      } else if (started && data.type === 'data') {
-        send({ type: 'data', matchId, payload: data.payload })
-      } else if (started && selfId === match.hostId &&
-          (data.type === 'update' || data.type === 'finish')) {
-        send({ type: data.type, matchId, scores: data.scores })
-      }
+  const matchId = match.id
+  const loading = new AbortController()
+  let loader: MessagePort | undefined
+  let port: MessagePort | undefined
+  let assets: Assets | undefined
+  let ready = false
+  let started = false
+  const timeout = setTimeout(fail, 120_000)
+
+  function dispose() {
+    if (loading.signal.aborted) return
+    loading.abort()
+    clearTimeout(timeout)
+    window.removeEventListener('message', accept)
+    loader?.close()
+    port?.close()
+    assets = undefined
+    frame.remove()
+    app.hidden = false
+  }
+  function fail() {
+    if (loading.signal.aborted || started) return
+    dispose()
+    send({ type: 'failed', matchId })
+  }
+  function receive({ data }: MessageEvent) {
+    if (loading.signal.aborted || !data || typeof data !== 'object') return
+    if (data.type === 'capture') capture(data.active === true)
+    else if (data.type === 'failed') fail()
+    else if (data.type === 'ready' && !ready) {
+      ready = true
+      clearTimeout(timeout)
+      loader?.close()
+      send({ type: 'ready', matchId })
+    } else if (started && data.type === 'data' && data.payload instanceof Uint8Array &&
+        data.payload.byteLength > 0 && data.payload.byteLength <= inputLimit) {
+      send({ type: 'data', matchId, payload: data.payload })
     }
-    port.postMessage({ type: 'init', match, selfId })
+  }
+
+  // Both the bootstrap and SDK prove they are in this exact opaque frame. The
+  // first port can only load two scripts. Only the second carries match data.
+  function accept(event: MessageEvent) {
+    if (event.source !== frame.contentWindow || event.origin !== 'null' || event.ports.length !== 1) return
+    if (event.data === 'gamelobby:load:2' && !loader) {
+      loader = event.ports[0]
+      loader.onmessage = fail
+      void download(route, loading.signal, options.onProgress).then(result => {
+        if (loading.signal.aborted) return
+        assets = result.assets
+        loader?.postMessage(result.scripts)
+      }).catch(fail)
+    } else if (event.data === handshake && assets && !port) {
+      port = event.ports[0]
+      port.onmessage = receive
+      port.postMessage({ type: 'init', match, selfId, localSettings, assets })
+      assets = undefined
+      window.removeEventListener('message', accept)
+    }
   }
   window.addEventListener('message', accept)
   document.body.append(frame)
@@ -45,18 +92,17 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
   return {
     matchId,
     start() {
-      if (started || !ready) return
+      if (started || !ready || loading.signal.aborted) return
       started = true
       port?.postMessage({ type: 'start' })
     },
-    deliver(msg: Extract<Event, {type: 'data'}>) {
+    setLocalSettings(settings: Settings) {
+      localSettings = settings
+      port?.postMessage({ type: 'settings', settings })
+    },
+    deliver(msg: DataEvent) {
       if (started && msg.matchId === matchId) port?.postMessage(msg)
     },
-    dispose() {
-      window.removeEventListener('message', accept)
-      port?.close()
-      frame.remove()
-      document.getElementById('app')!.hidden = false
-    }
+    dispose
   }
 }

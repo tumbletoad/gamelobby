@@ -8,10 +8,11 @@
   },
   "scripts": {
     "setup": "node scripts/check.mjs",
-    "build": "tsc --noEmit && node scripts/build.mjs",
+    "build": "tsc --noEmit && node --import tsx scripts/build.mjs",
     "start": "node dist/server.mjs",
     "test": "node --import tsx --test \"tests/**/*.test.ts\"",
-    "test:browser": "node tests/browser.mjs"
+    "test:browser": "node tests/browser.mjs",
+    "test:packages": "node --import tsx tests/packages/browser.mjs"
   },
   "dependencies": {
     "ws": "8.23.4"
@@ -19,8 +20,11 @@
   "devDependencies": {
     "@types/node": "22.20.8",
     "@types/ws": "8.18.2",
+    "ajv": "8.21.0",
+    "axe-core": "4.14.1",
     "esbuild": "0.28.2",
     "playwright-core": "1.66.1",
+    "preact": "11.3.0",
     "tsx": "4.23.18",
     "typescript": "5.9.3"
   }

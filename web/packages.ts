@@ -1,0 +1,102 @@
+import type { Assets } from '../sdk/connect'
+import { packageLimit } from '../sdk/catalog'
+import { fileURL, type LaunchFiles, type Resource } from '../shared/package'
+import { remember, saved } from './storage'
+export { packageStorage, clearPackageCache } from './storage'
+
+/** One script per package, plus named files. No descriptor can select a host or URL. */
+function size(files: Resource[]) {
+  if (!Array.isArray(files) || files[0]?.path !== '') throw new Error('Missing entry script')
+  let total = 0
+  const paths = new Set<string>()
+  for (const { path, bytes, digest } of files) {
+    if (typeof path !== 'string' || paths.has(path) || !Number.isSafeInteger(bytes) || bytes < 0 ||
+        typeof digest !== 'string' || !/^[a-zA-Z0-9+/]{64}$/.test(digest)) throw new Error('Invalid package')
+    paths.add(path)
+    total += bytes
+    if (total > packageLimit) throw new Error('Package exceeds 100 MB')
+  }
+  return total
+}
+
+const request = { mode: 'same-origin', redirect: 'error' } as const
+
+async function matches(bytes: ArrayBuffer, file: Resource) {
+  if (bytes.byteLength !== file.bytes) return false
+  if (crypto.subtle) {
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-384', bytes))
+    return btoa(String.fromCharCode(...hash)) === file.digest
+  }
+  // HTTP LAN links have no SubtleCrypto. Ask the browser to check this local
+  // blob with native subresource integrity before we deliver it to the game.
+  const url = URL.createObjectURL(new Blob([bytes]))
+  try {
+    const verified = await fetch(url, { integrity: 'sha384-' + file.digest })
+    return verified.ok && (await verified.blob()).size === file.bytes
+  } catch {
+    return false
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+async function verified(file: Resource, signal: AbortSignal, progress: (n: number) => void) {
+  const cached = await saved(file)
+  if (cached && await matches(cached, file).catch(() => false)) {
+    progress(file.bytes)
+    return cached
+  }
+  const response = await fetch(fileURL(file.digest), { ...request, signal, cache: 'no-store' })
+  if (response.status !== 200 || !response.body) throw new Error('Download failed')
+  const reader = response.body.getReader()
+  const buffer = new Uint8Array(file.bytes)
+  let written = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if (written + value.byteLength > file.bytes) throw new Error('Oversized file')
+    buffer.set(value, written)
+    written += value.byteLength
+    progress(value.byteLength)
+  }
+  if (written !== file.bytes) throw new Error('Incomplete file')
+  if (!await matches(buffer.buffer, file)) throw new Error('File did not pass verification')
+  if (!signal.aborted) await remember(file, buffer.buffer)
+  return buffer.buffer
+}
+
+/** Download in the lobby's cache partition. A sandbox gets a new opaque origin every round. */
+export async function download(route: string, signal: AbortSignal, onProgress?: (fraction: number) => void) {
+  const descriptor = await fetch(route + 'package.json', { ...request, signal, cache: 'no-store' })
+  if (!descriptor.ok) throw new Error('Game package not found')
+  const files: LaunchFiles = await descriptor.json()
+  const total = size(files.core) + size(files.map)
+  const assets: Assets = { core: new Map(), map: new Map() }
+  const scripts: string[] = []
+  let received = 0
+  let percent = 0
+  function progress(bytes: number) {
+    received += bytes
+    const next = Math.floor(received * 100 / total)
+    if (next > percent && next < 100) {
+      percent = next
+      onProgress?.(percent / 100)
+    }
+  }
+
+  const queue = (['core', 'map'] as const).flatMap((pkg, index) =>
+    files[pkg].map(file => ({ pkg, index, file })))
+  let cursor = 0
+  async function load() {
+    while (cursor < queue.length) {
+      const { pkg, index, file } = queue[cursor++]
+      const bytes = await verified(file, signal, progress)
+      if (file.path) assets[pkg].set(file.path, new Blob([bytes]))
+      else scripts[index] = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(queue.length, 6) }, load))
+  if (!scripts[0] || !scripts[1]) throw new Error('Empty game script')
+  if (!signal.aborted) onProgress?.(1)
+  return { scripts, assets }
+}
