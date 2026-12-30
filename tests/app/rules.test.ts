@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Room } from '../../shared/protocol'
 import type { Game } from '../../sdk/index'
-import { loadAdvice, stagePercent, stageText, unevenTeams, type GameMap } from '../../web/rules'
+import { company, loadAdvice, stagePercent, stageText, unevenTeams, type GameMap } from '../../web/rules'
 import { catalog } from './fixtures'
 
 const game = catalog.games[0]!
@@ -17,6 +17,43 @@ function say(sizes: number[], { bots = 0 as number | boolean, map = sluice, of =
     .map((team, index) => ({ id: 'p' + index, name: 'Player', team, settings: {} }))
   return unevenTeams({ players, hostId: 'p0', gameSettings: { bots } } as unknown as Room, of, map, 'p' + self)
 }
+
+/** Bots that join, and whether the host stands alone. Without teams, sizes holds everyone. */
+function join(sizes: number[], bots: number | boolean, map: GameMap = sluice, of = game) {
+  const players = sizes.flatMap((size, index) => Array(size).fill(map.teams[index]?.id ?? null))
+    .map((team, index) => ({ id: 'p' + index, name: 'Player', team, settings: {} }))
+  const { bots: joining, alone } = company({ players, hostId: 'p0', gameSettings: { bots } } as unknown as Room, of, map)
+  return alone ? 'alone' : joining
+}
+
+test('bots join up to the number a game asks for, people included', () => {
+  const free = game.maps[1]!
+  assert.equal(join([1], 6, free), 5)
+  assert.equal(join([5], 6, free), 1)
+  assert.equal(join([6], 6, free), 0)
+  assert.equal(join([8], 6, free), 0)
+  assert.equal(join([1], 12, { ...free, maxPlayers: 4 }), 3, 'never more than the map holds')
+  assert.equal(join([1], 0, free), 'alone')
+  assert.equal(join([1], 1, free), 'alone', 'the number counts the host')
+  assert.equal(join([2], 0, free), 0)
+  const { fill, ...silent } = free
+  assert.equal(join([1], 6, silent), 0, 'a map that says nothing about bots promises nothing')
+  assert.equal(join([1], 6, humans), 0)
+})
+
+test('bots also even out teams, above the number when needed', () => {
+  assert.equal(join([1, 0], 6), 5)
+  assert.equal(join([1, 0], 1), 1)
+  assert.equal(join([1, 0], 0), 'alone')
+  assert.equal(join([3, 1], 6), 2)
+  assert.equal(join([4, 1], 6), 3)
+  assert.equal(join([5, 1], 6), 2, 'the map is full')
+  assert.equal(join([3, 1], 0), 0)
+  const toggle = { ...game, settings: [{ id: 'bots', label: 'Fill teams', kind: 'toggle' as const, default: false }] }
+  assert.equal(join([2, 1], true, sluice, toggle), 1)
+  assert.equal(join([2, 1], false, sluice, toggle), 0)
+  assert.equal(join([1, 0], false, sluice, toggle), 'alone')
+})
 
 test('a game that did not load comes with advice that fits the reason and the device', () => {
   const say = (reason: Parameters<typeof loadAdvice>[1], desktop = false) => loadAdvice('Arena', reason, desktop)

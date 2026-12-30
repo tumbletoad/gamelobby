@@ -16,7 +16,9 @@ await mkdir('.audit', { recursive: true })
 const out = await mkdtemp('.audit/app-check-')
 const games = await Promise.all(['signal', 'orbit'].map(id => makeFixture(join(out, 'games', id), id)))
 const orbit = join(out, 'games/orbit/game.json'), manifest = JSON.parse(await readFile(orbit, 'utf8'))
-manifest.settings.push({ id: 'crew', label: 'Fill teams', kind: 'toggle', default: false })
+manifest.settings.push({ id: 'crew', label: 'Fill teams', kind: 'toggle', default: false },
+  { id: 'bots', label: 'Fill with bots up to', kind: 'number', default: 3, min: 0, max: 8, step: 1 })
+manifest.maps[0].fill = 'bots'
 Object.assign(manifest.maps[1], { minPlayers: 2, teamBalance: { target: 'equal', fill: 'crew' } })
 await writeFile(orbit, JSON.stringify(manifest))
 await stage(join(out, 'dist'), games)
@@ -130,6 +132,37 @@ const scenarios: Record<string, () => Promise<void>> = {
     assert.equal(await guest.locator('iframe').count(), 0)
   },
 
+  /** The line beside Launch says who else will play, for as long as that is true. */
+  async bots() {
+    const line = (page: Page, text: string) => page.locator('.launch').getByText(text, { exact: true }).waitFor()
+    const plain = await create('Noor')
+    await line(plain, 'Ready to launch.')
+    const host = await create('Kit', 'Orbit')
+    await line(host, 'Ready to launch. 2 bots will join.')
+    const guest = await invite(host, 'Ash')
+    await line(host, 'Ready to launch. 1 bot will join.')
+    await line(guest, 'Waiting for Kit to launch. 1 bot will join.')
+    const number = host.locator('.setting', { hasText: 'Fill with bots up to' }).locator('input:not([type=range])')
+    const set = async (value: string) => { await number.fill(value); await number.press('Enter') }
+    await set('8')
+    await line(host, 'Ready to launch. 6 bots will join.')
+    await line(guest, 'Waiting for Kit to launch. 6 bots will join.')
+    await set('0')
+    await line(host, 'Ready to launch.')
+    await line(guest, 'Waiting for Kit to launch.')
+    await button(guest, 'Leave').click()
+    await button(guest, 'Leave the party?').click()
+    await line(host, 'Ready to launch alone, without bots.')
+    // Open seats stay open, whatever fills the match.
+    await set('8')
+    await line(host, 'Ready to launch. 7 bots will join.')
+    assert.equal(await host.locator('.sides .open').count(), 7)
+    // What stops a launch says nothing about bots.
+    await chooseMap(host, 'Double', 1)
+    await line(host, 'Needs 1 more player.')
+    assert.equal(await host.locator('.launch').getByText(/bot/).count(), 0)
+  },
+
   async teams() {
     const canCapture = engine !== 'webkit' || await checkWebKitPointer(browser)
     if (!canCapture) console.log('SKIP  WebKit denied pointer lock even outside the game.')
@@ -163,8 +196,11 @@ const scenarios: Record<string, () => Promise<void>> = {
     for (const page of [guest, third]) await caution(page, odd).waitFor()
     await caution(host, odd).filter({ hasText: / Turn on "Fill teams" to even them out\.$/ }).waitFor()
     assert.ok(await button(host, 'Launch').isEnabled())
+    await host.getByText('Ready to launch.', { exact: true }).waitFor()
     await fill.check()
     for (const page of [host, guest, third]) await caution(page, /./).waitFor({ state: 'detached' })
+    await host.getByText('Ready to launch. 1 bot will join.', { exact: true }).waitFor()
+    await third.getByText('Waiting for Kit to launch. 1 bot will join.', { exact: true }).waitFor()
     await fill.uncheck()
     await caution(host, odd).waitFor()
     await button(host, 'Launch').click()

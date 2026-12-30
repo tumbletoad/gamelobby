@@ -50,7 +50,7 @@ export const catalog: Catalog = {
       { id: 'heliostat', name: 'Heliostat', format: 'Free for all', minPlayers: 1, maxPlayers: 8, bytes: 24_900_000,
         stats: [{ id: 'held', label: 'Light seconds' }],
         description: 'A shaft of sunlight sweeps a solar furnace. Hold the light and keep out of the focus.', image: scene('#ead7ae', '#bf8f55', '#5b3b27'),
-        teams: [], settings: [{ id: 'limit', label: 'Score limit', kind: 'number', default: 25, min: 10, max: 50, step: 5 }] }
+        teams: [], fill: 'bots', settings: [{ id: 'limit', label: 'Score limit', kind: 'number', default: 25, min: 10, max: 50, step: 5 }] }
     ]
   }]
 }
@@ -154,6 +154,9 @@ export const states: Record<string, State> = {
   'party-uneven-problem': inParty(odd, { problem: 'That map is not available any more. Choose another one.' }),
   'party-full': inParty(room(8, 'sluice', { disconnected: ['p4'], note: 'Kit left. The round was interrupted.' })),
   'party-guest': inParty(team, { selfId: 'p1' }),
+  'party-one-bot': inParty(room(5, 'heliostat', { hostId: 'p4' })),
+  'party-no-bots': inParty(room(1, 'heliostat', { gameSettings: { ...defaults(game.settings), bots: 0 } }), hosting),
+  'party-uneven-filled': inParty({ ...room(6), players: people(6).map((player, n) => ({ ...player, team: n ? 'ebb' : 'flood' })) }, hosting),
   'party-saving': inParty(team, { selfId: 'p1', saving: { gameId: 'arena', mapId: 'sluice', party: true, progress: 0.42, state: 'busy' } }),
   'party-saving-other': inParty(team, { catalog: shelf, saving: { gameId: 'circuit', party: false, progress: 0.42, state: 'busy' } }),
   'party-saving-game': inParty(team, { saving: { gameId: 'arena', party: true, progress: 0.42, state: 'busy' } }),

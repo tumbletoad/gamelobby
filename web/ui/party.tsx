@@ -3,7 +3,7 @@ import type { Player, Team } from '../../sdk/index'
 import type { Room } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
 import { fitSettings } from '../profile'
-import { findGame, findMap, inputCaution, launchBlocker, unevenTeams, type GameMap } from '../rules'
+import { company, findGame, findMap, inputCaution, launchBlocker, unevenTeams, type GameMap } from '../rules'
 import { Confirm } from './confirm'
 import { Button, DeviceFields, Facts, Fields, Notice, Segments, Switch } from './controls'
 import { PartyDownload } from './downloads'
@@ -30,7 +30,10 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
   const host = room.players.find(player => player.id === room.hostId)
   const online = link === 'online'
   const blocker = online ? launchBlocker(room, map) : 'Connection lost. Your place is kept for a moment.'
-  const status = blocker && (isHost || !online) ? blocker : isHost ? 'Ready to launch.' : `Waiting for ${host?.name} to launch.`
+  const { bots, alone } = company(room, game, map)
+  const joining = blocker || !bots ? '' : bots === 1 ? ' 1 bot will join.' : ` ${bots} bots will join.`
+  const status = blocker && (isHost || !online) ? blocker
+    : (isHost ? alone ? 'Ready to launch alone, without bots.' : 'Ready to launch.' : `Waiting for ${host?.name} to launch.`) + joining
   const uneven = blocker ? '' : unevenTeams(room, game, map, selfId)
   return (
     <>

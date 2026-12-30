@@ -34,29 +34,46 @@ export function inputCaution(game: Game | undefined): string {
   return `${game.name} needs a ${playedWith(game)}. This device may not have one.`
 }
 
+/** The game setting that brings bots to this map and the number it asks for now. At 0 nobody joins. */
+function filling({ gameSettings }: Room, game: Game, map: GameMap) {
+  const id = map.teams.length ? map.teamBalance?.fill : map.fill
+  const rule = game.settings.find(setting => setting.id === id)
+  return { rule, minimum: rule ? Number(gameSettings[rule.id] ?? rule.default) : 0 }
+}
+
+/** The sizes of the teams as a match would start. Without teams, everyone counts as one. */
+function filled(sizes: number[], { rule, minimum }: ReturnType<typeof filling>, maxPlayers: number): number[] {
+  const final = [...sizes]
+  if (!minimum) return final
+  // A toggle has no minimum of its own.
+  const each = Math.max(...sizes, Math.ceil((rule?.kind === 'number' ? minimum : 0) / sizes.length))
+  let open = Math.min(maxPlayers, each * sizes.length) - sum(sizes)
+  while (open-- > 0) final[final.indexOf(Math.min(...final))]!++
+  return final
+}
+const sum = (sizes: number[]) => sizes.reduce((total, size) => total + size, 0)
+const teamSizes = (players: Player[], { teams }: GameMap) => teams.map(team => players.filter(player => player.team === team.id).length)
+
+/** What the host can expect on launching. Bots are named only when the game says how many join. */
+export function company(room: Room, game: Game, map: GameMap): { bots: number; alone: boolean } {
+  const { players } = room, fill = filling(room, game, map)
+  const bots = sum(filled(map.teams.length ? teamSizes(players, map) : [players.length], fill, map.maxPlayers)) - players.length
+  return { bots, alone: !!fill.rule && !bots && players.length === 1 }
+}
+
 /** A caution when a map that asks for equal teams would start without them, and one way to fix it. It never stops a launch.
  *  Players who move come first. Only the host can change the rule that fills the teams. */
-export function unevenTeams({ players, hostId, gameSettings }: Room, game: Game, map: GameMap, selfId: string): string {
+export function unevenTeams(room: Room, game: Game, map: GameMap, selfId: string): string {
+  const { players, hostId } = room
   const { teams, teamBalance, maxPlayers } = map
   if (teamBalance?.target !== 'equal' || teams.length < 2) return ''
-  const sizes = teams.map(team => players.filter(player => player.team === team.id).length)
-  const rule = game.settings.find(setting => setting.id === teamBalance.fill)
-  const minimum = rule ? Number(gameSettings[rule.id] ?? rule.default) : 0
+  const sizes = teamSizes(players, map), fill = filling(room, game, map)
+  const { rule, minimum } = fill
   // Without company it is practice, not a match with uneven teams.
   if (!minimum && players.length < 2) return ''
 
-  /** The teams as they would start. */
-  const filled = (sizes: number[]) => {
-    const final = [...sizes]
-    if (!minimum) return final
-    // A toggle has no minimum of its own.
-    const each = Math.max(...sizes, Math.ceil((rule?.kind === 'number' ? minimum : 0) / teams.length))
-    let open = Math.min(maxPlayers, each * teams.length) - players.length
-    while (open-- > 0) final[final.indexOf(Math.min(...final))]!++
-    return final
-  }
   const gap = (sizes: number[]) => Math.max(...sizes) - Math.min(...sizes)
-  const final = filled(sizes)
+  const final = filled(sizes, fill, maxPlayers)
   if (!gap(final)) return ''
 
   /** What the host can do about teams that players cannot make more even. */
@@ -79,7 +96,7 @@ export function unevenTeams({ players, hostId, gameSettings }: Room, game: Game,
   const shown = teams.length > 4 ? [final.indexOf(Math.max(...final)), final.indexOf(Math.min(...final))] : teams.keys()
   const facts = `Uneven teams${minimum ? ' after filling' : ''}: ${[...shown].map(index => `${teams[index]!.name} ${final[index]}`).join(', ')}.`
   const level = teams.map((_, index) => Math.floor((players.length + index) / teams.length))
-  if (gap(sizes) > 1 && (gap(filled(level)) < gap(final) || setting(level))) {
+  if (gap(sizes) > 1 && (gap(filled(level, fill, maxPlayers)) < gap(final) || setting(level))) {
     const own = teams.findIndex(team => team.id === players.find(player => player.id === selfId)?.team)
     const who = sizes[own] === sizes[largest] ? 'You' : `Someone in ${teams[largest]!.name}`
     return `${facts} ${who} can join ${teams[smallest]!.name}.`
