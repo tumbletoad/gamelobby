@@ -13,6 +13,7 @@ export interface InternetState {
 export type ToHost =
   | { type: 'internet-setup'; origin: string; key: string; localKey: string }
   | { type: 'internet-open'; code: string; playerId: string }
+  | { type: 'internet-renew' }
   | { type: 'internet-link'; id: number }
   | { type: 'internet-close' }
 

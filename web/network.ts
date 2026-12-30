@@ -1,22 +1,27 @@
 import type { Catalog } from '../sdk/catalog'
+import { sharingExpired, sharingStopped } from '../relay/wire'
 import {
   allowance, controlLimit, inputLimit, inputRate, matchHeader, packet, readPacket, reconnectWindow, revisionChanged, snapshotLimit,
   type Command, type Event, type Room
 } from '../shared/protocol'
 import { readNotice } from './network/validate'
+import { guestRoute, type Admission } from './network/internet'
 
 export interface Handlers {
   onOpen(): void
   onReconnecting?(): void
   onEvent(event: Event): void
-  onClose(reason: string): void
+  onClose(reason: string, cause?: 'internet-expired' | 'internet-stopped'): void
 }
 
 const utf8 = new TextEncoder()
 const lost = 'Connection lost. Open the invitation to join again.'
 
-export function connectRoom(catalog: Catalog, handlers: Handlers, url?: string) {
+export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string | { url?: string; admission?: Admission }) {
+  const { url, admission } = typeof route === 'string' ? { url: route } : route ?? {}
+  const guest = admission !== undefined && url === undefined ? guestRoute(admission, catalog.revision) : undefined
   let socket: WebSocket | undefined
+  let paired = false
   let closed = false
   let token: string | undefined
   let identity: { selfId: string; code: string } | undefined
@@ -36,19 +41,19 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, url?: string) 
     if (!event.persisted) stop()
   }
 
-  function stop(reason?: string) {
+  function stop(reason?: string, cause?: 'internet-expired' | 'internet-stopped') {
     if (closed) return
     closed = true
     clearTimeout(retry)
     clearInterval(watchdog)
     if (typeof window !== 'undefined') window.removeEventListener('pagehide', pageHidden)
-    if (socket?.readyState === WebSocket.OPEN && reason === undefined) {
+    if (paired && socket?.readyState === WebSocket.OPEN && reason === undefined) {
       socket.send(JSON.stringify({ type: 'leave' }))
     }
     socket?.close()
     socket = undefined
     token = undefined
-    if (reason) handlers.onClose(reason)
+    if (reason) handlers.onClose(reason, cause)
   }
 
   function send(command: Command) {
@@ -57,7 +62,7 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, url?: string) 
     // A one-shot loading event may fire while a broken connection is still being detected.
     if ((command.type === 'ready' || command.type === 'failed') && phase === 'loading' &&
         command.matchId === active?.id) pending = command
-    if (deadline || socket?.readyState !== WebSocket.OPEN) return
+    if (!paired || deadline || socket?.readyState !== WebSocket.OPEN) return
     if (command.type === 'data') {
       const { payload } = command
       if (phase !== 'playing' || active?.id !== command.matchId ||
@@ -137,10 +142,12 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, url?: string) 
 
   function open() {
     if (closed) return
+    if (admission !== undefined && !guest) return stop('This invitation is no longer valid. Ask for a new link.')
     if (deadline && performance.now() >= deadline) return stop(lost)
+    paired = false
     let ws: WebSocket
     try {
-      const target = url ? new URL(url) : new URL('/ws', location.href)
+      const target = guest ? new URL(guest.url) : url ? new URL(url) : new URL('/ws', location.href)
       if (target.protocol === 'http:') target.protocol = 'ws:'
       if (target.protocol === 'https:') target.protocol = 'wss:'
       target.searchParams.set('revision', catalog.revision)
@@ -150,15 +157,30 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, url?: string) 
     }
     lastMessage = performance.now()
     ws.binaryType = 'arraybuffer'
-    ws.onopen = () => {
-      if (socket !== ws) return
+    function ready() {
+      paired = true
       if (token) ws.send(JSON.stringify({ type: 'resume', token }))
       else handlers.onOpen()
     }
-    ws.onmessage = ({ data }) => { if (socket === ws) receive(data) }
+    ws.onopen = () => {
+      if (socket !== ws) return
+      if (!guest) return ready()
+      // The relay admission and the host's seat token are independent.
+      // Never send a room command until the scoped host pipe is connected.
+      ws.send(guest.hello(!!token))
+    }
+    ws.onmessage = ({ data }) => {
+      if (socket !== ws) return
+      if (paired) return receive(data)
+      if (!guest?.paired(data)) return stop(lost)
+      lastMessage = performance.now()
+      ready()
+    }
     ws.onclose = ({ code }) => {
       if (socket !== ws) return
       if (code === 4001) return stop(revisionChanged)
+      if (guest && code === sharingExpired) return stop('Internet sharing expired. Ask the host for a new link.', 'internet-expired')
+      if (guest && code === sharingStopped) return stop('The host stopped Internet sharing.', 'internet-stopped')
       if (code === 4002 || code === 1008 || code === 1009) return stop(lost)
       recover()
     }
