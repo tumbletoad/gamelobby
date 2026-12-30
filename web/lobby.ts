@@ -2,10 +2,10 @@ import type { Catalog, Setting, Settings, Value } from '../sdk/index'
 import { validName, type Command, type Event, type Room } from '../shared/protocol'
 import type { DesktopBridge, Sharing } from '../desktop/bridge'
 import { connectRoom } from './network'
-import { saveCore } from './packages'
+import { clearPackageCache, saveCore } from './packages'
 import { mountGame } from './frame'
-import { fitSettings, loadProfile, profileKey, saveProfile, type Profile } from './profile'
-import { addRound, clearRounds, loadRounds, roundOf, roundsKey, type Round } from './rounds'
+import { fitSettings, loadProfile, saveProfile, type Profile } from './profile'
+import { addRound, clearRounds, isHistory, keepHistory, keepsHistory, loadRounds, roundOf, type Round } from './rounds'
 import { codeIn, findGame, findMap, readInvitation } from './rules'
 
 export type Page = 'games' | 'party' | 'history' | 'settings'
@@ -16,6 +16,9 @@ export interface State {
   profile: Profile
   /** Finished rounds on this device, newest first. */
   rounds: Round[]
+  recording: boolean
+  /** This browser refused to save something, and the player has not dismissed that yet. */
+  unsaved: boolean
   link: 'offline' | 'connecting' | 'online' | 'reconnecting'
   room: Room | null
   selfId: string
@@ -28,7 +31,11 @@ export interface State {
   /** Own game download, 0 to 1. */
   progress: number
   /** A game the player asked to download ahead, or the one that did not finish. */
-  saving: { gameId: string; progress: number; failed: boolean } | null
+  saving: { gameId: string; progress: number; state: 'busy' | 'failed' | 'done' } | null
+  /** Games this browser holds completely, as far as it last could tell. */
+  cores: string[]
+  /** Goes up whenever the stored game files change, in this window or another. */
+  files: number
   /** The game stopped here while the round goes on for the others. */
   interrupted: boolean
   desktop: DesktopBridge | null
@@ -58,8 +65,11 @@ export class Lobby {
   /** The match this device started playing and has not seen end. */
   private played = ''
   private download?: AbortController
-  /** The player knows that this browser keeps nothing. */
+  /** The player saw that this browser keeps nothing. */
   private warned = false
+  /** Switched off here, but this browser could not save that. */
+  private optedOut = false
+  private readonly windows = new BroadcastChannel('gamelobby.files')
   /** Where friends reach the host this page is connected to. */
   private hostOrigin = location.origin
 
@@ -67,8 +77,8 @@ export class Lobby {
     const desktop = window.gamelobby ?? null
     const invited = codeIn(location.hash)
     this.state = {
-      catalog, page: 'games', profile: loadProfile(), rounds: loadRounds(), link: 'offline', room: null, selfId: '', invited,
-      inviteUrl: '', hosting: false, problem: '', progress: 0, saving: null, interrupted: false, desktop, sharing: null
+      catalog, page: 'games', profile: loadProfile(), rounds: loadRounds(), recording: keepsHistory(), unsaved: false, link: 'offline', room: null, selfId: '', invited,
+      inviteUrl: '', hosting: false, problem: '', progress: 0, saving: null, cores: [], files: 0, interrupted: false, desktop, sharing: null
     }
     window.addEventListener('hashchange', () => {
       const code = codeIn(location.hash)
@@ -78,13 +88,10 @@ export class Lobby {
       this.set({ invited: code })
     })
     // Another window of this browser. Its name and choices stay its own, but the history is one and the same.
-    window.addEventListener('storage', ({ key, oldValue, newValue }) => {
-      if (key === roundsKey || key === null) this.set({ rounds: loadRounds() })
-      const { record } = loadProfile(() => key === null ? null : newValue)
-      if (key === null || (key === profileKey && record !== loadProfile(() => oldValue).record)) {
-        this.set({ profile: { ...this.state.profile, record } })
-      }
+    window.addEventListener('storage', ({ key }) => {
+      if (isHistory(key)) this.set({ rounds: loadRounds(), recording: !this.optedOut && keepsHistory() })
     })
+    this.windows.onmessage = () => this.set({ files: this.state.files + 1 })
     if (desktop) {
       desktop.onSharing(sharing => this.setSharingState(sharing))
       void desktop.sharing().then(sharing => this.setSharingState(sharing))
@@ -108,18 +115,26 @@ export class Lobby {
 
   /** What shows here changes in any case. Only this change reaches storage, not the rest of this window's view. */
   private change(change: (profile: Profile) => Profile) {
-    const before = this.state.profile
     const kept = saveProfile(change)
-    this.set({ profile: change(before) })
-    if (kept) return
-    if (this.state.profile.record !== before.record) this.set({ problem: 'That could not be saved. It holds until you close this window.' })
-    else this.warnUnsaved()
+    this.set({ profile: change(this.state.profile) })
+    if (!kept) this.warnUnsaved()
   }
 
   private warnUnsaved() {
-    if (this.warned) return
+    if (!this.warned) this.set({ unsaved: true })
+  }
+
+  readonly dismissUnsaved = () => {
     this.warned = true
-    this.set({ problem: 'Nothing can be saved on this device right now. Your choices hold until you close this window.' })
+    this.set({ unsaved: false })
+  }
+
+  readonly keepHistory = (on: boolean) => {
+    const kept = keepHistory(on)
+    this.optedOut = !on && !kept
+    this.set({ recording: !this.optedOut && keepsHistory(), problem: kept ? ''
+      : on ? 'The history could not be switched on, because this browser refuses to save it.'
+      : 'This choice could not be saved. The history stays off until you close this window.' })
   }
 
   /** Goes on while the player looks elsewhere. A launch ends it, because that needs the connection more. */
@@ -127,16 +142,37 @@ export class Lobby {
     this.download?.abort()
     const download = this.download = new AbortController()
     const show = (saving: State['saving']) => { if (this.download === download) this.set({ saving }) }
-    show({ gameId, progress: 0, failed: false })
-    await saveCore(gameId, download.signal, progress => show({ gameId, progress, failed: false })).then(
-      () => show(null),
-      error => show(error?.name === 'AbortError' ? null : { gameId, progress: 0, failed: true }))
+    show({ gameId, progress: 0, state: 'busy' })
+    await saveCore(gameId, download.signal, progress => show({ gameId, progress, state: 'busy' })).then(
+      () => show({ gameId, progress: 1, state: 'done' }),
+      error => show(error?.name === 'AbortError' ? null : { gameId, progress: 0, state: 'failed' }))
+    this.filesChanged()
   }
   readonly cancelSaving = () => this.download?.abort()
+  /** What a look at the stored files found. Null means that the list of games could not be read, so what was known stays. */
+  readonly found = (cores: string[] | null) => {
+    const { saving, cores: known } = this.state
+    const done = saving?.state === 'done' ? saving.gameId : ''
+    this.set({ cores: cores ?? (done ? [...known, done] : known), saving: done ? null : saving })
+  }
+
+  readonly clearFiles = async () => {
+    try {
+      await clearPackageCache()
+      this.found([])
+    } finally {
+      this.filesChanged()
+    }
+  }
+
+  private filesChanged() {
+    this.set({ files: this.state.files + 1 })
+    this.windows.postMessage(null)
+  }
 
   readonly clearRounds = () => {
     if (clearRounds()) this.set({ rounds: [], problem: '' })
-    else this.set({ problem: 'The history could not be cleared. It is still on this device.' })
+    else this.set({ rounds: loadRounds(), problem: 'The history could not be cleared. It is still on this device.' })
   }
 
   /** False when no host would accept the name. */
@@ -285,7 +321,7 @@ export class Lobby {
     if (!result || result.match.id !== this.played) return
     this.played = ''
     // Another window may have switched the history off a moment ago.
-    if (!this.state.profile.record || !loadProfile().record) return
+    if (this.optedOut || !keepsHistory()) return
     const round = roundOf(this.state.catalog, result, this.state.selfId, Date.now())
     if (!round) return
     if (addRound(round)) this.set({ rounds: loadRounds() })

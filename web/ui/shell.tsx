@@ -1,6 +1,6 @@
 import type { ComponentChildren } from 'preact'
 import type { Lobby, Page, State } from '../lobby'
-import { Button } from './controls'
+import { Button, Notice } from './controls'
 import { Icon, type IconName } from './icons'
 
 /** Seats around one table, the last one yours. The same drawing as desktop/icon/icon.svg. */
@@ -25,7 +25,7 @@ const pages: readonly { page: Page; label: string; icon: IconName }[] = [
 ]
 
 export function Shell({ lobby, state, children }: { lobby: Lobby; state: State; children: ComponentChildren }) {
-  const { room, page } = state
+  const { room, page, unsaved } = state
   return (
     <div class="shell">
       <header class="titlebar"><Mark /><span>GameLobby</span></header>
@@ -38,8 +38,20 @@ export function Shell({ lobby, state, children }: { lobby: Lobby; state: State; 
           </button>
         ))}
       </nav>
-      <main class="content">{children}</main>
+      <main class="content">
+        {unsaved && <Unsaved lobby={lobby} />}
+        {children}
+      </main>
       <Status state={state} />
+    </div>
+  )
+}
+
+/** Stays until the player has seen it, on any page and beside a game. */
+export function Unsaved({ lobby }: { lobby: Lobby }) {
+  return (
+    <div class="unsaved">
+      <Notice text="Nothing can be saved on this device right now. Your choices hold until you close this window." onClose={lobby.dismissUnsaved} />
     </div>
   )
 }

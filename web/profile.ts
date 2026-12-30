@@ -7,23 +7,20 @@ export interface Profile {
   name: string
   theme: Theme
   fullscreen: boolean
-  /** Keep finished rounds on this device. */
-  record: boolean
   games: Record<string, { player?: Settings; local?: Settings }>
 }
 
-export const profileKey = 'gamelobby.profile'
-const blank: Profile = { name: '', theme: 'system', fullscreen: true, record: true, games: {} }
+const key = 'gamelobby.profile'
+const blank: Profile = { name: '', theme: 'system', fullscreen: true, games: {} }
 
 // Storage can be blocked or hold an older shape. The profile is a convenience, so start fresh.
-export function loadProfile(read = () => localStorage.getItem(profileKey)): Profile {
+export function loadProfile(): Profile {
   try {
-    const { name, theme, fullscreen, record, games } = JSON.parse(read() ?? '{}')
+    const { name, theme, fullscreen, games } = JSON.parse(localStorage.getItem(key) ?? '{}')
     return {
       name: typeof name === 'string' ? name.slice(0, 24) : '',
       theme: theme === 'light' || theme === 'dark' ? theme : 'system',
       fullscreen: fullscreen !== false,
-      record: record !== false,
       games: games && typeof games === 'object' ? games : {}
     }
   } catch {
@@ -34,7 +31,7 @@ export function loadProfile(read = () => localStorage.getItem(profileKey)): Prof
 /** Changes what is stored now, which another window may have written. False when it was not kept. */
 export function saveProfile(change: (profile: Profile) => Profile): boolean {
   try {
-    localStorage.setItem(profileKey, JSON.stringify(change(loadProfile())))
+    localStorage.setItem(key, JSON.stringify(change(loadProfile())))
     return true
   } catch {
     return false

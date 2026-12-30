@@ -73,6 +73,11 @@ function measure() {
     const frame = mark.closest('th, .report').getBoundingClientRect(), box = mark.getBoundingClientRect()
     if (mark.checkVisibility({ visibilityProperty: true }) && (box.width < 10 || box.right > frame.right + 1 || box.left < frame.left - 1)) lost.push('the bot mark')
   }
+  const parts = [...scope.querySelectorAll('.tally > *, .matchbar > :not(.report)')].filter(node =>
+    node.checkVisibility({ visibilityProperty: true }) && node.getBoundingClientRect().width > 1).map(node => [node, node.getBoundingClientRect()])
+  for (const [i, [one, a]] of parts.entries()) for (const [other, b] of parts.slice(i + 1)) {
+    if (a.right > b.left + 1 && b.right > a.left + 1 && a.bottom > b.top + 1 && b.bottom > a.top + 1) lost.push(`${one.textContent} apart from ${other.textContent}`)
+  }
   for (const row of scope.querySelectorAll('.setting')) {
     const boxes = [...row.querySelectorAll(':scope > div:first-child > *, :scope > :not(div:first-child)')].map(node => {
       const range = document.createRange()
@@ -94,7 +99,7 @@ const sizes = { desktop: [1280, 800], minimum: [720, 540], wide: [2560, 1300], p
 const browser = await launch()
 const faults = []
 try {
-  const names = only ?? ['games', 'history', 'history-empty', 'shelf', 'party-shelf', 'newcomer', 'invited', 'settings', 'settings-saving', 'settings-failed', 'party-alone', 'party-teams', 'party-full', 'party-guest', 'party-problem', 'guest-lost', 'games-lost', 'match-four', 'match-names', 'match-bots', 'party-words', 'results-bot', 'results-names', 'match-practice', 'match-interrupted', 'results-practice',
+  const names = only ?? ['games', 'history', 'history-empty', 'shelf', 'party-shelf', 'newcomer', 'invited', 'settings', 'settings-saving', 'settings-failed', 'party-alone', 'party-teams', 'party-full', 'party-guest', 'party-problem', 'guest-lost', 'games-lost', 'match-four', 'match-names', 'match-bots', 'match-duel', 'party-words', 'results-bot', 'results-names', 'match-practice', 'match-interrupted', 'results-practice',
     'party-solo', 'party-lost', 'results-teams', 'results-solo', 'loading', 'waiting', 'match', 'match-solo']
   const runs = Object.entries(sizes).flatMap(([size, box]) => ['light', 'dark'].map(theme => [size, box, theme]))
   await Promise.all(runs.map(async ([size, [width, height], theme]) => {
@@ -102,7 +107,7 @@ try {
     page.on('pageerror', error => faults.push(`${size}: ${error.message}`))
     for (const name of names) {
       // Some states have a second view behind a button.
-      const second = { 'party-teams': 'Change map', 'party-shelf': 'Change map', 'match-names': 'Leave', 'match-four': 'Leave' }[name]
+      const second = { 'party-teams': 'Change map', 'party-shelf': 'Change map', 'match-names': 'Leave', 'match-four': 'Leave', 'match-bots': 'End match', 'match-duel': 'End match' }[name]
       for (const press of second ? ['', second] : ['']) {
         const label = `${name}${press ? '-' + press.split(' ')[0].toLowerCase() : ''}-${size}${theme === 'dark' ? '-dark' : ''}`
         await page.goto(`${base}?state=${name}&theme=${theme}`)

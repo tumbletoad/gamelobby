@@ -7,7 +7,7 @@ import { Button, DeviceFields, Notice } from './controls'
 import { Confirm } from './confirm'
 import { Icon } from './icons'
 import { KeyList } from './keys'
-import { Mark } from './shell'
+import { Mark, Unsaved } from './shell'
 
 /** The only thing the lobby shows during a match. The game covers it while it holds the mouse. */
 export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: State; room: Room; match: Match }) {
@@ -38,7 +38,7 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
       {interrupted && (
         <main class="loading"><Notice text="The game stopped on this device. You can stay for the result or leave." /></main>
       )}
-      {open && !interrupted && <Sheet lobby={lobby} gameId={match.gameId} fields={fields} onClose={() => {
+      {open && !interrupted && <Sheet lobby={lobby} unsaved={state.unsaved} gameId={match.gameId} fields={fields} onClose={() => {
         setOpen(false)
         document.getElementById('open-preferences')?.focus()
       }} />}
@@ -57,11 +57,12 @@ function Elapsed() {
   return <span class="elapsed" role="timer" aria-label="Time played">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</span>
 }
 
-function Sheet({ lobby, gameId, fields, onClose }: { lobby: Lobby; gameId: string; fields: Setting[]; onClose: () => void }) {
+function Sheet({ lobby, unsaved, gameId, fields, onClose }: { lobby: Lobby; unsaved: boolean; gameId: string; fields: Setting[]; onClose: () => void }) {
   const sheet = useRef<HTMLElement>(null)
   useLayoutEffect(() => sheet.current?.focus(), [])
   return (
     <aside ref={sheet} class="sheet" aria-label="Preferences" tabIndex={-1} onKeyDown={event => event.key === 'Escape' && onClose()}>
+      {unsaved && <Unsaved lobby={lobby} />}
       <DeviceFields scope="match" title="Preferences" fields={fields} values={lobby.localSettings(gameId)}
         onChange={(id, value) => lobby.personalize(gameId, 'local', id, value)} />
       <Button onClick={onClose}>Close</Button>

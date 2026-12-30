@@ -247,6 +247,10 @@ b {
   font-size: 12px;
 }
 
+.unsaved .notice {
+  margin: 8px 12px;
+}
+
 .scroll {
   flex: 1;
   min-height: 0;
@@ -448,10 +452,8 @@ select.field {
 }
 
 .unit {
-  flex: none;
   min-width: 24px;
-  max-width: 160px;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
   color: var(--dim);
 }
 
@@ -979,9 +981,9 @@ img {
 }
 
 .setting > .number {
-  flex: 1 1 0;
+  flex: 1 1 max-content;
   justify-content: flex-end;
-  min-width: min-content;
+  min-width: 0;
 }
 
 .setting > div:first-child {
@@ -1484,7 +1486,7 @@ kbd {
   }
 
   /* A question is open for four seconds. It gets the room it needs. */
-  .matchbar:has(.asking) .report:has(.tally:nth-child(3)) {
+  .matchbar:has(.asking) .report:is(:has(.name), :has(.tally:nth-child(3))) {
     flex: 1 1 0;
     visibility: hidden;
   }

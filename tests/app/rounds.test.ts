@@ -1,16 +1,28 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
 import type { Result } from '../../shared/protocol'
-import { addRound, clearRounds, loadRounds, roundOf, type Round } from '../../web/rounds'
+import { addRound, clearRounds, keepHistory, keepsHistory, loadRounds, roundOf } from '../../web/rounds'
 import { loadProfile, saveProfile } from '../../web/profile'
 import { catalog } from './fixtures'
 
-const store = new Map<string, string>()
-Object.assign(globalThis, { localStorage: {
-  getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => store.set(key, value),
-  removeItem: (key: string) => store.delete(key)
-} })
-beforeEach(() => store.clear())
+// Entries are plain properties and methods are not, as in a browser.
+const storage = Object.create({
+  getItem(this: Record<string, string>, key: string) { return Object.hasOwn(this, key) ? this[key] : null },
+  setItem(this: Record<string, string>, key: string, value: string) { this[key] = value },
+  removeItem(this: Record<string, string>, key: string) { delete this[key] }
+})
+Object.assign(globalThis, { localStorage: storage })
+beforeEach(() => { for (const key of Object.keys(storage)) delete storage[key] })
+/** Lets something happen while a method runs, as another window can. */
+async function during(name: 'setItem' | 'removeItem', act: () => void, run: () => void) {
+  const proto = Object.getPrototypeOf(storage), real = proto[name]
+  let busy = false
+  proto[name] = function (...args: string[]) {
+    if (!busy) { busy = true; try { act() } finally { busy = false } }
+    return real.apply(this, args)
+  }
+  try { run() } finally { proto[name] = real }
+}
 
 const players = [['a', 'ebb'], ['b', 'flood']].map(([id, team]) => ({ id: id!, name: 'Friend ' + id, team: team!, settings: {} }))
 const result = (patch: Partial<Result>): Result => ({
@@ -37,45 +49,54 @@ test('keeps only the agreed fields', () => {
 test('holds fifty rounds, newest first, and clears', () => {
   for (let n = 0; n < 60; n++) addRound({ ...seen({})!, at: n })
   assert.deepEqual([loadRounds().length, loadRounds()[0]!.at, loadRounds().at(-1)!.at], [50, 59, 10])
-  clearRounds()
-  assert.equal(store.size, 0)
-})
-
-test('survives damaged and blocked storage', () => {
-  const good = seen({})!
-  const bad: unknown[] = [null, 5, {}, { ...good, at: 1e300 }, { ...good, outcome: 'cheated' }, { ...good, stats: [null] }, { ...good, map: {} }]
-  store.set('gamelobby.rounds', JSON.stringify([...bad, good]))
-  assert.deepEqual(loadRounds(), [good] satisfies Round[])
-  for (const text of ['{', '{}', '"x"']) {
-    store.set('gamelobby.rounds', text)
-    assert.deepEqual(loadRounds(), [])
-  }
-  store.set('gamelobby.rounds', JSON.stringify([good]))
-  const { setItem, removeItem } = localStorage
-  localStorage.setItem = localStorage.removeItem = () => { throw new Error('Quota') }
-  assert.equal(addRound({ ...good, at: 2000 }), false)
-  assert.equal(clearRounds(), false)
-  assert.equal(saveProfile(profile => ({ ...profile, record: false })), false)
-  assert.deepEqual(loadRounds(), [good], 'what could not be cleared is still there')
-  Object.assign(localStorage, { setItem, removeItem })
+  assert.equal(Object.keys(storage).length, 50)
   assert.equal(clearRounds(), true)
-  assert.deepEqual(loadRounds(), [])
+  assert.deepEqual(Object.keys(storage), [])
 })
 
-test('drops anything else that was put in storage', () => {
+test('windows cannot undo each other', async () => {
   const good = seen({})!
-  store.set('gamelobby.rounds', JSON.stringify([{ ...good, name: 'River', stats: [{ ...good.stats[0], url: 'http://host/#join=X' }] }]))
-  assert.equal(addRound({ ...good, at: 2000 }), true)
-  assert.doesNotMatch(store.get('gamelobby.rounds')!, /River|join/)
+  addRound(good)
+  await during('setItem', clearRounds, () => addRound({ ...good, at: 2000 }))
+  assert.deepEqual(loadRounds().map(round => round.at), [2000], 'cleared rounds stay cleared')
+  await during('setItem', () => addRound({ ...good, at: 3000 }), () => addRound({ ...good, at: 4000 }))
+  assert.deepEqual(loadRounds().map(round => round.at), [4000, 3000, 2000])
+  await during('setItem', () => keepHistory(false), () => saveProfile(profile => ({ ...profile, theme: 'dark' })))
+  assert.equal(keepsHistory(), false, 'another choice does not switch the history on')
+  keepHistory(true)
+  assert.equal(keepsHistory(), true)
+})
+
+test('ignores and removes what it would not write itself', () => {
+  const good = seen({})!
   const long = 'x'.repeat(81)
-  for (const bad of [{ ...good, map: long }, { ...good, stats: [{ label: long, value: 1 }] }, { ...good, stats: Array(33).fill(good.stats[0]) }]) {
-    store.set('gamelobby.rounds', JSON.stringify([bad]))
-    assert.deepEqual(loadRounds(), [])
-  }
+  const bad: unknown[] = [null, 5, {}, { ...good, at: 1e300 }, { ...good, outcome: 'cheated' }, { ...good, stats: [null] }, { ...good, map: {} },
+    { ...good, name: 'River' }, { ...good, stats: [{ ...good.stats[0], url: 'http://host/#join=X' }] }, { ...good, map: long },
+    { ...good, stats: [{ label: long, value: 1 }] }, { ...good, stats: Array(33).fill(good.stats[0]) }]
+  for (const [n, round] of bad.entries()) storage.setItem('gamelobby.round.' + n, JSON.stringify(round))
+  storage.setItem('gamelobby.round.text', '{')
+  assert.deepEqual(loadRounds(), [])
+  assert.equal(addRound(good), true)
+  assert.deepEqual(loadRounds(), [good])
+  assert.equal(Object.keys(storage).length, 1)
+})
+
+test('says when storage refuses', async () => {
+  const good = seen({})!
+  addRound(good)
+  const refuse = () => { throw new Error('Quota') }
+  await during('setItem', refuse, () => {
+    assert.equal(addRound({ ...good, at: 2000 }), false)
+    assert.equal(keepHistory(false), false)
+    assert.equal(saveProfile(profile => ({ ...profile, theme: 'dark' })), false)
+  })
+  await during('removeItem', refuse, () => assert.equal(clearRounds(), false))
+  assert.deepEqual(loadRounds(), [good], 'what could not be cleared is still there')
+  assert.equal(keepsHistory(), true)
 })
 
 test('changes only its own part of a profile another window wrote', () => {
-  store.set('gamelobby.profile', JSON.stringify({ name: 'Morgan', record: false }))
+  storage.setItem('gamelobby.profile', JSON.stringify({ name: 'Morgan', fullscreen: false }))
   assert.equal(saveProfile(profile => ({ ...profile, theme: 'dark' })), true)
-  assert.deepEqual([loadProfile().name, loadProfile().record, loadProfile().theme], ['Morgan', false, 'dark'])
+  assert.deepEqual([loadProfile().name, loadProfile().fullscreen, loadProfile().theme], ['Morgan', false, 'dark'])
 })

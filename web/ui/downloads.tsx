@@ -1,29 +1,42 @@
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Game } from '../../sdk/index'
 import type { Lobby, State } from '../lobby'
-import { clearPackageCache, packageStorage } from '../packages'
+import { packageStorage } from '../packages'
 import { megabytes } from '../rules'
 import { Confirm } from './confirm'
 import { Button } from './controls'
 
 /** What the games keep on this device, and a way to get the space back. */
-export function Downloads({ lobby, state: { catalog, saving, desktop } }: { lobby: Lobby; state: State }) {
+export function Downloads({ lobby, state: { catalog, saving, cores, files, desktop } }: { lobby: Lobby; state: State }) {
   const [held, setHeld] = useState<Awaited<ReturnType<typeof packageStorage>> | null>(null)
   const [failed, setFailed] = useState(false)
-  const active = !!saving && !saving.failed
-  const measure = () => packageStorage().then(setHeld)
-  useEffect(() => void measure(), [active])
+  const latest = useRef(0)
+  const active = saving?.state === 'busy'
+  useEffect(() => {
+    async function measure() {
+      const turn = ++latest.current
+      const found = await packageStorage()
+      // A slow answer must not replace a newer one.
+      if (turn !== latest.current) return
+      setHeld(found)
+      lobby.found(found.cores)
+    }
+    void measure()
+    // Another window can also change the files by playing.
+    window.addEventListener('focus', measure)
+    return () => {
+      latest.current++
+      window.removeEventListener('focus', measure)
+    }
+  }, [files])
 
-  async function clear() {
-    setFailed(await clearPackageCache().then(() => false, () => true))
-    await measure()
-  }
+  const clear = async () => setFailed(await lobby.clearFiles().then(() => false, () => true))
   return (
     <section class="fields" aria-label="Downloads">
       <header><h3>Downloads</h3></header>
       {/* The desktop app already holds every game. */}
       {!desktop && catalog.games.map(game => (
-        <Ahead key={game.id} game={game} lobby={lobby} saving={saving} held={!!held?.cores.includes(game.id)} />
+        <Ahead key={game.id} game={game} lobby={lobby} saving={saving} held={cores.includes(game.id)} />
       ))}
       <div class="setting">
         <div>
@@ -43,21 +56,27 @@ export function Downloads({ lobby, state: { catalog, saving, desktop } }: { lobb
 /** One game a browser can fetch before the first match. */
 function Ahead({ game, lobby, saving, held }: { game: Game; lobby: Lobby; saving: State['saving']; held: boolean }) {
   const own = saving?.gameId === game.id ? saving : null
-  const active = !!own && !own.failed
-  const failed = !!own?.failed
+  const active = own?.state === 'busy'
+  const failed = own?.state === 'failed'
+  const kept = !active && (held || own?.state === 'done')
+  // The button leaves when the game is there. A player who was on it stays in the same place.
+  const row = useRef<HTMLDivElement>(null)
+  const status = useRef<HTMLSpanElement>(null)
+  const here = !!row.current?.contains(document.activeElement)
+  useLayoutEffect(() => { if (here && kept) status.current?.focus() }, [kept])
   return (
-    <div class="setting">
+    <div class="setting" ref={row}>
       <div>
         <span>{game.name}</span>
         <p>{megabytes(game.coreBytes)}. Maps still download when you play them.</p>
         {failed && <p class="mistake" role="alert">The download did not finish.</p>}
       </div>
       <div class="row">
-        {active && <progress value={own.progress} aria-label={`Downloading ${game.name}`} />}
-        {active ? <span class="value">{Math.round(own.progress * 100)}%</span> : held && <span class="value" role="status">Downloaded</span>}
-        {(active || !held) && (
+        {active && <progress value={own!.progress} aria-label={`Downloading ${game.name}`} />}
+        {active ? <span class="value">{Math.round(own!.progress * 100)}%</span> : kept && <span ref={status} class="value" role="status" tabIndex={-1}>Downloaded</span>}
+        {!kept && (
           <Button label={active ? `Cancel the ${game.name} download` : failed ? `Try again: ${game.name}` : `Download ${game.name}`}
-            disabled={!active && !!saving && !saving.failed}
+            disabled={!active && saving?.state === 'busy'}
             onClick={() => active ? lobby.cancelSaving() : void lobby.saveGame(game.id)}>
             {active ? 'Cancel' : failed ? 'Try again' : 'Download'}
           </Button>

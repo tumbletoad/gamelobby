@@ -45,6 +45,7 @@ async function host() {
     const sharing = await gamelobby.sharing()
     return sharing.on && sharing.port && sharing
   })).jsonValue()
+  if (options.lan && !addresses.length) throw new Error('This computer has no network address to share.')
   const invite = `http://${options.lan ? addresses[0] : '127.0.0.1'}:${port}/${await page.evaluate(() => location.hash)}`
   say({ event: 'ready', invite, ...(options.lan && { addresses }), pid: app.pid })
 

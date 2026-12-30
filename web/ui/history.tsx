@@ -6,7 +6,7 @@ import { Notice, Switch } from './controls'
 const words: Record<Round['outcome'], string> = { won: 'Won', lost: 'Lost', draw: 'Draw', practice: 'Practice' }
 const when = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
 
-export function History({ lobby, state: { rounds, profile, desktop, problem } }: { lobby: Lobby; state: State }) {
+export function History({ lobby, state: { rounds, recording, desktop, problem } }: { lobby: Lobby; state: State }) {
   return (
     <div class="scroll"><div class="page narrow">
       <h1 tabIndex={-1}>History</h1>
@@ -18,7 +18,7 @@ export function History({ lobby, state: { rounds, profile, desktop, problem } }:
             <label for="record">Keep a history</label>
             <p>Game, map, date and your own result. Never who you played with.</p>
           </div>
-          <Switch id="record" checked={profile.record} onChange={record => lobby.remember({ record })} />
+          <Switch id="record" checked={recording} onChange={lobby.keepHistory} />
         </div>
       </section>
       {rounds.length ? (
@@ -41,7 +41,7 @@ export function History({ lobby, state: { rounds, profile, desktop, problem } }:
             ))}
           </ul>
         </section>
-      ) : <p class="note empty">{profile.record ? 'Finish a round and it appears here.' : 'Nothing is recorded while this is off.'}</p>}
+      ) : <p class="note empty">{recording ? 'Finish a round and it appears here.' : 'Nothing is recorded while this is off.'}</p>}
     </div></div>
   )
 }

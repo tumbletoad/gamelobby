@@ -98,8 +98,8 @@ const scenarios: Record<string, () => Promise<void>> = {
     for (const [page, outcome, score] of [[host, 'Lost', '0'], [guest, 'Won', '2']] as const) {
       await button(page, 'History').click()
       await rows(page).filter({ hasText: outcome }).filter({ hasText: 'Relay' }).filter({ hasText: 'Score ' + score }).waitFor()
-      const stored = await page.evaluate(() => localStorage.getItem('gamelobby.rounds')!)
-      assert.deepEqual(Object.keys(JSON.parse(stored)[0]).sort(), ['at', 'game', 'map', 'outcome', 'score', 'stats'])
+      const stored = await page.evaluate(() => Object.entries(localStorage).find(([key]) => key.startsWith('gamelobby.round.'))![1] as string)
+      assert.deepEqual(Object.keys(JSON.parse(stored)).sort(), ['at', 'game', 'map', 'outcome', 'score', 'stats'])
       assert.doesNotMatch(stored, /Morgan|River|join|http/)
       await page.locator('.rail .party').click()
     }
@@ -115,7 +115,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     await button(host, 'Clear history').click()
     await button(host, 'Clear all?').click()
     await rows(host).waitFor({ state: 'detached' })
-    assert.equal(await host.evaluate(() => localStorage.getItem('gamelobby.rounds')), null)
+    assert.equal(await host.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('gamelobby.round.')).length), 0)
     const files = guest.getByRole('region', { name: 'Downloads' })
     await files.getByText(/MB$/).waitFor()
     await button(guest, 'Clear game files').click()
@@ -258,18 +258,61 @@ const scenarios: Record<string, () => Promise<void>> = {
 
     mode = 'pass'
     asked.length = 0
-    await button(page, 'Download Signal').click()
+    await button(page, 'Download Signal').press('Enter')
     await files.locator('.setting', { hasText: 'Signal' }).getByText('Downloaded', { exact: true }).waitFor()
     assert.equal(await button(page, 'Download Signal').count(), 0)
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Downloaded', 'the keyboard keeps its place')
     const cores: Record<string, { digest: string }[]> = await page.evaluate(() => fetch('/cores.json').then(response => response.json()))
     const own = cores.signal!.map(file => '/files/' + file.digest.replaceAll('+', '-').replaceAll('/', '_'))
     assert.deepEqual([...new Set(asked.filter(path => path !== '/cores.json'))].filter(path => !own.includes(path)), [], 'only the core, never a map')
+    // Without the list of games, what was known still holds, also on a return to this page.
+    await page.route('**/cores.json', route => route.abort())
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await button(page, 'Games').click()
+    await button(page, 'Settings').click()
+    await page.waitForTimeout(300)
+    await files.locator('.setting', { hasText: 'Signal' }).getByText('Downloaded', { exact: true }).waitFor()
+    await page.unroute('**/cores.json')
     await page.reload()
     await button(page, 'Settings').click()
     await files.locator('.setting', { hasText: 'Signal' }).getByText('Downloaded', { exact: true }).waitFor()
-    await button(page, 'Clear game files').click()
-    await button(page, 'Clear all?').click()
+    const other = await page.context().newPage()
+    await other.goto(base)
+    await button(other, 'Settings').click()
+    await button(other, 'Clear game files').click()
+    await button(other, 'Clear all?').click()
+    await button(other, 'Download Signal').waitFor()
     await button(page, 'Download Signal').waitFor()
+  },
+
+  /** A browser that saves nothing says so where the player is, and never claims otherwise. */
+  async unsaved() {
+    const page = await create('Roos')
+    await button(page, 'Launch').click()
+    await playing(page)
+    await page.evaluate(() => { Storage.prototype.setItem = () => { throw new Error('Quota') } })
+    await button(page, 'Preferences').click()
+    const volume = page.getByRole('spinbutton', { name: 'Volume' })
+    await volume.press('ArrowUp')
+    const notice = page.getByRole('alert').filter({ hasText: 'Nothing can be saved' })
+    await notice.waitFor()
+    await button(page, 'Close').click()
+    for (let tap = 0; tap < 3; tap++) await game(page).getByText('Tap').click()
+    await button(page, 'Rematch').waitFor()
+    await notice.waitFor()
+    await button(page, 'Dismiss').click()
+    await notice.waitFor({ state: 'detached' })
+    await button(page, 'History').click()
+    assert.equal(await page.locator('.rounds li').count(), 0)
+    const record = page.getByRole('switch', { name: 'Keep a history' })
+    await record.click()
+    await page.getByRole('alert').filter({ hasText: 'stays off until you close' }).waitFor()
+    assert.equal(await record.isChecked(), false)
+    const other = await page.context().newPage()
+    await other.goto(base)
+    await other.evaluate(() => localStorage.clear())
+    await page.waitForTimeout(300)
+    assert.equal(await record.isChecked(), false, 'an unsaved choice still holds here')
   },
 
   /** Two windows of one browser share the history, but each stays its own player. */
@@ -301,8 +344,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     await button(two, 'History').click()
     assert.equal(await two.getByRole('switch', { name: 'Keep a history' }).isChecked(), false)
     assert.equal(await two.locator('.rounds li').count(), 1, 'nothing is recorded after the other window switched it off')
-    assert.equal(await two.evaluate(() => JSON.parse(localStorage.getItem('gamelobby.profile')!).record), false)
-    // A failed deletion keeps the rounds in view and says so.
+        // A failed deletion keeps the rounds in view and says so.
     await one.evaluate(() => { Storage.prototype.removeItem = () => { throw new Error('Blocked') } })
     await button(one, 'Clear history').click()
     await button(one, 'Clear all?').click()

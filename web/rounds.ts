@@ -14,7 +14,10 @@ export interface Round {
   stats: { label: string; value: number }[]
 }
 
-export const roundsKey = 'gamelobby.rounds'
+// Every round is an entry of its own, and so is the choice to keep none. Windows of one browser
+// never write back what they read, so a round, a deletion and a choice cannot undo each other.
+const prefix = 'gamelobby.round.'
+const offKey = 'gamelobby.history-off'
 const limit = 50
 // As the game manifest allows them.
 const labelLimit = 80
@@ -33,11 +36,24 @@ export function roundOf(catalog: Catalog, { match, winner, scores, stats, practi
   }
 }
 
-// Storage can be blocked, edited or written by another version. Keep what still reads as a round.
+const keys = () => Object.keys(localStorage).filter(key => key.startsWith(prefix))
+
+/** Whether a storage event concerns the history. Without a key everything was cleared. */
+export const isHistory = (key: string | null) => key === null || key === offKey || key.startsWith(prefix)
+
+// Storage can be blocked, edited or written by another version. Keep only what this version would write itself.
+function stored(): { key: string; round: Round }[] {
+  return keys().flatMap(key => {
+    const text = localStorage.getItem(key) ?? ''
+    const round = readRound(text)
+    return round && JSON.stringify(round) === text ? [{ key, round }] : []
+  }).sort((a, b) => b.round.at - a.round.at).slice(0, limit)
+}
+
+/** Newest first. */
 export function loadRounds(): Round[] {
   try {
-    const stored: unknown = JSON.parse(localStorage.getItem(roundsKey) ?? '[]')
-    return Array.isArray(stored) ? stored.flatMap(readRound).slice(0, limit) : []
+    return stored().map(({ round }) => round)
   } catch {
     return []
   }
@@ -45,30 +61,53 @@ export function loadRounds(): Round[] {
 
 const labelled = (text: unknown) => typeof text === 'string' && text.length <= labelLimit
 
-/** Builds the round anew, so nothing else that sits in storage survives the next save. */
-function readRound(round: Round | null): Round[] {
-  if (!round || !Number.isFinite(round.at) || Math.abs(round.at) >= 8.64e15 || !Number.isFinite(round.score) ||
-    !labelled(round.game) || !labelled(round.map) || !outcomes.includes(round.outcome) ||
-    !Array.isArray(round.stats) || round.stats.length > statLimit ||
-    !round.stats.every(stat => labelled(stat?.label) && Number.isFinite(stat.value))) return []
-  const { at, game, map, outcome, score, stats } = round
-  return [{ at, game, map, outcome, score, stats: stats.map(({ label, value }) => ({ label, value })) }]
+function readRound(text: string): Round | null {
+  try {
+    const { at, game, map, outcome, score, stats }: Round = JSON.parse(text)
+    if (!Number.isFinite(at) || Math.abs(at) >= 8.64e15 || !Number.isFinite(score) || !labelled(game) || !labelled(map) ||
+      !outcomes.includes(outcome) || !Array.isArray(stats) || stats.length > statLimit ||
+      !stats.every(stat => labelled(stat?.label) && Number.isFinite(stat.value))) return null
+    return { at, game, map, outcome, score, stats: stats.map(({ label, value }) => ({ label, value })) }
+  } catch {
+    return null
+  }
 }
 
-/** Newest first. Reads again before writing, because another window may have added one. False when it was not kept. */
-export function addRound(round: Round): boolean {
+/** False when it was not kept. */
+export function addRound({ at, game, map, outcome, score, stats }: Round): boolean {
   try {
-    localStorage.setItem(roundsKey, JSON.stringify([round, ...loadRounds()].slice(0, limit)))
+    localStorage.setItem(prefix + at + '.' + Math.random().toString(36).slice(2), JSON.stringify({ at, game, map, outcome, score, stats }))
+    const kept = new Set(stored().map(({ key }) => key))
+    for (const key of keys()) if (!kept.has(key)) localStorage.removeItem(key)
     return true
   } catch {
     return false
   }
 }
 
-/** False when the rounds are still there. */
+/** False when some rounds are still there. */
 export function clearRounds(): boolean {
   try {
-    localStorage.removeItem(roundsKey)
+    for (const key of keys()) localStorage.removeItem(key)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function keepsHistory(): boolean {
+  try {
+    return localStorage.getItem(offKey) === null
+  } catch {
+    return false
+  }
+}
+
+/** False when the choice was not saved. */
+export function keepHistory(on: boolean): boolean {
+  try {
+    if (on) localStorage.removeItem(offKey)
+    else localStorage.setItem(offKey, '1')
     return true
   } catch {
     return false
