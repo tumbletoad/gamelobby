@@ -22,7 +22,30 @@ test('a map selects rules while the game, player and local fields stay distinct'
   assert.ok(!validSettings([], null))
 })
 
-test('only maps that want equal teams describe how to fill open seats', () => {
+test('individual fill names a single game setting for the total number of players', () => {
+  const game = definition()
+  const [solo, team] = game.maps
+  const field = { id: 'crew', label: 'Crew', kind: 'number' as const, min: 0, max: 12, step: 1, default: 6 }
+  game.settings.push(field)
+  Object.assign(solo, { fill: field.id })
+  assert.equal(validateGame(game), game) // The game can request more than this map holds.
+  for (const fill of ['', null, false, 1, {}, 'missing', 'practice', 'goal', 'badge', 'volume']) {
+    Object.assign(solo, { fill })
+    assert.throws(() => validateGame(game), /fill/)
+  }
+  Object.assign(solo, { fill: field.id })
+  for (const change of [{ min: -1 }, { step: 0.5 }, { default: 6.000000001 }]) {
+    game.settings = [{ ...field, ...change }]
+    assert.throws(() => validateGame(game), /fill/)
+  }
+  game.settings = [field]
+  Object.assign(team, { fill: field.id })
+  assert.throws(() => validateGame(game), /fill/)
+  team.teamBalance = { target: 'equal', fill: field.id }
+  assert.throws(() => validateGame(game), /fill/)
+})
+
+test('teamBalance applies only to maps that want equal teams', () => {
   const game = definition()
   const map = game.maps[0]
   const balance = (value: unknown) => Object.assign(map, { teamBalance: value })

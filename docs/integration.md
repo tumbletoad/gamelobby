@@ -37,6 +37,8 @@ If a map plays best with equal sides, add `"teamBalance": { "target": "equal" }`
 
 The usual launch rules still apply. `minPlayers` counts humans. When the minimum is at least the number of teams, every team needs a human before launch. Bots can fill places only after those checks pass. Set a lower minimum if your map supports empty human sides or solo practice.
 
+On a map without teams, add `"fill": "crew"` to the map if the game adds bots to reach a chosen number of players. Name a nonnegative whole-number **game** setting. Zero turns bots off. Cap the total at `maxPlayers` and keep every human. For example, with `crew` set to 6, two friends face four bots. If a third friend joins before launch, three bots join instead. The rule lets the lobby show a count while the seats stay open. The game must create the matching roster.
+
 If the game can fill short teams with bots, name the game setting that controls this. For example, `"teamBalance": { "target": "equal", "fill": "crew" }` refers to the game's `crew` setting. The ID has no special meaning outside this map.
 
 - A toggle enables or disables filling. A nonnegative whole number requests a minimum total number of players, including humans. Zero turns filling off.

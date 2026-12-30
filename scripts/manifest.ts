@@ -30,6 +30,11 @@ function settings(fields: Setting[]) {
   }
 }
 
+function playerCount(field: Setting | undefined) {
+  return field?.kind === 'number' && field.min >= 0 &&
+    [field.min, field.max, field.step, field.default].every(Number.isInteger)
+}
+
 /** Structural checks are shared with manifest editors. Cross-field checks run at build time. */
 export function validateGame(source: unknown): GameDefinition {
   if (!validator(source)) {
@@ -46,6 +51,12 @@ export function validateGame(source: unknown): GameDefinition {
     if (stats.length > statLimit) throw new Error(`Game and map share a limit of ${statLimit} stats for ${map.id}`)
     distinct('stat', stats)
     distinct('team', map.teams)
+    if (map.fill) {
+      if (map.teams.length) throw new Error(`Map fill needs individual play on ${map.id}. Use teamBalance.fill for teams.`)
+      if (!playerCount(source.settings.find(setting => setting.id === map.fill))) {
+        throw new Error(`Map fill on ${map.id} must name a nonnegative integer game setting: ${map.fill}`)
+      }
+    }
     if (map.teamBalance) {
       if (map.teams.length < 2 || map.teams.length > map.maxPlayers) {
         throw new Error(`teamBalance needs at least two teams and a place for each on ${map.id}`)
@@ -53,9 +64,7 @@ export function validateGame(source: unknown): GameDefinition {
       const { fill } = map.teamBalance
       if (fill) {
         const field = source.settings.find(setting => setting.id === fill)
-        const count = field?.kind === 'number' && field.min >= 0 &&
-          [field.min, field.max, field.step, field.default].every(Number.isInteger)
-        if (!count && field?.kind !== 'toggle') {
+        if (!playerCount(field) && field?.kind !== 'toggle') {
           throw new Error(`teamBalance.fill on ${map.id} must name a toggle or nonnegative integer game setting: ${fill}`)
         }
       }

@@ -122,6 +122,10 @@
         "stats": { "$ref": "#/properties/stats" },
         "minPlayers": { "$ref": "#/$defs/playerCount" },
         "maxPlayers": { "$ref": "#/$defs/playerCount" },
+        "fill": {
+          "description": "On maps without teams, name the whole-number game setting for the desired total of humans and bots. Zero disables bots.",
+          "$ref": "#/$defs/id"
+        },
         "teamBalance": {
           "description": "Warn about unequal sides. If specified, fill names a game setting that adds bots to smaller teams.",
           "type": "object",
