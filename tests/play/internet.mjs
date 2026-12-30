@@ -6,25 +6,23 @@ import { randomBytes } from 'node:crypto'
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, unlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve, sep } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { gunzipSync } from 'node:zlib'
 import { chromium } from 'playwright-core'
 import { stage as stageDesktop } from '../../desktop/scripts/build.mjs'
-import { listenRelay } from '../../relay/service.ts'
-import { exportSite } from '../../scripts/relay.ts'
+import { stageRelay } from '../../scripts/relay.ts'
 import { stage } from '../../scripts/stage.ts'
 import { makeFixture } from '../packages/fixture.ts'
 import { disposableTLS } from '../relay/tls.ts'
 import { utilityForTest } from '../relay/utility.ts'
 import { arena } from './arena.mjs'
+import { startOperator } from './operator.mjs'
 import { button, exercise, visit } from './seat.mjs'
 
 const { values } = parseArgs({ options: {
   dist: { type: 'string', default: 'dist' }, fixture: { type: 'boolean' }
 } })
-const local = '127.0.0.1'
 const root = await realpath(tmpdir())
 const work = await mkdtemp(join(root, 'gamelobby-internet-'))
 const dist = values.fixture ? join(work, 'site') : resolve(values.dist)
@@ -35,10 +33,21 @@ const operator = join(work, 'operator')
 const key = randomBytes(32).toString('base64url')
 let desktop, relay, browser
 const errors = []
+let interrupted = false
+function interrupt() {
+  interrupted = true
+  // Closing these pages also wakes an active assertion or navigation.
+  void browser?.close().catch(() => {})
+  void desktop?.page?.close().catch(() => {})
+}
+function checkInterrupted() {
+  if (interrupted) throw new Error('Test interrupted')
+}
+for (const name of ['SIGINT', 'SIGTERM']) process.on(name, interrupt)
 
 async function prepare(certificate) {
   if (values.fixture) await stage(dist, [await makeFixture(join(work, 'fixture'))])
-  await exportSite(operator, dist)
+  await stageRelay(operator, dist)
   await stageDesktop(dist, appDir)
   const lobby = join(appDir, 'lobby')
   await cp(await utilityForTest(lobby, certificate), join(lobby, 'server.mjs'))
@@ -85,7 +94,8 @@ async function afterUpdate(link, host) {
   assert.deepEqual(replies, [409])
   assert.equal((await page.context().cookies()).length, 0)
   assert.equal((await internet(host)).guests.length, 0)
-  await page.getByLabel('Your name').fill('Kit')
+  await page.getByText('GameLobby was updated. Press Join party again.').waitFor()
+  assert.equal(await page.getByLabel('Your name').inputValue(), 'Kit')
   await button(page, 'Join party').click()
   await page.getByRole('heading', { name: "Morgan's party" }).waitFor()
   assert.deepEqual(replies, [409, 200])
@@ -97,17 +107,19 @@ async function rehearse() {
   const electron = createRequire(resolve('desktop/package.json'))('electron')
   const { certificate, privateKey, spki } = await disposableTLS()
   await prepare(certificate)
-  relay = await listenRelay(pathToFileURL(operator + sep), {
-    origin: 'https://' + local + ':0', bind: local, key, certificate, privateKey
-  })
+  checkInterrupted()
+  relay = await startOperator(work, operator, key, certificate, privateKey)
   const { origin } = relay
   await mkdir(data)
   await writeFile(join(data, 'internet.json'), JSON.stringify({ origin, key }), { mode: 0o600 })
   process.env.GAMELOBBY_WORK = work
   process.env.GAMELOBBY_COMMAND = JSON.stringify([electron, appDir, '--mute-audio'])
   const { launch, until } = await import('../../desktop/tests/app.mjs')
+  checkInterrupted()
   desktop = await launch({ data })
+  checkInterrupted()
   await desktop.attach()
+  checkInterrupted()
   const host = desktop.page
   let room
   host.on('pageerror', e => errors.push(e.message))
@@ -118,8 +130,10 @@ async function rehearse() {
   }))
   browser = await chromium.launch({
     channel: process.env.BROWSER_CHANNEL || 'chrome',
+    handleSIGINT: false, handleSIGTERM: false,
     args: ['--no-proxy-server', '--mute-audio', '--ignore-certificate-errors-spki-list=' + spki]
   })
+  checkInterrupted()
   console.log('Chrome', browser.version(), values.fixture ? 'test game' : 'Arena')
   await host.getByLabel('Your name').fill('Morgan')
   await button(host, 'Create party').first().click()
@@ -205,7 +219,9 @@ async function rehearse() {
   // Someone else has opened the invitation in time, but has yet to join.
   const late = await browser.newPage()
   late.on('pageerror', e => errors.push(e.message))
-  await late.goto(await copyLink())
+  const decorated = new URL(await copyLink())
+  decorated.search = '?source=message'
+  await late.goto(decorated.href)
   await late.getByLabel('Your name').fill('Jules')
   await toggle(host).uncheck()
   await replacement.getByRole('heading', { name: 'Ask for a new link' }).waitFor()
@@ -225,8 +241,8 @@ try {
   await rehearse()
 } catch (error) {
   // A browser navigation error could contain a temporary URL. Do not copy it to a test log.
-  const text = error instanceof Error ? error.stack : String(error)
-  console.error(text.replace(/[\w-]{43,}/g, '[redacted]'))
+  const message = error instanceof Error ? error.stack : String(error)
+  for (const text of [message, ...errors]) console.error(String(text).replace(/[\w-]{43,}/g, '[redacted]'))
   process.exitCode = 1
 } finally {
   for (const close of [() => browser?.close(), () => desktop?.stop(), () => relay?.close()]) {
@@ -238,4 +254,6 @@ try {
   if (dirname(await realpath(work)) === root) {
     await rm(work, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 })
   }
+  for (const name of ['SIGINT', 'SIGTERM']) process.off(name, interrupt)
+  if (interrupted) process.exitCode = 1
 }

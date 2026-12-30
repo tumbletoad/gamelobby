@@ -25,7 +25,9 @@ Repeat with different players hosting. Try solo practice, an odd number of playe
 
 ### Optional private relay
 
-`npm run test:internet -- --fixture` uses a small game for a quick check. `npm run test:internet` uses the real desktop source, local HTTPS operator, Chrome and the built Arena. These tests run without an external operator, put the test clipboard in a disposable folder and trust a temporary certificate only in the participating clients. See the [relay guide](../relay/README.md) before trying remote hosting.
+`npm run test:internet -- --fixture` uses a small game for a quick check. `npm run test:internet` uses the desktop source, packaged HTTPS operator, Chrome and the built Arena. These tests run without an external operator, put the test clipboard in a disposable folder and trust a temporary certificate only in the participating clients. See the [relay guide](../relay/README.md) before trying remote hosting.
+
+Use a fresh build for the rehearsal. The operator package checks the compiled host, worker, relay and staged game modules against the release. A change to one of them requires a rebuild. The test desktop pins the temporary certificate in its own copy of the utility. Test the final packaged app separately.
 
 Leave LAN sharing off. Compare the host and guest results, renew sharing during a party, and stop it during a rematch. The host should keep playing. Check the separate case of a guest opening an invitation and waiting until after Stop to press Join. An outdated tab should refresh before spending a valid invitation. Restarting the operator ends the sharing session. A page refresh after joining loses that seat's credentials.
 
