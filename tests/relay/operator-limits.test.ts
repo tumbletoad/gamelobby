@@ -171,7 +171,15 @@ test('a guest who keeps coming back cannot flood the desktop that everyone share
   for (let i = 0; i < 20; i++) {
     const again = await greet({ key: pass.key })
     // Settles at once, as a fast desktop would, so that only the limit slows the guest down.
-    await Promise.race([once(host.socket, 'message'), again.closed()])
+    if (!host.inbox.length && again.code === undefined) {
+      const cancel = new AbortController()
+      const options = { signal: AbortSignal.any([cancel.signal, AbortSignal.timeout(4000)]) }
+      try {
+        await Promise.race([once(host.socket, 'message', options), once(again.socket, 'close', options)])
+      } finally {
+        cancel.abort() // Drop the losing listener before trying again.
+      }
+    }
     if (!host.inbox.length) continue
     host.tell({ type: 'release', slot, pair: (await host.hear('pair')).pair })
     pairs++
