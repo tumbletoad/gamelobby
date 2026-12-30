@@ -1,6 +1,6 @@
 import { validSettings, type Catalog, type Game, type MapDefinition } from '../../sdk/catalog'
 import {
-  partyLimit, record, scoreRoster, stateLimit, tokenPattern, validName, validResult, validRoundInfo, validScores,
+  partyLimit, record, scoreRoster, stateLimit, tokenPattern, validName, validPercent, validResult, validRoundInfo, validScores,
   type ErrorEvent, type Match, type Notice, type Player, type Result, type Room, type Settings, type StateNotice
 } from '../../shared/protocol'
 
@@ -13,7 +13,7 @@ const matchFields = new Set([...selectedFields, 'id'])
 const scoreFields = ['match', 'scores', 'teamScores', 'computerPlayers', 'practice']
 const resultFields = new Set([...scoreFields, 'winner', 'stats'])
 const liveFields = new Set(['type', 'base', 'ping', 'scores', 'teamScores'])
-const roomFields = new Set([...selectedFields, ...scoreFields, 'code', 'phase', 'ready', 'disconnected', 'ping',
+const roomFields = new Set([...selectedFields, ...scoreFields, 'code', 'phase', 'ready', 'loading', 'disconnected', 'ping',
   'startedAt', 'result', 'note'])
 
 function only(value: Record<string, unknown>, fields: Set<string>) {
@@ -74,6 +74,11 @@ function validRoom(catalog: Catalog, value: unknown, selfId: string): value is R
       !subset(disconnected) || disconnected.includes(selfId) || !subset(ready) ||
       !record(ping) || Object.keys(ping).length !== ids.size || !Object.entries(ping).every(([id, n]) =>
         ids.has(id) && (n === null || (typeof n === 'number' && Number.isSafeInteger(n) && n >= 0)))) return false
+  if (value.loading !== undefined) {
+    if (phase !== 'loading' || !record(value.loading) || !Object.entries(value.loading).every(([id, report]) =>
+      ids.has(id) && !ready.includes(id) && record(report) && Object.keys(report).length === 2 &&
+      (report.step === 'download' || report.step === 'prepare') && validPercent(report.percent))) return false
+  }
   if (phase === 'lobby') {
     return match === null && startedAt === null && ready.length === 0 &&
       validScores(scores, []) && validScores(teamScores, []) && (result === null || resultFits(catalog, result))

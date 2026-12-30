@@ -132,6 +132,62 @@ test('a 60 Hz game can send the twelve inputs accumulated during a 200 ms hitch'
   } finally { close() }
 })
 
+test('a reconnect sends just the latest loading milestone and never displaces ready', async t => {
+  const { leader, url, code, server } = await lobby(t, 1)
+  const routes: Duplex[] = []
+  server.on('upgrade', (_req, socket) => { routes.push(socket) })
+  const seen = new EventEmitter()
+  let id = '', matchId = '', drops = 0
+  const errors: string[] = []
+  const guest = connectRoom(catalog, {
+    onOpen() { if (!id) guest.send({ type: 'join', name: 'Guest', code }) },
+    onEvent(event) {
+      if (event.type === 'error') errors.push(event.code)
+      if (event.type !== 'state') return
+      id = event.selfId
+      if (event.room.match) matchId = event.room.match.id
+      if (event.room.phase === 'loading') seen.emit(event.room.loading?.[id] ? 'reported' : 'loading', event.room)
+    },
+    onReconnecting() {
+      if (++drops === 2) guest.send({ type: 'ready', matchId })
+      guest.send({ type: 'progress', matchId, percent: 99 })
+      guest.send({ type: 'preparing', matchId, percent: 71 })
+      guest.send({ type: 'preparing', matchId, percent: 63 })
+      guest.send({ type: 'progress', matchId, percent: 100 })
+    },
+    onClose(reason) { errors.push(reason) }
+  }, url)
+  const loading = async (event = 'loading'): Promise<Room> =>
+    (await once(seen, event, { signal: AbortSignal.timeout(6000) }))[0]
+  try {
+    await leader.state('lobby')
+    const started = loading()
+    leader.send({ type: 'launch' })
+    assert.deepEqual(await started, await leader.state('loading'))
+    const sent = t.mock.method(WebSocket.prototype, 'send')
+    routes[0].destroy()
+    assert.deepEqual((await leader.state('loading')).disconnected, [id])
+    assert.deepEqual((await leader.state('loading')).disconnected, [])
+    const [reported, latest] = await Promise.all([loading('reported'), leader.state('loading')])
+    assert.deepEqual(latest.loading, { [id]: { step: 'prepare', percent: 71 } })
+    assert.deepEqual(reported, latest)
+    routes[1].destroy()
+    assert.deepEqual((await leader.state('loading')).disconnected, [id])
+    assert.deepEqual((await leader.state('loading')).loading, latest.loading)
+    const ready = await leader.state('loading')
+    assert.deepEqual(ready.ready, [id])
+    assert.equal(ready.loading, undefined)
+    const commands = sent.mock.calls.map(call => JSON.parse(String(call.arguments[0])))
+    assert.deepEqual(commands.filter(c => c.matchId), [
+      { type: 'preparing', matchId, percent: 71 }, { type: 'ready', matchId }
+    ])
+    assert.deepEqual(errors, [])
+  } finally {
+    guest.close()
+    for (const route of routes) route.destroy()
+  }
+})
+
 test('a guest missing a score change gets the whole room on resume, then follows new updates', async t => {
   const { leader, id, routes, games, matchId, playing, close, errors, counts } = await pair(t)
   try {

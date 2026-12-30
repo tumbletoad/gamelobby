@@ -142,27 +142,106 @@ test('slow loading returns the same party to the room and cancels the old launch
   assert.notEqual(await launch(clients), id)
 })
 
-test('only new per-player progress refreshes the idle timer and no progress is broadcast', async t => {
+test('loading reports belong to their sender, coalesce across players and never signal readiness', async t => {
+  const { clients, leader, games } = await lobby(t)
+  const guest = clients[1]
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const matchId = await launch(clients)
+  for (const type of ['progress', 'preparing'] as const) {
+    for (const percent of [-1, 101, 2.5, '4', null]) await guest.rejected(JSON.stringify({ type, matchId, percent }))
+    await guest.rejected(JSON.stringify({ type, percent: 40 }))
+  }
+  leader.send({ type: 'progress', matchId, percent: 0 })
+  guest.send({ type: 'progress', matchId, percent: 12 })
+  guest.socket.send(JSON.stringify({ type: 'progress', matchId, percent: 100, playerId: leader.id }))
+  for (const c of clients) assert.deepEqual(await c.drain(), [])
+  t.mock.timers.tick(999)
+  for (const c of clients) assert.deepEqual(await c.drain(), [])
+  t.mock.timers.tick(1)
+  assert.deepEqual((await state(clients, 'loading')).loading, {
+    [leader.id]: { step: 'download', percent: 0 }, [guest.id]: { step: 'download', percent: 100 }
+  })
+
+  leader.send({ type: 'preparing', matchId, percent: 100 })
+  guest.send({ type: 'preparing', matchId, percent: 0 })
+  guest.send({ type: 'progress', matchId, percent: 100 })
+  for (const c of clients) assert.deepEqual(await c.drain(), [])
+  t.mock.timers.tick(1000)
+  const preparing = await state(clients, 'loading')
+  assert.deepEqual(preparing.loading, {
+    [leader.id]: { step: 'prepare', percent: 100 }, [guest.id]: { step: 'prepare', percent: 0 }
+  })
+  assert.deepEqual(preparing.ready, [])
+  assert.equal(games.length, 0)
+  guest.send({ type: 'preparing', matchId, percent: 83 })
+  guest.send({ type: 'preparing', matchId, percent: 82 })
+  assert.deepEqual(await guest.drain(), [])
+  leader.send({ type: 'ready', matchId })
+  assert.deepEqual((await state(clients, 'loading')).loading, { [guest.id]: { step: 'prepare', percent: 83 } })
+  leader.send({ type: 'preparing', matchId, percent: 100 })
+  leader.send({ type: 'progress', matchId, percent: 72 })
+  assert.deepEqual(await leader.drain(), [])
+  t.mock.timers.tick(1000)
+  for (const c of clients) assert.deepEqual(await c.drain(), [])
+  guest.send({ type: 'ready', matchId })
+  assert.equal((await state(clients, 'loading')).loading, undefined)
+  assert.equal((await state(clients, 'playing')).loading, undefined)
+  assert.equal(games.length, 1)
+  guest.send({ type: 'preparing', matchId, percent: 100 })
+  assert.deepEqual(await guest.drain(), [])
+})
+
+test('a reconnect gets current loading reports and a retry gets none of them', async t => {
+  const { clients, leader, connect } = await lobby(t)
+  const guest = clients[1]
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const matchId = await launch(clients)
+  guest.send({ type: 'preparing', matchId, percent: 62 })
+  assert.deepEqual(await guest.drain(), [])
+  guest.socket.terminate()
+  const current = { [guest.id]: { step: 'prepare', percent: 62 } }
+  assert.deepEqual((await leader.state('loading')).loading, current)
+  const back = clients[1] = await connect()
+  back.send({ type: 'resume', token: guest.token })
+  assert.deepEqual((await state(clients, 'loading')).loading, current)
+  assert.equal(back.id, guest.id)
+  back.send({ type: 'preparing', matchId, percent: 78 })
+  back.send({ type: 'failed', matchId })
+  assert.equal((await state(clients, 'lobby')).loading, undefined)
+  const retry = await launch(clients)
+  back.send({ type: 'preparing', matchId, percent: 99 })
+  back.send({ type: 'progress', matchId, percent: 100 })
+  assert.deepEqual(await back.drain(), [])
+  t.mock.timers.tick(1000)
+  for (const c of clients) assert.deepEqual(await c.drain(), [])
+  await play(clients, retry)
+})
+
+test('only advancing milestones for unfinished seats refresh the loading idle timer', async t => {
   const { clients, leader } = await lobby(t)
   const guest = clients[1]
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const matchId = await launch(clients)
-  for (const percent of [0, -1, 101, 2.5]) await guest.rejected({ type: 'progress', matchId, percent })
-  t.mock.timers.tick(loadingIdleMs - 1)
-  leader.send({ type: 'progress', matchId, percent: 86 })
-  assert.deepEqual(await leader.drain(), [])
-  t.mock.timers.tick(loadingIdleMs - 1)
+  for (const [c, type, percent] of [[leader, 'progress', 86], [guest, 'progress', 1],
+    [leader, 'preparing', 0], [leader, 'preparing', 63]] as const) {
+    t.mock.timers.tick(loadingIdleMs - 1001)
+    c.send({ type, matchId, percent })
+    assert.deepEqual(await c.drain(), [])
+    t.mock.timers.tick(1000)
+    assert.equal((await state(clients, 'loading')).loading?.[c.id]?.percent, percent)
+  }
+  t.mock.timers.tick(loadingIdleMs - 1001)
+  leader.send({ type: 'preparing', matchId, percent: 63 })
+  leader.send({ type: 'preparing', matchId, percent: 62 })
+  leader.send({ type: 'progress', matchId, percent: 99 })
+  leader.send({ type: 'preparing', matchId: 'stale', percent: 100 })
   guest.send({ type: 'progress', matchId, percent: 1 })
-  assert.deepEqual(await guest.drain(), [])
-  t.mock.timers.tick(loadingIdleMs - 1)
-  leader.send({ type: 'progress', matchId, percent: 86 })
-  leader.send({ type: 'progress', matchId, percent: 64 })
-  leader.send({ type: 'progress', matchId: 'stale', percent: 100 })
-  assert.deepEqual(await leader.drain(), [])
-  assert.deepEqual(await guest.drain(), [])
+  for (const c of clients) assert.deepEqual(await c.drain(), [])
   t.mock.timers.tick(1)
   t.mock.timers.reset()
-  assert((await state(clients, 'lobby')).note)
+  const room = await state(clients, 'lobby')
+  assert(room.note)
+  assert.equal(room.loading, undefined)
 })
 
 test('even a moving progress bar cannot extend a launch past ten minutes', async t => {
@@ -170,9 +249,11 @@ test('even a moving progress bar cannot extend a launch past ten minutes', async
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const matchId = await launch(clients)
   for (let percent = 1; percent <= 9; percent++) {
-    t.mock.timers.tick(loadingLimitMs / 10)
-    leader.send({ type: 'progress', matchId, percent })
+    t.mock.timers.tick(loadingLimitMs / 10 - 1000)
+    leader.send({ type: percent < 5 ? 'progress' : 'preparing', matchId, percent })
     assert.deepEqual(await leader.drain(), [])
+    t.mock.timers.tick(1000)
+    assert.equal((await state(clients, 'loading')).loading?.[leader.id]?.percent, percent)
   }
   t.mock.timers.tick(loadingLimitMs / 10)
   t.mock.timers.reset()

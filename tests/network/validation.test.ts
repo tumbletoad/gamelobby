@@ -61,6 +61,31 @@ test('guests check the complete frozen match before handing it to a game', () =>
   }
 })
 
+test('optional loading milestones only describe real unfinished seats during loading', () => {
+  const room = fixture()
+  room.phase = 'loading'
+  room.startedAt = null
+  room.scores = {}
+  room.ready = [selfId]
+  const valid = { [otherId]: { step: 'prepare', percent: 0 } }
+  assert.ok(state(room))
+  for (const step of ['download', 'prepare']) for (const percent of [0, 7, 100]) {
+    const current = { ...room, loading: { [otherId]: { step, percent } } }
+    assert.deepEqual(state(current), { type: 'state', selfId, room: current })
+  }
+  const invalid = [null, [], 48, 'prepare', { step: 'download' }, { percent: 1 },
+    { step: 'verify', percent: 90 }, { step: 'prepare', percent: 32, text: 'extra' },
+    ...[-1, 101, 6.25, null, false, '0'].map(percent => ({ step: 'download', percent }))]
+  for (const loading of [null, [], false, { missing: valid[otherId] }, { [selfId]: valid[otherId] },
+    ...invalid.map(value => ({ [otherId]: value }))]) {
+    assert.equal(state({ ...room, loading }), null, JSON.stringify(loading))
+  }
+  assert.equal(state({ ...fixture(), loading: valid }), null)
+  const lobby = { ...room, phase: 'lobby', ready: [], match: null }
+  assert.ok(state(lobby))
+  assert.equal(state({ ...lobby, loading: valid }), null)
+})
+
 test('live values are complete replacements bound to the latest full playing room', () => {
   const read = noticeReader(catalog)
   const base = '1c2a00c3-85e3-49ec-8e74-88bd546ad997'

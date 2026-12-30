@@ -25,6 +25,8 @@ export interface Room extends Selection, RoundInfo {
   phase: 'lobby' | 'loading' | 'playing'
   match: Match | null
   ready: string[]
+  /** Only unfinished seats that have reported. Neither stage replaces ready. */
+  loading?: Record<string, LoadingReport>
   disconnected: string[]
   ping: Record<string, number | null>
   scores: Scores
@@ -46,9 +48,24 @@ export type Command =
   | { type: 'return' }
   | { type: 'leave' }
   | { type: 'progress'; matchId: string; percent: number }
+  | { type: 'preparing'; matchId: string; percent: number }
   | { type: 'ready'; matchId: string }
   | { type: 'failed'; matchId: string }
   | { type: 'data'; matchId: string; payload: Uint8Array }
+
+export interface LoadingReport {
+  step: 'download' | 'prepare'
+  percent: number
+}
+
+export function loadingReport(command: Extract<Command, { percent: number }>): LoadingReport {
+  return { step: command.type === 'progress' ? 'download' : 'prepare', percent: command.percent }
+}
+
+export function advancesLoading(previous: LoadingReport | undefined, next: LoadingReport) {
+  if (!previous) return true
+  return previous.step === next.step ? next.percent > previous.percent : next.step === 'prepare'
+}
 
 export interface ErrorEvent {
   type: 'error'
@@ -112,6 +129,10 @@ export function record(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== 'object') return false
   const prototype = Object.getPrototypeOf(value)
   return prototype === Object.prototype || prototype === null
+}
+
+export function validPercent(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 100
 }
 
 export function validName(name: string): boolean {

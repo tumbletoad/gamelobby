@@ -1,8 +1,8 @@
 import type { Catalog } from '../sdk/catalog'
 import { sharingExpired, sharingStopped } from '../relay/wire'
 import {
-  allowance, controlLimit, inputLimit, inputRate, matchHeader, packet, readPacket, reconnectWindow, revisionChanged, snapshotLimit,
-  type Command, type Event, type Room
+  advancesLoading, allowance, controlLimit, inputLimit, inputRate, loadingReport, matchHeader, packet, readPacket,
+  reconnectWindow, revisionChanged, snapshotLimit, type Command, type Event, type Room
 } from '../shared/protocol'
 import { noticeReader } from './network/validate'
 import { guestRoute, type Admission } from './network/internet'
@@ -26,7 +26,7 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
   let token: string | undefined
   let identity: { selfId: string; code: string } | undefined
   let active: { id: string; header: Uint8Array } | undefined
-  let pending: Extract<Command, { type: 'ready' | 'failed' }> | undefined
+  let pending: Extract<Command, { type: 'progress' | 'preparing' | 'ready' | 'failed' }> | undefined
   let phase: Room['phase'] | undefined
   let deadline = 0
   let attempts = 0
@@ -59,9 +59,13 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
   function send(command: Command) {
     if (closed) return
     if (command.type === 'leave') return stop()
-    // A one-shot loading event may fire while a broken connection is still being detected.
-    if ((command.type === 'ready' || command.type === 'failed') && phase === 'loading' &&
-        command.matchId === active?.id) pending = command
+    // Keep at most one update across a broken link. A late progress callback
+    // must never replace a ready or failed message.
+    if (phase === 'loading' && 'matchId' in command && command.matchId === active?.id) {
+      if (command.type === 'ready' || command.type === 'failed') pending = command
+      else if ('percent' in command && (!pending ||
+        'percent' in pending && advancesLoading(loadingReport(pending), loadingReport(command)))) pending = command
+    }
     if (!paired || deadline || socket?.readyState !== WebSocket.OPEN) return
     if (command.type === 'data') {
       const { payload } = command
@@ -128,6 +132,9 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
       pending = undefined
     }
     if (phase !== 'loading' || room.ready.includes(selfId)) pending = undefined
+    else if (pending && 'percent' in pending && !advancesLoading(room.loading?.[selfId], loadingReport(pending))) {
+      pending = undefined
+    }
     const resumed = deadline !== 0
     if (resumed) {
       deadline = 0

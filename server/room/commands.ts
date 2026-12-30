@@ -1,4 +1,4 @@
-import { controlLimit, record, tokenPattern, type Control, type Value } from '../../shared/protocol'
+import { controlLimit, record, tokenPattern, validPercent, type Control, type Value } from '../../shared/protocol'
 
 function scalar(value: unknown): value is Value {
   return typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value)
@@ -40,10 +40,10 @@ export function parseCommand(text: string): Control | null {
     case 'leave':
     case 'return':
       return { type }
-    case 'progress': {
+    case 'progress':
+    case 'preparing': {
       const { percent } = value
-      return typeof matchId === 'string' && typeof percent === 'number' && Number.isInteger(percent) &&
-        percent >= 1 && percent <= 100 ? { type, matchId, percent } : null
+      return typeof matchId === 'string' && validPercent(percent) ? { type, matchId, percent } : null
     }
     case 'ready':
     case 'failed':

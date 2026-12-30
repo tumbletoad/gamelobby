@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { accepts, defaults, type Catalog, type Game, type MapDefinition } from '../../sdk/catalog'
 import {
-  launchBlocker, loadingIdleMs, loadingLimitMs, matchHeader, packet, readPacket, inputLimit, reconnectWindow, validName,
-  scoreRoster, validResult, validRoundInfo, validScores, type Control, type ErrorEvent, type LiveNotice, type Notice, type Room,
-  type Scores, type Settings
+  advancesLoading, inputLimit, launchBlocker, loadingIdleMs, loadingLimitMs, loadingReport, matchHeader, packet,
+  readPacket, reconnectWindow, scoreRoster, validName, validResult, validRoundInfo, validScores, type Control,
+  type ErrorEvent, type LiveNotice, type LoadingReport, type Notice, type Room, type Scores, type Settings
 } from '../../shared/protocol'
 import { resultDetail } from './diagnostic'
 import type { Dispatch, Host } from './host'
@@ -48,7 +48,7 @@ export class Party {
   private readonly members = new Map<string, Member>()
   private loadingTimer?: NodeJS.Timeout
   private loadingDeadline?: NodeJS.Timeout
-  private readonly progress = new Map<string, number>()
+  private loadingNotice?: NodeJS.Timeout
   private dispatch?: Dispatch
   private header?: Uint8Array
   private base?: string
@@ -64,6 +64,8 @@ export class Party {
   }
 
   private broadcast() {
+    // This state already carries any queued loading updates.
+    this.cancelLoadingNotice()
     // A reconnect, departure or any other structural change gets a new reference.
     this.base = this.room.phase === 'playing' ? randomUUID() : undefined
     for (const [selfId, { peer }] of this.members) peer?.write({ type: 'state', selfId, room: this.room, base: this.base })
@@ -210,12 +212,27 @@ export class Party {
   private stopLoading() {
     clearTimeout(this.loadingTimer)
     clearTimeout(this.loadingDeadline)
-    this.progress.clear()
+    this.cancelLoadingNotice()
+    delete this.room.loading
   }
 
-  private advanced(id: string, percent: number) {
-    if ((this.progress.get(id) ?? 0) >= percent) return
-    this.progress.set(id, percent)
+  private cancelLoadingNotice() {
+    clearTimeout(this.loadingNotice)
+    this.loadingNotice = undefined
+  }
+
+  private progress(id: string, report: LoadingReport) {
+    const room = this.room
+    if (room.ready.includes(id)) return
+    const reports = room.loading ??= {}
+    if (!advancesLoading(reports[id], report)) return
+    reports[id] = report
+    this.advanced()
+    // Share one timer across both stages and all seats. A burst cannot postpone delivery.
+    this.loadingNotice ??= setTimeout(() => this.broadcast(), 1000)
+  }
+
+  private advanced() {
     clearTimeout(this.loadingTimer)
     this.loadingTimer = setTimeout(this.timedOut, loadingIdleMs)
   }
@@ -303,14 +320,18 @@ export class Party {
     const { game, map } = this.selected
     if ('matchId' in command) {
       if (phase !== 'loading' || command.matchId !== room.match?.id) return
-      if (command.type === 'progress') {
-        this.advanced(id, command.percent)
+      if (command.type === 'progress' || command.type === 'preparing') {
+        this.progress(id, loadingReport(command))
         return
       }
       if (command.type === 'failed') this.reset(`${player.name} could not load the game.`)
       else {
         if (room.ready.includes(id)) return
-        this.advanced(id, 100)
+        if (room.loading) {
+          delete room.loading[id]
+          if (!Object.keys(room.loading).length) delete room.loading
+        }
+        this.advanced()
         room.ready.push(id)
         this.tryStart()
       }

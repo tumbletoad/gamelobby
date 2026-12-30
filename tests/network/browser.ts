@@ -68,12 +68,27 @@ async function check() {
     await leader.evaluate(() => window.probe.command({ type: 'launch' }))
     const loading = await waitPhase(leader, 'loading')
     assert.deepEqual(loading, await waitPhase(guest, 'loading'))
+    await guest.evaluate(matchId => window.probe.command({ type: 'progress', matchId, percent: 36 }), loading.match!.id)
+    await leader.evaluate(matchId => window.probe.command({ type: 'preparing', matchId, percent: 100 }), loading.match!.id)
+    for (const player of players) {
+      await player.waitForFunction(({ hostId, guestId }) => {
+        const { loading } = window.probe.state.room!
+        return loading?.[hostId]?.step === 'prepare' && loading[guestId]?.step === 'download'
+      }, { hostId: loading.hostId, guestId: original })
+      const room = await waitPhase(player, 'loading')
+      assert.deepEqual(room.loading, {
+        [loading.hostId]: { step: 'prepare', percent: 100 }, [original]: { step: 'download', percent: 36 }
+      })
+      assert.deepEqual(room.ready, [])
+    }
     await leader.evaluate(() => window.probe.command({ type: 'ready', matchId: window.probe.state.room!.match!.id }))
     await guest.waitForFunction(() => window.probe.state.room?.ready.length === 1)
     await guest.evaluate(() => { window.probe.state.readyDuringDrop = true })
     routes.get('guest')!.destroy()
     for (const player of players) {
-      assert.equal((await waitPhase(player, 'playing')).match?.id, loading.match?.id)
+      const playing = await waitPhase(player, 'playing')
+      assert.equal(playing.match?.id, loading.match?.id)
+      assert.equal(playing.loading, undefined)
     }
     const resumed = await guest.evaluate(() => window.probe.state)
     assert.equal(resumed.id, original)
@@ -117,7 +132,7 @@ async function check() {
     await leader.evaluate(() => window.probe.close())
     await guest.evaluate(() => window.probe.close())
     assert.deepEqual(errors, [])
-    console.log(`${name} ${browsers.version()} passed. Invitation, revision, readiness, two resumes, scoring, rematch, return and host transfer. Host ${cdp ? 'frozen' : 'silent'}.`)
+    console.log(`${name} ${browsers.version()} passed. Invitation, revision, shared loading progress, readiness, two resumes, scoring, rematch, return and host transfer. Host ${cdp ? 'frozen' : 'silent'}.`)
   } finally {
     await browsers.close()
     for (const socket of routes.values()) socket.destroy()
