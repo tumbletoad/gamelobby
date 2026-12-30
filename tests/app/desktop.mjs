@@ -22,7 +22,9 @@ const { launch, shot: photoPath } = await import('../../desktop/tests/app.mjs')
 
 const button = (page, name) => page.getByRole('button', { name, exact: true })
 const heading = (page, name) => page.getByRole('heading', { name, exact: true })
-const shot = (page, name) => page.screenshot({ path: `.audit/desktop/${name}.png` })
+/** Only for people to look at. A window that was never shown sometimes paints nothing, which says nothing about the app. */
+const shot = (page, name) => page.screenshot({ path: `.audit/desktop/${name}.png`, timeout: 5000 })
+  .catch(error => { if (error.name !== 'TimeoutError') throw error; console.log('SKIP  no picture of', name) })
 /** A hidden fullscreen window paints no frames for the debugger, so ask Windows for the picture. */
 const photo = async (app, name) => await app.photo(name + '.png') && copyFile(photoPath(name + '.png'), `.audit/desktop/${name}.png`)
 // The sample game tells when it starts. For any other the lobby's own bar does.
