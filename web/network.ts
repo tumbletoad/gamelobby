@@ -131,7 +131,8 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
       active = room.match ? { id: room.match.id, header: matchHeader(room.match.id) } : undefined
       pending = undefined
     }
-    if (phase !== 'loading' || room.ready.includes(selfId)) pending = undefined
+    // A ready player can still fail while waiting for the others to load.
+    if (phase !== 'loading' || (room.ready.includes(selfId) && pending?.type !== 'failed')) pending = undefined
     else if (pending && 'percent' in pending && !advancesLoading(room.loading?.[selfId], loadingReport(pending))) {
       pending = undefined
     }

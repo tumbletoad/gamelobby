@@ -188,6 +188,73 @@ test('a reconnect sends just the latest loading milestone and never displaces re
   }
 })
 
+for (const target of ['loading', 'playing', 'next match'] as const) {
+  test(`a failure after ready applies only to the same loading match on reconnect to ${target}`, async t => {
+    const { leader, url, code, server, games } = await lobby(t, 1)
+    const routes: Duplex[] = []
+    server.on('upgrade', (_req, socket) => { routes.push(socket) })
+    const seen = new EventEmitter()
+    const errors: string[] = []
+    let id = '', matchId = ''
+    const guest = connectRoom(catalog, {
+      onOpen() {
+        if (!id) guest.send({ type: 'join', name: 'Guest', code })
+        else seen.emit('resumed')
+      },
+      onEvent(event) {
+        if (event.type === 'error') errors.push(event.code)
+        if (event.type !== 'state') return
+        id = event.selfId
+        if (!matchId && event.room.phase === 'loading') {
+          matchId = event.room.match!.id
+          guest.send({ type: 'ready', matchId })
+        } else if (event.room.ready.includes(id)) seen.emit('ready')
+      },
+      onReconnecting() {
+        guest.send({ type: 'failed', matchId })
+        guest.send({ type: 'preparing', matchId, percent: 99 })
+      },
+      onClose(reason) { errors.push(reason) }
+    }, url)
+    try {
+      await leader.state('lobby')
+      const ready = once(seen, 'ready', { signal: AbortSignal.timeout(6000) })
+      leader.send({ type: 'launch' })
+      await leader.state('loading')
+      await ready
+      assert.deepEqual((await leader.state('loading')).ready, [id])
+
+      // The guest last saw itself ready. Lose any intervening host updates.
+      routes[0].cork()
+      if (target === 'playing') {
+        leader.send({ type: 'ready', matchId })
+        await leader.state('loading')
+        await leader.state('playing')
+      } else if (target === 'next match') {
+        leader.send({ type: 'return' })
+        await leader.state('lobby')
+        leader.send({ type: 'launch' })
+        assert.notEqual((await leader.state('loading')).match!.id, matchId)
+      }
+      const sent = t.mock.method(WebSocket.prototype, 'send')
+      const resumed = once(seen, 'resumed', { signal: AbortSignal.timeout(6000) })
+      routes[0].destroy()
+      const phase = target === 'playing' ? 'playing' : 'loading'
+      assert.deepEqual((await leader.state(phase)).disconnected, [id])
+      assert.deepEqual((await leader.state(phase)).disconnected, [])
+      await resumed
+      const commands = sent.mock.calls.map(call => JSON.parse(String(call.arguments[0])))
+      assert.deepEqual(commands.filter(c => c.matchId), target === 'loading' ? [{ type: 'failed', matchId }] : [])
+      if (target === 'loading') assert.equal((await leader.state('lobby')).note, 'Guest could not load the game.')
+      assert.equal(games.length, target === 'playing' ? 1 : 0)
+      assert.deepEqual(errors, [])
+    } finally {
+      guest.close()
+      for (const route of routes) route.destroy()
+    }
+  })
+}
+
 test('an owner who reconnects last can queue ready and send input as soon as play starts', async t => {
   const { connect, url, games, server } = await service(t)
   const seen = new EventEmitter()
