@@ -512,6 +512,11 @@ select.field {
   color: var(--dim);
 }
 
+/* These can hold the name of a host, which may have no place to break. */
+:is(.lead, .elsewhere) {
+  overflow-wrap: anywhere;
+}
+
 .facts i {
   margin: 0 8px;
 }
@@ -1414,6 +1419,11 @@ img {
   min-height: 0;
   overflow: auto;
   padding: 8px 20px 20px;
+}
+
+.sheet .fields > .row {
+  flex-wrap: wrap;
+  margin-top: 8px;
 }
 
 .sheet > div:last-child > .button {

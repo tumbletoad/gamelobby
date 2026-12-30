@@ -33,7 +33,8 @@ const server = createServer(async (req, res) => {
     return res.writeHead(200, { 'Content-Type': 'application/json' })
       .end(JSON.stringify({ protocolVersion: 2, revision: REVISION, games: [] }))
   }
-  if (path === '/internet') return res.end(JSON.stringify(heard))
+  // The page reads this, so it holds what was asked and no secret.
+  if (path === '/internet') return res.end(JSON.stringify(heard.map(message => message.type)))
   if (path === '/worker') return res.end(await answer.catch(String))
   if (!files[path]) return res.writeHead(404).end()
   const policy = path.startsWith('/play/')
@@ -49,7 +50,9 @@ server.on('upgrade', (req, socket, head) => {
   }
   sockets.handleUpgrade(req, socket, head, ws => {
     if (url.searchParams.get('revision') !== REVISION) return ws.close(4001, 'Different version')
-    ws.on('message', data => ws.send(String(data) === 'owner' ? req.headers['x-gamelobby-owner'] ?? 'no mark' : REVISION + ' echoes ' + data))
+    const mark = req.headers['x-gamelobby-owner']
+    const owner = !mark ? 'no mark' : mark === heard[0]?.localKey ? 'marked' : 'wrong mark'
+    ws.on('message', data => ws.send(String(data) === 'owner' ? owner : REVISION + ' echoes ' + data))
   })
 })
 server.on('error', error => {

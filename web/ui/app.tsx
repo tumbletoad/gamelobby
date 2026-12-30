@@ -8,9 +8,10 @@ import { Preferences } from './preferences'
 import { Shell } from './shell'
 
 export function App({ lobby, state }: { lobby: Lobby; state: State }) {
-  const { room, page, profile } = state
+  const { room, page, profile, guest } = state
   const inMatch = !!room?.match && room.phase !== 'lobby'
-  const shown = inMatch ? 'match' : page
+  // For a friend with a one-use link the same page has two faces.
+  const shown = inMatch ? 'match' : guest && !room && page === 'games' ? `guest ${guest.used}` : page
 
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = profile.theme

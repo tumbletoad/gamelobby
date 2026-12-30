@@ -469,9 +469,12 @@ const scenarios: Record<string, () => Promise<void>> = {
       Object.assign(window, { calls, tell: (patch: object) => listeners.forEach(listener => listener({ ...off, ...patch })), gamelobby: {
         platform: 'win32', version: 'test', sharing: async () => ({ on: false, addresses: [], port: null, error: null }), onSharing: () => () => {},
         setTheme() {}, setPlaying() {}, leaveHost: async () => {},
-        resolveInvite: async (text: string) => ({ ok: true, socketUrl: location.origin.replace('http', 'ws') + '/ws', code: text.slice(-8) }), internet: async () => relay ? off : null,
-        onInternet(listener: (state: unknown) => void) { listeners.push(listener); return () => {} },
-        async setInternet(party: unknown) { calls.push(party) }, async renewInternet() { calls.push('renew') }, copyInternetLink: async () => (window as unknown as { answer: string }).answer
+        resolveInvite: async (text: string) => ({ ok: true, socketUrl: location.origin.replace('http', 'ws') + '/ws', code: text.slice(-8) }),
+        ...relay && { internet: {
+          state: async () => off, onChange(listener: (state: unknown) => void) { listeners.push(listener); return () => {} },
+          async set(party: unknown) { calls.push(party) }, async renew() { calls.push('renew') },
+          copyLink: async () => (window as unknown as { answer: string }).answer
+        } }
       } })
     })
     const party = async (query = '') => {
@@ -492,6 +495,8 @@ const scenarios: Record<string, () => Promise<void>> = {
     const calls = () => page.evaluate(() => (window as unknown as { calls: { code: string; playerId: string }[] }).calls)
     const toggle = page.getByRole('switch', { name: 'Invite over the internet' })
     await page.getByText('Its operator can see names, IP addresses and match data.').waitFor()
+    const described = await toggle.getAttribute('aria-describedby')
+    assert.match(await page.locator('#' + described).innerText(), /relay\.example.*IP addresses/)
     await toggle.click()
     const [asked] = await calls()
     assert.equal('#join=' + asked!.code, await page.evaluate(() => location.hash))
@@ -532,12 +537,31 @@ const scenarios: Record<string, () => Promise<void>> = {
     await button(friend, 'Join').click()
     await heading(friend, "Noor's party").waitFor()
     assert.equal(await friend.getByText('Invite over the internet').count(), 0, 'only the one who made the party')
+    // A window that only closes may keep its seat for a moment.
+    await button(friend, 'Leave').click()
+    await button(friend, 'Leave the party?').click()
+    await heading(friend, 'Games').waitFor()
     await friend.close()
     // It ends during a round. The round goes on.
     await tell({ state: 'on', until: Date.now() + minute })
     await button(page, 'Launch').click()
     await playing(page)
+    // The host can add time or end it without leaving the game.
+    const before = (await calls()).length
+    await button(page, 'Preferences').click()
+    const sharing = page.getByRole('region', { name: 'Internet sharing' })
+    await sharing.getByRole('button', { name: 'Renew for two hours' }).click()
+    await tell({ state: 'on', until: Date.now() + two, guests: [self] })
+    await sharing.getByRole('button', { name: 'Renew for two hours' }).waitFor({ state: 'detached' })
+    await sharing.getByRole('button', { name: 'Stop internet sharing' }).click()
+    assert.deepEqual((await calls()).slice(before), ['renew'], 'the first press only asks')
+    await sharing.getByRole('button', { name: 'Disconnect 1 friend?' }).click()
+    assert.deepEqual((await calls()).slice(before), ['renew', null])
     await tell({ state: 'off' })
+    await sharing.waitFor({ state: 'detached' })
+    assert.equal(await page.evaluate(() => document.activeElement?.className), 'sheet', 'the keyboard stays in the panel')
+    await page.keyboard.press('Escape')
+    await page.locator('.sheet').waitFor({ state: 'detached' })
     for (let tap = 0; tap < 3; tap++) await game(page).getByText('Tap').click()
     await button(page, 'Rematch').waitFor()
     assert.equal(await renew.count(), 0)
@@ -564,16 +588,20 @@ const scenarios: Record<string, () => Promise<void>> = {
     page.on('pageerror', error => { failed = true; console.error('FAIL  guest', error.message) })
     let answer: object = { ok: false, reason: 'busy' }
     let admitted = false
+    let expected = secret('c')
+    let stopped = false
+    let catalogue: Promise<void> | undefined
     const asked: string[] = []
     let line: WebSocketRoute | undefined
     await page.route(relay + '/**', async route => {
       const { pathname } = new URL(route.request().url())
       asked.push(pathname)
       if (pathname === '/admit') {
-        assert.deepEqual(route.request().postDataJSON(), { invite: secret('c') })
+        assert.deepEqual(route.request().postDataJSON(), { invite: expected })
         admitted = 'code' in answer
         return route.fulfill({ json: answer })
       }
+      if (pathname === '/catalog.json') await catalogue
       if (!admitted && !['/', '/app.js', '/app.css'].includes(pathname)) return route.fulfill({ status: 401, headers: { 'X-GameLobby-Relay': '1' } })
       const response = await fetch(base + pathname.slice(1))
       const headers = Object.fromEntries([...response.headers].filter(([name]) => !/^(content-(length|encoding)|date|connection|keep-alive)$/.test(name)))
@@ -581,6 +609,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     })
     await page.routeWebSocket(/^wss:\/\/relay\.example\/guest/, socket => {
       line = socket
+      if (stopped) return void socket.close({ code: 4004 })
       let room: WebSocket | undefined
       socket.onMessage(message => {
         if (room) return room.send(message)
@@ -598,6 +627,9 @@ const scenarios: Record<string, () => Promise<void>> = {
     assert.equal(page.url(), relay + '/', 'the secret leaves the address bar')
     await page.getByText('Connections go through relay.example. Its operator can see names, IP addresses and match data.').waitFor()
     assert.deepEqual(asked.filter(path => !['/', '/app.js', '/app.css', '/favicon.ico'].includes(path)), [], 'looking uses nothing')
+    const active = () => page.evaluate(() => document.activeElement?.id || document.activeElement?.tagName)
+    assert.equal(await active(), 'player-name')
+    assert.match(await page.locator('#' + await page.getByLabel('Your name').getAttribute('aria-describedby')).innerText(), /relay\.example.*IP addresses/)
     const join = button(page, 'Join party')
     await join.click()
     await page.getByText('Friends need a name').waitFor()
@@ -618,6 +650,9 @@ const scenarios: Record<string, () => Promise<void>> = {
     await heading(page, "Jip's party").waitFor()
     await host.locator('.board .name', { hasText: 'Lot' }).waitFor()
     assert.equal(await page.getByText('Invite', { exact: false }).count(), 0, 'a guest cannot pass the party on')
+    await page.evaluate(() => { location.hash = '#join=AAAABBBB' })
+    await page.waitForFunction(() => !location.hash)
+    await heading(page, "Jip's party").waitFor()
     assert.equal(page.url(), relay + '/')
     await button(host, 'Launch').click()
     await Promise.all([playing(host), playing(page)])
@@ -629,14 +664,37 @@ const scenarios: Record<string, () => Promise<void>> = {
     await heading(page, 'Ask for a new link').waitFor()
     await page.getByRole('alert').filter({ hasText: 'stopped Internet sharing' }).waitFor()
     assert.equal(await join.count(), 0)
+    assert.equal(await active(), 'H1')
     await heading(host, 'Your party').waitFor()
     // Without a link there is no lobby here, although the games may still load.
     await page.reload()
     await heading(page, 'Ask for a new link').waitFor()
     assert.equal(await button(page, 'Create party').count(), 0)
-    await page.evaluate(hash => { location.hash = hash }, '#guest=' + secret('c'))
+    const paste = (hash: string) => page.evaluate(hash => { location.hash = hash }, hash)
+    await paste('#guest=' + secret('c'))
     await heading(page, 'You are invited').waitFor()
     assert.equal(page.url(), relay + '/')
+    assert.equal(await active(), 'player-name', 'the keyboard follows to the new invitation')
+    // Stopping also ends a link that has no seat yet.
+    stopped = true
+    await join.click()
+    await heading(page, 'Ask for a new link').waitFor()
+    await page.getByRole('alert').filter({ hasText: 'stopped Internet sharing' }).waitFor()
+    stopped = false
+    // Links that arrive while the page still starts. The last one counts and none stays in the address.
+    let start = () => {}
+    catalogue = new Promise(resolve => { start = resolve })
+    await page.goto(relay + '/#join=AAAABBBB')
+    await page.reload()
+    for (const letter of ['d', 'e']) {
+      await paste('#guest=' + secret(letter))
+      await page.waitForFunction(() => !location.hash)
+    }
+    start()
+    await heading(page, 'You are invited').waitFor()
+    expected = secret('e')
+    await join.click()
+    await heading(page, "Jip's party").waitFor()
     // The same link pasted into a lobby says what to do with it.
     await button(host, 'Leave').click()
     await button(host, 'Leave the party?').click()

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks'
 import type { Internet } from '../../desktop/bridge'
 import type { Lobby } from '../lobby'
+import { Confirm } from './confirm'
 import { Button, Switch } from './controls'
 
 const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' })
@@ -19,6 +20,8 @@ const answers = {
   unreachable: 'No link was made. Try again.'
 }
 
+const leaving = 'Friends who came this way leave when it ends or when you turn it off.'
+
 /** What a friend and the host both read before anything goes through somebody else's computer. */
 export const disclosure = (host: string) => `Connections go through ${host}. Its operator can see names, IP addresses and match data.`
 
@@ -33,6 +36,24 @@ export function useEnding(internet: Internet | null): string {
     return () => clearInterval(timer)
   }, [until])
   return until !== null && until - now < soon ? clock.format(until) : ''
+}
+
+/** The host's way to end it, or to add time, while a round runs. */
+export function InternetSharing({ lobby, internet }: { lobby: Lobby; internet: Internet }) {
+  const ending = useEnding(internet)
+  const { until, guests: { length } } = internet
+  return (
+    <section class="fields" aria-label="Internet sharing">
+      <header><h3>Internet sharing</h3></header>
+      <p class="note">{until !== null && `Open until ${clock.format(until)}. `}{leaving}</p>
+      <div class="row">
+        {ending && <Button onClick={lobby.renewInternet}>Renew for two hours</Button>}
+        <Confirm ask={length ? `Disconnect ${length} ${length === 1 ? 'friend' : 'friends'}?` : 'Stop sharing now?'} onConfirm={() => lobby.openInternet(false)}>
+          Stop internet sharing
+        </Confirm>
+      </div>
+    </section>
+  )
 }
 
 /** Only there when this player has a relay. */
@@ -51,10 +72,10 @@ export function InternetInvite({ lobby, internet: { operator, state, error, link
       <div class="setting elsewhere">
         <div>
           <label for="invite-internet">Invite over the internet</label>
-          <p>{disclosure(operator)}</p>
+          <p id="internet-notice">{disclosure(operator)}</p>
           {error && <p class="mistake" role="alert">{troubles[error](operator)}</p>}
         </div>
-        <Switch id="invite-internet" checked={state !== 'off'} onChange={lobby.openInternet} />
+        <Switch id="invite-internet" describedBy="internet-notice" checked={state !== 'off'} onChange={lobby.openInternet} />
       </div>
       {state === 'connecting' && <p class="note" role="status">Connecting</p>}
       {open && (
@@ -67,7 +88,7 @@ export function InternetInvite({ lobby, internet: { operator, state, error, link
               : links.length === 1 ? `One friend can join with this link until ${clock.format(first)}.`
               : `${links.length} unused links. The first expires at ${clock.format(first)}.`)}
           </p>
-          {until !== null && <p class="note">Open until {clock.format(until)}. Friends who came this way leave when it ends or when you turn it off.</p>}
+          {until !== null && <p class="note">Open until {clock.format(until)}. {leaving}</p>}
         </>
       )}
     </>

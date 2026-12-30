@@ -21,7 +21,7 @@ test('uses another port when the preferred one is taken', async t => {
 test('recovers from crashes, then explains and restarts on request', async t => {
   const app = await launch({ env: { ANNOUNCE: 'message' } })
   t.after(() => app.stop())
-  const { page } = await app.attach()
+  let { page } = await app.attach()
   const home = page.url()
   await page.evaluate(() => {
     window.kept = true
@@ -38,6 +38,10 @@ test('recovers from crashes, then explains and restarts on request', async t => 
   await until('the lobby to return', () => served(page))
   assert.deepEqual(await page.evaluate(() => [window.kept, socket.readyState, location.href]), [true, 3, home])
   for (let i = 0; i < 3; i++) await crash()
+  await until('the status page', async () => (await app.targets()).some(target => target.url.startsWith('data:')))
+  // Playwright can wait forever for the game's frame that went down with the server. A new connection sees the page as it is.
+  await app.browser.close()
+  ;({ page } = await app.attach())
   await page.getByRole('heading', { name: 'GameLobby stopped working' }).waitFor()
   assert.equal(await page.evaluate(() => typeof window.gamelobby), 'undefined')
   await app.photo('stopped.png')

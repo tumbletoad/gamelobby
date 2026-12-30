@@ -9,10 +9,21 @@ import './ui/styles.css'
 const root = document.getElementById('app')!
 
 async function open() {
-  // The link leaves the address bar at once. Nothing uses it before the player joins.
-  const link = guestLink(location.hash)
-  if (link) history.replaceState(null, '', location.pathname)
-  const { catalog, relay } = link ? { catalog: noGames, relay: true } : await fetchCatalog()
+  let link = ''
+  // The link leaves the address bar at once, also when it arrives while the page still starts. Nothing uses it before the player joins.
+  function take() {
+    const found = guestLink(location.hash)
+    if (!found) return
+    link = found
+    history.replaceState(null, '', location.pathname)
+  }
+  take()
+  let start = { catalog: noGames, relay: true }
+  if (!link) {
+    window.addEventListener('hashchange', take)
+    start = await fetchCatalog().finally(() => window.removeEventListener('hashchange', take))
+  }
+  const { catalog, relay } = start
   let queued = false
   const lobby: Lobby = new Lobby(relay ? noGames : catalog, () => {
     if (queued) return

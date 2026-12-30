@@ -92,15 +92,18 @@ export class Lobby {
   /** A page from a relay passes the secret of its link, or an empty text when it has none. */
   constructor(catalog: Catalog, private readonly changed: () => void, private link?: string) {
     const desktop = window.gamelobby ?? null
-    const invited = codeIn(location.hash)
     const guest = link === undefined ? null : { host: location.host, used: !link }
+    // A relay takes one-use links only. Anything else in its address means nothing.
+    if (guest && location.hash) history.replaceState(null, '', location.pathname)
+    const invited = guest ? '' : codeIn(location.hash)
     this.state = {
       catalog, page: 'games', profile: loadProfile(), rounds: loadRounds(), recording: keepsHistory(), unsaved: false, link: 'offline', room: null, selfId: '', invited,
       inviteUrl: '', hosting: false, problem: '', progress: 0, saving: null, cores: [], files: 0, interrupted: false, desktop, sharing: null, internet: null, created: false, guest
     }
     window.addEventListener('hashchange', () => {
-      const link = guestLink(location.hash)
-      if (guest && link) {
+      if (guest) {
+        const link = guestLink(location.hash)
+        if (!link) return location.hash && history.replaceState(null, '', location.pathname)
         this.leave()
         this.link = link
         return this.set({ guest: { ...guest, used: false } })
@@ -119,8 +122,8 @@ export class Lobby {
     if (desktop) {
       desktop.onSharing(sharing => this.setSharingState(sharing))
       void desktop.sharing().then(sharing => this.setSharingState(sharing))
-      desktop.onInternet(internet => this.set({ internet }))
-      void desktop.internet().then(internet => this.set({ internet }))
+      desktop.internet?.onChange(internet => this.set({ internet }))
+      void desktop.internet?.state().then(internet => this.set({ internet }))
       desktop.setTheme(this.state.profile.theme)
     }
   }
@@ -166,7 +169,7 @@ export class Lobby {
       : 'This choice could not be saved. The history stays off until you close this window.' })
   }
 
-  /** Goes on while the player looks elsewhere. A launch ends it, because that needs the connection more. */
+  /** Goes on while the player looks elsewhere. The launch of another game ends it, because that needs the connection more. */
   readonly saveGame = async (gameId: string) => {
     this.download?.abort()
     const download = this.download = new AbortController()
@@ -341,8 +344,13 @@ export class Lobby {
         this.set({ link: 'reconnecting' })
       },
       onEvent: event => this.receive(event),
-      // A used link leads nowhere, so do not advise to open it again.
-      onClose: (reason, cause) => this.end(this.state.guest?.used && !cause ? 'The connection to the party was lost.' : reason)
+      onClose: (reason, cause) => {
+        const { guest } = this.state
+        // Sharing is over, also for a link that never got a seat.
+        if (guest && cause) this.set({ guest: { ...guest, used: true } })
+        // A used link leads nowhere, so do not advise to open it again.
+        this.end(guest?.used && !cause ? 'The connection to the party was lost.' : reason)
+      }
     }, route)
   }
 
@@ -464,11 +472,11 @@ export class Lobby {
   /** The answer arrives as a change of state. */
   readonly openInternet = (on: boolean) => {
     const { desktop, room, selfId } = this.state
-    void desktop?.setInternet(on && room ? { code: room.code, playerId: selfId } : null)
+    void desktop?.internet?.set(on && room ? { code: room.code, playerId: selfId } : null)
   }
   /** More time for a party that is still open. It never opens one again. */
-  readonly renewInternet = () => void this.state.desktop?.renewInternet()
-  readonly copyInternetLink = async () => await this.state.desktop?.copyInternetLink() ?? 'unreachable'
+  readonly renewInternet = () => void this.state.desktop?.internet?.renew()
+  readonly copyInternetLink = async () => await this.state.desktop?.internet?.copyLink() ?? 'unreachable'
 
   /** Empty when no other computer can use a link yet. */
   private inviteUrl(code: string): string {

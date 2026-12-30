@@ -27,7 +27,8 @@ function run() {
   Menu.setApplicationMenu(process.platform === 'darwin'
     ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]) : null)
 
-  const window = createWindow()
+  const setup = readSetup(join(app.getPath('userData'), 'internet.json'))
+  const window = createWindow(setup ? ['--internet'] : [])
   const { win } = window
   const page = win.webContents
   const ui = () => 'http://127.0.0.1:' + lobby.port()
@@ -44,7 +45,6 @@ function run() {
     }
   })
   const sharing = createSharing(shareHost, sharePort, lobby.port, state => page.send('sharing', state))
-  const setup = readSetup(join(app.getPath('userData'), 'internet.json'))
   const internet = setup && createInternet(setup, {
     post: lobby.post, changed: state => page.send('internet', state), write: text => clipboard.writeText(text)
   })
@@ -86,10 +86,12 @@ function run() {
     if (typeof on !== 'boolean') throw new TypeError('Expected true or false.')
     return sharing.set(on)
   })
-  handle('internet', () => internet?.state() ?? null)
-  handle('set-internet', party => internet?.set(readPublisher(party)) ?? null)
-  handle('renew-internet', () => internet?.renew())
-  handle('copy-internet-link', () => internet?.copy() ?? 'unreachable')
+  if (internet) {
+    handle('internet', internet.state)
+    handle('set-internet', party => internet.set(readPublisher(party)))
+    handle('renew-internet', internet.renew)
+    handle('copy-internet-link', internet.copy)
+  }
   handle('resolve-invite', value => resolve(text(value)))
   handle('leave-host', leave)
   handle('copy', value => clipboard.writeText(text(value)))

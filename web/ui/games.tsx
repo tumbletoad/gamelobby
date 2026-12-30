@@ -37,7 +37,7 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
     <div class="entry">
       <label for="player-name">Your name</label>
       <input id="player-name" ref={nameField} class="field" maxLength={24} data-start={invited || guest || !profile.name ? true : undefined} autocomplete="nickname" spellcheck={false}
-        value={profile.name} aria-invalid={nameless} aria-describedby={nameless ? 'name-missing' : undefined}
+        value={profile.name} aria-invalid={nameless} aria-describedby={[nameless && 'name-missing', guest && !room && 'guest-notice'].filter(Boolean).join(' ') || undefined}
         onInput={event => { setNameless(false); lobby.remember({ name: event.currentTarget.value }) }} />
       {nameless && <p id="name-missing" class="mistake">Friends need a name to recognise you.</p>}
     </div>
@@ -56,7 +56,7 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
       named(() => void (guest ? lobby.enter() : lobby.join(invited)))
     }}>
       <h1 tabIndex={-1}>You are invited</h1>
-      <p class="lead">A friend asked you to join their party.{guest && ' ' + disclosure(guest.host)}</p>
+      <p id={guest ? 'guest-notice' : undefined} class="lead">A friend asked you to join their party.{guest && ' ' + disclosure(guest.host)}</p>
       {problem && <Notice text={problem} />}
       {name}
       <div class="row">

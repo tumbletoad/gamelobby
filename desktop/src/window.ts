@@ -12,7 +12,8 @@ const isTheme = (value: unknown): value is Theme => themes.includes(value as The
 
 type Saved = { bounds?: unknown; maximized?: unknown; theme?: unknown }
 
-export function createWindow() {
+/** With flags the page's bridge offers more. They hold no values. */
+export function createWindow(flags: string[]) {
   const file = join(app.getPath('userData'), 'window.json')
   let saved: Saved = {}
   try {
@@ -39,7 +40,7 @@ export function createWindow() {
     ...(process.platform === 'linux' && { icon: join(import.meta.dirname, 'icon.png') }),
     webPreferences: {
       preload: join(import.meta.dirname, 'preload.cjs'),
-      additionalArguments: ['--app-version=' + app.getVersion()],
+      additionalArguments: ['--app-version=' + app.getVersion(), ...flags],
       contextIsolation: true, sandbox: true, nodeIntegration: false,
       nodeIntegrationInSubFrames: true, // Runs the preload in game frames. It gives them no Node.
       devTools: !app.isPackaged, spellcheck: false

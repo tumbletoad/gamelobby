@@ -82,6 +82,8 @@ const inParty = (value: Room, patch: Partial<State> = {}): State => ({
 const desktop = {} as State['desktop']
 const team = room(4)
 const minutes = (n: number) => Date.now() + n * 60_000
+/** The longest name of one part a host may have. */
+const unbroken = 'a'.repeat(63) + '.example'
 const internet: Internet = { operator: 'games.friends-of-the-harbour.example', state: 'off', error: null, links: [], until: null, guests: [] }
 const hosting: Partial<State> = { desktop, hosting: true, created: true, sharing: { on: true, addresses: ['192.168.1.20'], port: 4200, error: null } }
 const solo = room(4, 'heliostat')
@@ -130,10 +132,10 @@ export const states: Record<string, State> = {
   'settings-failed': { ...alone, cores: ['arena'], page: 'settings', catalog: shelf, saving: { gameId: 'circuit', progress: 0, state: 'failed' } },
   'party-alone': inParty(room(1), { desktop, hosting: true, inviteUrl: '', sharing: { on: false, addresses: [], port: null, error: null } }),
   'party-teams': inParty(team, { desktop, hosting: true, sharing: { on: true, addresses: ['192.168.1.20'], port: 4200, error: null } }),
-  'guest-link': { ...alone, catalog: { ...catalog, revision: '', games: [] }, guest: { host: internet.operator, used: false }, problem: 'The party did not answer. Try again in a moment.' },
+  'guest-link': { ...alone, catalog: { ...catalog, revision: '', games: [] }, guest: { host: unbroken, used: false }, problem: 'The party did not answer. Try again in a moment.' },
   'guest-used': { ...alone, guest: { host: internet.operator, used: true }, problem: 'The host stopped Internet sharing.' },
   'guest-party': inParty(team, { selfId: 'p1', inviteUrl: '', guest: { host: internet.operator, used: true } }),
-  'internet-off': inParty(team, { ...hosting, internet: { ...internet, error: 'unreachable' } }),
+  'internet-off': inParty(team, { ...hosting, internet: { ...internet, operator: unbroken, error: 'unreachable' } }),
   'internet-on': inParty(team, { ...hosting, internet: { ...internet, state: 'on', links: [minutes(9)], until: minutes(110), guests: ['p1'] } }),
   'internet-ending': inParty(team, { ...hosting, internet: { ...internet, state: 'on', links: [minutes(4), minutes(9)], until: minutes(12), guests: ['p1', 'p2'] } }),
   'party-full': inParty(room(8, 'sluice', { disconnected: ['p4'], note: 'Kit left. The round was interrupted.' })),
@@ -161,5 +163,7 @@ export const states: Record<string, State> = {
   'results-practice': inParty({ ...room(1, 'heliostat'), result: { match: matchOf(room(1, 'heliostat')), scores: { p0: 14 }, teamScores: {}, winner: null, practice: true } }),
   match: inParty({ ...team, phase: 'playing', match: matchOf(team), ready: [], teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }),
   'match-unsaved': inParty({ ...team, phase: 'playing', match: matchOf(team), ready: [], teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }, { unsaved: true }),
+  'match-internet': inParty({ ...team, phase: 'playing', match: matchOf(team), ready: [], teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 },
+    { ...hosting, internet: { ...internet, state: 'on', links: [], until: minutes(12), guests: ['p1', 'p2'] } }),
   'match-solo': inParty({ ...solo, phase: 'playing', match: matchOf(solo), scores, startedAt: 0 }, { selfId: 'p2' })
 }

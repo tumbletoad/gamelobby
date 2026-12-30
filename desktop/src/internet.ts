@@ -24,8 +24,8 @@ export function readSetup(file: string): Setup | null {
 export function readPublisher(value: unknown): Publisher | null {
   if (value === null) return null
   const { code, playerId } = value as Partial<Record<keyof Publisher, unknown>> ?? {}
-  if (typeof code !== 'string' || !/^[A-Z0-9]{8}$/.test(code) || typeof playerId !== 'string' ||
-      !/^[a-f0-9-]{36}$/.test(playerId)) throw new TypeError('Expected a party.')
+  if (typeof code !== 'string' || !/^[A-HJ-NP-Z2-9]{8}$/.test(code) || typeof playerId !== 'string' ||
+      !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(playerId)) throw new TypeError('Expected a party.')
   return { code, playerId }
 }
 
@@ -44,10 +44,17 @@ export function createInternet({ origin, key }: Setup, on: {
   const waiting = new Map<number, (answer: { link: string | null; error?: 'busy' | 'unreachable' }) => void>()
   let state: Internet = { operator, ...off }
   let last = 0
+  // The server's answers may be older than what the player asked last. After a stop they cannot open anything again.
+  let wanted = false
 
   function update(next: InternetState): Internet {
     on.changed(state = { operator, ...next })
     return state
+  }
+  /** A link that is still on its way belongs to sharing that has ended. */
+  function drop() {
+    for (const answer of waiting.values()) answer({ link: null, error: 'unreachable' })
+    waiting.clear()
   }
 
   return {
@@ -55,16 +62,20 @@ export function createInternet({ origin, key }: Setup, on: {
     state: () => state,
     /** A new server knows nothing yet. Sharing never opens again by itself. */
     started() {
-      for (const answer of waiting.values()) answer({ link: null, error: 'unreachable' })
+      wanted = false
+      drop()
       if (state.state !== 'off') update({ ...off, error: 'unreachable' })
       on.post({ type: 'internet-setup', origin, key, localKey })
     },
     received(message: FromHost) {
-      if (message.type === 'internet-state') update(message.state)
-      else waiting.get(message.id)?.(message)
+      if (message.type === 'internet-state') {
+        if (wanted || message.state.state === 'off') update(message.state)
+      } else waiting.get(message.id)?.(message)
     },
     set(publisher: Publisher | null): Internet {
-      if (publisher ? state.state !== 'off' : state.state === 'off') return state
+      if (publisher ? state.state !== 'off' : !wanted) return state
+      wanted = !!publisher
+      drop()
       on.post(publisher ? { type: 'internet-open', ...publisher } : { type: 'internet-close' })
       return update(publisher ? { ...off, state: 'connecting' } : off)
     },

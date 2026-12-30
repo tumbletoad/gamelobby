@@ -11,15 +11,17 @@ const bridge: DesktopBridge = {
     ipcRenderer.on('sharing', relay)
     return () => { ipcRenderer.off('sharing', relay) }
   },
-  internet: () => ipcRenderer.invoke('internet'),
-  setInternet: party => ipcRenderer.invoke('set-internet', party),
-  renewInternet: () => ipcRenderer.invoke('renew-internet'),
-  copyInternetLink: () => ipcRenderer.invoke('copy-internet-link'),
-  onInternet(listener) {
-    const relay = (_: unknown, state: Internet) => listener(state)
-    ipcRenderer.on('internet', relay)
-    return () => { ipcRenderer.off('internet', relay) }
-  },
+  ...process.argv.includes('--internet') && { internet: {
+    state: () => ipcRenderer.invoke('internet'),
+    set: party => ipcRenderer.invoke('set-internet', party),
+    renew: () => ipcRenderer.invoke('renew-internet'),
+    copyLink: () => ipcRenderer.invoke('copy-internet-link'),
+    onChange(listener) {
+      const relay = (_: unknown, state: Internet) => listener(state)
+      ipcRenderer.on('internet', relay)
+      return () => { ipcRenderer.off('internet', relay) }
+    }
+  } satisfies DesktopBridge['internet'] },
   resolveInvite: text => ipcRenderer.invoke('resolve-invite', text),
   leaveHost: () => ipcRenderer.invoke('leave-host'),
   copy: text => ipcRenderer.invoke('copy', text),

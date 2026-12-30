@@ -43,7 +43,7 @@ test('only a whole party passes from the page to the server', () => {
   assert.equal(readPublisher(null), null)
   assert.deepEqual(readPublisher({ ...publisher, origin: 'https://elsewhere.example' }), publisher)
   for (const bad of [undefined, 1, 'x', {}, [], { ...publisher, code: 'abcd2345' }, { ...publisher, code: 'ABCD2345\n' },
-    { ...publisher, playerId: '../x' }, { ...publisher, playerId: undefined }]) {
+    { ...publisher, code: '00000000' }, { ...publisher, playerId: '-'.repeat(36) }, { ...publisher, playerId: '../x' }, { ...publisher, playerId: undefined }]) {
     assert.throws(() => readPublisher(bad), TypeError)
   }
 })
@@ -70,6 +70,7 @@ test('a link that is refused, foreign or already revoked never reaches the clipb
   const { internet, posted, written } = start()
   assert.equal(await internet.copy(), 'unreachable')
   assert.deepEqual(posted, [])
+  internet.set(publisher)
   internet.received({ type: 'internet-state', state: open })
   const answers = [[{ link: null, error: 'busy' }, 'busy'], [{ link: null }, 'unreachable'],
     [{ link: link.replace('relay', 'other') }, 'unreachable'], [{ link: link + 'x' }, 'unreachable']]
@@ -84,6 +85,31 @@ test('a link that is refused, foreign or already revoked never reaches the clipb
   internet.received({ type: 'internet-link', id, link })
   assert.equal(await copying, 'unreachable')
   assert.deepEqual(written, [])
+})
+
+test('answers from before a stop open nothing and copy nothing', async () => {
+  const { internet, posted, states, written } = start()
+  internet.set(publisher)
+  internet.received({ type: 'internet-state', state: open })
+  const copying = internet.copy()
+  const { id } = posted.at(-1)
+  internet.set(null)
+  internet.received({ type: 'internet-state', state: open })
+  internet.received({ type: 'internet-link', id, link })
+  assert.equal(await copying, 'unreachable')
+  assert.equal(internet.state().state, 'off')
+  // Another party opens before the last answers for the first one arrive.
+  internet.set({ ...publisher, code: 'WXYZ2345' })
+  internet.received({ type: 'internet-link', id, link })
+  internet.received({ type: 'internet-state', state: { ...open, state: 'off' } })
+  internet.received({ type: 'internet-state', state: open })
+  assert.equal(internet.state().state, 'on')
+  assert.deepEqual(states.map(({ state }) => state), ['connecting', 'on', 'off', 'connecting', 'off', 'on'])
+  assert.deepEqual(written, [])
+  // The page can go while an answer to the stop makes it look closed already.
+  internet.received({ type: 'internet-state', state: { ...open, state: 'off' } })
+  internet.set(null)
+  assert.deepEqual(posted.at(-1), { type: 'internet-close' })
 })
 
 test('renewing never opens anything', () => {
@@ -107,10 +133,12 @@ test('stopping always works and a new server starts closed', async () => {
   internet.set(publisher)
   assert.equal(internet.set(null).state, 'off')
   assert.deepEqual(posted.at(-1), { type: 'internet-close' })
+  internet.set(publisher)
   internet.received({ type: 'internet-state', state: open })
   const copying = internet.copy()
   internet.started()
   assert.equal(await copying, 'unreachable')
+  internet.received({ type: 'internet-state', state: open })
   assert.deepEqual([internet.state().state, internet.state().error], ['off', 'unreachable'])
   assert.deepEqual(posted.at(-1), { type: 'internet-setup', origin, key, localKey: internet.localKey }, 'the page keeps its mark')
 })

@@ -1,11 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Match, Player, Setting, Settings } from '../../sdk/index'
+import type { Internet } from '../../desktop/bridge'
 import type { Room } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
 import { contenders, findGame, findMap, type Contender } from '../rules'
 import { Button, DeviceFields, Notice } from './controls'
 import { Confirm } from './confirm'
 import { Icon } from './icons'
+import { InternetSharing } from './internet'
 import { KeyList } from './keys'
 import { Mark, Unsaved } from './shell'
 
@@ -15,6 +17,7 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
   const { catalog, link, selfId, interrupted } = state
   const fields = findGame(catalog, match.gameId)?.localSettings ?? []
   const isHost = room.hostId === selfId
+  const sharing = state.internet && state.internet.state !== 'off' ? state.internet : null
   /** The keys belong to a running game. Before that, focus returns to where it came from. */
   function close() {
     setOpen(false)
@@ -38,7 +41,7 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
               <Scoreline state={state} room={room} match={match} />
             </>}
         </div>
-        {fields.length > 0 && !interrupted && (
+        {(fields.length > 0 || sharing) && !interrupted && (
           <Button id="open-preferences" kind="quiet" icon="settings" expanded={open} onClick={() => open ? close() : setOpen(true)}>Preferences</Button>
         )}
         {isHost && <Confirm kind="quiet" icon="stop" ask="End for everyone?" disabled={link !== 'online'} onConfirm={() => lobby.send({ type: 'return' })}>End match</Confirm>}
@@ -48,7 +51,7 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
       {interrupted && (
         <main class="loading"><Notice text="The game stopped on this device. You can stay for the result or leave." /></main>
       )}
-      {open && !interrupted && <Sheet lobby={lobby} unsaved={state.unsaved} gameId={match.gameId} fields={fields} onClose={close} />}
+      {open && !interrupted && <Sheet lobby={lobby} sharing={sharing} unsaved={state.unsaved} gameId={match.gameId} fields={fields} onClose={close} />}
     </>
   )
 }
@@ -64,13 +67,16 @@ function Elapsed() {
   return <span class="elapsed" role="timer" aria-label="Time played">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</span>
 }
 
-function Sheet({ lobby, unsaved, gameId, fields, onClose }: { lobby: Lobby; unsaved: boolean; gameId: string; fields: Setting[]; onClose: () => void }) {
+function Sheet({ lobby, sharing, unsaved, gameId, fields, onClose }: { lobby: Lobby; sharing: Internet | null; unsaved: boolean; gameId: string; fields: Setting[]; onClose: () => void }) {
   const sheet = useRef<HTMLElement>(null)
   useLayoutEffect(() => sheet.current?.focus(), [])
+  // The controls for sharing leave when it ends. Whoever was on them stays in this panel.
+  useLayoutEffect(() => { if (document.activeElement === document.body) sheet.current?.focus() }, [!sharing])
   return (
     <aside ref={sheet} class="sheet" aria-label="Preferences" tabIndex={-1} onKeyDown={event => event.key === 'Escape' && onClose()}>
       {unsaved && <Unsaved lobby={lobby} />}
       <div>
+        {sharing && <InternetSharing lobby={lobby} internet={sharing} />}
         <DeviceFields scope="match" title="Preferences" fields={fields} values={lobby.localSettings(gameId)}
           onChange={(id, value) => lobby.personalize(gameId, 'local', id, value)} />
         <Button onClick={onClose}>Close</Button>

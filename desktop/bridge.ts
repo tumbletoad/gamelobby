@@ -16,15 +16,17 @@ export interface DesktopBridge {
   sharing(): Promise<Sharing>
   setSharing(on: boolean): Promise<Sharing>
   onSharing(listener: (s: Sharing) => void): () => void
-  /** Null when this player has no relay. Then nothing about it shows. */
-  internet(): Promise<Internet | null>
-  /** Opens this party. Null ends it for the friends who came that way, not for the network at home. */
-  setInternet(party: Publisher | null): Promise<Internet | null>
-  /** More time for a party that is open. Without one it does nothing. */
-  renewInternet(): Promise<void>
-  /** Puts a new link for one friend on the clipboard. The page never sees it. */
-  copyInternetLink(): Promise<'copied' | 'busy' | 'unreachable'>
-  onInternet(listener: (state: Internet) => void): () => void
+  /** Missing when this player has no relay. Then nothing about it exists. */
+  internet?: {
+    state(): Promise<Internet>
+    /** Opens this party. Null ends it for the friends who came that way, not for the network at home. */
+    set(party: Publisher | null): Promise<Internet>
+    /** More time for a party that is open. Without one it does nothing. */
+    renew(): Promise<void>
+    /** Puts a new link for one friend on the clipboard. The page never sees it. */
+    copyLink(): Promise<'copied' | 'busy' | 'unreachable'>
+    onChange(listener: (state: Internet) => void): () => void
+  }
   /** Success also lets the page open WebSockets to that host until leaveHost or a reload. */
   resolveInvite(text: string): Promise<Resolved>
   leaveHost(): Promise<void>
