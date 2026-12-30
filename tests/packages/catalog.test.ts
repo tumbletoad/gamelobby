@@ -52,6 +52,17 @@ test('key choices are physical, local and leave Escape and modifier shortcuts av
   }
 })
 
+test('input options describe complete alternatives and can be omitted', () => {
+  const game = definition()
+  assert.equal(validateGame(game).inputs, undefined)
+  const inputs = ['keyboard-mouse', 'keyboard', 'pointer', 'gamepad', 'touch']
+  assert.deepEqual(validateGame({ ...game, inputs }).inputs, inputs)
+  assert.deepEqual(validateGame({ ...game, inputs: ['keyboard-mouse'] }).inputs, ['keyboard-mouse'])
+  for (const invalid of [null, [], ['stylus'], 'gamepad', ['keyboard', 'keyboard']]) {
+    assert.throws(() => validateGame({ ...game, inputs: invalid }), /inputs/)
+  }
+})
+
 test('game.json rejects invalid structure, ambiguous selectors and unsafe paths', () => {
   const reject = (change: (game: GameDefinition) => void) => {
     const game = definition()

@@ -19,7 +19,9 @@ Start with [the manifest schema](../sdk/game.schema.json) and [the TypeScript ty
 | `playerSettings` | Each player | Armour colour | All players and the host simulation |
 | `localSettings` | Each device | Sensitivity, volume, bindings | Only that device's game |
 
-Each field has an ID, a plain text label and a default. Describe a toggle, a stepped number, a choice with named options or a local key binding. Use a short description when changing the value has a consequence people might miss. Key bindings use physical codes such as `KeyW` and `Mouse0`. Keep Escape free.
+Tell players what they need before the first download. Set the game's optional `inputs` to a list of complete ways to play. For example, `["keyboard-mouse", "gamepad"]` means players can use a keyboard and mouse together or a gamepad alone. Use `keyboard` for keys alone, `pointer` for a mouse or trackpad alone and `touch` for a touchscreen. List only options that work on every map. Omit the field when the requirements are unknown. GameLobby uses it for advice. It cannot reliably detect every connected device.
+
+Each field has an ID, a plain text label and a default. Describe a toggle, a stepped number, a choice with named options or a local key binding. Use a short description when changing the value has a consequence people might miss. Key bindings use physical codes such as `KeyW` and `Mouse0`. Keep Escape free. List the most important actions first so players see them early on a small screen.
 
 Declare shared result columns in `stats` and extra columns for one map in `maps[].stats`. Each entry has an `id` and a short `label`. For example, a racing game can report overtakes on every track and add gates cleared only on a slalom track. The game and the chosen map share a limit of 32 distinct IDs. Use only a few so the table is easy to read. The results and each player's history use the labels of the map just played, even after the host picks a different one.
 

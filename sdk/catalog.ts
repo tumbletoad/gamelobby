@@ -15,6 +15,7 @@ export type Setting = { id: string; label: string; description?: string } & (
 
 export interface Team { id: string; name: string; color: string }
 export interface Stat { id: string; label: string }
+export type InputMethod = 'keyboard-mouse' | 'keyboard' | 'pointer' | 'gamepad' | 'touch'
 
 export interface MapDefinition {
   id: string
@@ -39,6 +40,8 @@ export interface GameDefinition {
   version: string
   description: string
   genre: string
+  /** Each option is sufficient for a full round. Omit when unspecified. */
+  inputs?: InputMethod[]
   image: string
   /** Result columns shared by every map. */
   stats?: Stat[]

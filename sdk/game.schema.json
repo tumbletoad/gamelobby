@@ -18,6 +18,14 @@
       "maxLength": 64
     },
     "genre": { "$ref": "#/$defs/label" },
+    "inputs": {
+      "description": "Complete ways to play, in display order. Omit when unspecified.",
+      "type": "array",
+      "items": { "enum": [ "keyboard-mouse", "keyboard", "pointer", "gamepad", "touch" ] },
+      "uniqueItems": true,
+      "minItems": 1,
+      "maxItems": 5
+    },
     "settings": { "$ref": "#/$defs/settings" },
     "playerSettings": { "$ref": "#/$defs/settings" },
     "localSettings": {
