@@ -25,6 +25,8 @@ Each field has an ID, a plain text label and a default. Describe a toggle, a ste
 
 Declare shared result columns in `stats` and extra columns for one map in `maps[].stats`. Each entry has an `id` and a short `label`. For example, a racing game can report overtakes on every track and add gates cleared only on a slalom track. The game and the chosen map share a limit of 32 distinct IDs. Use only a few so the table is easy to read. The results and each player's history use the labels of the map just played, even after the host picks a different one.
 
+For a percentage, declare `{ "id": "accuracy", "label": "Accuracy", "format": "percent" }`. Send the number `34` for 34%. GameLobby adds the percent sign to the value in results and history. Leave out `format` to show a plain number.
+
 [Build validation](../scripts/manifest.ts) checks the schema, uniqueness, reserved IDs, defaults, ranges and keys. The service validates incoming changes again. Switching maps resets map settings and assigns teams. Switching games also resets the game and player fields to their defaults.
 
 ## Build the files

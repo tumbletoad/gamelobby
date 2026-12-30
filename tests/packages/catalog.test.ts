@@ -28,6 +28,20 @@ test('stepped settings accept decimal round-off but never silently round bad inp
   for (const v of [0.12, -1.1, 1.1, Infinity, NaN, '0', false, null]) assert.equal(accepts(field, v), false)
 })
 
+test('games and maps may request percentages, never an arbitrary formatter', () => {
+  const game = definition()
+  game.stats = [{ id: 'accuracy', label: 'Accuracy', format: 'percent' }]
+  game.maps[0].stats = [{ id: 'control', label: 'Control', format: 'percent' }]
+  assert.equal(validateGame(game), game)
+  for (const column of [game.stats[0], game.maps[0].stats[0]]) {
+    for (const format of ['%', 'Percent', '', null, 1, {}]) {
+      Object.assign(column, { format })
+      assert.throws(() => validateGame(game), /format/)
+    }
+    column.format = 'percent'
+  }
+})
+
 test('one game and the chosen map share a single set of up to 32 stat IDs', () => {
   const game = definition()
   const map = game.maps[0]

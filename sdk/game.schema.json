@@ -57,7 +57,11 @@
         "required": [ "id", "label" ],
         "properties": {
           "id": { "$ref": "#/$defs/id" },
-          "label": { "$ref": "#/$defs/label" }
+          "label": { "$ref": "#/$defs/label" },
+          "format": {
+            "const": "percent",
+            "description": "Append a percent sign to the reported number without scaling it."
+          }
         }
       },
       "minItems": 0,

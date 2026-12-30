@@ -14,7 +14,12 @@ export type Setting = { id: string; label: string; description?: string } & (
 )
 
 export interface Team { id: string; name: string; color: string }
-export interface Stat { id: string; label: string }
+export interface Stat {
+  id: string
+  label: string
+  /** A displayed percentage uses the number as sent. For 34%, report 34. */
+  format?: 'percent'
+}
 export type InputMethod = 'keyboard-mouse' | 'keyboard' | 'pointer' | 'gamepad' | 'touch'
 
 export interface MapDefinition {
