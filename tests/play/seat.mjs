@@ -204,8 +204,16 @@ async function release(page, frame, locked) {
   await button(page, 'Preferences').waitFor()
 }
 
+export async function waitForGo(frame) {
+  // The client can transmit input during the countdown. Wait for the game's
+  // own Go signal. It stays in the HUD after the banner fades on a slow seat.
+  // A locator wait backs off by up to half a second during the countdown.
+  await frame.waitForFunction(() => document.querySelector('.count > span')?.textContent === 'Go')
+  return performance.now()
+}
+
 /** Real keyboard, pointer lock and mouse events on the invited player's page. */
-export async function exercise(seat, round) {
+export async function exercise(seat, round, startSignal) {
   const { page, picture, matches } = seat
   const { frame } = round
   const locked = await takeControl(page, round)
@@ -213,11 +221,8 @@ export async function exercise(seat, round) {
   await frame.getByRole('cell', { name: seat.name, exact: true }).waitFor()
   await picture('standings')
   await page.keyboard.up('Tab')
-  // The client can transmit input during the countdown. Wait for the game's
-  // own Go signal. It stays in the HUD after the banner fades on a slow seat.
-  await frame.locator('.count > span').filter({ hasText: /^Go$/ }).waitFor({ state: 'attached' })
   const m = matches.at(-1)
-  m.go = performance.now()
+  m.go = await (startSignal ?? waitForGo(frame))
   // The client's picture can lead the confirmed clock by a few ticks.
   while (!m.latest?.live && performance.now() - m.go < 3000) await delay(10)
   assert.ok(m.latest?.live && m.latest.alive, 'Live player in a host snapshot')

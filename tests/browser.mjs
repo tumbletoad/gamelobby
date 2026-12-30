@@ -4,12 +4,13 @@ import { parseArgs } from 'node:util'
 import { chromium, firefox, webkit } from 'playwright-core'
 import { host } from './host.mjs'
 import { arena, matchBudgetMs, shortMatchRules } from './play/arena.mjs'
-import { visit, button, label, exercise, rebind, scoreTable } from './play/seat.mjs'
+import { visit, button, label, exercise, rebind, scoreTable, waitForGo } from './play/seat.mjs'
 import { fileURL } from '../shared/package.ts'
 
 const { values } = parseArgs({ options: {
   tour: { type: 'boolean' }, full: { type: 'boolean' }, four: { type: 'boolean' }, delay: { type: 'boolean' },
-  mbps: { type: 'string' }, capture: { type: 'boolean' }, http: { type: 'boolean' }, dist: { type: 'string', default: 'dist' }
+  together: { type: 'boolean' }, mbps: { type: 'string' }, capture: { type: 'boolean' },
+  http: { type: 'boolean' }, dist: { type: 'string', default: 'dist' }
 } })
 const engine = process.env.BROWSER || 'chromium'
 const mbps = values.mbps === undefined ? undefined : Number(values.mbps)
@@ -18,7 +19,8 @@ if (mbps !== undefined) {
   assert.ok(Number.isFinite(mbps) && mbps > 0, 'Use a positive number of Mbps')
 }
 const captures = values.capture ? join('.audit', 'screens', engine + (values.http ? '-http' : '')) : undefined
-const viewport = values.four ? { width: 992, height: 640 } : { width: 1280, height: 800 }
+const four = values.four || values.together
+const viewport = four ? { width: 992, height: 640 } : { width: 1280, height: 800 }
 const { driver, game } = await arena(resolve(values.dist))
 const service = await host(resolve(values.dist))
 const start = values.http ? service.base.replace('127.0.0.1', 'local-fixture.test') : service.base
@@ -99,17 +101,22 @@ try {
   const link = await label(page, 'Invite link').inputValue()
   assert.match(link, /#join=[A-Z2-9]{8}$/)
   const guestVisit = performance.now()
-  for (const name of (values.four ? ['River', 'Kit', 'Ash'] : ['River'])) {
+  const names = four ? ['River', 'Kit', 'Ash'] : ['River']
+  async function joinGuest(name) {
+    const shaped = values.together || name === 'River'
     const member = await visit(browser, link, name, {
-      driver, captures, viewport, lag: name === 'River' && values.delay ? 45 : 0,
-      mbps: name === 'River' ? mbps : undefined
+      driver, captures, viewport, lag: shaped && values.delay ? 45 : 0,
+      mbps: shaped ? mbps : undefined
     })
-    party.push(member)
     await button(member.page, 'Join party').click()
     await page.locator('.board .name', { hasText: name }).waitFor()
     await member.page.getByRole('heading', { name: /'s party$/ }).waitFor()
     assert.equal(await button(member.page, 'Launch').count(), 0)
+    return member
   }
+  if (values.together) party.push(...await Promise.all(names.map(joinGuest)))
+  else for (const name of names) party.push(await joinGuest(name))
+  console.log('Invitation to all players in the party:', Math.round(performance.now() - guestVisit), 'ms')
   assert.ok(party.every(s => s.files.length === 0), 'No game payloads while in the party')
   await leader.picture('party')
   for (const [i, map] of game.maps.entries()) {
@@ -134,7 +141,18 @@ try {
     for (const s of party) assert.deepEqual(s.room().match, match)
     if (!i || complete) {
       const pilot = i % 2 ? 0 : 1
-      await exercise(party[pilot], current[pilot])
+      if (i || !values.together) await exercise(party[pilot], current[pilot])
+      else {
+        // Keep the first guest's inputs independent of the last seat to draw Go.
+        const signals = current.map(({ frame }) => waitForGo(frame))
+        const [starts] = await Promise.all([
+          Promise.all(signals),
+          exercise(party[pilot], current[pilot], signals[pilot])
+        ])
+        console.log('Invitation to each player seeing Go:', starts.map((when, index) => ({
+          name: party[index].name, ms: Math.round(when - guestVisit)
+        })))
+      }
       if (!i) {
         const { firstMovement, go, displaced } = party[pilot].matches.at(-1)
         assert.ok(go > startVisit)

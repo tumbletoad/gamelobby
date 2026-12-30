@@ -58,6 +58,14 @@ npm run test:browser -- --mbps=25 --delay
 
 Only the first guest, River, shares a 25 Mbps limit across HTTP downloads. The test checks that the browser applied the limit to every game file. Here `--delay` also sets a minimum HTTP latency of 90 ms and delays game messages by 45 ms each way. The host and any other guests stay on the local connection.
 
+To try three friends following one invitation at once, add `--together`.
+
+```sh
+npm run test:browser -- --together --mbps=25 --delay
+```
+
+This starts three separate guest contexts in parallel. Each gets the specified download limit and delay. The host stays on the local connection. The test records the last join, watches for **Go** in all four views and checks movement on River’s seat. It samples the HUD once per animation frame. A stalled or hidden window can delay that observation. All four share a computer and a browser process. They can compete for CPU and GPU time. The test does not model a shared limit on the host's upload.
+
 Compare the time from the invitation to confirmed movement with the time from the host’s first page. The invitation clock starts when the script opens the guest browser context. Neither clock includes time a person might spend reading or choosing options. Each launch reports file body bytes as transferred, after any compression and excluding headers. Expect zero on an immediate rematch with the files still cached. Keep the four-second countdown in the total.
 
 For motion, record frame times, input response, snapshot gaps and correction distance, including the worst instances. Try a short burst of lost connectivity as well as a steady delay. A steady 45 ms each way adds approximately 90 ms to a round trip. It cannot reproduce a congested wireless link. Check what both players actually saw when a shot landed at the edge of cover.
