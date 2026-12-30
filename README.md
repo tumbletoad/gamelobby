@@ -1,12 +1,30 @@
 # GameLobby
 
-Play [Arena](https://github.com/tumbletoad/gamelobby-arena) in a private browser party with 2–8 friends. One link brings everyone to the room. Pick free-for-all or teams, launch the round and stay together for the next one.
+Get a group into the same game with one invitation. GameLobby is a desktop app, a browser lobby and an open SDK. One player runs the host. Anyone with the link and a supported browser can join for free, without an account or installation.
 
-This early playtest accepts one bundled game. Guests need a desktop browser with WebGL 2, a keyboard and a mouse. Joining is free and requires no account. A guest's nickname stays in that browser when local storage is available.
+The first game is [Arena](https://github.com/tumbletoad/gamelobby-arena), a fast shooter for one to eight players. Everyone starts with the same equipment. Practice alone, fill empty places with bots or invite friends. Play on a computer with a keyboard, mouse and a graphics adapter that supports WebGPU or WebGL 2.
 
-## Set up the host
+## Join a friend
 
-Install Git, Node.js 22.19 or later and npm on the computer that will serve the lobby. Keep both checkouts in the same parent directory with the names below. Setup installs locked dependencies, tests both projects, builds Arena and copies it into the lobby.
+Open the invitation in a desktop browser, choose a nickname and select **Join party**. If you already have the same build of the desktop app, paste the invitation into **Join a friend**. Stay in the party between matches. A map brings its own rules, teams and objectives. Your controls stay with you when the map changes.
+
+Want to get the larger download out of the way? In a browser open **Settings → Downloads** and choose **Download** next to Arena. This saves the shared game files for this host. Only the map you play downloads when you launch. The desktop app comes with the game and maps.
+
+## Start a party
+
+1. Open GameLobby. Choose a nickname and select **Create party** on Arena.
+2. In the desktop app turn on **Open to your network** to invite friends. Select **Copy link** and send the invitation to people you trust. Use **Change map** to choose what to play. The party host sets the match rules. Everyone chooses their own team and preferences.
+3. Select **Launch**. The first round fetches the shared core and the selected map. Once everyone is ready, play starts together. For your first solo game keep the default bots.
+4. Click the game to capture the mouse. Move with WASD, jump with Space, slide with Left Shift, fire with the mouse, use the Ram with E and throw a charge with G. Hold Tab for standings. Press Escape for the lobby bar and **Preferences**. See [Arena's controls](https://github.com/tumbletoad/gamelobby-arena#controls).
+5. After the round, compare scores and choose **Rematch** or **Change map**. **History** keeps your last 50 completed rounds on this device. You can turn it off or clear it. **Settings → Downloads** lets you clear game files.
+
+Friends need a route to the computer hosting the game. A LAN invitation works on a shared private network. Keep the host running. One simulation worker per match handles all players. Party leadership can transfer if a player leaves. If the computer running the service shuts down, its rooms disappear.
+
+This private playtest includes only reviewed, bundled code. There is no public relay, matchmaking service, upload endpoint or payment requirement. Read [the playtest boundaries](SECURITY.md) before sharing.
+
+## Build from source
+
+Install Git, Node.js 22.19 or later and npm. Keep the two checkouts next to one another. The setup command installs locked dependencies, tests both projects, builds Arena and packages the lobby.
 
 ```sh
 git clone https://github.com/tumbletoad/gamelobby.git
@@ -15,31 +33,43 @@ cd gamelobby
 npm run setup
 ```
 
-## Play with friends
+### Desktop
 
-On a trusted local network run `npm start -- --lan`. On Windows you can also double-click **Play on LAN.cmd**. This serves plain HTTP on all IPv4 interfaces. Close the terminal or press Ctrl+C to stop the server.
+From `gamelobby/` run the following commands. The app copies the built lobby and games. Keep the whole output folder together.
 
-1. Open the printed address for your private network. A loopback link such as `127.0.0.1` works only on your computer.
-2. Enter a nickname and choose **Create party**. Copy the invitation and share it with friends on the same network.
-3. Each guest opens the link, enters a name and chooses **Join party**.
-4. Choose **Teams** or **Free for all**. With at least two players, choose **Launch**. Wait for the whole party to load.
-5. Click the arena to capture the mouse. Move with WASD, jump with Space, shoot with the left button and press Shift to use a collected dash. Hold Tab for standings. Press Esc to release the mouse. See [the field guide](https://github.com/tumbletoad/gamelobby-arena#play-on-summit).
-6. After the round the host can choose **Rematch** or **Return to room**.
+```sh
+cd desktop
+npm ci
+npm run package
+```
 
-The party host's browser runs the simulation. Keep its tab active. The lobby server relays messages. It need not run on the same machine as the party host. A player disconnect ends an active round for everyone. The remaining players keep their room and can invite the player back. Restarting the service clears all rooms.
+On Windows open `desktop/out/GameLobby-win32-x64/GameLobby.exe`. To run directly from source use `npm start` in `desktop/`. See [the desktop guide](desktop/README.md) for ports, sharing and tests.
 
-For remote players use an existing private network or an access-controlled HTTPS endpoint with WebSocket support. See [playtest boundaries](SECURITY.md) before sharing. Publishing source code on GitHub does not start a hosted service.
+### Browser host
 
-## Test on one computer
+From `gamelobby/` run `npm start` and open the printed address to play on one computer. Loopback links work only on that computer. The default port is 4200. Use `PORT` to change it or `HOST` to bind a specific address.
 
-Run `npm start` for loopback only. Open the invitation in another window for a second player. The default port is 4200. Set `PORT` to change it or `HOST` to bind a specific address.
+For a trusted LAN use `npm start -- --lan` or double-click **Play on LAN.cmd** on Windows. The service listens on all IPv4 interfaces over plain HTTP. Open the printed address for your private network before copying an invitation. Press Ctrl+C to stop the service. For remote friends use a private network or an access-controlled HTTPS endpoint as described in [SECURITY.md](SECURITY.md).
 
-After setup, `npm run test:browser` starts a temporary server and drives two isolated Chrome sessions. Install desktop Chrome for this check. Use `npm run test:browser -- --full` to play through the match timer, compare final scores and launch a rematch. Add `--capture` to save local screenshots under `.audit/screens`.
+WebGPU needs a [secure context](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Secure_Contexts). Loopback, HTTPS and the desktop app can use it with compatible hardware and drivers. Arena uses WebGL 2 for plain HTTP on a LAN.
 
-Run `npm run test:browser -- --four --delay` for a four-player check. It delays one guest's WebSocket messages by 45 ms in each direction. This tests that guest's input and the resulting score across four browsers on the same machine. It cannot reproduce a congested home connection.
+## Develop and test
 
-## Develop
+Stop the browser host before rebuilding. If Arena or the [SDK](sdk/index.ts) changed, run `npm run build` in Arena first. Then run `npm run build` in GameLobby. Repackage the app to test a new desktop build.
 
-After a change, build Arena first if the game or [SDK](sdk/index.ts) changed. Then run `npm run build` here and restart the service. Run `npm test` in each checkout for its tests. The [integration contract](docs/integration.md) covers the experimental message flow.
+| Run in GameLobby | Coverage |
+| --- | --- |
+| `npm test` | Schema, packaging, parties, simulation and networking |
+| `npm run test:app` | Live lobby flows, settings, invitations, recovery and local history |
+| `npm run test:network` | Browser transport interruption, resumption, host transfer and a background tab |
+| `npm run test:packages` | Two test games, separate maps, verified caching, failure and recovery in Chrome |
+| `npm run test:browser` | Two separate Chrome sessions playing Arena through the real lobby |
+| `npm run test:browser -- --full --capture` | A completed game, comparable results, a rematch and local screenshots under `.audit/screens/` |
+| `npm run test:browser -- --four --delay` | Four seats with 45 ms of added delay each way on one guest |
+| `npm run test:browser -- --http` | The plain HTTP rendering path on a local test hostname |
+| `npm run test:soak` | Four scripted Arena clients on real sockets, two maps, lost connections and a change of leader |
+| `npm run test:soak -- --players=8 --rounds=6 --complete` | Play each match to its conclusion. Check the same results reach all eight players |
 
-[Vision](VISION.md) · [Roadmap](docs/roadmap.md) · [MIT license](LICENSE)
+The browser checks use an installed desktop Chrome. They start temporary loopback hosts. Four game windows can put considerable load on one PC. Test with friends on separate devices before drawing conclusions about play over a real network.
+
+[Vision](VISION.md) · [Integration contract](docs/integration.md) · [Roadmap](docs/roadmap.md) · [MIT license](LICENSE)

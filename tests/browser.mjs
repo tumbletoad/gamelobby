@@ -1,155 +1,149 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
-import { mkdir } from 'node:fs/promises'
-import { chromium } from 'playwright-core'
+import { join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { chromium, firefox, webkit } from 'playwright-core'
+import { host } from './host.mjs'
+import { visit, button, label, exercise } from './play/seat.mjs'
+import { fileURL } from '../shared/package.ts'
 
-const full = process.argv.includes('--full')
-const four = process.argv.includes('--four')
-const lag = process.argv.includes('--delay')
-const record = process.argv.includes('--capture')
-const service = spawn(process.execPath, ['dist/server.mjs'], {
-  env: { ...process.env, HOST: '127.0.0.1', PORT: '0' }, stdio: ['ignore', 'pipe', 'inherit']
-})
-const faults = []
-const captures = '.audit/screens'
-async function capture(page, name) {
-  if (!record) return
-  await mkdir(captures, { recursive: true })
-  await page.screenshot({path: captures + '/' + name + '.png', fullPage: true})
-}
-const button = (page, name) => page.getByRole('button', {name, exact: true})
-const game = page => page.frameLocator('iframe').locator('#game')
-
+const { values } = parseArgs({ options: {
+  full: { type: 'boolean' }, four: { type: 'boolean' }, delay: { type: 'boolean' },
+  capture: { type: 'boolean' }, http: { type: 'boolean' }, dist: { type: 'string', default: 'dist' }
+} })
+const engine = process.env.BROWSER || 'chromium'
+const captures = values.capture ? join('.audit', 'screens', engine + (values.http ? '-http' : '')) : undefined
+const viewport = values.four ? { width: 992, height: 640 } : { width: 1280, height: 800 }
+const service = await host(resolve(values.dist))
+const start = values.http ? service.base.replace('127.0.0.1', 'local-fixture.test') : service.base
+const party = []
 let browser
-let jumped = false
-let victimBack = false
+
+async function manifest(map) {
+  const url = new URL('play/arena/' + map + '/package.json', service.base)
+  const { core, map: files } = await (await fetch(url)).json()
+  const paths = group => group.map(f => fileURL(f.digest))
+  return { core: paths(core), map: paths(files) }
+}
+
+async function endRound(page) {
+  await button(page, 'End match').click()
+  await button(page, 'End for everyone?').click()
+  await Promise.all(party.map(async s => {
+    // Guests can already leave while playing. Wait for their own party page,
+    // even when the leader received the new state a few frames earlier.
+    await s.page.getByRole('region', { name: 'Players', exact: true }).waitFor()
+    await s.page.locator('iframe').waitFor({ state: 'detached' })
+    assert.equal(s.room().phase, 'lobby')
+  }))
+  await button(page, 'Launch').waitFor()
+}
+
+async function choose(page, map) {
+  await button(page, 'Change map').click()
+  await page.getByRole('dialog').locator('.choice', { hasText: map }).click()
+  await button(page, 'Use this map').click()
+  await Promise.all(party.map(s => s.page.getByRole('heading', { name: map, level: 2, exact: true }).waitFor()))
+}
+
+async function launch(map, action, expected) {
+  const t = performance.now()
+  await button(party[0].page, action).click()
+  const games = await Promise.all(party.map(s => s.entered(map)))
+  const ms = Math.round(performance.now() - t)
+  const id = party[0].room().match.id
+  const timing = []
+  for (const seat of party) {
+    const room = seat.room()
+    assert.equal(room.match.id, id)
+    assert.equal(room.ready.length, party.length)
+    assert.equal(room.match.players.length, party.length)
+    assert.equal(room.match.mapId, map)
+    assert.deepEqual(new Set(seat.files.splice(0)), new Set(expected), seat.name + ' package selection')
+    const { loading, fetched, ready } = seat.matches.at(-1)
+    assert.ok(loading <= fetched && fetched <= ready, 'All bytes verified before ready')
+    timing.push({ name: seat.name, downloadAndVerifyMs: Math.round(fetched - loading), initializeMs: Math.round(ready - fetched) })
+  }
+  console.log('PASS ', map, action, ms + ' ms', games.map(g => g.info.backend).join(', '), expected.length + ' files per seat')
+  console.log('Each seat', timing)
+  return games
+}
+
 try {
-  const started = once(service.stdout, 'data')
-  const died = once(service, 'exit').then(() => { throw Error('Server exited') })
-  const [line] = await Promise.race([started, died])
-  const base = line.toString().trim().split(/\s+/).at(-1)
-  browser = await chromium.launch({
-    channel: process.env.BROWSER_CHANNEL || 'chrome', headless: true,
-    args: ['--disable-background-timer-throttling', '--disable-renderer-backgrounding']
-  })
-  async function visit(url, delayed = false) {
-    const page = await browser.newPage({viewport: {width: 1280, height: 800}})
-    page.setDefaultTimeout(20000)
-    page.on('pageerror', error => { faults.push(error.message); console.error(error) })
-    page.on('console', m => {
-      if (m.type() === 'error') { faults.push(m.text()); console.error(m.text()) }
-    })
-    if (url === base) page.on('websocket', socket => {
-      socket.on('framesent', ({ payload }) => {
-        const msg = JSON.parse(payload)
-        if (msg.type !== 'data' || !msg.payload?.state) return
-        const [victim, attacker] = msg.payload.state.players
-        if (attacker.y > .3 && attacker.score === 1) jumped = true
-        if (victim.deaths === 1 && victim.hp === 100) victimBack = true
-      })
-    })
-    if (delayed) {
-      // The relay is still real. Delay both directions on one guest connection.
-      await page.routeWebSocket('**/ws', client => {
-        const upstream = client.connectToServer()
-        client.onMessage(data => setTimeout(() => upstream.send(data), 45))
-        upstream.onMessage(data => setTimeout(() => client.send(data), 45))
-      })
+  assert.ok(!values.http || engine === 'chromium', 'The HTTP fixture uses Chromium host mapping')
+  const [sluice, heliostat] = await Promise.all([manifest('sluice'), manifest('heliostat')])
+  assert.deepEqual(sluice.core, heliostat.core)
+  browser = await { chromium, firefox, webkit }[engine].launch(engine === 'chromium' ? {
+    channel: process.env.BROWSER_CHANNEL || 'chrome',
+    args: ['--disable-background-timer-throttling', '--disable-renderer-backgrounding',
+      '--host-resolver-rules=MAP local-fixture.test 127.0.0.1', '--no-proxy-server']
+  } : {})
+  console.log(engine, browser.version(), values.http ? 'HTTP' : 'loopback')
+  const startVisit = performance.now()
+  const leader = await visit(browser, start, 'Morgan', { captures, viewport })
+  party.push(leader)
+  const { page } = leader
+  await leader.picture('games')
+  await page.locator('.game', { hasText: 'Arena' }).getByRole('button', { name: 'Create party' }).click()
+  const link = await label(page, 'Invite link').inputValue()
+  assert.match(link, /#join=[A-Z2-9]{8}$/)
+  for (const name of (values.four ? ['River', 'Kit', 'Ash'] : ['River'])) {
+    const member = await visit(browser, link, name, { captures, viewport, lag: name === 'River' && values.delay ? 45 : 0 })
+    party.push(member)
+    await button(member.page, 'Join party').click()
+    await page.locator('.board .name', { hasText: name }).waitFor()
+    await member.page.getByRole('heading', { name: /'s party$/ }).waitFor()
+    assert.equal(await button(member.page, 'Launch').count(), 0)
+  }
+  assert.ok(party.every(s => s.files.length === 0), 'No game payloads while in the party')
+  await leader.picture('party')
+  const initial = [...sluice.core, ...sluice.map]
+  const first = await launch('sluice', 'Launch', initial)
+  console.log('First page to all players in the match:', Math.round(performance.now() - startVisit), 'ms')
+  if (values.http) assert.ok(first.every(g => g.info.backend === 'webgl2' && !g.info.secure))
+  await exercise(party[1], first[1])
+  await leader.picture('sluice')
+  await endRound(page)
+  await choose(page, 'Heliostat')
+  if (values.full) {
+    for (const [field, value] of [['Points to win', '20'], ['Time limit', '4']]) {
+      const input = page.getByRole('spinbutton', { name: field })
+      await input.fill(value)
+      await input.press('Enter')
+      assert.equal(await input.inputValue(), value)
     }
-    await page.goto(url)
-    return page
   }
-  const host = await visit(base)
-  await capture(host, 'start')
-  await host.getByLabel('Your name').fill('Morgan')
-  await button(host, 'Create party').click()
-  await host.getByLabel('Invite link').waitFor()
-  const invitation = await host.getByLabel('Invite link').inputValue()
-  assert.match(invitation, /#join=[A-Z2-9]{8}$/)
-  assert.equal(await button(host, 'Launch').isDisabled(), true)
-  async function join(name, delayed = false) {
-    const page = await visit(invitation, delayed)
-    await page.getByLabel('Your name').fill(name)
-    await button(page, 'Join party').click()
-    await host.getByText(name, {exact:true}).first().waitFor()
-    return page
+  await leader.picture('heliostat-party')
+  const second = await launch('heliostat', 'Launch', heliostat.map.filter(path => !initial.includes(path)))
+  await leader.picture('heliostat')
+  assert.notEqual(leader.matches[0].id, leader.matches[1].id)
+  if (values.full) {
+    assert.equal(leader.room().match.mapSettings.minutes, 4)
+    assert.equal(leader.room().match.mapSettings.target, 20)
+    await exercise(leader, second[0])
+    await Promise.all(party.map(s => s.page.getByRole('region', { name: 'Scores' }).waitFor({ timeout: 310_000 })))
+    const { result } = leader.room()
+    assert.ok(result && result.match.id === leader.matches[1].id)
+    assert.ok(result.stats && Object.keys(result.stats).length >= party.length)
+    for (const s of party) assert.deepEqual(s.room().result, result)
+    await leader.picture('result')
+    console.log('PASS  All seats agree on winner, scores and individual statistics')
+    await launch('heliostat', 'Rematch', [])
+    await endRound(page)
+  } else await endRound(page)
+  for (const s of party) {
+    assert.equal(await s.page.locator('iframe').count(), 0)
+    assert.deepEqual(s.errors, [])
   }
-  const guest = await join('River', lag)
-  const others = four ? [await join('Kit'), await join('Ash')] : []
-  const party = [host, guest, ...others]
-  assert.equal(await host.getByLabel('Invite link').isVisible(), true)
-  await host.getByText('Invite link · this computer only').waitFor()
-  await capture(host, 'party')
-  await host.getByRole('radio', { name: 'Teams' }).click()
-  await guest.locator('.column.blue .name').filter({hasText:'River'}).waitFor()
-  await capture(guest, 'teams')
-  await button(host, 'Launch').click()
-  const inGame = page => page.locator('.bar-score').first().waitFor({timeout: 32000})
-  await Promise.all(party.map(inGame))
-  const arena = guest.frames().find(f => f.url().endsWith('/arena/'))
-  assert.ok(arena)
-  assert.equal(await arena.evaluate(() => {
-    try { return parent.document.body === null } catch (error) { return error.name }
-  }), 'SecurityError')
-  await guest.bringToFront()
-  await capture(guest, 'controls')
-  await game(guest).click()
-  await arena.waitForFunction(() => document.pointerLockElement?.id === 'game')
-  await guest.locator('.bar').waitFor({state: 'hidden'})
-  await host.locator('.bar-score.blue b').filter({hasText: /^0$/}).waitFor()
-  if (record) await guest.waitForTimeout(4450) // Let the countdown and opening protection expire.
-  await capture(guest, 'arena')
-  await guest.keyboard.press('Minus')
-  await guest.keyboard.press('KeyM')
-  await guest.keyboard.press('KeyM')
-  await guest.mouse.down()
-  await host.locator('.bar-score.blue b').filter({hasText: /^1$/}).waitFor()
-  await guest.mouse.up()
-  await guest.keyboard.down('w')
-  await guest.keyboard.down('Space')
-  await guest.waitForTimeout(280)
-  await guest.keyboard.up('Space')
-  await guest.keyboard.up('w')
-  await arena.evaluate(() => document.exitPointerLock())
-  for (const page of [guest, ...others]) {
-    await page.locator('.bar-score.blue b').filter({hasText: /^1$/}).waitFor()
-  }
-  const deadline = Date.now() + 7000
-  while ((!jumped || !victimBack) && Date.now() < deadline) await host.waitForTimeout(100)
-  assert.ok(jumped, 'host received the guest jump')
-  assert.ok(victimBack, 'eliminated host respawned at full health')
-  console.log('PASS  Invitation, teams, readiness, sandbox, mouse capture and guest elimination on', party.length, 'screens')
-  if (full) {
-    await button(host, 'Rematch').waitFor({timeout: 390000})
-    for (const page of party) await page.getByText('Blue wins', {exact: true}).waitFor()
-    await capture(host, 'results')
-    assert.deepEqual(await host.locator('.score:visible').allTextContents(), await guest.locator('.score:visible').allTextContents())
-    await button(host, 'Rematch').click()
-    await Promise.all(party.map(inGame))
-    console.log('PASS  Full round, shared result and rematch')
-  }
-  await button(host, 'Return to room').click()
-  await button(host, 'Launch').waitFor()
-  await host.getByRole('radio', { name: 'Free for all' }).click()
-  await guest.locator('.column.solo').first().waitFor()
-  await button(host, 'Launch').click()
-  await Promise.all(party.map(inGame))
-  await host.close()
-  await button(guest, 'Launch').waitFor()
-  assert.equal(await button(guest, 'Launch').isDisabled(), !four)
-  assert.equal(await guest.locator('iframe').count(), 0)
-  assert.deepEqual(faults, [])
-  console.log('PASS  Return, FFA launch, interrupted match and host succession')
+  assert.equal(await label(page, 'Invite link').inputValue(), link)
+  console.log('PASS  Same invitation, two map rulesets, verified cache and teardown')
 } catch (error) {
-  for (const [i, ctx] of (browser?.contexts() ?? []).entries()) {
-    for (const page of ctx.pages()) {
-      await capture(page, 'failure-' + i).catch(() => {})
-      console.error(await page.locator('body').innerText({timeout: 2000}).catch(() => 'No body'))
-    }
+  for (const seat of party) {
+    if (seat.page.isClosed()) continue
+    await seat.picture('failure').catch(() => {})
+    console.error(seat.name, seat.room()?.phase, seat.room()?.note, seat.errors.slice(0, 3))
   }
   throw error
 } finally {
   await browser?.close()
-  service.kill()
+  await service.close()
 }

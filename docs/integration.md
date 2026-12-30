@@ -65,7 +65,9 @@ Use `"gamelobby-sdk": "file:../gamelobby/sdk"` in a sibling project's dependenci
 5. Send commands with `session.send(bytes)`. Only the host simulation can publish game state. Incoming `onMessage(sender, bytes)` identifies it as `'server'`. The lobby owns the network connection, including short interruptions.
 6. The simulation publishes the result. GameLobby removes the frame, stops the worker and shows the scores in the same party. Rematching creates another match ID. If this device calls `session.failed()` after the start, its frame closes and it can still see the group's result. The other players continue. Ending the whole round early returns the party without inventing a winner.
 
-The loader verifies SHA-384 digests even when reusing local files. Files are stored by content in IndexedDB when possible. A later launch can remove files absent from the host's current inventory. Browsers can [evict site data](https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria). Blocked or full storage falls back to memory. **Settings → Downloads** shows the amount saved and lets players clear it.
+The loader verifies SHA-384 digests even when reusing local files. Files are stored by content in IndexedDB when possible. A later launch can remove files absent from the host's current inventory. Browsers can [evict site data](https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria). Blocked or full storage falls back to memory.
+
+**Settings → Downloads** shows the amount saved and lets players clear it. In a browser a player can save a core before joining. The host supplies the core inventory at `/cores.json`. Saving runs no game code and requests no map files. A launch takes priority and reuses any completed files. A player who changes browser or host address may have to download again.
 
 ## Write the host simulation
 

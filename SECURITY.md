@@ -1,6 +1,6 @@
 # Private playtest boundaries
 
-Only run builds you and your friends trust. Anyone who can reach the host can create a room. A link is an invitation, and anyone you forward it to can try to join. Use a nickname. The service keeps parties and scores in memory. The app can remember names, settings and verified game files locally.
+Only run builds you and your friends trust. Anyone who can reach the host can create a room. A link is an invitation, and anyone you forward it to can try to join. Use a nickname. The service keeps parties and scores in memory. The app can remember your name, settings and verified game files locally. The local **History** page records your last 50 completed rounds by default. You can turn off recording or clear those results.
 
 ## Before opening a party
 
