@@ -278,6 +278,8 @@ export class Party {
   act(id: string, command: Action): ErrorEvent | undefined {
     const room = this.room
     const { players, hostId, phase } = room
+    const player = players.find(p => p.id === id)
+    if (!player) return
     const { game, map } = this.selected
     if ('matchId' in command) {
       if (phase !== 'loading' || command.matchId !== room.match?.id) return
@@ -285,7 +287,7 @@ export class Party {
         this.advanced(id, command.percent)
         return
       }
-      if (command.type === 'failed') this.reset('A player could not load the game. Try starting again.')
+      if (command.type === 'failed') this.reset(`${player.name} could not load the game.`)
       else {
         if (room.ready.includes(id)) return
         this.advanced(id, 100)
@@ -299,7 +301,6 @@ export class Party {
       command.type === 'setting' && command.scope === 'player'
     if (!personal && id !== hostId) return error('Only the host can do that.')
     if (command.type !== 'return' && phase !== 'lobby') return error('Return to the lobby first.', 'in-progress')
-    const player = players.find(p => p.id === id)!
     switch (command.type) {
       case 'select': {
         const next = choice(this.catalog, command.gameId, command.mapId)
