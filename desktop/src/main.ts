@@ -1,0 +1,109 @@
+import { app, clipboard, ipcMain, Menu, session, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { join } from 'node:path'
+import type { Resolved } from '../bridge.ts'
+import { guardContents, guardSession } from './guard.ts'
+import { parseInvite, revision } from './invite.ts'
+import { createLobby } from './server.ts'
+import { createSharing } from './sharing.ts'
+import { statusPage } from './status.ts'
+import { createWindow } from './window.ts'
+
+const { env } = process
+const ports = env.GAMELOBBY_PORT ? [Number(env.GAMELOBBY_PORT)] : [4200, 4202, 4203]
+const sharePort = Number(env.GAMELOBBY_SHARE_PORT ?? 4201)
+const shareHost = env.GAMELOBBY_SHARE_HOST ?? '0.0.0.0'
+
+app.setName('GameLobby')
+app.setAppUserModelId('io.github.tumbletoad.gamelobby')
+app.enableSandbox()
+
+if (app.requestSingleInstanceLock()) void app.whenReady().then(run)
+else app.quit()
+
+function run() {
+  // macOS needs the standard menu for its editing and quit shortcuts.
+  Menu.setApplicationMenu(process.platform === 'darwin'
+    ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]) : null)
+
+  const window = createWindow()
+  const { win } = window
+  const page = win.webContents
+  const ui = () => 'http://127.0.0.1:' + lobby.port()
+  let friend: string | null = null
+  let attempt = 0
+
+  const lobby = createLobby(join(import.meta.dirname, 'lobby/server.mjs'), ports, {
+    // An open page reconnects by itself after a restart. It may be in a friend's party.
+    ready: () => { if (URL.parse(page.getURL())?.origin !== ui()) void load(ui() + '/') },
+    failed: detail => void load(statusPage(detail))
+  })
+  const sharing = createSharing(shareHost, sharePort, lobby.port, state => page.send('sharing', state))
+  const load = (url: string) => win.loadURL(url).catch(error => console.error('Could not load the page.', error))
+
+  function leave() {
+    attempt++
+    friend = null
+  }
+
+  guardSession(session.defaultSession, ui, () => friend)
+  guardContents(page, ui)
+  page.on('will-frame-navigate', () => { if (page.getURL().startsWith('data:')) lobby.start() })
+  // Only a page that really loads starts over. A denied navigation keeps the party.
+  page.on('did-navigate', () => {
+    leave()
+    window.setPlaying(false, false)
+  })
+  page.on('render-process-gone', (_, { reason }) => {
+    if (reason !== 'clean-exit') void load(statusPage(`The page stopped. Reason: ${reason}.`))
+  })
+
+  const trusted = ({ sender, senderFrame }: IpcMainEvent | IpcMainInvokeEvent) =>
+    sender === page && senderFrame === page.mainFrame && senderFrame.origin === ui()
+  function handle(channel: string, action: (value: unknown) => unknown) {
+    ipcMain.handle(channel, (event, value) => {
+      if (!trusted(event)) throw new Error('Not allowed.')
+      return action(value)
+    })
+  }
+  function text(value: unknown): string {
+    if (typeof value !== 'string' || value.length > 4096) throw new TypeError('Expected a short text.')
+    return value
+  }
+
+  handle('sharing', sharing.state)
+  handle('set-sharing', on => {
+    if (typeof on !== 'boolean') throw new TypeError('Expected true or false.')
+    return sharing.set(on)
+  })
+  handle('resolve-invite', value => resolve(text(value)))
+  handle('leave-host', leave)
+  handle('copy', value => clipboard.writeText(text(value)))
+  ipcMain.on('set-theme', (event, theme) => {
+    if (trusted(event) && window.isTheme(theme)) window.setTheme(theme)
+  })
+  ipcMain.on('set-playing', (event, playing, fullscreen) => {
+    if (trusted(event) && typeof playing === 'boolean' && typeof fullscreen === 'boolean') window.setPlaying(playing, fullscreen)
+  })
+
+  // Same network stack as the page's sockets, but without its cookies, cache or request filter.
+  const outside = session.fromPartition('invites')
+  outside.setPermissionRequestHandler((_, __, done) => done(false))
+  async function resolve(invitation: string): Promise<Resolved> {
+    const invite = parseInvite(invitation)
+    if (!invite) return { ok: false, reason: 'invalid' }
+    const mine = ++attempt
+    const fetch = outside.fetch.bind(outside) as typeof globalThis.fetch
+    const [theirs, own] = await Promise.all([revision(invite.origin, fetch), revision(ui(), fetch)])
+    // Leaving or pasting another invitation overrules this one.
+    if (!theirs || !own || mine !== attempt) return { ok: false, reason: 'unreachable' }
+    if (theirs !== own) return { ok: false, reason: 'version' }
+    friend = invite.origin
+    return { ok: true, socketUrl: invite.origin.replace('http', 'ws') + '/ws', code: invite.code }
+  }
+
+  app.on('second-instance', window.show)
+  app.on('activate', window.show)
+  app.on('window-all-closed', () => app.quit())
+  app.on('will-quit', lobby.stop)
+  lobby.start()
+}

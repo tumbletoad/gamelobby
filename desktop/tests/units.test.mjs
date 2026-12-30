@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { lanAddresses } from '../src/addresses.ts'
+import { parseInvite } from '../src/invite.ts'
+import { placement } from '../src/placement.ts'
+
+test('reads an invitation', () => {
+  assert.deepEqual(parseInvite(' http://192.168.1.20:4200/#join=ABCDEFGH\n'), { origin: 'http://192.168.1.20:4200', code: 'ABCDEFGH' })
+  assert.deepEqual(parseInvite('https://play.example/#join=abcd2345'), { origin: 'https://play.example', code: 'ABCD2345' })
+  assert.deepEqual(parseInvite('http://[fd00::1]:4200/#join=ABCDEFGH'), { origin: 'http://[fd00::1]:4200', code: 'ABCDEFGH' })
+})
+
+test('refuses anything else', () => {
+  for (const text of [
+    '', 'ABCDEFGH', '192.168.1.20:4200/#join=ABCDEFGH', 'ftp://host/#join=ABCDEFGH', 'file:///c:/#join=ABCDEFGH',
+    'javascript:alert(1)#join=ABCDEFGH', 'ws://host/#join=ABCDEFGH', 'http://user@host/#join=ABCDEFGH', 'http://user:pw@host/#join=ABCDEFGH',
+    'http://host/', 'http://host/#join=', 'http://host/#join=ABCDEFG', 'http://host/#join=ABCDEFGHI', 'http://host/#join=ABCD-FGH',
+    'http://host/#join=ABCDEFGH&x=1', 'http://host/play/#join=ABCDEFGH', 'http://host/?a=1#join=ABCDEFGH',
+    'http://host:0/#join=ABCDEFGH', 'http://host:99999/#join=ABCDEFGH', 'http://0.0.0.0:4200/#join=ABCDEFGH',
+    'http://a b/#join=ABCDEFGH', 'see http://host/#join=ABCDEFGH', 'http://host/#join=ABCDEFGH' + ' '.repeat(600)
+  ]) assert.equal(parseInvite(text), null, text)
+})
+
+test('ranks real private networks before virtual adapters', () => {
+  const at = (address, mac = '9c:6b:00:11:22:33', internal = false) => ({ address, mac, internal, family: 'IPv4' })
+  assert.deepEqual(lanAddresses({
+    'vEthernet (WSL)': [at('172.28.0.1', '00:15:5d:aa:bb:cc')],
+    'Docker NAT': [at('192.168.65.1', '02:42:aa:bb:cc:dd')],
+    Tailscale: [at('100.101.102.103', '00:00:00:00:00:00')],
+    'Loopback Pseudo-Interface 1': [at('127.0.0.1', '00:00:00:00:00:00', true)],
+    'Ethernet 3': [at('169.254.10.1')],
+    Office: [at('10.0.0.8'), { address: 'fe80::1', mac: '9c:6b:00:11:22:33', internal: false, family: 'IPv6' }],
+    'Wi-Fi': [at('192.168.1.20')]
+  }), ['192.168.1.20', '10.0.0.8', '192.168.65.1', '172.28.0.1', '100.101.102.103'])
+})
+
+test('restores a window only where it can be reached', () => {
+  const screens = [{ x: 0, y: 0, width: 1920, height: 1040 }, { x: 1920, y: 0, width: 1200, height: 1600 }]
+  const saved = { x: 2000, y: 40, width: 900, height: 700 }
+  assert.deepEqual(placement(saved, screens), saved)
+  assert.deepEqual(placement(saved, screens.slice(0, 1)), { width: 900, height: 700 })
+  assert.deepEqual(placement({ x: 10, y: 10, width: 50, height: 50 }, screens), { x: 10, y: 10, width: 720, height: 540 })
+  assert.deepEqual(placement({ x: 100, y: -500, width: 900, height: 700 }, screens), { width: 900, height: 700 })
+  for (const broken of [undefined, null, 'x', { x: 1 }, { x: 1.5, y: 0, width: 900, height: 700 }]) {
+    assert.deepEqual(placement(broken, screens), { width: 1200, height: 800 })
+  }
+})

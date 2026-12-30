@@ -1,0 +1,39 @@
+# GameLobby for the desktop
+
+An Electron window around the lobby. It runs the lobby server on the player's own computer, shows its page and can join a friend's host.
+
+## Run, package and test
+
+Build the lobby in the repository root first. The app copies the whole `dist/` folder and changes nothing in it.
+
+```sh
+cd desktop
+npm install
+npm start             # run from source
+npm run package       # runnable folder in out/ for this platform
+npm test              # drive the real app
+npm run test:package  # the same tests against a packaged build
+npm run icon          # redraw the icon files after editing icon/icon.svg
+```
+
+The tests use `playwright-core` and `ws` from the root `node_modules` and their own small lobby in `tests/lobby`. On Windows they run on a private desktop, so no window appears and nothing takes focus. Elsewhere the window stays hidden and the fullscreen test is skipped. Everything listens on 127.0.0.1.
+
+| Variable | Use |
+|---|---|
+| `GAMELOBBY_HIDDEN=1` | Never show the window or enter fullscreen |
+| `GAMELOBBY_PORT` | Lobby port. Default 4200, then 4202, 4203 or any free port |
+| `GAMELOBBY_SHARE_PORT`, `GAMELOBBY_SHARE_HOST` | Where sharing listens. Default 4201 on all IPv4 interfaces |
+
+## Trust model
+
+- **The window only shows this computer's lobby.** The page and every game come from `http://127.0.0.1`. A friend's host supplies messages, never code. Other navigation, popups and requests are refused.
+- **The server listens on loopback.** Sharing opens a separate listener that forwards TCP to it. Turning it off stops new connections and keeps current ones. It is plain HTTP, so share on a network you trust.
+- **One friend at a time.** The app reads `/catalog.json` from the host in an invitation without following redirects and compares the revision. Only then may the page open `/ws` on that host. A document's policy cannot change after it loads, so it admits `ws:` and `wss:`, and the main process refuses every address but the friend's. Leaving or reloading ends the permission.
+- **Games get nothing.** The bridge exists only in the page itself. The main process checks the sender and the arguments of each call. Of all web permissions only pointer lock and fullscreen are granted. WebRTC gets no direct network route.
+- **Packages resist tampering.** The [fuses](https://www.electronjs.org/docs/latest/tutorial/fuses) turn off `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS` and `--inspect`. [ASAR integrity](https://www.electronjs.org/docs/latest/tutorial/asar-integrity) covers the app and the lobby on Windows and macOS. Builds are not signed, and someone who controls your account can still replace the whole folder or attach a debugger to the page.
+
+Based on Electron's [security checklist](https://www.electronjs.org/docs/latest/tutorial/security), [utilityProcess](https://www.electronjs.org/docs/latest/api/utility-process), [webRequest](https://www.electronjs.org/docs/latest/api/web-request) and [title bar](https://www.electronjs.org/docs/latest/tutorial/custom-title-bar) documentation.
+
+## Window buttons
+
+In fullscreen Windows draws no window buttons. In a windowed match they are invisible and appear under the cursor in the top right corner, because Electron has no call to remove them.

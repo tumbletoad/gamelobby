@@ -1,0 +1,39 @@
+import { flipFuses, FuseV1Options as Fuse, FuseVersion } from '@electron/fuses'
+import { packager } from '@electron/packager'
+import { readFile, readdir, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+
+const root = join(import.meta.dirname, '..')
+
+/** Turn a staged app into a runnable folder for this platform. Returns that folder. */
+export async function pack(app, out) {
+  const electron = JSON.parse(await readFile(join(root, 'node_modules/electron/package.json'), 'utf8'))
+  const [folder] = await packager({
+    dir: app, out, overwrite: true, quiet: true, prune: false, asar: true,
+    electronVersion: electron.version, download: { cacheRoot: join(root, 'build/cache') },
+    icon: join(root, 'icon/icon'), appBundleId: 'io.github.tumbletoad.gamelobby',
+    appCategoryType: 'public.app-category.games',
+    win32metadata: { CompanyName: 'GameLobby', FileDescription: 'GameLobby' }
+  })
+  const mac = process.platform === 'darwin'
+  // The interface is English. The other languages only translate Chromium's own strings.
+  if (!mac) for (const file of await readdir(join(folder, 'locales'))) {
+    if (file !== 'en-US.pak') await rm(join(folder, 'locales', file))
+  }
+  const binary = { win32: 'GameLobby.exe', darwin: 'GameLobby.app', linux: 'GameLobby' }[process.platform]
+  await flipFuses(join(folder, binary), {
+    version: FuseVersion.V1, strictlyRequireAllFuses: true, resetAdHocDarwinSignature: mac,
+    [Fuse.RunAsNode]: false,
+    [Fuse.EnableCookieEncryption]: false,
+    [Fuse.EnableNodeOptionsEnvironmentVariable]: false,
+    [Fuse.EnableNodeCliInspectArguments]: false,
+    [Fuse.EnableEmbeddedAsarIntegrityValidation]: process.platform !== 'linux',
+    [Fuse.OnlyLoadAppFromAsar]: true,
+    [Fuse.LoadBrowserProcessSpecificV8Snapshot]: false,
+    [Fuse.GrantFileProtocolExtraPrivileges]: false,
+    [Fuse.WasmTrapHandlers]: true
+  })
+  return folder
+}
+
+if (process.argv[1] === import.meta.filename) console.log(await pack(join(root, 'build/app'), join(root, 'out')))

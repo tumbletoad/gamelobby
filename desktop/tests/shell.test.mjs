@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { after, before, test } from 'node:test'
+import { launch, root, until, windows } from './app.mjs'
+
+let app, page, home
+before(async () => {
+  const data = await mkdtemp(join(root, 'build/test/data-'))
+  await writeFile(join(data, 'window.json'), JSON.stringify({
+    bounds: { x: 90000, y: 90000, width: 900, height: 620 }, maximized: false, theme: 'light' }))
+  app = await (await launch({ data })).attach()
+  page = app.page
+  home = page.url()
+  await page.waitForFunction(() => window.fromGame)
+})
+after(() => app?.stop())
+
+test('loads its own page with WebGPU and a frozen bridge', async () => {
+  assert.match(home, /^http:\/\/127\.0\.0\.1:\d+\/$/)
+  const seen = await page.evaluate(async () => ({
+    secure: isSecureContext, gpu: !!await navigator.gpu?.requestAdapter(), node: typeof require + typeof process,
+    frozen: Object.isFrozen(gamelobby), platform: gamelobby.platform, version: gamelobby.version,
+    worker: await (await fetch('/worker')).text(), width: innerWidth, onScreen: screenX < 90000
+  }))
+  assert.match(seen.worker, /^worker read \d+ bytes$/)
+  assert.deepEqual({ ...seen, worker: '' }, { secure: true, gpu: true, node: 'undefinedundefined', frozen: true,
+    platform: process.platform, version: '0.0.1', worker: '', width: 900, onScreen: true })
+})
+
+test('gives the game frame nothing', async () => {
+  assert.deepEqual(await page.evaluate(() => fromGame),
+    { bridge: 'undefined', origin: 'null', node: 'undefinedundefined', popup: 'null', socket: 'refused' })
+  const candidates = await page.frames()[1].evaluate(async () => {
+    const peer = new RTCPeerConnection()
+    let found = 0
+    peer.onicecandidate = ({ candidate }) => { if (candidate) found++ }
+    peer.createDataChannel('out')
+    await peer.setLocalDescription(await peer.createOffer())
+    await new Promise(resolve => setTimeout(resolve, 1000))
+    return found
+  })
+  assert.equal(candidates, 0, 'WebRTC finds no way out')
+})
+
+test('refuses navigation, popups, foreign requests and permissions', async () => {
+  const count = app.browser.contexts()[0].pages().length
+  for (const url of ['https://example.com/', '/play/dummy/plain/', 'file:///C:/', 'data:text/html,hi', 'http://localhost:1/']) {
+    await page.evaluate(target => { location.href = target }, url)
+  }
+  await page.frames()[1].evaluate(() => { location.href = 'https://example.com/' })
+  const seen = await page.evaluate(async () => ({
+    popup: window.open('https://example.com/'), blank: window.open('about:blank'),
+    foreign: await fetch('https://example.com/').then(() => 'loaded', () => 'refused'),
+    notify: await Notification.requestPermission(),
+    location: (await navigator.permissions.query({ name: 'geolocation' })).state,
+    clipboard: await navigator.clipboard.readText().then(() => 'read', () => 'refused')
+  }))
+  assert.deepEqual(seen, { popup: null, blank: null, foreign: 'refused', notify: 'denied', location: 'denied', clipboard: 'refused' })
+  await new Promise(resolve => setTimeout(resolve, 500))
+  assert.equal(page.url(), home)
+  // The page's own policy replaces a game that tries to leave with an empty document.
+  assert.doesNotMatch(page.frames()[1].url(), /example/)
+  assert.equal(app.browser.contexts()[0].pages().length, count)
+})
+
+test('checks bridge arguments', async () => {
+  const refused = await page.evaluate(async () => {
+    const tries = [() => gamelobby.setSharing('yes'), () => gamelobby.resolveInvite(5), () => gamelobby.copy({}), () => gamelobby.copy('x'.repeat(5000))]
+    const results = []
+    for (const go of tries) results.push(await go().then(() => 'accepted', () => 'refused'))
+    gamelobby.setTheme('pink')
+    gamelobby.setPlaying('a', 'b')
+    return results
+  })
+  assert.deepEqual(refused, ['refused', 'refused', 'refused', 'refused'])
+})
+
+test('follows the theme', async () => {
+  const dark = () => page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches)
+  assert.equal(await dark(), false)
+  if (windows) await app.reveal()
+  await app.photo('light.png')
+  await page.evaluate(() => gamelobby.setTheme('dark'))
+  await until('the dark theme', dark)
+  await app.photo('dark.png')
+})
+
+test('a second start hands over to the first', async () => {
+  const second = await launch({ data: app.data })
+  await second.exited
+  await second.stop(true)
+  assert.equal(await page.evaluate(() => 1 + 1), 2)
+})
+
+test('remembers the window and theme', async () => {
+  await app.close()
+  await app.exited
+  const saved = JSON.parse(await readFile(join(app.data, 'window.json'), 'utf8'))
+  assert.equal(saved.theme, 'dark')
+  assert.equal(saved.maximized, false)
+  assert.deepEqual([saved.bounds.width, saved.bounds.height], [900, 620])
+})

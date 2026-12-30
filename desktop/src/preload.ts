@@ -1,0 +1,25 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import type { DesktopBridge, Sharing } from '../bridge.ts'
+
+const bridge: DesktopBridge = {
+  platform: process.platform as DesktopBridge['platform'],
+  version: process.argv.find(a => a.startsWith('--app-version='))?.slice(14) ?? '',
+  sharing: () => ipcRenderer.invoke('sharing'),
+  setSharing: on => ipcRenderer.invoke('set-sharing', on),
+  onSharing(listener) {
+    const relay = (_: unknown, sharing: Sharing) => listener(sharing)
+    ipcRenderer.on('sharing', relay)
+    return () => { ipcRenderer.off('sharing', relay) }
+  },
+  resolveInvite: text => ipcRenderer.invoke('resolve-invite', text),
+  leaveHost: () => ipcRenderer.invoke('leave-host'),
+  copy: text => ipcRenderer.invoke('copy', text),
+  setTheme: theme => ipcRenderer.send('set-theme', theme),
+  setPlaying: (playing, fullscreen) => ipcRenderer.send('set-playing', playing, fullscreen)
+}
+
+// Preloads run only in the main frame. The status page has no use for the bridge.
+if (location.protocol === 'http:' && location.pathname === '/') {
+  contextBridge.exposeInMainWorld('gamelobby', bridge)
+  ipcRenderer.on('fullscreen', (_, on: boolean) => document.documentElement.toggleAttribute('data-fullscreen', on))
+}
