@@ -3,7 +3,7 @@ import type { Game } from '../../sdk/index'
 import { validName } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
 import { inputCaution, megabytes, playedWith } from '../rules'
-import { Button, Notice } from './controls'
+import { Button, Facts, Notice } from './controls'
 import { disclosure } from './internet'
 
 const count = (n: number, one: string) => `${n} ${n === 1 ? one : one + 's'}`
@@ -128,7 +128,8 @@ function GameCard({ game, busy, inParty, onCreate, onMaps }:
         <p class="tag">{game.genre}</p>
         <h2>{game.name}</h2>
         <p>{game.description}</p>
-        <p class="facts"><span>{count(game.maps.length, 'map')}</span><i /><span>{players(seats)}</span>{inputs && <><i /><span>{inputs[0]!.toUpperCase() + inputs.slice(1)}</span></>}<i />{megabytes(game.coreBytes)} once, plus each map you play</p>
+        <Facts items={[count(game.maps.length, 'map'), players(seats), inputs && inputs[0]!.toUpperCase() + inputs.slice(1),
+          `${megabytes(game.coreBytes)} once, plus each map you play`]} />
         <div class="row">
           <Button kind="primary" disabled={busy} onClick={onCreate}>{inParty ? 'Choose game' : 'Create party'}</Button>
           {onMaps && <Button kind="quiet" onClick={onMaps}>See maps</Button>}

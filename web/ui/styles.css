@@ -517,19 +517,14 @@ select.field {
   overflow-wrap: anywhere;
 }
 
-/* A line breaks between facts, not inside one. */
 .facts span {
-  white-space: nowrap;
+  display: inline-block;
 }
 
-.facts i {
-  margin: 0 8px;
-}
-
-.facts i::before {
+.facts span:not(:last-child)::after {
   content: '|';
+  margin: 0 8px;
   color: var(--edge);
-  font-style: normal;
 }
 
 .swatch {

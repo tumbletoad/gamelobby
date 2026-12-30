@@ -4,7 +4,7 @@ import type { Internet } from '../../desktop/bridge'
 import type { Room } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
 import { contenders, findGame, findMap, type Contender } from '../rules'
-import { Button, DeviceFields, Notice } from './controls'
+import { Button, DeviceFields, Facts, Notice } from './controls'
 import { Confirm } from './confirm'
 import { Icon } from './icons'
 import { InternetSharing } from './internet'
@@ -100,7 +100,7 @@ function Loading({ room, match, state: { catalog, progress, selfId }, values }:
         <div>
           <p class="tag">{findGame(catalog, match.gameId)?.name}</p>
           <h2>{map?.name}</h2>
-          <p class="facts">{map?.format}</p>
+          <Facts items={[map?.format]} />
           <p>{map?.description}</p>
         </div>
       </section>

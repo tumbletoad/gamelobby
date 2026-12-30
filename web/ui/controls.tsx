@@ -27,6 +27,10 @@ export function Button({ children, icon, kind = 'plain', label, id, disabled, ex
   )
 }
 
+/** Short facts on one line. A narrow box breaks it between two of them. */
+export const Facts = ({ items }: { items: (string | undefined)[] }) =>
+  <p class="facts">{items.map(item => item && <span key={item}>{item}</span>)}</p>
+
 export function Notice({ text, mistake = true, onClose }: { text: string; mistake?: boolean; onClose?: () => void }) {
   const box = useRef<HTMLDivElement>(null)
   const before = useRef<HTMLElement | null>(null)

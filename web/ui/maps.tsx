@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Catalog, Selection } from '../../sdk/index'
 import { findGame, findMap, megabytes } from '../rules'
-import { Button } from './controls'
+import { Button, Facts } from './controls'
 import { players } from './games'
 
 type Choice = Pick<Selection, 'gameId' | 'mapId'>
@@ -50,7 +50,7 @@ export function MapPicker({ catalog, current, party, online, onPick, onClose }:
               <img class="art" src={map.image} alt="" />
               <p class="tag">{game?.name}</p>
               <h3>{map.name}</h3>
-              <p class="facts">{map.format}<i /><span>{players(map)}</span><i /><span>{megabytes(map.bytes)}</span></p>
+              <Facts items={[map.format, players(map), megabytes(map.bytes)]} />
               <p>{map.description}</p>
               {map.maxPlayers < party && <p class="mistake">Your party has {party} players. This map holds {map.maxPlayers}.</p>}
             </div>

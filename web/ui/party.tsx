@@ -5,7 +5,7 @@ import type { Lobby, State } from '../lobby'
 import { fitSettings } from '../profile'
 import { findGame, findMap, inputCaution, launchBlocker, type GameMap } from '../rules'
 import { Confirm } from './confirm'
-import { Button, DeviceFields, Fields, Notice, Segments, Switch } from './controls'
+import { Button, DeviceFields, Facts, Fields, Notice, Segments, Switch } from './controls'
 import { PartyDownload } from './downloads'
 import { players as playerCount } from './games'
 import { InternetInvite, Renew, useEnding } from './internet'
@@ -43,7 +43,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
             <div>
               <p class="tag">{game.name}</p>
               <h2 tabIndex={-1}>{map.name}</h2>
-              <p class="facts">{map.format}<i /><span>{playerCount(map)}</span></p>
+              <Facts items={[map.format, playerCount(map)]} />
               <p class="about">{map.description}</p>
               {caution && <p class="mistake">{caution}</p>}
               <div class="row actions">
