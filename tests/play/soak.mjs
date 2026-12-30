@@ -165,12 +165,13 @@ async function play(map, number) {
   }, 16)
   try {
     let next = 2500
-    const limit = values.complete ? (match.mapSettings.minutes ?? 10) * 60 + 90 : seconds
+    // A tied Sluice can play another 90 seconds, plus countdown and results.
+    const limit = values.complete ? (match.mapSettings.minutes ?? 10) * 60 + 140 : seconds
     while (all(s => s.room.phase === 'playing')) {
       if (fault) throw fault
       const elapsed = performance.now() - started
       if (elapsed >= limit * 1000) {
-        assert.ok(!values.complete, 'Game did not finish in time')
+        assert.ok(!values.complete, map.id + ' timed out at tick ' + host.net?.serverTick)
         host.socket.send({ type: 'return' })
         break
       }
