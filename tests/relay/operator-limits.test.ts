@@ -31,7 +31,8 @@ test('a budget refills with time, holds at its burst and charges nothing for a r
 })
 
 test('one seat pays for both file count and bytes, and never for a failed reservation', t => {
-  let now = performance.now()
+  // One request refills in exactly 10 ms. Keep both ends on integer milliseconds.
+  let now = 1000
   t.mock.method(performance, 'now', () => now)
   for (const [routes, burst] of [[6, 1000], [512, 1536], [1_000_000, 4096]]) {
     const allow = downloadBudget(1_000_000, routes)
@@ -52,7 +53,8 @@ test('a guest downloading many files leaves room for others to visit, join and r
   const host = await publish()
   const first = await seat(host)
   const headers = { Cookie: first.pass.cookie }
-  let now = performance.now() + 20_000
+  // Existing limits predate the mock. Start after them and keep the final 10 ms exact.
+  let now = Math.ceil(performance.now()) + 20_000
   t.mock.method(performance, 'now', () => now)
   // HEAD exercises the same request limit without needing a thousand files on disk.
   async function burst(path: string) {
