@@ -89,7 +89,7 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
       {!games.length && <p class="lead">This host has no games installed.</p>}
       <div class="games">
         {games.map(item => (
-          <GameCard key={item.id} game={item} busy={busy || isGuest} inParty={!!room}
+          <GameCard key={item.id} game={item} included={!!state.desktop} busy={busy || isGuest} inParty={!!room}
             onCreate={() => item.maps[0] && create(item.id, item.maps[0].id)}
             onMaps={games.length > 1 ? () => {
               setChosen(item.id)
@@ -117,8 +117,9 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
   )
 }
 
-function GameCard({ game, busy, inParty, onCreate, onMaps }:
-  { game: Game; busy: boolean; inParty: boolean; onCreate: () => void; onMaps?: () => void }) {
+/** The desktop app holds every game and map, also in a friend's party. A browser still has to download them. */
+function GameCard({ game, included, busy, inParty, onCreate, onMaps }:
+  { game: Game; included: boolean; busy: boolean; inParty: boolean; onCreate: () => void; onMaps?: () => void }) {
   const seats = { minPlayers: Math.min(...game.maps.map(map => map.minPlayers)), maxPlayers: Math.max(...game.maps.map(map => map.maxPlayers)) }
   const inputs = playedWith(game)
   return (
@@ -129,7 +130,7 @@ function GameCard({ game, busy, inParty, onCreate, onMaps }:
         <h2>{game.name}</h2>
         <p>{game.description}</p>
         <Facts items={[count(game.maps.length, 'map'), players(seats), inputs && inputs[0]!.toUpperCase() + inputs.slice(1),
-          `${megabytes(game.coreBytes)} once, plus each map you play`]} />
+          included ? 'Included in the app' : `${megabytes(game.coreBytes)} once, plus each map you play`]} />
         <div class="row">
           <Button kind="primary" disabled={busy} onClick={onCreate}>{inParty ? 'Choose game' : 'Create party'}</Button>
           {onMaps && <Button kind="quiet" onClick={onMaps}>See maps</Button>}

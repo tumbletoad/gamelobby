@@ -108,9 +108,10 @@ export function unevenTeams(room: Room, game: Game, map: GameMap, selfId: string
 /** Where a device is while a round loads. Percent is absent when the game does not measure its preparation. */
 export type LoadingStage = Pick<LoadingReport, 'step'> & Partial<LoadingReport>
 
-/** The words for a stage. The number stands apart, so a screen reader hears each step once. */
-export function stageText({ step, percent }: LoadingStage): string {
-  if (step === 'download' && percent !== 100) return 'Downloading'
+/** The words for a stage. The number stands apart, so a screen reader hears each step once.
+ *  Only a browser knows that it is downloading. The desktop app reads its own files, and a friend can use either. */
+export function stageText({ step, percent }: LoadingStage, fetching = false): string {
+  if (step === 'download' && percent !== 100) return fetching ? 'Downloading' : 'Loading'
   return percent === 100 && step === 'prepare' ? 'Almost ready' : 'Preparing'
 }
 

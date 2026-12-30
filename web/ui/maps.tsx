@@ -6,8 +6,8 @@ import { players } from './games'
 
 type Choice = Pick<Selection, 'gameId' | 'mapId'>
 
-export function MapPicker({ catalog, current, party, online, onPick, onClose }:
-  { catalog: Catalog; current: Choice; party: number; online: boolean; onPick: (gameId: string, mapId: string) => void; onClose: () => void }) {
+export function MapPicker({ catalog, included, current, party, online, onPick, onClose }:
+  { catalog: Catalog; included: boolean; current: Choice; party: number; online: boolean; onPick: (gameId: string, mapId: string) => void; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [choice, setChoice] = useState<Choice>(current)
   useLayoutEffect(() => {
@@ -52,7 +52,8 @@ export function MapPicker({ catalog, current, party, online, onPick, onClose }:
               <img class="art" src={map.image} alt="" />
               <p class="tag">{game.name}</p>
               <h3>{map.name}</h3>
-              <Facts items={[map.format, players(map), `${megabytes(map.bytes)} map, plus ${megabytes(game.coreBytes)} once for the game`]} />
+              <Facts items={[map.format, players(map),
+                included ? undefined : `${megabytes(map.bytes)} map, plus ${megabytes(game.coreBytes)} once for the game`]} />
               <p>{map.description}</p>
               {map.maxPlayers < party && <p class="mistake">Your party has {party} players. This map holds {map.maxPlayers}.</p>}
             </div>

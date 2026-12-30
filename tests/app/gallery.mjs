@@ -123,8 +123,8 @@ const sizes = { desktop: [1280, 800], minimum: [720, 540], wide: [2560, 1300], p
 const browser = await launch()
 const faults = []
 try {
-  const names = only ?? ['games', 'history', 'history-empty', 'shelf', 'party-shelf', 'newcomer', 'invited', 'settings', 'settings-saving', 'settings-failed', 'party-alone', 'party-networks', 'party-teams', 'guest-link', 'guest-used', 'guest-party', 'internet-off', 'internet-on', 'internet-ending', 'party-uneven', 'party-uneven-guest', 'party-uneven-problem', 'party-uneven-filled', 'party-full', 'party-guest', 'party-one-bot', 'party-no-bots', 'party-saving', 'party-saving-other', 'party-saving-game', 'party-saving-failed', 'party-problem', 'guest-lost', 'games-lost', 'match-four', 'match-names', 'match-bots', 'match-duel', 'party-words', 'results-bot', 'results-names', 'match-practice', 'match-interrupted', 'results-practice',
-    'party-solo', 'party-unable', 'party-lost', 'results-teams', 'results-rotated', 'results-solo', 'loading', 'loading-preparing', 'loading-unmeasured', 'loading-last', 'waiting', 'match', 'match-solo', 'match-unsaved', 'match-internet']
+  const names = only ?? ['games', 'games-desktop', 'history', 'history-empty', 'shelf', 'party-shelf', 'newcomer', 'invited', 'settings', 'settings-saving', 'settings-failed', 'party-alone', 'party-networks', 'party-teams', 'guest-link', 'guest-used', 'guest-party', 'internet-off', 'internet-on', 'internet-ending', 'party-uneven', 'party-uneven-guest', 'party-uneven-problem', 'party-uneven-filled', 'party-full', 'party-guest', 'party-one-bot', 'party-no-bots', 'party-saving', 'party-saving-other', 'party-saving-game', 'party-saving-failed', 'party-problem', 'guest-lost', 'games-lost', 'match-four', 'match-names', 'match-bots', 'match-duel', 'party-words', 'results-bot', 'results-names', 'match-practice', 'match-interrupted', 'results-practice',
+    'party-solo', 'party-unable', 'party-lost', 'results-teams', 'results-rotated', 'results-solo', 'loading', 'loading-desktop', 'loading-preparing', 'loading-unmeasured', 'loading-last', 'waiting', 'match', 'match-solo', 'match-unsaved', 'match-internet']
   const runs = Object.entries(sizes).flatMap(([size, box]) => ['light', 'dark'].map(theme => [size, box, theme]))
   // Three pages at a time keep the memory of a whole run modest.
   await Promise.all(Array.from({ length: 3 }, async () => { for (let run; run = runs.shift();) await look(run) }))
@@ -134,7 +134,7 @@ try {
     for (const name of names) {
       if (['laptop', 'window'].includes(size) && !name.startsWith('results')) continue
       // Some states have a second view behind a button.
-      const second = { 'party-teams': 'Change map', 'party-shelf': 'Change game or map', 'match-names': 'Leave', 'match-four': 'Leave', 'match-bots': 'End match', 'match-duel': 'End match', 'match-unsaved': 'Preferences', 'match-internet': 'Preferences' }[name]
+      const second = { 'party-teams': 'Change map', 'party-alone': 'Change map', 'party-shelf': 'Change game or map', 'match-names': 'Leave', 'match-four': 'Leave', 'match-bots': 'End match', 'match-duel': 'End match', 'match-unsaved': 'Preferences', 'match-internet': 'Preferences' }[name]
       for (const press of second ? ['', second] : ['']) {
         const label = `${name}${press ? '-' + press.split(' ')[0].toLowerCase() : ''}-${size}${theme === 'dark' ? '-dark' : ''}`
         await page.goto(`${base}?state=${name}&theme=${theme}`)
@@ -150,7 +150,7 @@ try {
         for (const name of lost) faults.push(`${label}: cannot reach ${name}`)
         if (name.startsWith('loading')) {
           const value = await page.locator('.loading > progress').getAttribute('value')
-          const expected = { loading: '42', 'loading-preparing': '42', 'loading-unmeasured': null, 'loading-last': '100' }[name]
+          const expected = { loading: '42', 'loading-desktop': '42', 'loading-preparing': '42', 'loading-unmeasured': null, 'loading-last': '100' }[name]
           if (value !== expected) faults.push(`${label}: the bar stands at ${value} instead of ${expected}`)
         }
         if (name.startsWith('results')) {

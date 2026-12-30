@@ -68,10 +68,12 @@ test('a game that did not load comes with advice that fits the reason and the de
 })
 
 test('each stage of loading has its own words, and a finished step gives way to the next', () => {
-  const say = (step: 'download' | 'prepare', percent?: number) => `${stageText({ step, percent })} ${stagePercent({ step, percent })}`.trim()
+  const say = (step: 'download' | 'prepare', percent?: number) => `${stageText({ step, percent }, true)} ${stagePercent({ step, percent })}`.trim()
   assert.equal(say('download', 0), 'Downloading 0%')
   assert.equal(say('download', 99), 'Downloading 99%')
   assert.equal(say('download', 100), 'Preparing')
+  assert.equal(stageText({ step: 'download', percent: 40 }), 'Loading', 'the desktop app has the files, and a friend may use it')
+  assert.equal(stageText({ step: 'download', percent: 100 }), 'Preparing')
   assert.equal(say('prepare'), 'Preparing')
   assert.equal(say('prepare', 0), 'Preparing 0%')
   assert.equal(say('prepare', 100), 'Almost ready')

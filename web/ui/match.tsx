@@ -90,7 +90,7 @@ const patience = 10_000
 const calm = 'This can take a while on some devices.'
 
 /** Covers the game until everyone is ready, so no game needs a loading screen of its own. */
-function Loading({ room, match, state: { catalog, progress, preparation, selfId }, values }:
+function Loading({ room, match, state: { catalog, progress, preparation, selfId, desktop }, values }:
   { room: Room; match: Match; state: State; values: Settings }) {
   const map = findMap(catalog, match)
   // Rounded down, so a step that still has work never looks finished. 0.29 * 100 is just below 29.
@@ -100,7 +100,7 @@ function Loading({ room, match, state: { catalog, progress, preparation, selfId 
   const ready = (player: Player) => room.ready.includes(player.id)
   const self = match.players.find(player => player.id === selfId)
   const done = !!self && ready(self)
-  const words = stageText(own)
+  const words = stageText(own, !desktop)
   const share = done ? 100 : own.percent
   // Where the preparation is, and where it last stood still for long. Any progress makes these differ.
   const at = own.step === 'prepare' && !done ? `${own.percent}` : ''
@@ -118,7 +118,7 @@ function Loading({ room, match, state: { catalog, progress, preparation, selfId 
     if (ready(player)) return 'Ready'
     if (room.disconnected.includes(player.id)) return 'Reconnecting'
     const stage = player.id === selfId ? own : room.loading?.[player.id]
-    return stage ? `${stageText(stage)} ${stagePercent(stage)}`.trim() : 'Loading'
+    return stage ? `${stageText(stage, player.id === selfId && !desktop)} ${stagePercent(stage)}`.trim() : 'Loading'
   }
   return (
     <main class="loading" tabIndex={0}>
@@ -133,7 +133,7 @@ function Loading({ room, match, state: { catalog, progress, preparation, selfId 
       </section>
       {/* Another bar for another step, so none of them ever runs back. Without a measurement it has no value at all,
           and a new bar is the only way to that: Preact turns a value it takes away into 0. */}
-      <progress key={own.step + (share === undefined)} max={100} value={share} aria-label={own.step === 'download' ? 'Download' : 'Preparation'} />
+      <progress key={own.step + (share === undefined)} max={100} value={share} aria-label={own.step === 'download' ? desktop ? 'Loading' : 'Download' : 'Preparation'} />
       <p class="step">
         <span role={stuck ? undefined : 'status'}>{slow ? still : step}</span>
         {!done && stagePercent(own) && `, ${stagePercent(own)}`}

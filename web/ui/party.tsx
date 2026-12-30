@@ -93,7 +93,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
           )}
         </div>
       </footer>
-      {picking && isHost && <MapPicker catalog={catalog} current={room} party={room.players.length} online={online} onClose={() => setPicking(false)}
+      {picking && isHost && <MapPicker catalog={catalog} included={!!state.desktop} current={room} party={room.players.length} online={online} onClose={() => setPicking(false)}
         onPick={(gameId, mapId) => lobby.send({ type: 'select', gameId, mapId })} />}
     </>
   )

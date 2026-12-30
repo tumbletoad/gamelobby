@@ -705,8 +705,15 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     page.on('pageerror', error => { failed = true; console.error('FAIL  networks', error.message) })
     await page.goto(base)
     await page.getByLabel('Your name').fill('Noor')
+    // The app holds the games, so no size suggests a download.
+    assert.equal(await page.locator('.game').getByText('Included in the app').count(), 2)
+    assert.equal(await page.getByText(/\d MB/).count(), 0)
     await page.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
     await heading(page, 'Your party').waitFor()
+    await button(page, 'Change game or map').click()
+    await page.getByRole('region', { name: 'Map details' }).getByText('1 to 8 players').waitFor()
+    assert.equal(await page.getByText(/\d MB/).count(), 0)
+    await button(page, 'Cancel').click()
     const home = { address: '192.168.1.20', name: 'Wi-Fi', kind: 'network', subnet: '192.168.1.0/24' }
     const cable = { address: '10.0.0.5', name: 'Ethernet', kind: 'network', subnet: '10.0.0.0/24' }
     const tunnel = { address: '100.101.102.103', name: 'wg0', kind: 'vpn', subnet: '100.101.102.103/32' }
