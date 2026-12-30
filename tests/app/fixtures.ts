@@ -17,7 +17,8 @@ export const catalog: Catalog = {
     description: 'Fast first-person rounds with equal starts, open movement and power you take from the map.',
     image: scene('#a9c4cc', '#5d7f86', '#27434a'),
     settings: [
-      { id: 'bots', label: 'Fill empty places with bots', kind: 'toggle', default: true },
+      { id: 'bots', label: 'Fill with bots up to', description: 'Bots bring a smaller team level, even above this number.', kind: 'number',
+        default: 6, min: 0, max: 8, step: 1, unit: 'runners' },
       { id: 'botSkill', label: 'Bot skill', kind: 'choice', default: 'regular', options: [
         { value: 'gentle', label: 'Gentle' }, { value: 'regular', label: 'Regular' }, { value: 'fierce', label: 'Fierce' }] }
     ],
@@ -70,8 +71,8 @@ const scores = { p0: 14, p1: 19, p2: 7, p3: 11 }
 const stats = Object.fromEntries(Object.entries(scores).map(([id, n]) => [id, { kills: n, deaths: 20 - n, accuracy: 20 + n }]))
 
 const alone: State = {
-  catalog, page: 'games', link: 'offline', room: null, selfId: '', invited: '', inviteUrl: '', hosting: false, problem: '', progress: 0,
-  profile: { name: 'Morgan', theme: 'light', fullscreen: true, games: {} }, desktop: null, sharing: null
+  catalog, page: 'games', link: 'offline', room: null, selfId: '', invited: '', inviteUrl: '', hosting: false, problem: '', progress: 0, interrupted: false,
+  profile: { name: 'Morgan', theme: 'light', fullscreen: true, record: true, games: {} }, rounds: [], desktop: null, sharing: null
 }
 const inParty = (value: Room, patch: Partial<State> = {}): State => ({
   ...alone, page: 'party', link: 'online', room: value, selfId: 'p0', inviteUrl: `http://192.168.1.20:4200/#join=${value.code}`, ...patch
@@ -91,7 +92,13 @@ const shelf: Catalog = { ...catalog, games: [game,
 const four: Room = { ...room(7), gameId: 'command', mapId: 'command-0',
   players: people(7).map((player, n) => ({ ...player, team: ['amber', 'teal', 'violet', 'stone'][n % 4]! })) }
 
+const rounds = (['won', 'lost', 'practice', 'draw', 'won', 'lost'] as const).map((outcome, n) => ({
+  at: Date.UTC(2026, 11, 29 - n, 20, 15), game: n > 3 ? 'Circuit' : 'Arena', map: ['Sluice', 'Heliostat', 'Heliostat', 'Sluice', 'Old Harbour', 'Causeway'][n]!,
+  outcome, score: 25 - n * 3, stats: n > 3 ? [] : [{ label: 'Kills', value: 25 - n }, { label: 'Deaths', value: 9 + n }, { label: 'Hit %', value: 31 }] }))
+
 export const states: Record<string, State> = {
+  history: { ...alone, page: 'history', rounds },
+  'history-empty': { ...alone, page: 'history', desktop, profile: { ...alone.profile, record: false } },
   games: alone,
   shelf: { ...alone, catalog: shelf },
   'party-shelf': inParty(four, { catalog: shelf }),
@@ -112,6 +119,14 @@ export const states: Record<string, State> = {
   loading: inParty({ ...team, phase: 'loading', match: matchOf(team), ready: ['p1'] }, { progress: 0.42 }),
   waiting: inParty({ ...team, phase: 'loading', match: matchOf(team), ready: ['p0', 'p1'] }, { progress: 1 }),
   'match-four': inParty({ ...four, phase: 'playing', match: matchOf(four), teamScores: { amber: 34, teal: 52, violet: 8, stone: 100 }, startedAt: 0 }, { catalog: shelf }),
+  'match-names': inParty({ ...solo, phase: 'playing', match: matchOf({ ...solo, players: solo.players.map((player, n) =>
+    ({ ...player, name: ['Wilhelmina Oosterhuis-V.', 'Maximiliaan van den Berg', 'Alexandrina Montgomery', 'Bartholomeus Janssen'][n]! })) }),
+    scores, startedAt: 0, computerPlayers: [{ id: 'bot-1', name: 'Vesper', team: null }] }, { selfId: 'p2' }),
+  'results-bot': inParty({ ...solo, result: { match: matchOf(solo), scores: { ...scores, 'bot-1': 25 }, teamScores: {}, winner: 'bot-1',
+    stats: { ...stats, 'bot-1': { kills: 25, deaths: 4, accuracy: 41 } }, computerPlayers: [{ id: 'bot-1', name: 'Vesper', team: null }] } }),
+  'match-interrupted': inParty({ ...team, phase: 'playing', match: matchOf(team), teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }, { interrupted: true }),
+  'match-practice': inParty({ ...room(1, 'heliostat', { phase: 'playing', scores: { p0: 14 }, startedAt: 0, practice: true }), match: matchOf(room(1, 'heliostat')) }),
+  'results-practice': inParty({ ...room(1, 'heliostat'), result: { match: matchOf(room(1, 'heliostat')), scores: { p0: 14 }, teamScores: {}, winner: null, practice: true } }),
   match: inParty({ ...team, phase: 'playing', match: matchOf(team), ready: [], teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }),
   'match-solo': inParty({ ...solo, phase: 'playing', match: matchOf(solo), scores, startedAt: 0 }, { selfId: 'p2' })
 }

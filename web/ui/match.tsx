@@ -1,9 +1,9 @@
-import { useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Match, Player, Setting, Settings } from '../../sdk/index'
 import type { Room } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
-import { findGame, findMap } from '../rules'
-import { Button, DeviceFields } from './controls'
+import { contenders, findGame, findMap } from '../rules'
+import { Button, DeviceFields, Notice } from './controls'
 import { Confirm } from './confirm'
 import { Icon } from './icons'
 import { KeyList } from './keys'
@@ -12,7 +12,7 @@ import { Mark } from './shell'
 /** The only thing the lobby shows during a match. The game covers it while it holds the mouse. */
 export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: State; room: Room; match: Match }) {
   const [open, setOpen] = useState(false)
-  const { catalog, link, selfId } = state
+  const { catalog, link, selfId, interrupted } = state
   const fields = findGame(catalog, match.gameId)?.localSettings ?? []
   const isHost = room.hostId === selfId
   return (
@@ -20,23 +20,41 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
       <header class="matchbar">
         <Mark />
         <h1 tabIndex={-1}>{findMap(catalog, match)?.name}</h1>
+        {room.phase === 'playing' && <Elapsed key={match.id} />}
         <div class="report">
           {link === 'reconnecting' ? <span class="mistake" role="alert">Connection lost. Trying again</span>
-            : room.phase === 'playing' && <Scoreline state={state} room={room} match={match} />}
+            : room.phase === 'playing' && <>
+              {room.practice && <span class="practice">Practice</span>}
+              <Scoreline state={state} room={room} match={match} />
+            </>}
         </div>
-        {fields.length > 0 && (
+        {fields.length > 0 && !interrupted && (
           <Button id="open-preferences" kind="quiet" icon="settings" expanded={open} onClick={() => setOpen(!open)}>Preferences</Button>
         )}
         {isHost && <Confirm kind="quiet" icon="stop" ask="End for everyone?" onConfirm={() => lobby.send({ type: 'return' })}>End match</Confirm>}
         <Confirm kind="quiet" icon="leave" ask="Leave the party?" onConfirm={lobby.leave}>Leave</Confirm>
       </header>
       {room.phase === 'loading' && <Loading room={room} match={match} state={state} values={lobby.localSettings(match.gameId)} />}
-      {open && <Sheet lobby={lobby} gameId={match.gameId} fields={fields} onClose={() => {
+      {interrupted && (
+        <main class="loading"><Notice text="The game stopped on this device. You can stay for the result or leave." /></main>
+      )}
+      {open && !interrupted && <Sheet lobby={lobby} gameId={match.gameId} fields={fields} onClose={() => {
         setOpen(false)
         document.getElementById('open-preferences')?.focus()
       }} />}
     </>
   )
+}
+
+/** Counts from the moment this device saw the round start, so no other clock matters. */
+function Elapsed() {
+  const [start] = useState(() => performance.now())
+  const [seconds, setSeconds] = useState(0)
+  useEffect(() => {
+    const timer = setInterval(() => setSeconds(Math.round((performance.now() - start) / 1000)), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  return <span class="elapsed" role="timer" aria-label="Time played">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</span>
 }
 
 function Sheet({ lobby, gameId, fields, onClose }: { lobby: Lobby; gameId: string; fields: Setting[]; onClose: () => void }) {
@@ -91,9 +109,9 @@ function Scoreline({ state, room, match }: { state: State; room: Room; match: Ma
     <span key={team.id} class="tally"><i class="swatch" style={{ background: team.color }} />
       <span class="full">{team.name}</span><span class="initial" aria-hidden="true">{[...team.name][0]}</span><b>{room.teamScores[team.id] ?? 0}</b></span>
   ))}</>
-  const ranked = [...match.players].sort((a, b) => (room.scores[b.id] ?? 0) - (room.scores[a.id] ?? 0))
+  const ranked = contenders(match.players, room.computerPlayers).sort((a, b) => (room.scores[b.id] ?? 0) - (room.scores[a.id] ?? 0))
   const shown = ranked.filter((player, rank) => rank < 3 || player.id === state.selfId)
   return <>{shown.map(player => (
-    <span key={player.id} class={player.id === state.selfId ? 'tally self' : 'tally'}><span>{player.name}</span><b>{room.scores[player.id] ?? 0}</b></span>
+    <span key={player.id} class={player.id === state.selfId ? 'tally self' : 'tally'}><span>{player.name}</span>{player.bot && <small>bot</small>}<b>{room.scores[player.id] ?? 0}</b></span>
   ))}</>
 }

@@ -93,12 +93,29 @@ const scenarios: Record<string, () => Promise<void>> = {
     await heading(guest, 'You win').waitFor()
     await heading(host, 'River wins').waitFor()
     assert.deepEqual(await host.locator('.scores tbody tr').first().locator('th, td').allTextContents(), ['River', '2', '2'])
+    // Each device keeps its own result, and nothing about anyone else.
+    const rows = (page: Page) => page.locator('.rounds li')
+    for (const [page, outcome, score] of [[host, 'Lost', '0'], [guest, 'Won', '2']] as const) {
+      await button(page, 'History').click()
+      await rows(page).filter({ hasText: outcome }).filter({ hasText: 'Relay' }).filter({ hasText: 'Score ' + score }).waitFor()
+      const stored = await page.evaluate(() => localStorage.getItem('gamelobby.rounds')!)
+      assert.deepEqual(Object.keys(JSON.parse(stored)[0]).sort(), ['at', 'game', 'map', 'outcome', 'score', 'stats'])
+      assert.doesNotMatch(stored, /Morgan|River|join|http/)
+      await page.locator('.rail .party').click()
+    }
     await button(host, 'Rematch').click()
     await Promise.all([playing(host), playing(guest)])
+    await host.getByRole('timer').getByText('0:02').waitFor()
     await button(host, 'End match').click()
     await button(host, 'End for everyone?').click()
     await heading(guest, "Morgan's party").waitFor()
     await button(guest, 'Settings').click()
+    await button(host, 'History').click()
+    assert.equal(await rows(host).count(), 1, 'a round that was cut short does not count')
+    await button(host, 'Clear history').click()
+    await button(host, 'Clear all?').click()
+    await rows(host).waitFor({ state: 'detached' })
+    assert.equal(await host.evaluate(() => localStorage.getItem('gamelobby.rounds')), null)
     const files = guest.getByRole('region', { name: 'Downloads' })
     await files.getByText(/MB$/).waitFor()
     await button(guest, 'Clear game files').click()
@@ -149,6 +166,54 @@ const scenarios: Record<string, () => Promise<void>> = {
     await side(host, from).getByText('Ash').waitFor()
   },
 
+  /** Answers arrive late and in order, as they do from a friend across town. */
+  async delays() {
+    const context = await browser.newContext()
+    const page = await context.newPage()
+    let delay = 0
+    await page.routeWebSocket('**/ws*', socket => {
+      const server = socket.connectToServer()
+      server.onMessage(message => void setTimeout(() => socket.send(message), delay))
+    })
+    await page.goto(base)
+    await page.getByLabel('Your name').fill('Imke')
+    await page.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+    await heading(page, 'Your party').waitFor()
+    delay = 400
+    const target = page.getByRole('spinbutton', { name: 'Target' })
+    for (let i = 0; i < 3; i++) {
+      await target.press('ArrowUp')
+      await page.waitForTimeout(250)
+    }
+    assert.equal(await target.inputValue(), '6', 'an answer to an older step does not undo a newer one')
+    await page.getByRole('switch', { name: 'Practice' }).check()
+    await page.waitForTimeout(2500)
+    assert.equal(await target.inputValue(), '6', 'the host holds the same value')
+    assert.equal(await page.getByRole('switch', { name: 'Practice' }).isChecked(), true)
+
+    const other = await create('Teun')
+    const link = await other.getByLabel('Invite link').inputValue()
+    await button(page, 'Leave').click()
+    await button(page, 'Leave the party?').click()
+    await page.goto(link)
+    await page.reload()
+    await button(page, 'Join party').click()
+    await page.waitForTimeout(150)
+    assert.equal(await button(page, 'Joining').isDisabled(), true, 'one join at a time')
+    await button(page, 'Not now').click()
+    await page.waitForTimeout(1000)
+    await heading(page, 'Games').waitFor()
+    assert.equal(await other.locator('.board .name').count(), 1, 'not now means not now')
+
+    // An invitation that fails stays in view, also when it replaced a party.
+    await page.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+    await heading(page, 'Your party').waitFor()
+    await page.evaluate(() => { location.hash = '#join=AAAABBBB' })
+    await button(page, 'Join party').click()
+    await page.getByRole('alert').waitFor()
+    await button(page, 'Join party').waitFor()
+  },
+
   async refusals() {
     const page = await open()
     await button(page, 'Create party').first().click()
@@ -161,6 +226,13 @@ const scenarios: Record<string, () => Promise<void>> = {
     await page.getByLabel('Join a friend').fill('aaaa bbbb')
     await button(page, 'Join').click()
     await page.getByRole('alert').filter({ hasText: /room|party|invitation/i }).waitFor()
+
+    await button(page, 'Settings').click()
+    const own = page.getByLabel('Your name')
+    await own.fill('No\u202Eor')
+    await own.press('Enter')
+    await page.getByRole('alert').filter({ hasText: 'visible characters' }).waitFor()
+    assert.equal(await own.inputValue(), 'Noor')
 
     const host = await create('Sol')
     const guest = await invite(host, 'Jules')

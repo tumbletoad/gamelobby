@@ -1,8 +1,14 @@
-import type { Catalog, Game, Selection } from '../sdk/index'
+import type { Catalog, ComputerPlayer, Game, Player, Selection } from '../sdk/index'
 
 export { launchBlocker } from '../shared/protocol'
 
 export type GameMap = Game['maps'][number]
+export type Contender = ComputerPlayer & { bot?: true }
+
+/** Everyone in a match. Bots score and win, but never hold a seat in the party. */
+export function contenders(players: Player[], bots: ComputerPlayer[] = []): Contender[] {
+  return [...players, ...bots.map(bot => ({ ...bot, bot: true as const }))]
+}
 
 export function findGame(catalog: Catalog, gameId: string): Game | undefined {
   return catalog.games.find(game => game.id === gameId)

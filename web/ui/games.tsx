@@ -1,5 +1,6 @@
 import { useRef, useState } from 'preact/hooks'
 import type { Game } from '../../sdk/index'
+import { validName } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
 import { megabytes } from '../rules'
 import { Button, Notice } from './controls'
@@ -21,7 +22,7 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
   const busy = link === 'connecting' || (!!room && link !== 'online')
 
   function named(action: () => void) {
-    const missing = !profile.name.trim()
+    const missing = !validName(profile.name.trim())
     setNameless(missing)
     if (missing) nameField.current?.focus()
     else action()

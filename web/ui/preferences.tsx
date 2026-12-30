@@ -1,6 +1,6 @@
 import type { Lobby, State } from '../lobby'
 import { fitSettings, type Theme } from '../profile'
-import { DeviceFields, Fields, Segments, Switch } from './controls'
+import { DeviceFields, Fields, Notice, Segments, Switch } from './controls'
 import { Downloads } from './downloads'
 
 const themes: readonly { value: Theme; label: string }[] = [
@@ -15,19 +15,19 @@ export function Name({ lobby, name }: { lobby: Lobby; name: string }) {
         onKeyDown={event => event.key === 'Enter' && event.currentTarget.blur()}
         onBlur={event => {
           const next = event.currentTarget.value.trim()
-          if (next && next !== name) lobby.rename(next)
-          else event.currentTarget.value = name
+          if (!next || next === name || !lobby.rename(next)) event.currentTarget.value = name
         }} />
     </div>
   )
 }
 
 export function Preferences({ lobby, state }: { lobby: Lobby; state: State }) {
-  const { profile, catalog, desktop, sharing } = state
+  const { profile, catalog, desktop, sharing, problem } = state
   return (
     <div class="scroll"><div class="page narrow">
       <h1 tabIndex={-1}>Settings</h1>
       <p class="lead">Saved on this device. You need no account.</p>
+      {problem && <Notice text={problem} onClose={lobby.dismiss} />}
       <section class="fields" aria-label="General">
         <header><h3>General</h3></header>
         <Name lobby={lobby} name={profile.name} />
@@ -45,7 +45,7 @@ export function Preferences({ lobby, state }: { lobby: Lobby; state: State }) {
           <div class="setting">
             <div>
               <label for="sharing">Open to your network</label>
-              <p>Friends on the same network can join your party with a link.</p>
+              <p>Friends on the same network can join with a link. Turning this off stops new visitors. Anyone already here stays.</p>
               {sharing?.error && <p class="mistake">{sharing.error}</p>}
             </div>
             <Switch id="sharing" checked={!!sharing?.on} onChange={on => void lobby.share(on)} />

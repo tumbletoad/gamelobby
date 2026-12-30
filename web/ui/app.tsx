@@ -1,6 +1,7 @@
 import { useLayoutEffect } from 'preact/hooks'
 import type { Lobby, State } from '../lobby'
 import { Games } from './games'
+import { History } from './history'
 import { MatchBar } from './match'
 import { Party } from './party'
 import { Preferences } from './preferences'
@@ -30,6 +31,7 @@ export function App({ lobby, state }: { lobby: Lobby; state: State }) {
   return (
     <Shell lobby={lobby} state={state}>
       {page === 'settings' ? <Preferences lobby={lobby} state={state} />
+        : page === 'history' ? <History lobby={lobby} state={state} />
         : page === 'party' && room ? <Party lobby={lobby} state={state} room={room} />
         : <Games lobby={lobby} state={state} />}
     </Shell>

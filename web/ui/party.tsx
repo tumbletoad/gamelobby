@@ -224,7 +224,7 @@ function Setup({ lobby, state, room, map, isHost, online }:
           <Fields scope="player" title="What others see" fields={game.playerSettings}
             values={fitSettings(game.playerSettings, own)}
             onChange={online ? (id, value) => lobby.personalize(game.id, 'player', id, value) : undefined} />
-          <DeviceFields scope="local" title="This device" fields={game.localSettings} values={lobby.localSettings(game.id)}
+          <DeviceFields key={game.id} scope="local" title="This device" fields={game.localSettings} values={lobby.localSettings(game.id)}
             onChange={(id, value) => lobby.personalize(game.id, 'local', id, value)} />
         </>
       )}

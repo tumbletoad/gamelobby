@@ -1,17 +1,20 @@
 import type { Catalog, Setting, Settings, Value } from '../sdk/index'
-import type { Command, Event, Room } from '../shared/protocol'
+import { validName, type Command, type Event, type Room } from '../shared/protocol'
 import type { DesktopBridge, Sharing } from '../desktop/bridge'
 import { connectRoom } from './network'
 import { mountGame } from './frame'
 import { fitSettings, loadProfile, saveProfile, type Profile } from './profile'
+import { addRound, clearRounds, loadRounds, roundOf, type Round } from './rounds'
 import { codeIn, findGame, findMap, readInvitation } from './rules'
 
-export type Page = 'games' | 'party' | 'settings'
+export type Page = 'games' | 'party' | 'history' | 'settings'
 
 export interface State {
   catalog: Catalog
   page: Page
   profile: Profile
+  /** Finished rounds on this device, newest first. */
+  rounds: Round[]
   link: 'offline' | 'connecting' | 'online' | 'reconnecting'
   room: Room | null
   selfId: string
@@ -23,12 +26,18 @@ export interface State {
   problem: string
   /** Own game download, 0 to 1. */
   progress: number
+  /** The game stopped here while the round goes on for the others. */
+  interrupted: boolean
   desktop: DesktopBridge | null
   sharing: Sharing | null
 }
 
 type Connection = ReturnType<typeof connectRoom>
-type Scope = 'game' | 'map' | 'player'
+type Edit = { scope: 'game' | 'map' | 'player'; id: string; value: Value; until: number }
+
+/** Long enough for the host to answer. After that its word counts. */
+const editWindow = 2000
+const badName = 'Choose a name with 1 to 24 visible characters.'
 
 /** Holds what the interface shows and turns its actions into room commands. */
 export class Lobby {
@@ -37,6 +46,12 @@ export class Lobby {
   private frame?: ReturnType<typeof mountGame>
   /** The room as the server last described it, before local edits. */
   private confirmed: Room | null = null
+  /** Own edits the room may not hold yet. An answer to an older edit must not undo a newer one. */
+  private edits = new Map<string, Edit>()
+  /** The room holds this device's name and choices. */
+  private synced = false
+  /** Counts entries, so an answer to an abandoned one is ignored. */
+  private attempt = 0
   /** Where friends reach the host this page is connected to. */
   private hostOrigin = location.origin
 
@@ -44,14 +59,15 @@ export class Lobby {
     const desktop = window.gamelobby ?? null
     const invited = codeIn(location.hash)
     this.state = {
-      catalog, page: 'games', profile: loadProfile(), link: 'offline', room: null, selfId: '', invited,
-      inviteUrl: '', hosting: false, problem: '', progress: 0, desktop, sharing: null
+      catalog, page: 'games', profile: loadProfile(), rounds: loadRounds(), link: 'offline', room: null, selfId: '', invited,
+      inviteUrl: '', hosting: false, problem: '', progress: 0, interrupted: false, desktop, sharing: null
     }
     window.addEventListener('hashchange', () => {
       const code = codeIn(location.hash)
       if (!code || code === this.state.room?.code) return
       this.leave()
-      this.set({ invited: code, page: 'games' })
+      history.replaceState(null, '', `#join=${code}`)
+      this.set({ invited: code })
     })
     if (desktop) {
       desktop.onSharing(sharing => this.setSharingState(sharing))
@@ -67,10 +83,7 @@ export class Lobby {
 
   readonly show = (page: Page) => this.set({ page, problem: '' })
   readonly dismiss = () => this.set({ problem: '' })
-  readonly forgetInvitation = () => {
-    history.replaceState(null, '', location.pathname)
-    this.set({ invited: '', problem: '' })
-  }
+  readonly forgetInvitation = () => this.leave()
 
   readonly remember = (patch: Partial<Profile>) => {
     const profile = { ...this.state.profile, ...patch }
@@ -79,31 +92,55 @@ export class Lobby {
     this.set({ profile })
   }
 
-  readonly rename = (name: string) => {
+  readonly clearRounds = () => this.set({ rounds: clearRounds() })
+
+  /** False when no host would accept the name. */
+  readonly rename = (name: string): boolean => {
+    if (!validName(name)) {
+      this.set({ problem: badName })
+      return false
+    }
     this.remember({ name })
     if (this.state.room) this.send({ type: 'rename', name })
+    return true
   }
 
   readonly send = (command: Command) => this.connection?.send(command)
 
   /** Show the edit at once. An error restores what the server last confirmed. */
-  readonly configure = (scope: 'game' | 'map', id: string, value: Value) => {
-    const { room } = this.state
-    if (!room) return
-    const key = scope === 'game' ? 'gameSettings' : 'mapSettings'
-    this.set({ room: { ...room, [key]: { ...room[key], [id]: value } } })
+  readonly configure = (scope: Edit['scope'], id: string, value: Value) => {
+    if (!this.confirmed) return
+    this.edits.set(scope + ' ' + id, { scope, id, value, until: performance.now() + editWindow })
+    this.set({ room: this.edited(this.confirmed) })
     this.send({ type: 'setting', scope, id, value })
   }
 
+  private edited(room: Room): Room {
+    for (const [key, { scope, id, value, until }] of this.edits) {
+      if (until < performance.now()) this.edits.delete(key)
+      else if (scope === 'player') {
+        room = { ...room, players: room.players.map(player =>
+          player.id === this.state.selfId ? { ...player, settings: { ...player.settings, [id]: value } } : player) }
+      } else {
+        const settings = scope === 'game' ? 'gameSettings' : 'mapSettings'
+        room = { ...room, [settings]: { ...room[settings], [id]: value } }
+      }
+    }
+    return room
+  }
+
+  private revert(problem = '') {
+    this.edits.clear()
+    this.set({ room: this.confirmed, problem })
+  }
+
   readonly personalize = (gameId: string, kind: 'player' | 'local', id: string, value: Value) => {
-    const { profile, room, selfId } = this.state
+    const { profile, room } = this.state
     const stored = profile.games[gameId]
     this.remember({ games: { ...profile.games, [gameId]: { ...stored, [kind]: { ...stored?.[kind], [id]: value } } } })
     if (room?.gameId !== gameId) return
     if (kind === 'local') return this.frame?.setLocalSettings(this.localSettings(gameId))
-    this.set({ room: { ...room, players: room.players.map(player =>
-      player.id === selfId ? { ...player, settings: { ...player.settings, [id]: value } } : player) } })
-    this.send({ type: 'setting', scope: 'player', id, value })
+    this.configure('player', id, value)
   }
 
   private stored(gameId: string, kind: 'player' | 'local'): Settings {
@@ -128,12 +165,14 @@ export class Lobby {
     // A code alone does not say which computer hosts the party.
     if (desktop && !link) return this.set({ problem: 'A code alone is not enough here. Paste the whole link.' })
     let url: string | undefined
+    const attempt = ++this.attempt
     this.hostOrigin = location.origin
     if (link && link.origin !== location.origin) {
       // A browser opens the friend's own lobby. The app stays on its own files and only connects there.
       if (!desktop) return location.assign(link)
       this.set({ link: 'connecting', problem: '' })
-      const host = await desktop.resolveInvite(text)
+      const host = await desktop.resolveInvite(text).catch(() => ({ ok: false, reason: 'invalid' } as const))
+      if (attempt !== this.attempt) return
       if (!host.ok) return this.set({ link: 'offline', problem: {
         invalid: 'That link does not lead to a party.',
         unreachable: `No answer from ${link.host}. Check that you are on the same network and that your friend is still sharing.`,
@@ -146,16 +185,19 @@ export class Lobby {
   }
 
   private connect(entry: Command, url?: string) {
+    this.attempt++
     this.connection?.close()
+    // Ends the search for a friend that this entry replaces.
+    if (!url) void this.state.desktop?.leaveHost()
     this.set({ link: 'connecting', problem: '', hosting: !!this.state.desktop && !url })
-    let entered = false
     this.connection = connectRoom(this.state.catalog, {
-      onOpen: () => {
-        this.set({ link: 'online' })
-        if (!entered) this.send(entry)
-        entered = true
+      onOpen: () => this.confirmed ? this.set({ link: 'online' }) : this.send(entry),
+      onReconnecting: () => {
+        // Nothing reaches the host now, and what was on its way may be lost.
+        this.synced = false
+        this.revert()
+        this.set({ link: 'reconnecting' })
       },
-      onReconnecting: () => this.set({ link: 'reconnecting' }),
       onEvent: event => this.receive(event),
       onClose: reason => this.end(reason)
     }, url)
@@ -165,30 +207,47 @@ export class Lobby {
     if (event.type === 'data') return this.frame?.deliver(event)
     if (event.type === 'error') {
       if (event.code === 'removed' || !this.state.room) return this.end(event.message)
-      return this.set({ problem: event.message, room: this.confirmed })
+      if (event.code === 'bad-name') this.remember({ name: this.self()?.name ?? '' })
+      return this.revert(event.message)
     }
     const { room, selfId } = event
     const before = this.confirmed
     const entered = !before
     this.confirmed = room
+    if (before?.gameId !== room.gameId || before.mapId !== room.mapId || room.phase !== 'lobby') this.edits.clear()
+    if (before?.gameId !== room.gameId || room.phase !== 'lobby') this.synced = false
     if (location.hash !== `#join=${room.code}` && this.hostOrigin === location.origin) {
       history.replaceState(null, '', `#join=${room.code}`)
     }
     const playing = room.phase !== 'lobby'
+    this.set({ selfId })
     this.set({
-      room, selfId, invited: '', inviteUrl: this.inviteUrl(room.code),
+      room: this.edited(room), link: 'online', invited: '', inviteUrl: this.inviteUrl(room.code),
       problem: entered || before.phase !== room.phase ? '' : this.state.problem,
       ...(entered || (playing && before.phase === 'lobby') ? { page: 'party' as const } : {})
     })
-    if (before?.gameId !== room.gameId) this.sendOwnSettings(room)
+    this.record(before, room)
+    if (!this.synced && room.phase === 'lobby') this.sync(room)
     this.follow(room, selfId)
   }
 
-  /** Only the room says which game it plays. Bring this device's choices for that one. */
-  private sendOwnSettings(room: Room) {
-    const current = room.players.find(player => player.id === this.state.selfId)?.settings ?? {}
+  /** Only a round this device was in and saw end. Joining a party later shows its last result too. */
+  private record(before: Room | null, { result }: Room) {
+    if (!result || before?.result || before?.match?.id !== result.match.id || !this.state.profile.record) return
+    const round = roundOf(this.state.catalog, result, this.state.selfId, Date.now())
+    if (round) this.set({ rounds: addRound(round) })
+  }
+
+  private self = () => this.confirmed?.players.find(player => player.id === this.state.selfId)
+
+  /** Only the room says which game it plays. Bring this device's choices for that one, whenever the room can take them. */
+  private sync(room: Room) {
+    this.synced = true
+    const self = this.self()
+    const name = this.state.profile.name.trim()
+    if (self && self.name !== name && validName(name)) this.send({ type: 'rename', name })
     for (const [id, value] of Object.entries(this.stored(room.gameId, 'player'))) {
-      if (current[id] !== value) this.send({ type: 'setting', scope: 'player', id, value })
+      if (self?.settings[id] !== value) this.configure('player', id, value)
     }
   }
 
@@ -201,13 +260,19 @@ export class Lobby {
       this.state.desktop?.setPlaying(true, this.state.profile.fullscreen)
       this.frame = mountGame(match, selfId, this.send, this.localSettings(match.gameId), {
         title: findMap(this.state.catalog, match)?.name,
-        onProgress: progress => this.set({ progress })
+        onProgress: progress => this.set({ progress }),
+        // The frame stays known, so the same round does not start here again.
+        onInterrupted: () => {
+          this.state.desktop?.setPlaying(false, false)
+          this.set({ interrupted: true })
+        }
       })
     }
     if (room.phase === 'playing') this.frame?.start()
   }
 
   private closeGame() {
+    if (this.state.interrupted) this.set({ interrupted: false })
     this.frame?.dispose()
     this.frame = undefined
     this.state.desktop?.setPlaying(false, false)
@@ -219,10 +284,12 @@ export class Lobby {
   }
 
   private end(problem: string) {
+    this.attempt++
     this.connection = undefined
     this.confirmed = null
+    this.edits.clear()
     this.closeGame()
-    if (this.hostOrigin !== location.origin) void this.state.desktop?.leaveHost()
+    if (this.hostOrigin !== location.origin || this.state.link === 'connecting') void this.state.desktop?.leaveHost()
     // Keep a failed invitation in view so the player can try it again.
     const code = problem ? codeIn(location.hash) : ''
     if (!code) history.replaceState(null, '', location.pathname)

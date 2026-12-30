@@ -52,12 +52,19 @@ function measure() {
     }
     scroller.scrollTop = from
   }
-  const lost = [...scope.querySelectorAll('button, input:not([aria-hidden]), select, h1, h2, h3, progress, li')].filter(node => {
-    if (!node.getClientRects().length || node.closest('.report')) return false
+  const lost = [...scope.querySelectorAll('button, input:not([aria-hidden]), select, h1, h2, h3, progress, li, .unit:not(:empty), .tally b')].filter(node => {
+    // The match bar drops its title when teams or a question need the room.
+    if (!node.checkVisibility({ visibilityProperty: true }) || node.matches('.matchbar h1')) return false
     node.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     const box = node.getBoundingClientRect()
     return box.top < -1 || box.left < -1 || box.right > innerWidth + 1 || box.bottom > innerHeight + 1 || !shown(node)
   }).map(node => node.getAttribute('aria-label') || node.textContent || node.id || node.closest('label')?.textContent || node.outerHTML)
+  for (const unit of scope.querySelectorAll('.setting .unit')) {
+    if (unit.getBoundingClientRect().right > unit.closest('.setting').getBoundingClientRect().right + 1) lost.push('all of ' + unit.textContent)
+  }
+  for (const unit of scope.querySelectorAll('.setting .unit')) {
+    if (unit.getBoundingClientRect().height > 24) lost.push(unit.textContent + ' on one line')
+  }
   for (const scroller of scrollers) scroller.scrollTop = 0
   const content = document.querySelector('.scroll, .loading') ?? document.documentElement
   return { art, lost, wide: content.scrollWidth - content.clientWidth }
@@ -69,17 +76,19 @@ const sizes = { desktop: [1280, 800], minimum: [720, 540], wide: [2560, 1300], p
 const browser = await launch()
 const faults = []
 try {
-  const names = only ?? ['games', 'shelf', 'party-shelf', 'newcomer', 'invited', 'settings', 'party-alone', 'party-teams', 'party-full', 'party-guest', 'party-problem', 'guest-lost', 'games-lost', 'match-four',
+  const names = only ?? ['games', 'history', 'history-empty', 'shelf', 'party-shelf', 'newcomer', 'invited', 'settings', 'party-alone', 'party-teams', 'party-full', 'party-guest', 'party-problem', 'guest-lost', 'games-lost', 'match-four', 'match-names', 'results-bot', 'match-practice', 'match-interrupted', 'results-practice',
     'party-solo', 'party-lost', 'results-teams', 'results-solo', 'loading', 'waiting', 'match', 'match-solo']
   const runs = Object.entries(sizes).flatMap(([size, box]) => ['light', 'dark'].map(theme => [size, box, theme]))
   await Promise.all(runs.map(async ([size, [width, height], theme]) => {
     const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme })
     page.on('pageerror', error => faults.push(`${size}: ${error.message}`))
     for (const name of names) {
-      for (const picker of ['party-teams', 'party-shelf'].includes(name) ? [false, true] : [false]) {
-        const label = `${name}${picker ? '-picker' : ''}-${size}${theme === 'dark' ? '-dark' : ''}`
+      // Some states have a second view behind a button.
+      const second = { 'party-teams': 'Change map', 'party-shelf': 'Change map', 'match-names': 'Leave', 'match-four': 'Leave' }[name]
+      for (const press of second ? ['', second] : ['']) {
+        const label = `${name}${press ? '-' + press.split(' ')[0].toLowerCase() : ''}-${size}${theme === 'dark' ? '-dark' : ''}`
         await page.goto(`${base}?state=${name}&theme=${theme}`)
-        if (picker) await page.getByRole('button', { name: 'Change map' }).click().then(() => page.getByRole('dialog').waitFor())
+        if (press) await page.getByRole('button', { name: press, exact: true }).click()
         await page.evaluate(() => Promise.all([...document.images].map(image => {
           image.loading = 'eager' // WebKit never settles decode() for a lazy image out of view.
           return image.decode().catch(() => {})

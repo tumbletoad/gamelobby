@@ -20,6 +20,7 @@ export function Mark() {
 const pages: readonly { page: Page; label: string; icon: IconName }[] = [
   { page: 'games', label: 'Games', icon: 'games' },
   { page: 'party', label: 'Party', icon: 'party' },
+  { page: 'history', label: 'History', icon: 'history' },
   { page: 'settings', label: 'Settings', icon: 'settings' }
 ]
 
