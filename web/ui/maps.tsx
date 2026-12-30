@@ -50,7 +50,7 @@ export function MapPicker({ catalog, current, party, online, onPick, onClose }:
               <img class="art" src={map.image} alt="" />
               <p class="tag">{game?.name}</p>
               <h3>{map.name}</h3>
-              <p class="facts">{map.format}<i />{players(map)}<i />{megabytes(map.bytes)}</p>
+              <p class="facts">{map.format}<i /><span>{players(map)}</span><i /><span>{megabytes(map.bytes)}</span></p>
               <p>{map.description}</p>
               {map.maxPlayers < party && <p class="mistake">Your party has {party} players. This map holds {map.maxPlayers}.</p>}
             </div>

@@ -43,7 +43,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
             <div>
               <p class="tag">{game.name}</p>
               <h2 tabIndex={-1}>{map.name}</h2>
-              <p class="facts">{map.format}<i />{playerCount(map)}</p>
+              <p class="facts">{map.format}<i /><span>{playerCount(map)}</span></p>
               <p class="about">{map.description}</p>
               {caution && <p class="mistake">{caution}</p>}
               <div class="row actions">

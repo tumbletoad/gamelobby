@@ -128,7 +128,7 @@ function GameCard({ game, busy, inParty, onCreate, onMaps }:
         <p class="tag">{game.genre}</p>
         <h2>{game.name}</h2>
         <p>{game.description}</p>
-        <p class="facts">{count(game.maps.length, 'map')}<i />{players(seats)}{inputs && <><i />{inputs[0]!.toUpperCase() + inputs.slice(1)}</>}<i />{megabytes(game.coreBytes)} once, plus each map you play</p>
+        <p class="facts"><span>{count(game.maps.length, 'map')}</span><i /><span>{players(seats)}</span>{inputs && <><i /><span>{inputs[0]!.toUpperCase() + inputs.slice(1)}</span></>}<i />{megabytes(game.coreBytes)} once, plus each map you play</p>
         <div class="row">
           <Button kind="primary" disabled={busy} onClick={onCreate}>{inParty ? 'Choose game' : 'Create party'}</Button>
           {onMaps && <Button kind="quiet" onClick={onMaps}>See maps</Button>}

@@ -517,6 +517,11 @@ select.field {
   overflow-wrap: anywhere;
 }
 
+/* A line breaks between facts, not inside one. */
+.facts span {
+  white-space: nowrap;
+}
+
 .facts i {
   margin: 0 8px;
 }
