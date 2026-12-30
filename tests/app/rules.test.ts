@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Room } from '../../shared/protocol'
 import type { Game } from '../../sdk/index'
-import { unevenTeams, type GameMap } from '../../web/rules'
+import { loadAdvice, unevenTeams, type GameMap } from '../../web/rules'
 import { catalog } from './fixtures'
 
 const game = catalog.games[0]!
@@ -17,6 +17,18 @@ function say(sizes: number[], { bots = 0 as number | boolean, map = sluice, of =
     .map((team, index) => ({ id: 'p' + index, name: 'Player', team, settings: {} }))
   return unevenTeams({ players, hostId: 'p0', gameSettings: { bots } } as unknown as Room, of, map, 'p' + self)
 }
+
+test('a game that did not load comes with advice that fits the reason and the device', () => {
+  const say = (reason: Parameters<typeof loadAdvice>[1], desktop = false) => loadAdvice('Arena', reason, desktop)
+  assert.equal(say('download'), 'Arena did not finish downloading. Check your connection and try again.')
+  assert.equal(say('download', true), 'Arena did not finish downloading. Restart GameLobby and try again.')
+  assert.equal(say('verification'), 'GameLobby could not verify the files for Arena. Try again. If it keeps happening, ask the host to check the build.')
+  assert.equal(say('verification', true), 'GameLobby could not verify the files for Arena. Try again. If it keeps happening, install or build GameLobby again.')
+  assert.equal(say('timeout'), 'Arena took too long to load. Try again.')
+  assert.equal(say('startup'), 'Arena could not start on this device. Try again, or use another browser.')
+  assert.equal(say('startup', true), 'Arena could not start on this device. Try again.')
+  for (const reason of ['download', 'verification', 'timeout', 'startup'] as const) assert.doesNotMatch(say(reason), /3D|graphics|driver/)
+})
 
 test('only a map that asks for equal teams warns', () => {
   const { teamBalance, ...open } = sluice

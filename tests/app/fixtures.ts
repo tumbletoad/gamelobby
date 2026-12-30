@@ -3,6 +3,7 @@ import { defaults } from '../../sdk/index'
 import type { Room } from '../../shared/protocol'
 import type { Internet } from '../../desktop/bridge'
 import type { State } from '../../web/lobby'
+import { loadAdvice } from '../../web/rules'
 
 // Neutral stand-ins, so the gallery never depends on a game's build.
 function scene(sky: string, far: string, near: string): string {
@@ -159,7 +160,7 @@ export const states: Record<string, State> = {
   'guest-lost': inParty(team, { selfId: 'p1', link: 'reconnecting' }),
   'games-lost': inParty(solo, { page: 'games', link: 'reconnecting' }),
   'party-solo': inParty(solo, browserHost),
-  'party-unable': inParty({ ...solo, note: 'Morgan could not load the game.' }, { problem: 'Arena could not start on this device. 3D graphics may be off. Turn on hardware acceleration or use another browser.' }),
+  'party-unable': inParty({ ...solo, note: 'Morgan could not load the game.' }, { problem: loadAdvice('Arena', 'verification', false) }),
   'party-lost': inParty(solo, { link: 'reconnecting' }),
   'results-teams': inParty({ ...team, result: { match: matchOf(team), scores, teamScores: { ebb: 61, flood: 100 }, winner: 'flood', stats } }),
   // The host already chose the next map. The columns belong to the one just played.

@@ -1107,6 +1107,8 @@ const scenarios: Record<string, () => Promise<void>> = {
     await heading(cut, 'Games').waitFor()
     await cut.getByRole('alert').filter({ hasText: 'This invitation is incomplete.' }).waitFor()
     await cut.evaluate(() => { location.hash = '#join=ABCDEFGH' })
+    // The page before this one asks for a name too.
+    await heading(cut, 'You are invited').waitFor()
     await cut.getByLabel('Your name').fill('Fee')
     await button(cut, 'Join party').click()
     await cut.getByRole('alert').filter({ hasText: 'This party is no longer there.' }).waitFor()
@@ -1132,14 +1134,30 @@ const scenarios: Record<string, () => Promise<void>> = {
     await heading(phone, "Ada's party").waitFor()
     await caution.waitFor()
 
-    // Only one computer cannot run the game. It learns why, and the party goes on.
+    // Only one computer cannot load the game. It learns why, the others only who, and the party goes on.
+    const refuse = async (advice: string) => {
+      await button(host, 'Launch').click()
+      await phone.getByRole('alert').filter({ hasText: advice }).waitFor()
+      await host.getByText('Teun could not load the game.').waitFor()
+      assert.equal(await host.getByRole('alert').filter({ hasText: 'Signal' }).count(), 0)
+    }
+    await phone.evaluate(() => {
+      HTMLCanvasElement.prototype.getContext = () => { document.body.dataset.drawn = 'true'; return null }
+    })
     await phone.route(/\/files\//, route => route.abort())
-    await button(host, 'Launch').click()
-    await phone.getByRole('alert').filter({ hasText: 'Signal could not start on this device.' }).waitFor()
-    await host.getByText(/could not load the game/).waitFor()
-    await phone.evaluate(() => { HTMLCanvasElement.prototype.getContext = () => null })
-    await button(host, 'Launch').click()
-    await phone.getByRole('alert').filter({ hasText: '3D graphics may be off' }).waitFor()
+    await refuse('Signal did not finish downloading. Check your connection and try again.')
+    await phone.unroute(/\/files\//)
+    await phone.route(/\/files\//, async route => {
+      const body = await (await route.fetch()).body()
+      body[0]! ^= 1
+      await route.fulfill({ body })
+    })
+    await refuse('GameLobby could not verify the files for Signal. Try again. If it keeps happening, ask the host to check the build.')
+    await phone.unroute(/\/files\//)
+    // As text, because the test runner adds helpers to a nested function that no page has.
+    await phone.addInitScript('if (self !== top) globalThis.beforeSettings = session => session.failed()')
+    await refuse('Signal could not start on this device. Try again, or use another browser.')
+    assert.equal(await phone.evaluate(() => document.body.dataset.drawn), undefined, 'the lobby never draws to guess at a problem')
     // A press that starts in time answers the question, however late it ends.
     await button(phone, 'Leave').click()
     await button(phone, 'Leave the party?').hover()
@@ -1321,6 +1339,19 @@ const scenarios: Record<string, () => Promise<void>> = {
     await tap.click()
     await page.keyboard.press('KeyJ')
     assert.match(await tap.textContent() ?? '', /^J$/)
+    await tap.click()
+    await tap.click({ button: 'right' })
+    assert.equal(await tap.textContent(), 'Right mouse')
+    await tap.click()
+    await page.evaluate(() => addEventListener('wheel', () => { document.body.dataset.wheel = 'true' }, { capture: true, once: true }))
+    await page.mouse.wheel(60, 0)
+    await page.locator('body[data-wheel]').waitFor()
+    assert.equal(await tap.textContent(), 'Press a key', 'a sideways scroll is no key')
+    await page.mouse.wheel(0, 60)
+    await tap.filter({ hasText: 'Wheel down' }).waitFor()
+    await tap.click()
+    await page.mouse.wheel(0, -60)
+    await tap.filter({ hasText: 'Wheel up' }).waitFor()
     await tap.click()
     await tap.click({ button: 'right' })
     assert.equal(await tap.textContent(), 'Right mouse')

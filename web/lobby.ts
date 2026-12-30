@@ -5,10 +5,10 @@ import { fetchCatalog } from './catalog'
 import { connectRoom } from './network'
 import { redeem } from './network/internet'
 import { clearPackageCache, saveCore } from './packages'
-import { mountGame } from './frame'
+import { mountGame, type LoadFailure } from './frame'
 import { fitSettings, loadProfile, saveProfile, type Profile } from './profile'
 import { addRound, clearRounds, isHistory, keepHistory, keepsHistory, loadRounds, roundOf, type Round } from './rounds'
-import { codeIn, findGame, findMap, guestLink, has3d, passLink, readInvitation } from './rules'
+import { codeIn, findGame, findMap, guestLink, loadAdvice, passLink, readInvitation } from './rules'
 
 export type Page = 'games' | 'party' | 'history' | 'settings'
 
@@ -97,8 +97,8 @@ export class Lobby {
   private slow?: ReturnType<typeof setTimeout>
   /** The match this device started playing and has not seen end. */
   private played = ''
-  /** The game did not start here in the last launch. */
-  private unable = false
+  /** Why the last launch did not load here. It stays on this device. */
+  private failure: LoadFailure | null = null
   private download?: AbortController
   /** The player saw that this browser keeps nothing. Forgotten as soon as it keeps something. */
   private warned = false
@@ -446,7 +446,7 @@ export class Lobby {
     this.set({ selfId })
     this.set({
       room: this.edited(room), link: 'online', invited: '', guest: guest && { ...guest, used: true }, inviteUrl: this.inviteUrl(room.code),
-      problem: before?.phase === 'loading' && !playing && this.unable ? this.whyUnable(before.gameId)
+      problem: before?.phase === 'loading' && !playing && this.failure && before.mapId === room.mapId && before.gameId === room.gameId ? this.whyUnable(before.gameId, this.failure)
         : entered || before.phase !== room.phase ? '' : this.state.problem,
       ...(entered || (playing && before.phase === 'lobby') ? { page: 'party' as const } : {})
     })
@@ -456,13 +456,11 @@ export class Lobby {
     this.follow(room, selfId)
   }
 
-  /** The room only says who could not start. This player needs to know what to do about it. */
-  private whyUnable(gameId: string): string {
-    const name = findGame(this.state.catalog, gameId)?.name
-    const { desktop } = this.state
-    const advice = has3d() ? desktop ? 'Try again.' : 'Try again, or use another browser.'
-      : desktop ? '3D graphics may be off.' : '3D graphics may be off. Turn on hardware acceleration or use another browser.'
-    return `${name} could not start on this device. ${advice}`
+  /** A host who chose another map while this device was away has moved on, and so does the advice.
+   *  The room only says who could not start. This player needs to know what to do about it. */
+  private whyUnable(gameId: string, reason: LoadFailure): string {
+    const { catalog, desktop } = this.state
+    return loadAdvice(findGame(catalog, gameId)?.name ?? 'The game', reason, !!desktop)
   }
 
   /** Only a round this device played. A party also shows its last result to someone who joins later or never got to start. */
@@ -497,17 +495,14 @@ export class Lobby {
     if (this.frame && this.frame.matchId !== match?.id) this.closeGame()
     if (match && !this.frame) {
       this.set({ progress: 0 })
-      this.unable = false
+      this.failure = null
       this.state.desktop?.setPlaying(true, this.state.profile.fullscreen)
       // Electron closes a window without a word when a page objects, so the app never does.
       if (!this.state.desktop) window.addEventListener('beforeunload', askToStay)
-      const send = (command: Command) => {
-        if (command.type === 'failed') this.unable = true
-        this.send(command)
-      }
-      this.frame = mountGame(match, selfId, send, this.localSettings(match.gameId), {
+      this.frame = mountGame(match, selfId, command => this.send(command), this.localSettings(match.gameId), {
         title: findMap(this.state.catalog, match)?.name,
         onProgress: progress => this.set({ progress }),
+        onLoadFailure: reason => { this.failure = reason },
         // The frame stays known, so the same round does not start here again.
         onInterrupted: () => {
           this.state.desktop?.setPlaying(false, false)

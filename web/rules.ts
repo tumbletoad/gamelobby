@@ -1,5 +1,6 @@
 import type { Catalog, ComputerPlayer, Game, InputMethod, Player, Selection, Stat } from '../sdk/index'
 import type { Room } from '../shared/protocol'
+import type { LoadFailure } from './frame'
 
 export { launchBlocker } from '../shared/protocol'
 
@@ -87,11 +88,16 @@ export function unevenTeams({ players, hostId, gameSettings }: Room, game: Game,
   return fix ? `${facts} ${fix}` : facts
 }
 
-/** A hint after a game failed to start, not proof: a game may use WebGPU instead. */
-export function has3d(): boolean {
-  const context = document.createElement('canvas').getContext('webgl2')
-  context?.getExtension('WEBGL_lose_context')?.loseContext()
-  return !!context
+/** What the player whose game did not load can do. Only what is known, never a guess about the device. */
+export function loadAdvice(name: string, reason: LoadFailure, desktop: boolean): string {
+  switch (reason) {
+    // The app reads every game from its own folder, also in a friend's party.
+    case 'download': return `${name} did not finish downloading. ${desktop ? 'Restart GameLobby' : 'Check your connection'} and try again.`
+    case 'verification': return `GameLobby could not verify the files for ${name}. Try again. If it keeps happening, ${
+      desktop ? 'install or build GameLobby again' : 'ask the host to check the build'}.`
+    case 'timeout': return `${name} took too long to load. Try again.`
+    case 'startup': return `${name} could not start on this device. Try again${desktop ? '.' : ', or use another browser.'}`
+  }
 }
 
 // Codes leave out the characters people confuse when they read one aloud.
