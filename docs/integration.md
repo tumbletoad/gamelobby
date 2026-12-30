@@ -21,7 +21,7 @@ Start with [the manifest schema](../sdk/game.schema.json) and [the TypeScript ty
 
 Tell players what they need before the first download. Set the game's optional `inputs` to a list of complete ways to play. For example, `["keyboard-mouse", "gamepad"]` means players can use a keyboard and mouse together or a gamepad alone. Use `keyboard` for keys alone, `pointer` for a mouse or trackpad alone and `touch` for a touchscreen. List only options that work on every map. Omit the field when the requirements are unknown. GameLobby uses it for advice. It cannot reliably detect every connected device.
 
-Each field has an ID, a plain text label and a default. Describe a toggle, a stepped number, a choice with named options or a local key binding. Use a short description when changing the value has a consequence people might miss. Key bindings use physical codes such as `KeyW` and `Mouse0`. Keep Escape free. List the most important actions first so players see them early on a small screen.
+Each field has an ID, a plain text label and a default. Describe a toggle, a stepped number, a choice with named options or a local key binding. Use a short description when changing the value has a consequence people might miss. Key bindings use physical codes such as `KeyW` and `Mouse0`. Keep Escape free. Put the actions a newcomer needs first. The loading screen shows up to nine bindings. Players can open **Preferences** for the complete list.
 
 Declare shared result columns in `stats` and extra columns for one map in `maps[].stats`. Each entry has an `id` and a short `label`. For example, a racing game can report overtakes on every track and add gates cleared only on a slalom track. The game and the chosen map share a limit of 32 distinct IDs. Use only a few so the table is easy to read. The results and each player's history use the labels of the map just played, even after the host picks a different one.
 
@@ -55,6 +55,8 @@ Include exactly one `<!--gamelobby-->` inside the body of `index.html`. The load
 | Each lobby preview | One JPG, WebP or PNG in `art/` | 2,000,000 bytes |
 
 Keep files well below these ceilings. The time to first play includes verification, decoding and GPU preparation. Shared assets should earn their place in every first launch. Choose filenames with letters, digits, dots, underscores or hyphens, beginning with a letter or digit. Keep previews useful at thumbnail size. A guest may see them before selecting anything.
+
+Group files that change together. For example, put the sounds for a new weapon in a file of their own if the rest of the sound library rarely changes. The lobby can reuse each unchanged file. If a download breaks, it retries that file once. It can [resume from the last received byte](https://www.rfc-editor.org/rfc/rfc9110#section-14) when the host serves the original bytes. A file served with gzip starts again. The lobby checks the length and digest of the complete file before storing it or passing it to the game.
 
 For a reviewed local game, add its ID and source directory to the registration list in [the build script](../scripts/build.mjs). No registration comes from a link, a player or the game manifest. Read [the trust requirements](../SECURITY.md) before registering a game. Stop a running host before replacing its build.
 
