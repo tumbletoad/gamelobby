@@ -11,6 +11,7 @@
     "setup:desktop": "node scripts/check.mjs --desktop",
     "check": "tsc --noEmit",
     "check:game": "node --import tsx scripts/check-game.mjs",
+    "try:game": "node --import tsx tests/play/try-game.mjs",
     "build": "npm run check && node --import tsx scripts/build.mjs",
     "package:relay": "node --import tsx scripts/package-relay.mjs",
     "start": "node dist/server.mjs",

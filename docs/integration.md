@@ -58,6 +58,25 @@ The first command checks `game.json`, including defaults, player counts and dupl
 
 Use `npm run --silent check:game -- ../gamelobby-arena --sdk --json` for a script. The full report includes a `warnings` array. The checker points out asset folders outside the package layout and map scripts without a matching ID. Check these messages even if the command succeeds. A failed check exits with a nonzero status. The checker parses the browser entries and checks the host module without running either one. It leaves the game list untouched. You still need to review the code and play a round.
 
+## Try your game in a private party
+
+Start with a game you wrote or reviewed. **The simulation runs with the permissions of your computer account.** Use `check:game` alone to inspect someone else’s work. A successful check confirms the package layout and contents. It cannot tell you whether code is safe to run.
+
+Build your game with [the SDK receipt](#build-the-files). Then, in GameLobby, name the folder and the game ID you trust. For example, with a built copy of Arena next to GameLobby, run one of these commands.
+
+```sh
+npm run try:game -- ../gamelobby-arena --trust-game arena
+npm run try:game -- ../gamelobby-arena --trust-game arena --players 2 --map heliostat
+```
+
+The first command prints a local address. Open it in your browser and create a party. Use **Copy link** to bring in more players in other browser windows on the same computer.
+
+The second opens two independent Chrome windows and brings both into the same party. Each has a separate cache, preferences and history. **Player 1** chooses the settings and launches the match. Change a binding for Player 2, play to a result, then switch maps with the party still together. You can ask for one to four automatic players, up to the map’s capacity. Without `--map` the party starts on the first map. You can change it in the lobby.
+
+Both commands use a temporary build containing only the named game. They check the ID and SDK receipt, listen on loopback on a free port, leave the regular build alone and ignore LAN settings. No game is added to the catalog you ship. Press Ctrl+C to stop the host and remove the temporary build. If you opened automatic players, closing all of their windows also stops it. Restart the command after rebuilding your game.
+
+For a reviewed build to share with friends, follow the registration steps below.
+
 ## Build the files
 
 A game can use any authoring tools that produce this layout. A browser entry is a self-contained, classic UTF-8 script without a byte order mark. Bundle runtime dependencies. The host module is a standalone ES module.

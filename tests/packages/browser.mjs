@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { stage } from '../../scripts/stage.ts'
 import { fileURL } from '../../shared/package.ts'
 import { scoreTable } from '../play/seat.mjs'
+import { openParty } from '../play/party.mjs'
 import { host } from '../host.mjs'
 import { beginGameBuild } from '../../sdk/build.mjs'
 import { preparation } from './preparation.mjs'
@@ -407,6 +408,31 @@ async function upgrade(signal, orbit) {
   console.log('PASS  A new version replaced one script. The other map and the core stayed cached.')
 }
 
+async function localParty() {
+  visited.length = 0
+  const players = await openParty(browser, service.base, 1, 4)
+  page = players[0]
+  try {
+    assert.equal(new Set(players.map(player => player.context())).size, 4)
+    for (const player of players) {
+      await player.getByRole('heading', { name: 'Double', level: 2, exact: true }).waitFor()
+      await player.locator('.board .name', { hasText: 'Player 4' }).waitFor()
+    }
+    assert.deepEqual(visited, [], 'An automatic party waits for the host to launch')
+    await button('Launch').click()
+    const games = players.map(player => player.frameLocator('iframe').locator('body[data-map=double][data-started=true]'))
+    await Promise.all(games.map(body => body.waitFor()))
+    for (let i = 0; i < 2; i++) await games[3].locator('#tap').click()
+    for (const player of players) {
+      const row = scoreTable(player).getByRole('row').filter({ has: player.getByRole('rowheader', { name: 'Player 4', exact: true }) })
+      assert.equal(await row.getByRole('cell').last().textContent(), '4')
+    }
+    console.log('PASS  Four local players joined on the requested map and saw the guest’s score.')
+  } finally {
+    await Promise.all(players.map(player => player.close()))
+  }
+}
+
 async function exercise(url, secure) {
   visited.length = 0
   page = await browser.newPage({ viewport: { width: 1320, height: 900 } })
@@ -565,6 +591,7 @@ try {
   await exercise(service.base, true)
   if (engine === 'chromium') await exercise(service.base.replace('127.0.0.1', 'local-fixture.test'), false)
   await upgrade(signal, orbit)
+  await localParty()
 } catch (error) {
   if (page && !page.isClosed()) console.error((await page.locator('body').innerText()).slice(0, 1000))
   console.error(faults)

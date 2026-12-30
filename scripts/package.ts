@@ -89,7 +89,7 @@ async function pack(site: Site, base: string, loadLast: Map<string, boolean>, by
 // Verify what we staged, even if a game build was replaced partway through.
 // An engine using its own protocol adapter can register without this SDK.
 async function verifyReceipt(dir: string, id: string, required: boolean, scripts: Record<string, string>) {
-  const hint = 'Rebuild ' + id + ' with the current GameLobby SDK, then rebuild GameLobby.'
+  const hint = 'Rebuild ' + id + ' with the current GameLobby SDK.'
   let stamp: Buffer
   try {
     stamp = await file(join(dir, 'gamelobby.json'), 128_000, 'Unexpected SDK receipt size')
