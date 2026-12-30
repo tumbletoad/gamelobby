@@ -1,4 +1,4 @@
-import type { GameSession, Match, Settings } from './index'
+import type { GameSession, Match, Settings } from './index.ts'
 
 export const handshake = 'gamelobby:connect:2'
 export type Assets = Record<'core' | 'map', Map<string, Blob>>

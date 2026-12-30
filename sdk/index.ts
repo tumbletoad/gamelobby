@@ -1,7 +1,7 @@
-import type { Match, Settings } from './catalog'
+import type { Match, Settings } from './catalog.ts'
 
-export * from './catalog'
-export type { Authority, AuthorityFactory, AuthorityOutput, ComputerPlayer } from './authority'
+export * from './catalog.ts'
+export type { Authority, AuthorityFactory, AuthorityOutput, ComputerPlayer } from './authority.ts'
 
 export interface GameSession {
   selfId: string
@@ -11,11 +11,11 @@ export interface GameSession {
   /** Read an asset relative to this game's core or the selected map. */
   asset(pkg: 'core' | 'map', path: string): Promise<ArrayBuffer>
   ready(): void
-  /** Report failure to initialize so nobody is left waiting in a broken match. */
+  /** Abort loading for the party, or report a local interruption once play has started. */
   failed(): void
   onStart(callback: () => void): void
   send(payload: Uint8Array): void
   onMessage(callback: (sender: 'server', payload: Uint8Array) => void): void
 }
 
-export { connect } from './connect'
+export { connect } from './connect.ts'

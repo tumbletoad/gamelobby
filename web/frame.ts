@@ -7,6 +7,7 @@ import { download } from './packages'
 interface FrameOptions {
   title?: string
   onProgress?: (fraction: number) => void
+  onInterrupted?: () => void
 }
 
 export function mountGame(match: Match, selfId: string, send: (msg: Command) => void,
@@ -23,6 +24,9 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
     app.hidden = engaged
     frame.style.top = engaged ? '0' : 'var(--bar, 48px)'
     frame.style.height = engaged ? '100%' : 'calc(100% - var(--bar, 48px))'
+    // A game can prevent the default mouse-down action. Browsers then grant
+    // pointer lock without moving keyboard focus out of the parent document.
+    if (engaged) frame.focus({ preventScroll: true })
   }
   capture(false)
 
@@ -66,9 +70,11 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
     app.hidden = false
   }
   function fail() {
-    if (loading.signal.aborted || started) return
+    if (loading.signal.aborted) return
     dispose()
-    send({ type: 'failed', matchId })
+    // A client losing its GPU after the start must not end the other players' round.
+    if (started) options.onInterrupted?.()
+    else send({ type: 'failed', matchId })
   }
   function receive({ data }: MessageEvent) {
     if (loading.signal.aborted || !data || typeof data !== 'object') return
@@ -116,11 +122,15 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
       port?.postMessage({ type: 'start' })
     },
     setLocalSettings(settings: Settings) {
+      if (loading.signal.aborted) return
       localSettings = settings
       port?.postMessage({ type: 'settings', settings })
     },
     deliver(msg: DataEvent) {
-      if (started && msg.matchId === matchId) port?.postMessage(msg)
+      if (!started || loading.signal.aborted || msg.matchId !== matchId) return
+      // Remove the transport header. Every game sees its own complete ArrayBuffer.
+      const payload = new Uint8Array(msg.payload)
+      port?.postMessage({ ...msg, payload }, [payload.buffer])
     },
     dispose
   }

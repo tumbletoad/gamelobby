@@ -45,10 +45,19 @@ globalThis.enter = async map => {
   root.side = new TextDecoder().decode(await session.asset('map', 'fixture.bin'))
   try { await session.asset('map', '../fixture.bin') } catch { root.denied = 'true' }
   session.onLocalSettings(settings => root.local = JSON.stringify(settings))
-  session.onMessage((sender, bytes) => { root.sender = sender; root.score = bytes[0] })
+  session.onMessage((sender, bytes) => {
+    if (bytes.byteOffset || bytes.buffer.byteLength !== 1) throw Error('Unexpected game message offset')
+    root.sender = sender
+    root.score = bytes[0]
+  })
   session.onStart(() => { root.started = 'true' })
   document.querySelector('#tap').onclick = () => session.send(Uint8Array.of(map.points))
-  document.querySelector('#capture').onclick = () => document.body.requestPointerLock()
+  document.querySelector('#capture').onmousedown = event => {
+    event.preventDefault()
+    document.body.requestPointerLock()
+  }
+  document.onkeydown = event => { root.key = event.code }
+  document.querySelector('#interrupt').onclick = () => session.failed()
   session.ready()
 }`
 
@@ -80,7 +89,7 @@ export async function makeFixture(root: string, id = 'signal') {
   await mkdir(art, { recursive: true })
   await writeFile(join(root, 'game.json'), JSON.stringify(manifest))
   await writeFile(join(dist, 'index.html'), '<!DOCTYPE html><body><button id="tap">Tap</button>' +
-    '<button id="capture">Capture</button><!--gamelobby--></body>')
+    '<button id="capture">Capture</button><button id="interrupt">Interrupt</button><!--gamelobby--></body>')
   await build({
     stdin: { contents: core, resolveDir: process.cwd() }, outfile: join(dist, 'core.js'),
     format: 'iife', bundle: true, minify: true

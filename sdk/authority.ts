@@ -1,13 +1,15 @@
-import type { Match, Scores } from './catalog'
+import type { Match, Scores } from './catalog.ts'
 
 /** Only a reviewed game on the local host can create a simulation. */
 export type AuthorityFactory = (match: Match, output: AuthorityOutput) => Authority
 
 /** An opponent added by the simulation. It has no connection, seat or profile. */
 export interface ComputerPlayer {
-  /** Unique within the round, e.g. "bot-3". */
+  /** Match ^bot-[a-z0-9-]{1,32}$ and avoid existing player and team IDs. */
   id: string
+  /** Use the same name rules as a party member, up to 24 Unicode code points. */
   name: string
+  /** A declared team on team maps, null on individual maps. */
   team: string | null
 }
 
@@ -21,7 +23,7 @@ export interface AuthorityOutput {
 
 export interface Authority {
   tickRate: number
-  /** Declare once when creating the round. Scores and statistics may include these IDs. */
+  /** Declare once at creation. Humans and computers together must fit the map's maxPlayers. */
   computerPlayers?: ComputerPlayer[]
   /** Training rounds report scores, but finish with no winner and do not count as draws. */
   practice?: boolean
