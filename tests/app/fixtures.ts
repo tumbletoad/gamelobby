@@ -146,5 +146,6 @@ export const states: Record<string, State> = {
   'match-practice': inParty({ ...room(1, 'heliostat', { phase: 'playing', scores: { p0: 14 }, startedAt: 0, practice: true }), match: matchOf(room(1, 'heliostat')) }),
   'results-practice': inParty({ ...room(1, 'heliostat'), result: { match: matchOf(room(1, 'heliostat')), scores: { p0: 14 }, teamScores: {}, winner: null, practice: true } }),
   match: inParty({ ...team, phase: 'playing', match: matchOf(team), ready: [], teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }),
+  'match-unsaved': inParty({ ...team, phase: 'playing', match: matchOf(team), ready: [], teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }, { unsaved: true }),
   'match-solo': inParty({ ...solo, phase: 'playing', match: matchOf(solo), scores, startedAt: 0 }, { selfId: 'p2' })
 }

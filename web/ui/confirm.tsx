@@ -3,7 +3,9 @@ import { useEffect, useState } from 'preact/hooks'
 import { Button } from './controls'
 import type { IconName } from './icons'
 
-/** The first press asks, the second acts. It forgets the question after a moment. */
+let withdraw = () => {}
+
+/** The first press asks, the second acts. It forgets the question after a moment, or when another one is asked. */
 export function Confirm({ ask, onConfirm, children, icon, kind, label, disabled }: {
   ask: string; onConfirm: () => void; children?: ComponentChildren; icon?: IconName; kind?: 'plain' | 'quiet'; label?: string; disabled?: boolean
 }) {
@@ -16,7 +18,12 @@ export function Confirm({ ask, onConfirm, children, icon, kind, label, disabled 
   }, [asking])
   return (
     <Button kind={kind} icon={icon} disabled={disabled} label={asking ? undefined : label} class={asking ? 'asking' : ''}
-      onClick={() => asking ? onConfirm() : setAsking(true)}>
+      onClick={() => {
+        if (asking) return onConfirm()
+        withdraw()
+        withdraw = () => setAsking(false)
+        setAsking(true)
+      }}>
       {asking ? ask : children}
     </Button>
   )

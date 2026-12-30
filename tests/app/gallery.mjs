@@ -100,14 +100,14 @@ const browser = await launch()
 const faults = []
 try {
   const names = only ?? ['games', 'history', 'history-empty', 'shelf', 'party-shelf', 'newcomer', 'invited', 'settings', 'settings-saving', 'settings-failed', 'party-alone', 'party-teams', 'party-full', 'party-guest', 'party-problem', 'guest-lost', 'games-lost', 'match-four', 'match-names', 'match-bots', 'match-duel', 'party-words', 'results-bot', 'results-names', 'match-practice', 'match-interrupted', 'results-practice',
-    'party-solo', 'party-lost', 'results-teams', 'results-solo', 'loading', 'waiting', 'match', 'match-solo']
+    'party-solo', 'party-lost', 'results-teams', 'results-solo', 'loading', 'waiting', 'match', 'match-solo', 'match-unsaved']
   const runs = Object.entries(sizes).flatMap(([size, box]) => ['light', 'dark'].map(theme => [size, box, theme]))
   await Promise.all(runs.map(async ([size, [width, height], theme]) => {
     const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme })
     page.on('pageerror', error => faults.push(`${size}: ${error.message}`))
     for (const name of names) {
       // Some states have a second view behind a button.
-      const second = { 'party-teams': 'Change map', 'party-shelf': 'Change map', 'match-names': 'Leave', 'match-four': 'Leave', 'match-bots': 'End match', 'match-duel': 'End match' }[name]
+      const second = { 'party-teams': 'Change map', 'party-shelf': 'Change map', 'match-names': 'Leave', 'match-four': 'Leave', 'match-bots': 'End match', 'match-duel': 'End match', 'match-unsaved': 'Preferences' }[name]
       for (const press of second ? ['', second] : ['']) {
         const label = `${name}${press ? '-' + press.split(' ')[0].toLowerCase() : ''}-${size}${theme === 'dark' ? '-dark' : ''}`
         await page.goto(`${base}?state=${name}&theme=${theme}`)

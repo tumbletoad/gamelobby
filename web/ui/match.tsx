@@ -15,6 +15,13 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
   const { catalog, link, selfId, interrupted } = state
   const fields = findGame(catalog, match.gameId)?.localSettings ?? []
   const isHost = room.hostId === selfId
+  /** The keys belong to a running game. Before that, focus returns to where it came from. */
+  function close() {
+    setOpen(false)
+    const next = room.phase === 'playing' ? document.querySelector('iframe') : document.getElementById('open-preferences')
+    // Firefox refuses to focus a sandboxed frame while it handles a key.
+    setTimeout(() => next?.focus({ preventScroll: true }))
+  }
   return (
     <>
       <header class="matchbar">
@@ -29,7 +36,7 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
             </>}
         </div>
         {fields.length > 0 && !interrupted && (
-          <Button id="open-preferences" kind="quiet" icon="settings" expanded={open} onClick={() => setOpen(!open)}>Preferences</Button>
+          <Button id="open-preferences" kind="quiet" icon="settings" expanded={open} onClick={() => open ? close() : setOpen(true)}>Preferences</Button>
         )}
         {isHost && <Confirm kind="quiet" icon="stop" ask="End for everyone?" disabled={link !== 'online'} onConfirm={() => lobby.send({ type: 'return' })}>End match</Confirm>}
         <Confirm kind="quiet" icon="leave" ask="Leave the party?" onConfirm={lobby.leave}>Leave</Confirm>
@@ -38,10 +45,7 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
       {interrupted && (
         <main class="loading"><Notice text="The game stopped on this device. You can stay for the result or leave." /></main>
       )}
-      {open && !interrupted && <Sheet lobby={lobby} unsaved={state.unsaved} gameId={match.gameId} fields={fields} onClose={() => {
-        setOpen(false)
-        document.getElementById('open-preferences')?.focus()
-      }} />}
+      {open && !interrupted && <Sheet lobby={lobby} unsaved={state.unsaved} gameId={match.gameId} fields={fields} onClose={close} />}
     </>
   )
 }
@@ -63,9 +67,11 @@ function Sheet({ lobby, unsaved, gameId, fields, onClose }: { lobby: Lobby; unsa
   return (
     <aside ref={sheet} class="sheet" aria-label="Preferences" tabIndex={-1} onKeyDown={event => event.key === 'Escape' && onClose()}>
       {unsaved && <Unsaved lobby={lobby} />}
-      <DeviceFields scope="match" title="Preferences" fields={fields} values={lobby.localSettings(gameId)}
-        onChange={(id, value) => lobby.personalize(gameId, 'local', id, value)} />
-      <Button onClick={onClose}>Close</Button>
+      <div>
+        <DeviceFields scope="match" title="Preferences" fields={fields} values={lobby.localSettings(gameId)}
+          onChange={(id, value) => lobby.personalize(gameId, 'local', id, value)} />
+        <Button onClick={onClose}>Close</Button>
+      </div>
     </aside>
   )
 }

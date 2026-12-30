@@ -1374,16 +1374,23 @@ img {
   position: fixed;
   z-index: 2;
   inset: var(--bar) 0 auto auto;
+  display: flex;
+  flex-direction: column;
   width: min(380px, 100vw);
   max-height: calc(100dvh - var(--bar));
-  overflow: auto;
-  padding: 8px 20px 20px;
   border-bottom-left-radius: 8px;
   background: var(--surface);
   box-shadow: 0 8px 32px rgb(0 0 0 / 0.35);
 }
 
-.sheet > .button {
+/* The fields scroll. A notice above them stays in view. */
+.sheet > div:last-child {
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 20px 20px;
+}
+
+.sheet > div:last-child > .button {
   margin-top: 12px;
 }
 

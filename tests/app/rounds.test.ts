@@ -14,7 +14,7 @@ const storage = Object.create({
 Object.assign(globalThis, { localStorage: storage })
 beforeEach(() => { for (const key of Object.keys(storage)) delete storage[key] })
 /** Lets something happen while a method runs, as another window can. */
-async function during(name: 'setItem' | 'removeItem', act: () => void, run: () => void) {
+async function during(name: 'getItem' | 'setItem' | 'removeItem', act: () => void, run: () => void) {
   const proto = Object.getPrototypeOf(storage), real = proto[name]
   let busy = false
   proto[name] = function (...args: string[]) {
@@ -61,6 +61,19 @@ test('windows cannot undo each other', async () => {
   assert.deepEqual(loadRounds().map(round => round.at), [2000], 'cleared rounds stay cleared')
   await during('setItem', () => addRound({ ...good, at: 3000 }), () => addRound({ ...good, at: 4000 }))
   assert.deepEqual(loadRounds().map(round => round.at), [4000, 3000, 2000])
+  // Another window finishes while this one looks for surplus rounds, also when there are already fifty.
+  for (let n = 0; n < 50; n++) addRound({ ...good, at: 5000 + n })
+  let added = false
+  await during('getItem', () => {
+    if (!added) added = addRound({ ...good, at: 9001 })
+  }, () => addRound({ ...good, at: 9000 }))
+  assert.deepEqual(loadRounds().slice(0, 3).map(round => round.at), [9001, 9000, 5049])
+  assert.equal(loadRounds().length, 50)
+  added = false
+  await during('getItem', () => {
+    if (!added) added = clearRounds() && addRound({ ...good, at: 9003 })
+  }, () => addRound({ ...good, at: 9002 }))
+  assert.deepEqual(loadRounds().map(round => round.at), [9003])
   await during('setItem', () => keepHistory(false), () => saveProfile(profile => ({ ...profile, theme: 'dark' })))
   assert.equal(keepsHistory(), false, 'another choice does not switch the history on')
   keepHistory(true)

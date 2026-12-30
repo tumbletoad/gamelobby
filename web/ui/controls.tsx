@@ -1,5 +1,5 @@
 import type { ComponentChildren } from 'preact'
-import { useState } from 'preact/hooks'
+import { useRef, useState } from 'preact/hooks'
 import type { Setting, Settings, Value } from '../../sdk/index'
 import { Icon, type IconName } from './icons'
 import { keyName, KeyInput, sharedWith } from './keys'
@@ -27,10 +27,21 @@ export function Button({ children, icon, kind = 'plain', label, id, disabled, ex
 }
 
 export function Notice({ text, mistake = true, onClose }: { text: string; mistake?: boolean; onClose?: () => void }) {
+  const box = useRef<HTMLDivElement>(null)
+  const before = useRef<HTMLElement | null>(null)
+  // The button leaves with the notice. Go back to where the player came from, or to the start of the panel.
+  function close() {
+    before.current?.focus()
+    if (!before.current || box.current?.contains(document.activeElement)) {
+      (box.current?.closest<HTMLElement>('.sheet') ?? document.querySelector('h1'))?.focus({ preventScroll: true })
+    }
+    onClose!()
+  }
   return (
-    <div class={mistake ? 'notice wrong' : 'notice'} role={mistake ? 'alert' : 'status'}>
+    <div ref={box} class={mistake ? 'notice wrong' : 'notice'} role={mistake ? 'alert' : 'status'}
+      onFocusIn={event => { if (event.relatedTarget instanceof HTMLElement) before.current = event.relatedTarget }}>
       <Icon name={mistake ? 'warning' : 'info'} /><p>{text}</p>
-      {onClose && <Button kind="quiet" icon="close" label="Dismiss" onClick={onClose} />}
+      {onClose && <Button kind="quiet" icon="close" label="Dismiss" onClick={close} />}
     </div>
   )
 }

@@ -19,7 +19,7 @@ export function Downloads({ lobby, state: { catalog, saving, cores, files, deskt
       // A slow answer must not replace a newer one.
       if (turn !== latest.current) return
       setHeld(found)
-      lobby.found(found.cores)
+      lobby.found(found.cores, files)
     }
     void measure()
     // Another window can also change the files by playing.
@@ -58,7 +58,7 @@ function Ahead({ game, lobby, saving, held }: { game: Game; lobby: Lobby; saving
   const own = saving?.gameId === game.id ? saving : null
   const active = own?.state === 'busy'
   const failed = own?.state === 'failed'
-  const kept = !active && (held || own?.state === 'done')
+  const kept = !active && held
   // The button leaves when the game is there. A player who was on it stays in the same place.
   const row = useRef<HTMLDivElement>(null)
   const status = useRef<HTMLSpanElement>(null)

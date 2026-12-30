@@ -42,8 +42,8 @@ const keys = () => Object.keys(localStorage).filter(key => key.startsWith(prefix
 export const isHistory = (key: string | null) => key === null || key === offKey || key.startsWith(prefix)
 
 // Storage can be blocked, edited or written by another version. Keep only what this version would write itself.
-function stored(): { key: string; round: Round }[] {
-  return keys().flatMap(key => {
+function stored(names = keys()): { key: string; round: Round }[] {
+  return names.flatMap(key => {
     const text = localStorage.getItem(key) ?? ''
     const round = readRound(text)
     return round && JSON.stringify(round) === text ? [{ key, round }] : []
@@ -77,8 +77,10 @@ function readRound(text: string): Round | null {
 export function addRound({ at, game, map, outcome, score, stats }: Round): boolean {
   try {
     localStorage.setItem(prefix + at + '.' + Math.random().toString(36).slice(2), JSON.stringify({ at, game, map, outcome, score, stats }))
-    const kept = new Set(stored().map(({ key }) => key))
-    for (const key of keys()) if (!kept.has(key)) localStorage.removeItem(key)
+    // Only what this look found may go. Another window can add a round meanwhile.
+    const seen = keys()
+    const kept = new Set(stored(seen).map(({ key }) => key))
+    for (const key of seen) if (!kept.has(key)) localStorage.removeItem(key)
     return true
   } catch {
     return false

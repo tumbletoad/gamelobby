@@ -31,7 +31,7 @@ export interface State {
   /** Own game download, 0 to 1. */
   progress: number
   /** A game the player asked to download ahead, or the one that did not finish. */
-  saving: { gameId: string; progress: number; state: 'busy' | 'failed' | 'done' } | null
+  saving: { gameId: string; progress: number; state: 'busy' | 'failed' } | null
   /** Games this browser holds completely, as far as it last could tell. */
   cores: string[]
   /** Goes up whenever the stored game files change, in this window or another. */
@@ -65,7 +65,7 @@ export class Lobby {
   /** The match this device started playing and has not seen end. */
   private played = ''
   private download?: AbortController
-  /** The player saw that this browser keeps nothing. */
+  /** The player saw that this browser keeps nothing. Forgotten as soon as it keeps something. */
   private warned = false
   /** Switched off here, but this browser could not save that. */
   private optedOut = false
@@ -117,11 +117,12 @@ export class Lobby {
   private change(change: (profile: Profile) => Profile) {
     const kept = saveProfile(change)
     this.set({ profile: change(this.state.profile) })
-    if (!kept) this.warnUnsaved()
+    this.saved(kept)
   }
 
-  private warnUnsaved() {
-    if (!this.warned) this.set({ unsaved: true })
+  private saved(kept: boolean) {
+    if (kept) this.warned = false
+    else if (!this.warned) this.set({ unsaved: true })
   }
 
   readonly dismissUnsaved = () => {
@@ -131,7 +132,8 @@ export class Lobby {
 
   readonly keepHistory = (on: boolean) => {
     const kept = keepHistory(on)
-    this.optedOut = !on && !kept
+    // Without a saved choice, off is the one that holds.
+    this.optedOut = !kept && (this.optedOut || !on)
     this.set({ recording: !this.optedOut && keepsHistory(), problem: kept ? ''
       : on ? 'The history could not be switched on, because this browser refuses to save it.'
       : 'This choice could not be saved. The history stays off until you close this window.' })
@@ -143,30 +145,37 @@ export class Lobby {
     const download = this.download = new AbortController()
     const show = (saving: State['saving']) => { if (this.download === download) this.set({ saving }) }
     show({ gameId, progress: 0, state: 'busy' })
-    await saveCore(gameId, download.signal, progress => show({ gameId, progress, state: 'busy' })).then(
-      () => show({ gameId, progress: 1, state: 'done' }),
-      error => show(error?.name === 'AbortError' ? null : { gameId, progress: 0, state: 'failed' }))
-    this.filesChanged()
-  }
-  readonly cancelSaving = () => this.download?.abort()
-  /** What a look at the stored files found. Null means that the list of games could not be read, so what was known stays. */
-  readonly found = (cores: string[] | null) => {
-    const { saving, cores: known } = this.state
-    const done = saving?.state === 'done' ? saving.gameId : ''
-    this.set({ cores: cores ?? (done ? [...known, done] : known), saving: done ? null : saving })
-  }
-
-  readonly clearFiles = async () => {
     try {
-      await clearPackageCache()
-      this.found([])
-    } finally {
+      await saveCore(gameId, download.signal, progress => show({ gameId, progress, state: 'busy' }))
+      show(null)
+      // Known from here on, whatever becomes of the next look at the files.
+      this.filesChanged([...this.state.cores, gameId])
+    } catch (error) {
+      show((error as Error).name === 'AbortError' ? null : { gameId, progress: 0, state: 'failed' })
       this.filesChanged()
     }
   }
+  readonly cancelSaving = () => this.download?.abort()
+  /** What a look at the stored files found. Without the list of games, what was known stays. A change since then outdates it. */
+  readonly found = (cores: string[] | null, files: number) => {
+    const { saving } = this.state
+    if (!cores || files !== this.state.files) return
+    // Another window may have finished what failed here.
+    this.set({ cores, saving: saving?.state === 'failed' && cores.includes(saving.gameId) ? null : saving })
+  }
 
-  private filesChanged() {
-    this.set({ files: this.state.files + 1 })
+  readonly clearFiles = async () => {
+    let cores: string[] | undefined
+    try {
+      await clearPackageCache()
+      cores = []
+    } finally {
+      this.filesChanged(cores)
+    }
+  }
+
+  private filesChanged(cores = this.state.cores) {
+    this.set({ cores, files: this.state.files + 1 })
     this.windows.postMessage(null)
   }
 
@@ -324,8 +333,9 @@ export class Lobby {
     if (this.optedOut || !keepsHistory()) return
     const round = roundOf(this.state.catalog, result, this.state.selfId, Date.now())
     if (!round) return
-    if (addRound(round)) this.set({ rounds: loadRounds() })
-    else this.warnUnsaved()
+    const kept = addRound(round)
+    if (kept) this.set({ rounds: loadRounds() })
+    this.saved(kept)
   }
 
   private self = () => this.confirmed?.players.find(player => player.id === this.state.selfId)
