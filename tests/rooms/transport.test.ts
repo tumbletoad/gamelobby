@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
 import { test } from 'node:test'
 import { WebSocket } from 'ws'
-import { link } from '../../server/room/transport.ts'
+import { allowedHost, link } from '../../server/room/transport.ts'
+import { attachRooms } from '../../server/rooms.ts'
 import { controlLimit, inputLimit, matchHeader, packet, revisionChanged } from '../../shared/protocol.ts'
 import { lobby, play, service } from './support.ts'
 
@@ -13,6 +14,32 @@ test('the socket accepts same-host HTTP and HTTPS and rejects foreign and opaque
   for (const origin of ['null', 'https://other.invalid', 'http://127.0.0.1', `ftp://${host}`, `http://${host}/`]) {
     await assert.rejects(connect(origin))
   }
+})
+
+test('only IP literals, localhost and explicitly named hosts can serve the site', () => {
+  for (const host of ['127.0.0.1', '192.168.10.3:4200', 'LOCALHOST', 'localhost:80', '[::1]', '[2001:db8::1]:65535']) {
+    assert(allowedHost(host), host)
+  }
+  for (const host of [undefined, '', '127.1', '127.0.0.1:', '[127.0.0.1]', '::1', '[:::]', 'localhost:0',
+    'localhost:65536', 'localhost.', 'localhost/path', 'user@localhost', 'other.local', 'play.invalid',
+    'play.invalid:4200', 'localhost.invalid', 'localhost,other.invalid', '127.0.0.1%00']) {
+    assert(!allowedHost(host), host)
+  }
+  const allowed = ['Play.Invalid', 'game.local']
+  assert(allowedHost('play.invalid:443', allowed))
+  assert(allowedHost('GAME.LOCAL', allowed))
+  assert(!allowedHost('sub.play.invalid', allowed))
+  assert(!allowedHost('play.invalid', ['*.invalid', 'play.invalid:443']))
+})
+
+test('socket upgrades require an expected host even if Origin matches or is absent', async t => {
+  const { connect } = await service(t, undefined, (server, catalog, source) =>
+    attachRooms(server, catalog, source, ['play.invalid']))
+  await connect('https://play.invalid', undefined, 'PLAY.invalid:443')
+  await connect('http://play.invalid:4200', undefined, 'play.invalid:4200')
+  await assert.rejects(connect('https://other.invalid', undefined, 'other.invalid'))
+  await assert.rejects(connect(undefined, undefined, 'other.invalid'))
+  await assert.rejects(connect('https://play.invalid', undefined, 'play.invalid:4200'))
 })
 
 test('stale shells cannot create a party and get an actionable revision failure', async t => {

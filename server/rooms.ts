@@ -22,7 +22,7 @@ function invitation(rooms: Map<string, Party>): string {
 
 interface Seat { party: Party; member: Member; token: string }
 
-export function attachRooms(server: Server, catalog: Catalog, source: AuthoritySource) {
+export function attachRooms(server: Server, catalog: Catalog, source: AuthoritySource, extraNames: readonly string[] = []) {
   const host = new Host(source, catalog.games)
   const rooms = new Map<string, Party>()
   const sessions = new Map<string, Seat>()
@@ -31,7 +31,7 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
   const sockets = new WebSocketServer({
     noServer: true, path: '/ws', maxPayload: inputLimit + 16,
     maxFragments: 128, maxBufferedChunks: 512, perMessageDeflate: false,
-    verifyClient: ({ req }: { req: IncomingMessage }) => sockets.clients.size < 256 && allowedOrigin(req)
+    verifyClient: ({ req }: { req: IncomingMessage }) => sockets.clients.size < 256 && allowedOrigin(req, extraNames)
   })
   server.on('upgrade', (request, socket, head) => {
     sockets.handleUpgrade(request, socket, head, ws => connect(ws, request))

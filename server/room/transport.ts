@@ -1,11 +1,27 @@
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
+import { isIP } from 'node:net'
 import { WebSocket } from 'ws'
 import { stateLimit } from '../../shared/protocol'
 import type { Peer } from './party'
 
+/** HTTP and WebSocket requests must target a name this host expects, even without an Origin. */
+export function allowedHost(host: string | undefined, extraNames: readonly string[] = []): boolean {
+  if (!host || host.length > 259) return false
+  const parsed = /^(?:\[([a-f0-9:.]+)\]|([a-z0-9.-]+))(?::([0-9]{1,5}))?$/i.exec(host)
+  if (!parsed) return false
+  const [, ipv6, hostname, port] = parsed
+  if (port && (Number(port) < 1 || Number(port) > 65535)) return false
+  if (ipv6) return isIP(ipv6) === 6
+  const name = hostname.toLowerCase()
+  if (name === 'localhost' || isIP(name) === 4) return true
+  return name.length <= 253 && name.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) &&
+    extraNames.some(allowed => name === allowed.toLowerCase())
+}
+
 // TLS can terminate upstream. Compare the browser's authority to the preserved Host.
-export function allowedOrigin({ headers: { origin, host } }: IncomingMessage): boolean {
+export function allowedOrigin({ headers: { origin, host } }: IncomingMessage, extraNames: readonly string[] = []): boolean {
+  if (!allowedHost(host, extraNames)) return false
   if (origin === undefined) return true
   const url = URL.parse(origin)
   if (!url || url.origin !== origin || !['http:', 'https:'].includes(url.protocol)) return false

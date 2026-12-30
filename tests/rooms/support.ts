@@ -116,8 +116,8 @@ export async function service(t: TestContext, source?: AuthoritySource, attach =
     for (const socket of sockets) socket.terminate()
     await new Promise<void>(resolve => server.close(() => resolve()))
   })
-  async function connect(origin?: string, revision = catalog.revision) {
-    const socket = new WebSocket(url + '?revision=' + encodeURIComponent(revision), { origin })
+  async function connect(origin?: string, revision = catalog.revision, target = host) {
+    const socket = new WebSocket(url + '?revision=' + encodeURIComponent(revision), { origin, headers: { Host: target } })
     sockets.push(socket)
     const client = new Client(socket)
     await once(socket, 'open')
