@@ -71,7 +71,10 @@ Stop the browser host before rebuilding. If Arena or the [SDK](sdk/index.ts) cha
 | `npm run test:browser -- --http` | The plain HTTP rendering path on a local test hostname |
 | `npm run test:soak` | Four scripted Arena clients on real sockets, two maps, lost connections and a change of leader |
 | `npm run test:soak -- --players=8 --rounds=6 --complete` | Play each match to its conclusion. Check the same results reach all eight players |
+| `npm run test:soak -- --players=8 --delay=45` | Add 45 ms both ways on every connection and measure the resulting latency, snapshot gaps and recovery |
 
 The browser checks use an installed desktop Chrome. They start temporary loopback hosts. Four game windows can put considerable load on one PC. Test with friends on separate devices before drawing conclusions about play over a real network.
+
+The soak test reports per-round peak resident memory sampled once a second, CPU time as a percentage of one core, and aggregate traffic in kilobits per second. These measure the host and its simulation workers. Traffic counts WebSocket data at the TCP stream, excluding packet headers. The p99 gap is the interval between incoming game messages for each seat, including reconnections. Host scheduling can add to the requested delay.
 
 [Vision](VISION.md) · [Integration contract](docs/integration.md) · [Roadmap](docs/roadmap.md) · [MIT license](LICENSE)

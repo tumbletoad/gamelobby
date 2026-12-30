@@ -14,6 +14,7 @@ import { connectRoom } from '../../web/network.ts'
 const { values } = parseArgs({ options: {
   dist: { type: 'string', default: 'dist' }, map: { type: 'string' },
   rounds: { type: 'string', default: '2' }, players: { type: 'string', default: '4' },
+  delay: { type: 'string', default: '0' },
   seconds: { type: 'string', default: '30' }, complete: { type: 'boolean' }
 } })
 const out = resolve(values.dist)
@@ -24,11 +25,18 @@ const maps = catalog.games[index].maps.filter(map => !values.map || map.id === v
 assert.ok(maps.length, 'Unknown Arena map')
 const { createHeadlessClient } = await import(pathToFileURL(join(out, 'game-' + index + '.mjs')))
 const count = Number(values.players), rounds = Number(values.rounds), seconds = Number(values.seconds)
+const oneWay = Number(values.delay)
 assert.ok(Number.isInteger(count) && count >= 2 && count <= 8)
 assert.ok(Number.isInteger(rounds) && rounds >= 1)
 assert.ok(Number.isInteger(seconds) && seconds >= 6)
+assert.ok(Number.isInteger(oneWay) && oneWay >= 0 && oneWay <= 250)
 
-const service = await host(out)
+let peakBytes = 0, busyMs = 0, elapsedMs = 0
+const service = await host(out, '127.0.0.1', ({ bytes, workMs, elapsedMs: span }) => {
+  peakBytes = Math.max(bytes, peakBytes)
+  busyMs += workMs
+  elapsedMs += span
+}, './play/usage.mjs')
 const seats = []
 const played = new Set()
 let fault
@@ -49,6 +57,7 @@ async function until(description, condition, limit = 15_000) {
 async function route() {
   const port = Number(new URL(service.base).port)
   const open = new Set()
+  const bytes = { up: 0, down: 0 }
   const server = createServer(client => {
     const remote = createConnection(port, '127.0.0.1')
     const drop = () => {
@@ -62,12 +71,28 @@ async function route() {
       socket.on('close', drop)
       socket.setNoDelay(true)
     }
-    client.pipe(remote).pipe(client)
+    // Apply the same delay in both directions. Each chunk keeps its place in
+    // the TCP stream and incurs one delay, even with other chunks in flight.
+    function forward(from, to, direction) {
+      from.on('data', data => {
+        bytes[direction] += data.byteLength
+        const deliver = () => {
+          if (to.destroyed || to.write(data) || from.isPaused()) return
+          from.pause()
+          to.once('drain', () => from.resume())
+        }
+        if (oneWay) setTimeout(deliver, oneWay)
+        else deliver()
+      })
+    }
+    forward(client, remote, 'up')
+    forward(remote, client, 'down')
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   return {
     url: 'ws://127.0.0.1:' + server.address().port + '/ws',
+    bytes,
     cut() {
       assert.equal(open.size, 1)
       for (const drop of open) drop()
@@ -75,6 +100,23 @@ async function route() {
     close() {
       server.close()
       for (const drop of open) drop()
+    }
+  }
+}
+
+// Millisecond bins keep the sample space bounded, even for an overnight run.
+function samples() {
+  const bins = new Uint32Array(2001)
+  let count = 0
+  return {
+    add(ms) {
+      assert.ok(Number.isFinite(ms) && ms >= 0)
+      bins[Math.min(2000, Math.round(ms))]++
+      count++
+    },
+    percentile(p) {
+      let n = Math.ceil(count * p)
+      return bins.findIndex(tally => (n -= tally) <= 0)
     }
   }
 }
@@ -99,7 +141,10 @@ async function joinParty(number) {
       } else {
         try {
           assert.equal(event.matchId, seat.match)
-          seat.game.receive(event.payload, performance.now())
+          const now = performance.now()
+          if (seat.lastSnapshot !== undefined) seat.gaps.add(now - seat.lastSnapshot)
+          seat.lastSnapshot = now
+          seat.game.receive(event.payload, now)
           seat.received++
         } catch (error) { failed(error) }
       }
@@ -140,6 +185,8 @@ async function play(map, number) {
   for (const seat of seats) {
     assert.deepEqual(seat.room.match, match)
     seat.match = match.id
+    seat.gaps = samples()
+    seat.lastSnapshot = undefined
     seat.sent = seat.received = seat.frames = 0
     seat.game = createHeadlessClient(match, seat.id, payload => {
       seat.sent++
@@ -150,6 +197,9 @@ async function play(map, number) {
   for (const seat of seats) seat.socket.send({ type: 'ready', matchId: match.id })
   await until('Starting', () => all(s => s.room.phase === 'playing'))
   const started = performance.now()
+  const rtt = samples()
+  peakBytes = busyMs = elapsedMs = 0
+  for (const seat of seats) seat.link.bytes.up = seat.link.bytes.down = 0
   const timer = setInterval(() => {
     for (const seat of seats) {
       if (seat.room.phase !== 'playing') continue
@@ -158,6 +208,7 @@ async function play(map, number) {
         if (!picture) continue
         const { self, net } = picture
         assert.ok([self.x, self.y, self.z, net.rttMs, net.jitterMs, net.delayMs, net.maxError].every(Number.isFinite))
+        if (net.rttMs > 0) rtt.add(net.rttMs)
         seat.frames++
         seat.net = net
       } catch (error) { failed(error) }
@@ -187,6 +238,9 @@ async function play(map, number) {
     for (const seat of seats) seat.game.dispose()
   }
   const result = host.room.result
+  const playMs = Math.round(performance.now() - started)
+  assert.ok(elapsedMs && peakBytes, 'Missing host resource samples')
+  const kbps = key => Math.round(seats.reduce((total, s) => total + s.link.bytes[key], 0) * 8 / playMs)
   if (values.complete) assert.equal(result?.match.id, match.id, host.room.note)
   for (const seat of seats) {
     assert.equal(seat.room.match, null)
@@ -195,7 +249,11 @@ async function play(map, number) {
   }
   console.log(JSON.stringify({
     round: number + 1, map: map.id, players: seats.length, completed: !!result,
-    readyMs: Math.round(started - start), playMs: Math.round(performance.now() - started),
+    readyMs: Math.round(started - start), playMs, oneWay,
+    host: { peakMiB: Math.ceil(peakBytes / 2 ** 20), corePercent: Math.round(100 * busyMs / elapsedMs),
+      inKbps: kbps('up'), outKbps: kbps('down') },
+    rttMs: { p50: rtt.percentile(.5), p95: rtt.percentile(.95) },
+    gapP99Ms: seats.map(s => s.gaps.percentile(.99)),
     recoveryMs, sent: seats.map(s => s.sent), received: seats.map(s => s.received),
     ack: seats.map(s => s.net.ack), maxCorrection: seats.map(s => +s.net.maxError.toFixed(2))
   }))
