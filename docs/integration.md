@@ -42,11 +42,13 @@ The first command checks `game.json`, including defaults, player counts and dupl
 
 **First** counts the game files needed with an empty cache. **Additional** counts what remains after saving the core. With `--from`, it assumes the player has also played that map. Both use the server's gzip representation where available and count identical files once. Each launch also needs the document and file index shown separately. Lobby pages, previews, headers and live traffic are outside these numbers.
 
-Use `npm run --silent check:game -- ../gamelobby-arena --sdk --json` for a script. A failed check exits with a nonzero status. Neither check registers a game or executes its host code. You still need to review the code and play a round.
+Use `npm run --silent check:game -- ../gamelobby-arena --sdk --json` for a script. The full report includes a `warnings` array. The checker points out asset folders outside the package layout and map scripts without a matching ID. Check these messages even if the command succeeds. A failed check exits with a nonzero status. The checker parses the browser entries and checks the host module without running either one. It leaves the game list untouched. You still need to review the code and play a round.
 
 ## Build the files
 
 A game can use any authoring tools that produce this layout. A browser entry is a self-contained, classic UTF-8 script without a byte order mark. Bundle runtime dependencies. The host module is a standalone ES module.
+
+For each browser entry, bundle to a classic script. With esbuild, use `platform: 'browser'`, `format: 'iife'` and `bundle: true`. Put `await connect()` inside an async function. Top-level `await`, static imports and exports require a module and will fail the package check.
 
 ```text
 game.json

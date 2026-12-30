@@ -47,6 +47,20 @@ test('count the core and maps independently, including template and nested asset
   }
 })
 
+test('browser entries must parse as classic scripts without executing either one', async t => {
+  const { dist, packageIt } = await setup(t)
+  const core = join(dist, 'core.js')
+  const map = join(dist, 'maps/relay.js')
+  await writeFile(core, 'throw new Error("never execute a package")')
+  await writeFile(map, 'throw new Error("never execute a map")')
+  await packageIt()
+  await writeFile(map, 'export const start = () => {}')
+  await assert.rejects(packageIt(), /classic script.*relay\.js/)
+  await writeFile(map, 'start()')
+  await writeFile(core, 'const session = await connect()')
+  await assert.rejects(packageIt(), /classic script.*core\.js/)
+})
+
 test('revisions include sidecars and private authority code, and repeat builds agree', async t => {
   const { dist, packageIt } = await setup(t)
   const first = await packageIt()

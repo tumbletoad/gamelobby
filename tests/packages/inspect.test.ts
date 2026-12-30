@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { copyFile, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -61,4 +61,23 @@ test('the creator report counts the same bytes across a map change without runni
   assert.equal(second.firstBytes, gzipSync(script).length + 'signal core'.length + gzipSync(shared).length + mapOnly)
   assert.equal(report.packageLimit, 100_000_000)
   await assert.rejects(check('--from', 'unknown'), /Unknown starting map/)
+})
+
+test('unlisted folders and map scripts get a specific diagnostic', async t => {
+  const { root, check } = await gameFolder(t)
+  await makeFixture(root)
+  const dir = join(root, 'dist')
+  const plain = JSON.parse((await check('--json')).stdout)
+  assert.deepEqual(plain.warnings, [])
+  await rename(join(dir, 'core'), join(dir, 'cores'))
+  await rename(join(dir, 'maps/relay'), join(dir, 'maps/realy'))
+  const report = await check()
+  assert.match(report.stderr, /cores/)
+  assert.match(report.stderr, /maps\/realy/)
+  const json = JSON.parse((await check('--json')).stdout)
+  assert.equal(json.warnings.length, 2)
+  assert.ok(json.warnings.some((w: string) => w.includes('maps/realy/')))
+  await copyFile(join(dir, 'maps/relay.js'), join(dir, 'maps/stale.js'))
+  await (await beginGameBuild())(dir)
+  await assert.rejects(check('--sdk'), /maps\/stale\.js/)
 })

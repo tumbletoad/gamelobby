@@ -3,6 +3,7 @@ import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { Script } from 'node:vm'
 import { build } from 'esbuild'
 import ts from 'typescript'
 
@@ -14,10 +15,13 @@ test('strict games can import the SDK without the lobby compiler settings or a D
   const client = join(root, 'core.ts')
   await writeFile(client, `
     import { connect, protocolVersion, type GameSession } from 'gamelobby-sdk'
-    const session: GameSession = await connect()
-    document.title = session.match.gameId + protocolVersion
-    session.onStart(() => session.send(Uint8Array.of(1)))
-    session.ready()
+    async function play() {
+      const session: GameSession = await connect()
+      document.title = session.match.gameId + protocolVersion
+      session.onStart(() => session.send(Uint8Array.of(1)))
+      session.ready()
+    }
+    void play()
   `)
   const server = join(root, 'authority.ts')
   await writeFile(server, `
@@ -41,6 +45,7 @@ test('strict games can import the SDK without the lobby compiler settings or a D
   }
   check(client, ts.ModuleKind.ESNext, ts.ModuleResolutionKind.Bundler, ['lib.es2022.d.ts', 'lib.dom.d.ts'])
   check(server, ts.ModuleKind.NodeNext, ts.ModuleResolutionKind.NodeNext, ['lib.es2022.d.ts'])
-  const result = await build({ entryPoints: [client], platform: 'browser', format: 'esm', bundle: true, write: false })
+  const result = await build({ entryPoints: [client], platform: 'browser', format: 'iife', bundle: true, write: false })
+  new Script(result.outputFiles[0].text)
   assert.match(result.outputFiles[0].text, /gamelobby:connect:2/)
 })

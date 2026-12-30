@@ -1,4 +1,4 @@
-import { lstat, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { lstat, mkdtemp, readFile, readdir, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -41,6 +41,27 @@ async function measure(out, game, from) {
   })
 }
 
+// Optional asset folders may be absent. Flag likely spelling and layout
+// mistakes while leaving unrelated build output out of the game.
+async function skippedFolders(root, maps) {
+  const dist = join(root, 'dist')
+  const warnings = []
+  const names = new Set(maps.map(m => m.id))
+  for (const entry of await readdir(dist, { withFileTypes: true })) {
+    if (entry.isDirectory() && !['art', 'core', 'maps'].includes(entry.name)) {
+      warnings.push('Unused folder ' + JSON.stringify('dist/' + entry.name + '/') + '. Shared assets belong in dist/core/.')
+    }
+  }
+  for (const entry of await readdir(join(dist, 'maps'), { withFileTypes: true })) {
+    if (entry.isDirectory() && !names.has(entry.name)) {
+      warnings.push('No map in game.json uses ' + JSON.stringify('dist/maps/' + entry.name + '/'))
+    } else if (entry.isFile() && entry.name.endsWith('.js') && !names.has(entry.name.slice(0, -3))) {
+      warnings.push('Unlisted map script ' + JSON.stringify('dist/maps/' + entry.name) + '. Check game.json or clean your build.')
+    }
+  }
+  return warnings.sort()
+}
+
 async function check() {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     manifest: { type: 'boolean' }, sdk: { type: 'boolean' }, from: { type: 'string' },
@@ -64,6 +85,8 @@ async function check() {
   }
 
   // Never run the game, change the registration list or replace a working build.
+  const warnings = await skippedFolders(root, manifest.maps)
+  for (const warning of warnings) console.warn('Warning:', warning)
   const out = await mkdtemp(join(await realpath(tmpdir()), 'gamelobby-check-game-'))
   try {
     const site = new Site(out)
@@ -75,7 +98,7 @@ async function check() {
     }
     const maps = await measure(out, game, from)
     if (values.json) return console.log(JSON.stringify({
-      protocolVersion, id, version: game.version, coreBytes: game.coreBytes, packageLimit, from: from ?? null, maps
+      protocolVersion, id, version: game.version, coreBytes: game.coreBytes, packageLimit, from: from ?? null, maps, warnings
     }))
     const bytes = n => n.toLocaleString('en-US') + ' B'
     console.log(title(game))

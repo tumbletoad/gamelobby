@@ -1,6 +1,7 @@
 import { build } from 'esbuild'
 import { lstat, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { Script } from 'node:vm'
 import { matchesGameBuild } from '../sdk/build.mjs'
 import { packageLimit, type Game } from '../sdk/catalog'
 import { fileURL, playURL, type Resource } from '../shared/package'
@@ -59,8 +60,15 @@ async function pack(site: Site, base: string, bytes = 0) {
     files.push({ path, bytes: data.length, digest: hash })
   }
   const script = await file(base + '.js', packageLimit - bytes)
-  if (!script.length || !Buffer.from(text.decode(script)).equals(script)) {
+  const source = text.decode(script)
+  if (!script.length || !Buffer.from(source).equals(script)) {
     throw new Error('Expected a non-empty UTF-8 entry point without a byte order mark: ' + base)
+  }
+  // The frame loads a classic script, not a module. Parse only, never run it here.
+  try {
+    new Script(source)
+  } catch (error) {
+    throw new Error('Expected a classic script in ' + base + '.js: ' + (error as Error).message)
   }
   await add('', script)
   for await (const path of paths(base)) {
