@@ -8,7 +8,11 @@ import { packageGame } from './package'
 
 const root = join(import.meta.dirname, '..')
 const shared = { absWorkingDir: root, bundle: true, minify: true, legalComments: 'eof', format: 'esm' } as const
-const license = async (dep: string) => '/*\n' + (await readFile(join(root, 'node_modules', dep, 'LICENSE'), 'utf8')) + '\n*/'
+async function notices(dep: 'preact' | 'ws') {
+  const sources = ['LICENSE', join('node_modules', dep, 'LICENSE')]
+  const texts = await Promise.all(sources.map(file => readFile(join(root, file), 'utf8')))
+  return '/*\n' + texts.join('\n') + '\n*/'
+}
 
 /** Compile all three from the same sources. Only the operator package needs relay.mjs. */
 export async function bundleNode() {
@@ -17,7 +21,7 @@ export async function bundleNode() {
     entryPoints: { server: 'server/main.ts', worker: 'server/worker.ts', relay: 'relay/main.ts' },
     outdir: 'dist', outExtension: { '.js': '.mjs' }, write: false,
     define: { 'process.env.WS_NO_BUFFER_UTIL': 'true', 'process.env.WS_NO_UTF_8_VALIDATE': 'true' },
-    banner: { js: await license('ws') +
+    banner: { js: await notices('ws') +
       "\nimport { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" }
   })
   const file = (name: string) => {
@@ -52,7 +56,7 @@ export async function packagingDigest() {
 
 export async function bundleWeb() {
   const web = await build({ ...shared, entryPoints: ['web/main.ts'], outfile: 'dist/app.js', target: 'es2022',
-    write: false, banner: { js: await license('preact') } })
+    write: false, banner: { js: await notices('preact') } })
   const html = await readFile(join(root, 'web/index.html'))
   const script = web.outputFiles.find(file => file.path.endsWith('.js'))
   const styles = web.outputFiles.find(file => file.path.endsWith('.css'))

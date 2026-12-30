@@ -27,6 +27,19 @@ test('operator packaging requires the same relay, host, worker and game modules'
   assert.deepEqual((await readdir(out)).sort(), ['catalog.json', 'relay.mjs', 'routes.json', 'site'])
   const relay = await readFile(join(out, 'relay.mjs'))
   assert.equal(digest(relay), JSON.parse(manifest).processes.relay)
+
+  // A browser player, the operator and the host each get a different bundle.
+  const [ours, ws, preact] = await Promise.all(['LICENSE', 'node_modules/ws/LICENSE', 'node_modules/preact/LICENSE']
+    .map(file => readFile(file, 'utf8')))
+  const routes = JSON.parse(await readFile(join(out, 'routes.json'), 'utf8'))
+  const route: Route = routes['/app.js']
+  const stored = await readFile(join(out, route.file))
+  const web = route.gzip ? gunzipSync(stored) : stored
+  for (const data of [relay, await readFile(join(dist, 'server.mjs')), await readFile(join(dist, 'worker.mjs'))]) {
+    assert.ok(data.includes(ours) && data.includes(ws))
+  }
+  assert.ok(web.includes(ours) && web.includes(preact))
+
   assert.ok(!(await readdir(dist)).includes('relay.mjs'))
   for (const module of ['server.mjs', 'worker.mjs', 'game-0.mjs', 'release.json']) {
     const saved = await readFile(join(dist, module))
