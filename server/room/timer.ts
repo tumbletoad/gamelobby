@@ -26,10 +26,12 @@ function executable(receipt: TimerReceipt) {
   if (process.platform !== 'win32' || process.arch !== 'x64' || !process.versions.electron ||
       !record(receipt) || Object.keys(receipt).length !== 2 || !valid(receipt)) return
   const resources = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
-  if (!resources || !/^[a-z]:\\/i.test(resources) || resources !== join(dirname(process.execPath), 'resources')) return
+  if (!resources || !/^[a-z]:\\/i.test(resources) ||
+      resources.toLowerCase() !== join(dirname(process.execPath), 'resources').toLowerCase() ||
+      !lstatSync(resources).isDirectory()) return
   const file = join(resources, 'gamelobby-timer.exe')
   const stat = lstatSync(file)
-  if (!stat.isFile() || stat.size !== receipt.size || realpathSync.native(file) !== file) return
+  if (!stat.isFile() || stat.size !== receipt.size || realpathSync.native(file).toLowerCase() !== file.toLowerCase()) return
   if (createHash('sha256').update(readFileSync(file)).digest('hex') === receipt.digest) return file
 }
 
@@ -52,8 +54,8 @@ export function desktopWake(receipt: TimerReceipt, signal: AbortSignal): WakeSou
 }
 
 type TimerProcess = EventEmitter & Pick<ChildProcess, 'pid' | 'signalCode' | 'exitCode' | 'kill'> & {
-  stdin: Writable
-  stdout: Readable
+  stdin?: Writable | null
+  stdout?: Readable | null
 }
 const startup = 500, silence = 26, recovery = 1200
 
@@ -70,9 +72,11 @@ export function supervise(child: TimerProcess, signal: AbortSignal, pulse: () =>
     running = false
     clearTimeout(guard)
     signal.removeEventListener('abort', retire)
-    child.stdin.destroy()
-    child.stdout.destroy()
-    if (child.pid && child.exitCode === null && child.signalCode === null) child.kill()
+    child.stdin?.destroy()
+    child.stdout?.destroy()
+    if (child.pid && child.exitCode === null && child.signalCode === null) {
+      try { child.kill() } catch { /* The timer also exits when either pipe closes. */ }
+    }
   }
   function retire() {
     if (!running) return
@@ -123,8 +127,13 @@ export function supervise(child: TimerProcess, signal: AbortSignal, pulse: () =>
 
   child.on('error', retire)
   child.once('exit', retire)
-  child.stdin.on('error', retire)
-  child.stdout.on('error', retire)
+  // Node can report a failed launch asynchronously with neither pipe open.
+  child.stdin?.on('error', retire)
+  child.stdout?.on('error', retire)
+  if (!child.stdin || !child.stdout) {
+    retire()
+    return stop
+  }
   child.stdout.once('end', retire)
   child.stdout.once('close', retire)
   signal.addEventListener('abort', retire, { once: true })

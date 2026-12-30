@@ -132,10 +132,10 @@ test('a packet queue after suspension is one check, followed by six steady wakes
   send()
   advance(420, true)
   send(50)
-  assert.equal(tick, 1)
+  assert.equal(tick, 6)
   assert.deepEqual(counts(), { pulses: 1, fallback: 1, kills: 0 })
   for (let i = 0; i < 5; i++) { advance(8); send() }
-  assert(tick > 1)
+  assert(tick > 6)
   assert.equal(counts().pulses, 1)
   advance(8)
   send()
@@ -146,6 +146,51 @@ test('a packet queue after suspension is one check, followed by six steady wakes
   assert(tick > atHandoff)
   assert.deepEqual(counts(), { pulses: 2, fallback: 2, kills: 1 })
   stop()
+})
+
+test('repeated 30 ms pauses preserve the ordinary step count and the original wake phase', t => {
+  const advance = time(t)
+  for (const interval of [300, 1000]) for (const blocked of [true, false]) {
+    const { source, counts, send } = pipe()
+    let ordinary = 0, actual = 0, seen = 0
+    const plain = startClock(120, n => { ordinary = n }, unexpected)
+    const stop = startClock(120, n => { actual = n }, unexpected, source)
+    // Both clocks see the same monotonic time. Pause either the entire worker
+    // or just its helper, then deliver any buffered signals as a single block.
+    for (let ms = 0; ms < 30000;) {
+      const step = blocked && ms % interval === 150 ? 30 : 1
+      ms += step
+      advance(step)
+      if (ms % interval > 150 && ms % interval < 180) continue
+      const total = Math.floor(ms * .12)
+      if (total > seen) send(total - seen)
+      seen = total
+    }
+    assert.equal(counts().kills, 0)
+    assert.equal(counts().fallback, 30000 / interval)
+    assert(ordinary >= 3599)
+    assert(Math.abs(ordinary - actual) <= 1, 'recovery cost more than one step across the whole run')
+    stop()
+    plain()
+  }
+})
+
+test('a failed spawn with missing pipes can report its error after startup without ending a match', t => {
+  const advance = time(t)
+  for (const stdin of [undefined, new PassThrough()]) {
+    const child = Object.assign(new EventEmitter(), { stdin, stdout: null, pid: undefined, exitCode: null,
+      signalCode: null, kill: () => assert.fail('no process was started') })
+    const local = new AbortController()
+    let tick = 0
+    const stop = startClock(120, n => { tick = n }, unexpected, (pulse, fallback) =>
+      supervise(child, local.signal, pulse, fallback))
+    child.emit('error', Error('no available pipes'))
+    assert(!stdin || stdin.destroyed)
+    advance(600)
+    assert.equal(tick, 6)
+    local.abort()
+    stop()
+  }
 })
 
 test('invalid output, loss of a pipe, error, exit and silence permanently retire the signal', t => {

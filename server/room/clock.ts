@@ -3,6 +3,7 @@ export class TickClock {
   private readonly step: number
   private readonly burst: number
   private next: number
+  private aligned = false
 
   constructor(rate: number, now: number) {
     if (!Number.isInteger(rate) || rate < 1 || rate > 240) throw new RangeError('Invalid simulation rate')
@@ -14,7 +15,10 @@ export class TickClock {
   due(now: number): number {
     if (now < this.next) return 0
     const steps = 1 + Math.floor((now - this.next) / this.step)
-    this.next = steps > this.burst ? now + this.step : this.next + steps * this.step
+    if (steps > this.burst) {
+      this.next = now + this.step
+      this.aligned = false
+    } else this.next += steps * this.step
     return Math.min(steps, this.burst)
   }
 
@@ -25,8 +29,12 @@ export class TickClock {
   // Called after due(). Put deadlines halfway between regular wakeups so a
   // little jitter cannot alternate between zero and two steps. Only delay.
   align(now: number) {
+    // Keep this phase across short interruptions. Delaying on each recovery
+    // would slowly lose simulation time even with no long suspensions.
+    if (this.aligned) return
     const midpoint = now + this.step / 2
     this.next = this.next <= midpoint ? midpoint : midpoint + this.step
+    this.aligned = true
   }
 }
 
@@ -45,9 +53,9 @@ export function startClock(rate: number, advance: (tick: number) => void, failed
     clearTimeout(timer)
     release?.()
   }
-  function pump(now: number, limit = Infinity) {
+  function pump(now: number) {
     try {
-      const count = Math.min(clock.due(now), limit)
+      const count = clock.due(now)
       for (let i = 0; i < count && running; i++) advance(++tick)
     } catch (error) {
       stop()
@@ -69,8 +77,8 @@ export function startClock(rate: number, advance: (tick: number) => void, failed
   }
   function fallback() {
     if (!running || timer) return
-    // Discard the backlog on suspension. The ordinary clock now owns wakeups.
-    pump(performance.now(), 1)
+    // The usual catch-up cap also applies when the signal goes quiet.
+    pump(performance.now())
     if (running) timer = setTimeout(ordinary, clock.delay(performance.now()))
   }
   timer = setTimeout(ordinary, clock.delay(performance.now()))
