@@ -22,6 +22,23 @@ function size(files: Resource[]) {
 const request = { mode: 'same-origin', redirect: 'error' } as const
 let pruned = false
 
+// A brief network break during loading should not send the whole party back.
+// Retry a dropped GET once. A rejected HTTP response or bad digest is final.
+async function retryDrop<T>(signal: AbortSignal, read: () => Promise<T>): Promise<T> {
+  try { return await read() }
+  catch (error) {
+    signal.throwIfAborted()
+    if (!(error instanceof TypeError || (error instanceof DOMException && error.name === 'NetworkError'))) throw error
+    await new Promise<void>((resolve, reject) => {
+      const cancel = () => { clearTimeout(timer); reject(signal.reason) }
+      const timer = setTimeout(() => { signal.removeEventListener('abort', cancel); resolve() }, 750)
+      signal.addEventListener('abort', cancel, { once: true })
+    })
+    signal.throwIfAborted()
+    return read()
+  }
+}
+
 async function matches(bytes: ArrayBuffer, file: Resource) {
   if (bytes.byteLength !== file.bytes) return false
   if (crypto.subtle) {
@@ -49,20 +66,29 @@ async function verified(file: Resource, signal: AbortSignal, progress: (n: numbe
     progress(file.bytes)
     return cached
   }
-  const response = await fetch(fileURL(file.digest), { ...request, signal, cache: 'no-store' })
-  if (response.status !== 200 || !response.body) throw new Error('Download failed')
-  const reader = response.body.getReader()
   const buffer = new Uint8Array(file.bytes)
-  let written = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    if (written + value.byteLength > file.bytes) throw new Error('Oversized file')
-    buffer.set(value, written)
-    written += value.byteLength
-    progress(value.byteLength)
-  }
-  if (written !== file.bytes) throw new Error('Incomplete file')
+  let reported = 0
+  await retryDrop(signal, async () => {
+    const response = await fetch(fileURL(file.digest), { ...request, signal, cache: 'no-store' })
+    if (response.status !== 200 || !response.body) throw new Error('Download failed')
+    const reader = response.body.getReader()
+    let written = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (written + value.byteLength > file.bytes) {
+        void reader.cancel().catch(() => {})
+        throw new Error('Oversized file')
+      }
+      buffer.set(value, written)
+      written += value.byteLength
+      if (written > reported) {
+        progress(written - reported)
+        reported = written
+      }
+    }
+    if (written !== file.bytes) throw new Error('Incomplete file')
+  })
   if (!await matches(buffer.buffer, file)) throw new Error('File did not pass verification')
   if (!signal.aborted) await remember(file, buffer.buffer)
   return buffer.buffer
@@ -108,9 +134,11 @@ let saving: AbortController | undefined
 export async function download(route: string, signal: AbortSignal, onProgress?: (fraction: number) => void) {
   // A party launch always takes priority. Completed files remain available.
   saving?.abort()
-  const descriptor = await fetch(route + 'package.json', { ...request, signal, cache: 'no-store' })
-  if (!descriptor.ok) throw new Error('Game package not found')
-  const files: LaunchFiles = await descriptor.json()
+  const files: LaunchFiles = await retryDrop(signal, async () => {
+    const descriptor = await fetch(route + 'package.json', { ...request, signal, cache: 'no-store' })
+    if (!descriptor.ok) throw new Error('Game package not found')
+    return descriptor.json()
+  })
   const assets: Assets = { core: new Map(), map: new Map() }
   const scripts: string[] = []
   await transfer([files.core, files.map], signal, onProgress, (index, path, bytes) => {

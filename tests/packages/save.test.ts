@@ -65,6 +65,50 @@ test('a missing index does not turn a completed download into an empty inventory
   assert.deepEqual((await packageStorage()).cores, [])
 })
 
+test('a stream drop reloads just that asset and counts its progress once', async t => {
+  const core = resource('', 'core')
+  const map = resource('', 'game')
+  let coreGets = 0, mapGets = 0
+  t.after(clearPackageCache)
+  t.mock.method(globalThis, 'fetch', async (path: string) => {
+    if (path === '/play/sample/river/package.json') return Response.json({ core: [core], map: [map] })
+    if (path === fileURL(core.digest)) {
+      coreGets++
+      return new Response('core')
+    }
+    if (path === fileURL(map.digest)) {
+      if (++mapGets === 1) return new Response(new ReadableStream({
+        start(controller) { controller.enqueue(new TextEncoder().encode('ga')) },
+        pull(controller) { controller.error(new TypeError('Connection dropped')) }
+      }))
+      return new Response('game')
+    }
+    throw Error('Unexpected request')
+  })
+
+  const progress: number[] = []
+  const { scripts } = await download('/play/sample/river/', new AbortController().signal, p => progress.push(p))
+  assert.deepEqual(scripts, ['core', 'game'])
+  assert.equal(coreGets, 1)
+  assert.equal(mapGets, 2)
+  assert.deepEqual(progress.slice(-2), [0.75, 1])
+})
+
+test('a dropped request gets only one retry and cancelling the party aborts the wait', async t => {
+  let requests = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    requests++
+    throw new TypeError('Connection dropped')
+  })
+  await assert.rejects(download('/play/sample/river/', new AbortController().signal), /Connection dropped/)
+  assert.equal(requests, 2)
+  const control = new AbortController()
+  const stopped = assert.rejects(download('/play/sample/river/', control.signal), { name: 'AbortError' })
+  setImmediate(() => control.abort())
+  await stopped
+  assert.equal(requests, 3)
+})
+
 test('cancellation and a launch each stop a pending save, and errors can be retried', async t => {
   const core = [resource('', 'core')]
   const map = [resource('', 'map')]
