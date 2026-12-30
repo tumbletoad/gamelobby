@@ -120,6 +120,7 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
       if (started || !ready || loading.signal.aborted) return
       started = true
       port?.postMessage({ type: 'start' })
+      if (!document.activeElement?.closest('.sheet')) frame.focus({ preventScroll: true })
     },
     setLocalSettings(settings: Settings) {
       if (loading.signal.aborted) return
