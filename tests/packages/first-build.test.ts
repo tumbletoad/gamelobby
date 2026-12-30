@@ -53,6 +53,9 @@ test('a first launch builds in isolation and publishes only the requested output
   await mkdir(join(app, '.audit'))
   await writeFile(join(app, '.audit/notes'), 'keep')
   await writeFile(join(app, 'internet.json'), 'local only')
+  await mkdir(join(app, 'parties'))
+  await writeFile(join(app, 'parties/my-host'), 'a local export')
+  await mkdir(join(arena, 'parties'))
   await mkdir(join(parent, 'unrelated'))
   await symlink(join(parent, 'unrelated'), join(arena, 'linked'), 'junction')
   const desktop = join('desktop', 'out', `GameLobby-${process.platform}-${process.arch}`)
@@ -66,6 +69,8 @@ test('a first launch builds in isolation and publishes only the requested output
       assert.equal(existsSync(join(project, 'node_modules')), false)
     }
     assert.equal(existsSync(join(a, 'internet.json')), false)
+    assert.equal(existsSync(join(a, 'parties')), false)
+    assert.equal(existsSync(join(b, 'parties')), true)
     assert.equal(existsSync(join(b, 'linked')), false)
     await mkdir(join(a, desktop, resources), { recursive: true })
     if (process.platform === 'darwin') await mkdir(join(a, desktop, 'GameLobby.app/Contents/MacOS'))

@@ -90,6 +90,7 @@ Stop the browser host before rebuilding. If Arena or the [SDK](sdk/index.ts) cha
 | --- | --- |
 | `npm run check:game -- ../gamelobby-arena --sdk` | [Check a game](docs/integration.md#check-a-game-locally) and measure the files a guest downloads |
 | `npm run try:game -- ../gamelobby-arena --trust-game arena --players 2` | [Try your own SDK game](docs/integration.md#try-your-game-in-a-private-party) with two Chrome players on this computer |
+| `npm run pack:party -- ../gamelobby-arena --trust-game arena` | [Create a separate host](docs/integration.md#pack-a-party-for-friends) for a selection of games you trust |
 | `npm run test:example` | [Build Bell Garden first](docs/integration.md#verify-the-integration), then play both maps in Chrome |
 | `npm test` | Schema, packaging, parties, simulation and networking |
 | `npm run test:app` | Live lobby flows, settings, invitations, recovery, local history, confirmations and slow loading |

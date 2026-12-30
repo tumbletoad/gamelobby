@@ -1,9 +1,9 @@
 import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { chromium } from 'playwright-core'
-import { stage } from '../../scripts/stage.ts'
+import { reviewedGames, stageReviewed } from '../../scripts/reviewed-games.ts'
 import { localHost } from '../host.mjs'
 import { openParty } from './party.mjs'
 
@@ -19,9 +19,7 @@ async function tryGame() {
     'trust-game': { type: 'string', multiple: true }, players: { type: 'string' }, map: { type: 'string' }, help: { type: 'boolean' }
   } })
   if (values.help) return console.log(usage)
-  const ids = values['trust-game'] ?? []
-  if (!ids.length || ids.length !== positionals.length || ids.some(id => !id)) throw new Error(usage)
-  const registrations = positionals.map((folder, i) => ({ id: ids[i], root: resolve(folder), sdk: true }))
+  const registrations = reviewedGames(positionals, values['trust-game'], usage)
   if (values.players !== undefined && !/^[1-4]$/.test(values.players)) {
     throw new Error('Use --players with a number from 1 to 4, or open your own browser windows.')
   }
@@ -43,7 +41,7 @@ async function tryGame() {
   try {
     // Each folder needs an explicit ID. Check all of them before listening.
     // Never edit the regular release or take a registration from a link.
-    const { games: [game] } = await stage(out, registrations)
+    const { games: [game] } = await stageReviewed(out, registrations)
     const index = values.map === undefined ? 0 : game.maps.findIndex(map => map.id === values.map)
     if (index < 0) throw new Error('Unknown map. Choose ' + game.maps.map(m => m.id).join(', '))
     const map = game.maps[index]
@@ -71,19 +69,7 @@ async function tryGame() {
     if (lostHost) throw new Error('The local test host stopped.')
   } catch (error) {
     // A terminal interrupt can reach the compiler before packaging finishes.
-    if (!stopped || lostHost) {
-      if (error.code === 'ENOENT') {
-        for (const { id, root } of registrations) {
-          if (error.path === join(root, 'game.json')) {
-            throw new Error('Choose the ' + id + ' game folder containing game.json.')
-          }
-          if (error.path === join(root, 'dist', 'index.html')) {
-            throw new Error('Build ' + id + ' first. The game folder needs dist/index.html.')
-          }
-        }
-      }
-      throw error
-    }
+    if (!stopped || lostHost) throw error
   } finally {
     finish()
     try {

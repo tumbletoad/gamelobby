@@ -6,7 +6,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 
 // A player may start from the same checkouts as a running editor or dev server.
 // In a checkout, use one committed version even during a build or a file save.
-async function snapshot(source, target) {
+async function snapshot(source, target, excludeParties = false) {
   await mkdir(target)
   if (existsSync(join(source, '.git'))) {
     const file = target + '.tar'
@@ -25,6 +25,7 @@ async function snapshot(source, target) {
     return !name.startsWith('.') && !generated.has(name) && !/\.(log|pem|pfx)$/.test(name) && !lstatSync(path).isSymbolicLink()
   }
   for (const name of await readdir(source)) {
+    if (excludeParties && name.toLowerCase() === 'parties') continue
     const path = join(source, name)
     if (filter(path)) await cp(path, join(target, name), { recursive: true, filter })
   }
@@ -69,7 +70,7 @@ export async function firstBuild(lobby, arena, desktop, build) {
   try {
     const app = join(work, 'gamelobby')
     const game = join(work, 'gamelobby-arena')
-    await snapshot(lobby, app)
+    await snapshot(lobby, app, true)
     await snapshot(arena, game)
     await build(app, game)
     await publish(join(app, relative), output, desktop)

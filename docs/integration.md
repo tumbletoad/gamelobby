@@ -87,7 +87,30 @@ The first game supplies the starting map. Finish Eclipse and select **Change gam
 
 The launcher checks the ID and SDK receipt of **every** named game before it starts a host. It uses a temporary build, listens only on this computer and ignores LAN settings. The regular library stays as it was. Press Ctrl+C to stop the host and remove the temporary build. With automatic players, closing all their windows also stops it. Restart the command after rebuilding a game.
 
-For a reviewed build to share with friends, follow the registration steps below.
+## Pack a party for friends
+
+After you test your game, you can make a host for your group without changing the usual library. **Only pack games whose host code you trust.** The host runs that code with your account's permissions. Read the [trust requirements](../SECURITY.md) first.
+
+Build each game with the SDK in this checkout. From GameLobby, name the folders and their expected IDs in the order you want players to see them. For example, after building [Bell Garden](../examples/bell-garden/README.md) and Arena, run
+
+```sh
+npm run pack:party -- examples/bell-garden --trust-game bell-garden ../gamelobby-arena --trust-game arena
+```
+
+For just Bell Garden, leave out `../gamelobby-arena --trust-game arena`. Every game must pass the same checks as in `try:game`. Packing starts no server. Each run creates a new folder under `parties/` and prints two commands. Use the actual folder name in place of `party-ABC123`.
+
+- Run `node parties/party-ABC123/play.mjs` to play on this computer.
+- For friends on a trusted local network, run `node parties/party-ABC123/play.mjs --lan`. Open the address for the network you share. Create a party and send the **Copy link** invitation. Keep the terminal open while you play. Press Ctrl+C to stop.
+
+Guests only need a browser. You can move the whole folder to another host with Node.js 22.19 or later. Run `node play.mjs` there. The folder contains executable code and every map, so share the invitation with players and keep the folder with the host.
+
+To give this set of games its own desktop window, install the desktop dependencies once with `npm --prefix desktop ci`. From the same GameLobby checkout, run
+
+```sh
+npm --prefix desktop run package -- --dist ../parties/party-ABC123/dist --out ../parties/party-ABC123/app
+```
+
+Open GameLobby from the new `app` folder. This step builds for the computer you're using and replaces any previous desktop package in that output folder. The standard desktop shortcut still opens your usual games.
 
 ## Build the files
 
@@ -123,7 +146,7 @@ Keep files well below these ceilings. The time to first play includes verificati
 
 Group files that change together. For example, put the sounds for a new weapon in a file of their own if the rest of the sound library rarely changes. The lobby can reuse each unchanged file. If a download breaks, it retries that file once. It can [resume from the last received byte](https://www.rfc-editor.org/rfc/rfc9110#section-14) when the host serves the original bytes. A file served with gzip starts again. The lobby checks the length and digest of the complete file before storing it or passing it to the game.
 
-For a reviewed local game, add its ID and source directory to the registration list in [the build script](../scripts/build.mjs). No registration comes from a link, a player or the game manifest. Read [the trust requirements](../SECURITY.md) before registering a game. Stop a running host before replacing its build.
+To change the default library itself, add a reviewed game's ID and source directory to [the build script](../scripts/build.mjs). Only the operator can register a game. Stop the regular host before replacing its build. For a playtest, [pack a separate party](#pack-a-party-for-friends).
 
 ### Let the game prepare while files arrive
 

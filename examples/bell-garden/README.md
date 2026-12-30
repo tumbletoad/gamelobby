@@ -20,6 +20,8 @@ npm run try:game -- examples/bell-garden --trust-game bell-garden --players 2 --
 
 Two windows open in the same party. In Player 1's window, select **Launch**. To play alone, use `--players 1 --map courtyard`. Press Ctrl+C in the terminal to stop.
 
+To play with friends on your own network, [pack a party](../../docs/integration.md#pack-a-party-for-friends). You can include Arena and switch between the two games without inviting everybody again.
+
 | Key | Action |
 | --- | --- |
 | Left arrow, Right arrow | Previous or next bell |

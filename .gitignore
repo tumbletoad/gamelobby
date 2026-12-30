@@ -10,6 +10,7 @@ Thumbs.db
 test-results/
 playwright-report/
 relay/out/
+/parties/
 internet.json
 *.pem
 *.pfx
