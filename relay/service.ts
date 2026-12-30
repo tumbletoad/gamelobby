@@ -71,7 +71,7 @@ export async function listenRelay(root: URL, { origin, bind, key, certificate, p
   const publicBytes = budget(2 ** 22, 2 ** 27)
   const downloads = new Map<ServerResponse, { cookies: string; slot: Slot }>()
   const operator = createOperator({
-    revision: catalog.revision, capacity, releaseBytes,
+    revision: catalog.revision, capacity, releaseBytes, routeCount: Object.keys(routes).length,
     revoked() {
       for (const [res, { cookies }] of downloads) if (!visitors(cookies).length) res.destroy()
     }
@@ -93,17 +93,23 @@ export async function listenRelay(root: URL, { origin, bind, key, certificate, p
     // The page asks this before it offers to create a party, which only a real host can do.
     if (url.split('?')[0] === '/catalog.json') res.setHeader('X-GameLobby-Relay', '1')
     const source = sources.of(req.socket)
-    if (!source?.requests()) return deny(res, 429)
-    if (!only(req, 'host', host)) return deny(res, 421)
-    if (url === '/admit') return void admit(req, res, source).catch(() => res.destroy())
-    if (method !== 'GET' && method !== 'HEAD') return deny(res, 405)
-    if (headers['transfer-encoding'] !== undefined || Number(headers['content-length'] ?? 0)) return deny(res, 400)
+    if (!source) return deny(res, 429)
+    // Only a live guest reading an exact private route pays from a seat.
+    // A cold party download must leave room for public pages and new joins.
+    const reject = (status: number) => deny(res, source.requests() ? status : 429)
+    if (!only(req, 'host', host)) return reject(421)
+    if (url === '/admit') {
+      if (!source.requests()) return deny(res, 429)
+      return void admit(req, res, source).catch(() => res.destroy())
+    }
+    if (method !== 'GET' && method !== 'HEAD') return reject(405)
+    if (headers['transfer-encoding'] !== undefined || Number(headers['content-length'] ?? 0)) return reject(400)
     // Messaging apps can append tracking parameters before the invitation fragment.
     // Only the landing page accepts them. Charge the same bytes as a plain visit.
     const path = url.startsWith('/?') ? '/' : url
     const guests = publicPaths.includes(path) ? undefined : visitors(headers.cookie)
-    if (guests?.length === 0) return deny(res, 403)
-    if (!Object.hasOwn(routes, path)) return deny(res, 404)
+    if (guests?.length === 0) return reject(403)
+    if (!Object.hasOwn(routes, path)) return reject(404)
     const cost = method === 'GET' ? routes[path].bytes : 0
     if (guests) {
       // Tabs share cookies. Charge one live seat that can cover the entire request.
@@ -113,7 +119,7 @@ export async function listenRelay(root: URL, { origin, bind, key, certificate, p
       if (!slot) return deny(res, 429)
       downloads.set(res, { cookies: headers.cookie!, slot })
       res.once('close', () => downloads.delete(res))
-    } else if (!source.bytes(cost) || !publicBytes(cost)) return deny(res, 429)
+    } else if (!source.requests() || !source.bytes(cost) || !publicBytes(cost)) return deny(res, 429)
     serve(req, res)
   }
 

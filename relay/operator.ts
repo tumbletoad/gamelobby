@@ -3,7 +3,7 @@ import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { WebSocket, WebSocketServer } from 'ws'
 import { inputLimit, inputRate, reconnectWindow, stateLimit } from '../shared/protocol'
-import { budget, type Budget } from './operator-limits'
+import { budget, downloadBudget, type Budget } from './operator-limits'
 import { hangup, Pair, randomSecret, type Allowance } from './operator-pair'
 import {
   envelopeLimit, handshakeMs, leaseMs, linkMs, parseGuest, parsePublisher, sharingExpired, sharingStopped,
@@ -63,8 +63,8 @@ export function same(a: string, b: string) {
  * Keeps one desktop's lease and its guests. The slots are the only record of what a secret opens,
  * so removing a slot revokes everything that belongs to it. `revoked` runs after each such change.
  */
-export function createOperator({ revision, capacity, releaseBytes, revoked }: {
-  revision: string; capacity: number; releaseBytes: number; revoked(): void
+export function createOperator({ revision, capacity, releaseBytes, routeCount, revoked }: {
+  revision: string; capacity: number; releaseBytes: number; routeCount: number; revoked(): void
 }) {
   const limits = { noServer: true, perMessageDeflate: false, maxFragments: 128, maxBufferedChunks: 512, closeTimeout: 2000 }
   const controls = new WebSocketServer({ ...limits, maxPayload: envelopeLimit })
@@ -161,7 +161,7 @@ export function createOperator({ revision, capacity, releaseBytes, revoked }: {
       up: { messages: budget(2 * inputRate, 2048), bytes: budget(2 ** 18, 2 ** 22) },
       down: { messages: budget(4 * inputRate, 2048), bytes: budget(2 ** 20, 2 ** 23) },
       attempts: budget(1, 8),
-      assets: budget(2 ** 18, 3 * releaseBytes)
+      assets: downloadBudget(releaseBytes, routeCount)
     }
     slot.timer = setTimeout(() => {
       // A guest who came in time may still get the seat.

@@ -2,18 +2,25 @@ import type { Socket } from 'node:net'
 
 export type Budget = (cost?: number) => boolean
 
-/** Refills against the monotonic clock. A refused request takes nothing from the budget. */
-export function budget(perSecond: number, burst: number): Budget {
+/** A refused request takes nothing, including when a second limit turns it down. */
+export function budget(perSecond: number, burst: number, perRequest?: Budget): Budget {
   let left = burst
   let last = performance.now()
   return (cost = 1) => {
     const now = performance.now()
     left = Math.min(burst, left + (now - last) * perSecond / 1000)
     last = now
-    if (cost > left) return false
+    if (cost > left || (perRequest && !perRequest())) return false
     left -= cost
     return true
   }
+}
+
+/** Price a GET in decoded bytes and a HEAD at zero bytes. Both cost one request.
+ * Allow three cold downloads per seat, with a ceiling even for large libraries. */
+export function downloadBudget(releaseBytes: number, routes: number) {
+  const requests = budget(100, Math.min(4096, Math.max(1000, 3 * routes)))
+  return budget(2 ** 18, 3 * releaseBytes, requests)
 }
 
 /** An IPv6 subscriber controls at least a /64, so its addresses count as one source. */
@@ -28,6 +35,7 @@ export interface Source {
   open: number
   seen: number
   connects: Budget
+  /** Public pages, admissions and requests without access to an exact private route. */
   requests: Budget
   /** Admissions and WebSocket upgrades. */
   attempts: Budget

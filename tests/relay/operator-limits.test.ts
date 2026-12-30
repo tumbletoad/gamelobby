@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { connect as connectTLS } from 'node:tls'
 import { WebSocket } from 'ws'
-import { budget, household, trackSources } from '../../relay/operator-limits.ts'
+import { budget, downloadBudget, household, trackSources } from '../../relay/operator-limits.ts'
 import { Pair } from '../../relay/operator-pair.ts'
 import { readSettings } from '../../relay/operator-settings.ts'
 import { listenRelay, SetupError } from '../../relay/service.ts'
@@ -27,6 +27,64 @@ test('a budget refills with time, holds at its burst and charges nothing for a r
   now += 60_000
   assert(!allow(21))
   assert(allow(20))
+})
+
+test('one seat pays for both file count and bytes, and never for a failed reservation', t => {
+  let now = performance.now()
+  t.mock.method(performance, 'now', () => now)
+  for (const [routes, burst] of [[6, 1000], [512, 1536], [1_000_000, 4096]]) {
+    const allow = downloadBudget(1_000_000, routes)
+    assert(!allow(3_000_001)) // Short on bytes. Keep the last request.
+    for (let i = 0; i < burst; i++) assert(allow(0))
+    assert(!allow(1_000_000)) // Short on requests. Keep the bytes.
+    now += 10
+    assert(allow(3_000_000))
+    assert(!allow(0))
+    now += 10
+    assert(!allow(3000))
+    assert(allow(2600))
+  }
+})
+
+test('a guest downloading many files leaves room for others to visit, join and recover', async t => {
+  const { publish, seat, http, greet } = await relay(t)
+  const host = await publish()
+  const first = await seat(host)
+  const headers = { Cookie: first.pass.cookie }
+  let now = performance.now() + 20_000
+  t.mock.method(performance, 'now', () => now)
+  // HEAD exercises the same request limit without needing a thousand files on disk.
+  async function burst(path: string) {
+    for (let i = 0; i < 125; i++) {
+      const results = await Promise.all(Array.from({ length: 8 }, () => http(path, { headers, method: 'HEAD' })))
+      assert(results.every(r => r.status === 200), 'Unexpected refusal at ' + path + ' after ' + (8 * i))
+    }
+  }
+  await burst(large)
+  assert.equal((await http('/catalog.json', { headers })).status, 429)
+  assert.equal((await http('/?ref=friend')).status, 200)
+  const second = await seat(host)
+  const both = { Cookie: headers.Cookie + '; ' + second.pass.cookie }
+  assert.equal((await http('/catalog.json', { headers: both })).status, 200)
+  first.guest.socket.terminate()
+  await first.pipe.closed()
+  const resumed = await greet({ key: first.pass.key })
+  const pair = await host.hear('pair')
+  assert(pair.resume && pair.slot === first.slot)
+  const pipe = await host.dial(pair.pair)
+  assert.equal(await resumed.text(), paired)
+  assert.equal((await http('/catalog.json', { headers })).status, 429, 'resuming must not reset the seat budget')
+  // Refill the public budget, then spend all of it with the guest cookie attached.
+  now += 20_000
+  await burst('/')
+  assert.equal((await http('/app.js')).status, 429)
+  assert.equal((await http('/catalog.json?x', { headers })).status, 429)
+  assert.equal((await http('/catalog.json')).status, 429)
+  assert.equal((await http('/catalog.json', { headers })).status, 200)
+  resumed.send('still playing')
+  assert.equal(await pipe.text(), 'still playing')
+  now += 10
+  assert.equal((await http('/app.js')).status, 200)
 })
 
 test('one IPv6 network counts as one source', () => {
