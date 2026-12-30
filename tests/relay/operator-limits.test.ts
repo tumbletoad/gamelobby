@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { ServerResponse } from 'node:http'
 import { request } from 'node:https'
 import { connect as connectTCP, type AddressInfo, createServer } from 'node:net'
 import { join, resolve } from 'node:path'
@@ -78,6 +79,7 @@ test('a guest downloading many files leaves room for others to visit, join and r
   now += 20_000
   await burst('/')
   assert.equal((await http('/app.js')).status, 429)
+  assert.equal((await http('/admit', { method: 'POST' })).status, 429)
   assert.equal((await http('/catalog.json?x', { headers })).status, 429)
   assert.equal((await http('/catalog.json')).status, 429)
   assert.equal((await http('/catalog.json', { headers })).status, 200)
@@ -85,6 +87,38 @@ test('a guest downloading many files leaves room for others to visit, join and r
   assert.equal(await pipe.text(), 'still playing')
   now += 10
   assert.equal((await http('/app.js')).status, 200)
+})
+
+test('twelve active reads occupy one seat until the responses close', async t => {
+  const { publish, seat, http } = await relay(t)
+  const host = await publish()
+  const first = await seat(host)
+  const second = await seat(host)
+  const headers = { Cookie: first.pass.cookie }
+  const both = { Cookie: first.pass.cookie + '; ' + second.pass.cookie }
+  // Hold real TLS responses open without relying on OS socket buffer sizes.
+  const held: (() => void)[] = []
+  let full!: () => void
+  const ready = new Promise<void>(resolve => { full = resolve })
+  const end = ServerResponse.prototype.end
+  const pause = t.mock.method(ServerResponse.prototype, 'end', function (this: ServerResponse, ...args: unknown[]) {
+    const finish = () => Reflect.apply(end, this, args)
+    if (this.req.method !== 'HEAD' || this.statusCode !== 200 || held.length === 12) return finish()
+    held.push(finish)
+    if (held.length === 12) full()
+    return this
+  })
+  const pending = Array.from({ length: 12 }, () => http(large, { headers, method: 'HEAD' }))
+  try {
+    assert.equal(await Promise.race([ready, ...pending]), undefined, 'Expected twelve open responses')
+    assert.equal((await http('/catalog.json', { headers })).status, 429)
+    assert.equal((await http('/catalog.json', { headers: both })).status, 200)
+  } finally {
+    pause.mock.restore()
+    for (const finish of held) finish()
+    await Promise.all(pending)
+  }
+  assert.equal((await http('/catalog.json', { headers })).status, 200)
 })
 
 test('one IPv6 network counts as one source', () => {
