@@ -4,7 +4,7 @@ import { mkdtemp, readFile, realpath, rm, stat, truncate, writeFile } from 'node
 import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 import { once } from 'node:events'
-import { createServer } from 'node:http'
+import { createServer, get } from 'node:http'
 import { pathToFileURL } from 'node:url'
 import { packageLimit } from '../../sdk/catalog'
 import { serveSite } from '../../server/assets'
@@ -81,7 +81,7 @@ test('the game document can run only the loader, core and selected map', async t
 test('the HTTP host serves only registered files and preserves their bytes under compression', async t => {
   const { packageIt } = await setup(t)
   const { site } = await packageIt()
-  const server = createServer(await serveSite(pathToFileURL(site.out + sep)))
+  const server = createServer(await serveSite(pathToFileURL(site.out + sep), ['friends.test']))
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => { server.close() })
@@ -93,6 +93,12 @@ test('the HTTP host serves only registered files and preserves their bytes under
     assert.equal((await fetch(base + path)).status, 404, path)
   }
   const route = base + playURL('signal', 'relay')
+  const status = (host: string) => new Promise<number | undefined>((resolve, reject) => {
+    get(route, { headers: { Host: host } }, res => { res.resume(); resolve(res.statusCode) })
+      .once('error', reject)
+  })
+  assert.equal(await status('friends.test:4200'), 200)
+  assert.equal(await status('other.test:4200'), 421)
   const shell = await fetch(route)
   const policy = shell.headers.get('content-security-policy')!
   assert.match(policy, /sandbox allow-scripts allow-pointer-lock/)

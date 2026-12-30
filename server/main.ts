@@ -7,10 +7,11 @@ import { attachRooms } from './rooms'
 
 const root = new URL('./', import.meta.url)
 const catalog: Catalog = JSON.parse(await readFile(new URL('catalog.json', root), 'utf8'))
-const server = createServer(await serveSite(root))
+const names = (process.env.GAMELOBBY_HOSTS ?? '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
+const server = createServer(await serveSite(root, names))
 // Keep modules independent. Only the worker for the selected game loads its code.
 const authorities = new Map(catalog.games.map(({ id }, index) => [id, new URL('game-' + index + '.mjs', root)]))
-attachRooms(server, catalog, authorities)
+attachRooms(server, catalog, authorities, names)
 
 const host = process.env.HOST ?? (process.argv.includes('--lan') ? '0.0.0.0' : '127.0.0.1')
 const port = Number(process.env.PORT ?? 4200)

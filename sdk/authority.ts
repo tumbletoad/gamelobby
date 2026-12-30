@@ -23,6 +23,8 @@ export interface Authority {
   tickRate: number
   /** Declare once when creating the round. Scores and statistics may include these IDs. */
   computerPlayers?: ComputerPlayer[]
+  /** Training rounds report scores, but finish with no winner and do not count as draws. */
+  practice?: boolean
   /** One-based simulation time, independent of browser focus and rendering. */
   tick(tick: number): void
   /** The transport authenticates playerId. Treat the entire payload as untrusted. */

@@ -3,6 +3,7 @@ import { createReadStream } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { pipeline } from 'node:stream/promises'
 import { createGunzip } from 'node:zlib'
+import { allowedHost } from './room/transport'
 
 /** Built at the same time as the catalog. Only a game document has script hashes. */
 export interface Route {
@@ -35,9 +36,13 @@ function acceptsGzip(value = '') {
   return value.split(',').some(entry => /^gzip\s*(?:;\s*q\s*=\s*(?:1(?:\.0*)?|0?\.\d*[1-9]\d*))?$/i.test(entry.trim()))
 }
 
-export async function serveSite(root: URL) {
+export async function serveSite(root: URL, names: readonly string[] = []) {
   const routes: Record<string, Route> = JSON.parse(await readFile(new URL('routes.json', root), 'utf8'))
   return function serve(req: IncomingMessage, res: ServerResponse) {
+    if (!allowedHost(req.headers.host, names)) {
+      res.writeHead(421, { 'Cache-Control': 'no-store' }).end()
+      return
+    }
     // Look up an exact route. Request strings never become filesystem paths.
     const path = req.url?.split('?')[0] ?? ''
     if (!Object.hasOwn(routes, path) || (req.method !== 'GET' && req.method !== 'HEAD')) {

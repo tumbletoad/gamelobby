@@ -6,7 +6,7 @@ import { join } from 'node:path'
 export async function host(out, address = '127.0.0.1', onFile) {
   const preload = onFile ? ['--import', new URL('./packages/traffic.mjs', import.meta.url).href] : []
   const service = spawn(process.execPath, [...preload, join(out, 'server.mjs')], {
-    env: { ...process.env, HOST: address, PORT: '0' },
+    env: { ...process.env, HOST: address, PORT: '0', GAMELOBBY_HOSTS: 'local-fixture.test' },
     windowsHide: true, stdio: ['ignore', 'pipe', 'inherit', ...(onFile ? ['ipc'] : [])]
   })
   if (onFile) service.on('message', onFile)
