@@ -45,7 +45,11 @@ globalThis.enter = async map => {
   root.core = new TextDecoder().decode(await session.asset('core', 'media/fixture.bin'))
   root.side = new TextDecoder().decode(await session.asset('map', 'fixture.bin'))
   try { await session.asset('map', '../fixture.bin') } catch { root.denied = 'true' }
-  session.onLocalSettings(settings => root.local = JSON.stringify(settings))
+  await globalThis.beforeSettings?.(session)
+  session.onLocalSettings(settings => {
+    root.local = JSON.stringify(settings)
+    root.updates = String(Number(root.updates ?? 0) + 1)
+  })
   session.onMessage((sender, bytes) => {
     if (bytes.byteOffset || bytes.buffer.byteLength !== 1) throw Error('Unexpected game message offset')
     root.sender = sender

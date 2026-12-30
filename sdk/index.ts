@@ -7,6 +7,7 @@ export interface GameSession {
   selfId: string
   match: Match
   localSettings: Settings
+  /** If preferences changed before registration, the callback runs once immediately with the latest settings. */
   onLocalSettings(callback: (settings: Settings) => void): void
   /** Read an asset relative to this game's core or the selected map. */
   asset(pkg: 'core' | 'map', path: string): Promise<ArrayBuffer>

@@ -22,6 +22,7 @@ export function connect(): Promise<GameSession> {
     let start: Parameters<GameSession['onStart']>[0] | undefined
     let message: Parameters<GameSession['onMessage']>[0] | undefined
     let change: Parameters<GameSession['onLocalSettings']>[0] | undefined
+    let pendingSettings: Settings | undefined
     port.onmessage = ({ data }: MessageEvent<Delivery>) => {
       if (data.type === 'init' && !session) {
         clearTimeout(timeout)
@@ -30,7 +31,15 @@ export function connect(): Promise<GameSession> {
         })
         session = {
           selfId: data.selfId, match: data.match, localSettings: data.localSettings,
-          onLocalSettings: fn => { change = fn },
+          onLocalSettings(fn) {
+            change = fn
+            // A game can still be preparing a scene when Preferences changes.
+            if (pendingSettings) {
+              const latest = pendingSettings
+              pendingSettings = undefined
+              fn(latest)
+            }
+          },
           async asset(pkg, path) {
             const blob = data.assets[pkg]?.get(path)
             if (!blob) throw new Error(`Unknown ${pkg} asset: ${path}`)
@@ -53,7 +62,8 @@ export function connect(): Promise<GameSession> {
       else if (data.type === 'data') message?.(data.sender, data.payload)
       else if (data.type === 'settings' && session) {
         session.localSettings = data.settings
-        change?.(data.settings)
+        if (change) change(data.settings)
+        else pendingSettings = data.settings
       }
     }
     // This outward request contains no credentials, player identity or game data.

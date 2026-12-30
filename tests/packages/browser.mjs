@@ -288,6 +288,44 @@ async function delayedStart() {
   } finally { await page.close() }
 }
 
+// Let the player adjust a preference twice while the game prepares its scene.
+// An asynchronous initializer may not have installed its listener yet.
+async function preferencesDuringLoad() {
+  page = await browser.newPage()
+  page.setDefaultTimeout(12_000)
+  page.on('pageerror', e => faults.push(e.message))
+  await page.addInitScript(() => {
+    window.beforeSettings = session => new Promise(finish => { window.waiting = { session, finish } })
+  })
+  try {
+    await page.goto(service.base)
+    await page.getByLabel('Your name').fill('Piper')
+    await button('Create party').first().click()
+    await button('Launch').click()
+    await page.frameLocator('iframe').locator('body[data-map]').waitFor({ state: 'attached' })
+    const frame = page.frames().find(f => f.url().endsWith('/play/signal/relay/'))
+    await frame.waitForFunction(() => window.waiting?.session.localSettings.volume === 0.5)
+    await button('Preferences').click()
+    const volume = page.getByRole('spinbutton', { name: 'Volume' })
+    for (const step of [0.6, 0.7]) {
+      await volume.press('ArrowUp')
+      await frame.waitForFunction(v => window.waiting.session.localSettings.volume === v, step)
+    }
+    await button('Close').click()
+    await frame.evaluate(() => window.waiting.finish())
+    const body = frame.locator('body[data-started=true]')
+    await body.waitFor()
+    assert.equal(JSON.parse(await body.getAttribute('data-local')).volume, 0.7)
+    assert.equal(await body.getAttribute('data-updates'), '1', 'Apply only the latest missed change')
+    await button('Preferences').click()
+    await volume.press('ArrowDown')
+    await frame.waitForFunction(() => document.body.dataset.updates === '2')
+    assert.equal(JSON.parse(await body.getAttribute('data-local')).volume, 0.6)
+    assert.deepEqual(faults, [])
+    console.log('PASS  Preferences changed before the game subscribed and during the match')
+  } finally { await page.close() }
+}
+
 async function exercise(url, secure) {
   visited.length = 0
   page = await browser.newPage({ viewport: { width: 1320, height: 900 } })
@@ -448,6 +486,7 @@ try {
   if (engine === 'webkit') pointerAvailable = await checkWebKitPointer()
   await overlap()
   await delayedStart()
+  await preferencesDuringLoad()
   await exercise(service.base, true)
   if (engine === 'chromium') await exercise(service.base.replace('127.0.0.1', 'local-fixture.test'), false)
 } catch (error) {
