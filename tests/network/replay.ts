@@ -1,5 +1,5 @@
 import type { Authority, AuthorityFactory } from '../../sdk/authority.ts'
-import { inputLimit, snapshotLimit, type Match, type Result } from '../../shared/protocol.ts'
+import { inputLimit, snapshotLimit, type Match, type Result, type RoundInfo } from '../../shared/protocol.ts'
 import { Link, type Conditions } from './impairment.ts'
 
 export interface HeadlessClient<Frame> {
@@ -36,6 +36,7 @@ export function replay<Frame>(options: Replay<Frame>) {
   let now = 0
   let tick = 0
   let result: Result | null = null
+  let info: RoundInfo = {}
   let game: Authority | undefined
   const clients: HeadlessClient<Frame>[] = []
   const players = match.players.map(({ id }, index) => {
@@ -63,9 +64,10 @@ export function replay<Frame>(options: Replay<Frame>) {
       update() {},
       finish(scores, teamScores = {}, winner = null, stats) {
         if (result) throw new Error('Match finished twice')
-        result = structuredClone({ match, scores, teamScores, winner, stats })
+        result = structuredClone({ match, scores, teamScores, winner, stats, ...info })
       }
     })
+    info = structuredClone({ computerPlayers: game.computerPlayers, practice: game.practice })
     for (const { id, send } of players) clients.push(createHeadlessClient(structuredClone(match), id, send))
     const { tickRate } = game
     if (!Number.isInteger(tickRate) || tickRate < 1 || tickRate > 240) throw new RangeError('Invalid game rate')
@@ -91,7 +93,7 @@ export function replay<Frame>(options: Replay<Frame>) {
       }
     }
     return {
-      seed, tick, elapsedMs: now, result: result as Result | null,
+      seed, tick, elapsedMs: now, result: result as Result | null, ...info,
       players: players.map(p => ({
         id: p.id, frames: p.frames, rendered: p.rendered,
         inputs: p.inputs.report(), snapshots: p.snapshots.report()

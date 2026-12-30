@@ -95,3 +95,26 @@ test('a permanently stalled guest cannot stop the independent clock or the other
   assert.equal(report.players[0].rendered, 0)
   assert(report.players[1].rendered > 230)
 })
+
+test('a replay snapshots the initial authority roster and practice flag through finish', () => {
+  const bot = { id: 'bot-2', name: 'Sage', team: null }
+  const report = replay({
+    createAuthority(_, output) {
+      const computerPlayers = [{ ...bot }]
+      return {
+        tickRate: 60, computerPlayers, practice: false,
+        input() {},
+        tick() {
+          computerPlayers[0].name = 'Renamed'
+          output.finish({ [bot.id]: 1 }, {}, bot.id)
+        }
+      }
+    },
+    createHeadlessClient: scripted, match, seed: 414, seconds: 1,
+    conditions: [{ rttMs: 10 }, { rttMs: 20 }]
+  })
+  assert.deepEqual(report.computerPlayers, [bot])
+  assert.deepEqual(report.result?.computerPlayers, [bot])
+  assert.equal(report.result?.practice, false)
+  assert.equal(report.result.winner, bot.id)
+})

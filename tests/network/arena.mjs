@@ -1,19 +1,22 @@
 // Optional integration with a reviewed sibling Arena checkout.
-// node --import tsx tests/network/arena.mjs [map] [profile] [seconds] [seed] [players] [fill]
+// node --import tsx tests/network/arena.mjs [map] [profile] [seconds] [seed] [players] [fill] [teams]
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { defaults } from '../../sdk/catalog.ts'
+import { validResult, validRoundInfo } from '../../shared/protocol.ts'
 import { createAuthority, createHeadlessClient } from '../../../gamelobby-arena/src/authority.ts'
 import { replay } from './replay.ts'
 import { distribution } from './impairment.ts'
 
-const [mapId = 'sluice', profile = 'mixed', seconds = '30', seed = '53', seats = '8', bots = '0'] = process.argv.slice(2)
+const [mapId = 'sluice', profile = 'mixed', seconds = '30', seed = '53', seats = '8', bots = '0',
+  teams = 'balanced'] = process.argv.slice(2)
 const game = JSON.parse(await readFile(new URL('../../../gamelobby-arena/game.json', import.meta.url), 'utf8'))
 const map = game.maps.find(m => m.id === mapId)
-assert(map && Number(seats) >= map.minPlayers && Number(seats) <= map.maxPlayers)
+assert(map && Number.isInteger(Number(seats)) && Number(seats) >= map.minPlayers && Number(seats) <= map.maxPlayers)
+assert(teams === 'balanced' || (teams === 'together' && map.teams.length > 0))
 const players = Array.from({ length: Number(seats) }, (_, index) => ({
   id: 'guest-' + index, name: 'Guest ' + index,
-  team: map.teams[index % map.teams.length]?.id ?? null,
+  team: map.teams[teams === 'together' ? 0 : index % map.teams.length]?.id ?? null,
   settings: defaults(game.playerSettings)
 }))
 const match = {
@@ -45,10 +48,33 @@ const conditions = players.map((_, i) => {
 
 const stats = new Map(players.map(p => [p.id, {
   error: [], latest: null, age: [], resets: 0, lastAckAt: 0, longestAckGap: 0,
-  liveFrames: 0, path: 0, prior: null, hits: 0, deaths: 0
+  liveFrames: 0, path: 0, prior: null, hits: 0, deaths: 0, hitDelay: [],
+  expectedHits: 0, expectedDeaths: 0, events: new Map()
 }]))
+// A single shot can hurt several targets. Compare each notification with the
+// actual server events, independently of the accuracy counter in the scoreboard.
+function eventKey(e) { return [e.tick, e.type, e.attacker, e.slot].join('/') }
+let authority
 const report = replay({
-  createAuthority, createHeadlessClient, match, seed: Number(seed), seconds: Number(seconds), conditions,
+  createAuthority(round, output) {
+    authority = createAuthority(round, output)
+    const advance = authority.tick.bind(authority)
+    authority.tick = tick => {
+      advance(tick)
+      for (const e of authority.world.events) {
+        if (e.type !== 'hit' && e.type !== 'death') continue
+        const owner = authority.slots[e.type === 'hit' ? e.attacker : e.slot]
+        if (!owner || owner.bot) continue
+        const s = stats.get(owner.id)
+        const key = eventKey(e)
+        s.events.set(key, (s.events.get(key) ?? 0) + 1)
+        if (e.type === 'hit') s.expectedHits++
+        else s.expectedDeaths++
+      }
+    }
+    return authority
+  },
+  createHeadlessClient, match, seed: Number(seed), seconds: Number(seconds), conditions,
   onFrame(id, frame, now) {
     const s = stats.get(id)
     const { self, net } = frame
@@ -71,21 +97,37 @@ const report = replay({
     }
     s.prior = self.alive ? { x: self.x, y: self.y, z: self.z } : null
     for (const event of frame.events) {
-      if (event.type === 'hit' && event.attacker === self.slot) s.hits++
-      if (event.type === 'death' && event.slot === self.slot) s.deaths++
+      if (event.type === 'hit' && event.attacker === self.slot) {
+        s.hits++
+        s.hitDelay.push(now - event.tick * 1000 / 120)
+      } else if (event.type === 'death' && event.slot === self.slot) s.deaths++
+      else continue
+      const key = eventKey(event)
+      const expected = s.events.get(key)
+      assert(expected, 'Missing or duplicate server event for ' + key)
+      if (expected === 1) s.events.delete(key)
+      else s.events.set(key, expected - 1)
     }
     s.latest = { ...net }
     s.tally = { ...frame.tally[self.slot] }
   }
 })
+assert(validRoundInfo(report, match, map), 'Invalid computer roster or practice declaration')
+if (report.result) assert(validResult(report.result, game, map), 'Invalid final score, stats or winner')
 for (const player of report.players) {
   const s = stats.get(player.id)
+  const slot = authority.slots.find(p => p.id === player.id)
+  assert(slot && !slot.bot)
+  assert.equal(map.teams[slot.team]?.id ?? null, players.find(p => p.id === player.id).team)
+  const authoritative = authority.world.tally[slot.slot]
   assert(player.rendered > 0 && player.inputs.sent > 0, 'No active client')
   Object.assign(player, {
     liveFrames: s.liveFrames, movementMetres: s.path, reportedHits: s.hits, reportedDeaths: s.deaths,
-    tally: s.tally, resets: s.resets, ackGapMs: Math.max(s.longestAckGap, report.elapsedMs - s.lastAckAt),
+    expectedHits: s.expectedHits, expectedDeaths: s.expectedDeaths, hitNoticeDelayMs: distribution(s.hitDelay),
+    oldestUnseenTick: s.events.size ? Number(s.events.keys().next().value.split('/')[0]) : null,
+    tally: s.tally, authoritative, resets: s.resets, ackGapMs: Math.max(s.longestAckGap, report.elapsedMs - s.lastAckAt),
     latest: s.latest, correctionMetres: distribution(s.error), snapshotAgeMs: distribution(s.age)
   })
 }
-console.log(JSON.stringify({ mapId, profile, conditions, bots: Number(bots), ...report },
+console.log(JSON.stringify({ mapId, profile, conditions, bots: Number(bots), teams, ...report },
   (_, value) => typeof value === 'number' ? Math.round(value * 1000) / 1000 : value, 2))
