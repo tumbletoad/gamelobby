@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { networkInterfaces } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import type { Catalog } from '../sdk/catalog'
+import { createPublisher } from '../relay/publisher'
 import { claimBuild } from '../shared/build'
 import { serveSite } from './assets'
 import { attachRooms } from './rooms'
@@ -14,7 +15,14 @@ const names = (process.env.GAMELOBBY_HOSTS ?? '').split(',').map(s => s.trim().t
 const server = createServer(await serveSite(root, names))
 // Keep modules independent. Only the worker for the selected game loads its code.
 const authorities = new Map(catalog.games.map(({ id }, index) => [id, new URL('game-' + index + '.mjs', root)]))
-attachRooms(server, catalog, authorities, names)
+const rooms = attachRooms(server, catalog, authorities, names)
+
+// Only an Electron utility process has this private channel to its parent.
+interface DesktopPort {
+  postMessage(message: unknown): void
+  on(event: 'message', receive: (event: { data: unknown }) => void): void
+}
+const parent = (process as NodeJS.Process & { parentPort?: DesktopPort }).parentPort
 
 const host = process.env.HOST ?? (process.argv.includes('--lan') ? '0.0.0.0' : '127.0.0.1')
 const port = Number(process.env.PORT ?? 4200)
@@ -36,7 +44,12 @@ server.listen(port, host, () => {
     const authority = name.includes(':') ? '[' + name + ']' : name
     console.log('GameLobby  http://' + authority + ':' + address.port + '/')
   }
-  // Electron's utility process receives the actual port even when the OS chose it.
-  const runtime = process as NodeJS.Process & { parentPort?: { postMessage(message: unknown): void } }
-  runtime.parentPort?.postMessage({ type: 'listening', port: address.port })
+  if (parent) {
+    // Install the receiver before the parent can reply to the listening notice.
+    // Ordinary Node hosts have no publisher and take no Internet configuration.
+    const publisher = createPublisher(rooms, catalog.revision, event => parent.postMessage(event))
+    parent.on('message', ({ data }) => publisher.receive(data))
+    server.once('close', () => publisher.close())
+    parent.postMessage({ type: 'listening', port: address.port })
+  }
 })
