@@ -12,6 +12,7 @@ const playerFields = new Set(['id', 'name', 'team', 'settings'])
 const matchFields = new Set([...selectedFields, 'id'])
 const scoreFields = ['match', 'scores', 'teamScores', 'computerPlayers', 'practice']
 const resultFields = new Set([...scoreFields, 'winner', 'stats'])
+const loadingFields = new Set(['type', 'base', 'ready', 'loading', 'ping'])
 const liveFields = new Set(['type', 'base', 'ping', 'scores', 'teamScores'])
 const roomFields = new Set([...selectedFields, ...scoreFields, 'code', 'phase', 'ready', 'loading', 'disconnected', 'ping',
   'startedAt', 'result', 'note'])
@@ -135,11 +136,27 @@ export function readNotice(catalog: Catalog, text: string, base?: StateNotice): 
     case 'state':
       if (typeof value.selfId === 'string' && validRoom(catalog, value.room, value.selfId)) {
         if (value.base === undefined) return { type: 'state', selfId: value.selfId, room: value.room }
-        if (value.room.phase === 'playing' && typeof value.base === 'string' && uuid.test(value.base)) {
+        if (value.room.match && typeof value.base === 'string' && uuid.test(value.base)) {
           return { type: 'state', selfId: value.selfId, room: value.room, base: value.base }
         }
       }
       break
+    case 'loading': {
+      if (!base?.base || base.base !== value.base || !only(value, loadingFields) ||
+          base.room.phase !== 'loading' || !base.room.match) return null
+      const { selfId, room } = base
+      if (!Array.isArray(value.ready) || value.ready.length > room.players.length) return null
+      const reports = column(room.players, value.loading)
+      if (!reports) return null
+      const update = {
+        ...room,
+        ping: column(room.players, value.ping, true),
+        ready: value.ready.map(i => Number.isInteger(i) ? room.players[i]?.id : null)
+      }
+      delete update.loading
+      if (Object.keys(reports).length) update.loading = reports
+      return validRoom(catalog, update, selfId) ? { type: 'state', selfId, room: update, base: base.base } : null
+    }
     case 'live': {
       if (!base?.base || base.base !== value.base || !only(value, liveFields) ||
           base.room.phase !== 'playing' || !base.room.match) return null

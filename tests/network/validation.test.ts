@@ -86,6 +86,58 @@ test('optional loading milestones only describe real unfinished seats during loa
   assert.equal(state({ ...lobby, loading: valid }), null)
 })
 
+test('loading updates replace all columns and respect the current roster', () => {
+  const read = noticeReader(catalog)
+  const base = '1c2a00c3-85e3-49ec-8e74-88bd546ad997'
+  const room = { ...fixture(), phase: 'loading', ready: [], startedAt: null, scores: {} }
+  const full = { type: 'state', selfId, base, room }
+  const zero = { step: 'prepare', percent: 0 }
+  const notice = { type: 'loading', base, ping: [null, 0], ready: [1], loading: [zero, null] }
+  const first = JSON.stringify(notice)
+  const last = JSON.stringify({ ...notice, ready: [1, 0], loading: [null, null], ping: [2, 0] })
+  assert.equal(read(first), null)
+  const initial = read(JSON.stringify(full))
+  assert(initial?.type === 'state', 'Full loading state with a reference')
+  initial.room.players.reverse()
+  const next = read(first)
+  assert(next?.type === 'state', 'Seat indices name players in the full room')
+  assert.deepEqual(next.room, {
+    ...room, ping: { [selfId]: null, [otherId]: 0 }, ready: [otherId], loading: { [selfId]: zero }
+  })
+  const fresh = noticeReader(catalog)
+  assert(fresh(JSON.stringify(full)), 'First full state after reconnect')
+  const expected = { ...room, ping: { [selfId]: 2, [otherId]: 0 }, ready: [otherId, selfId] }
+  assert.deepEqual(read(last), { type: 'state', selfId, room: expected })
+  assert.deepEqual(fresh(last), { type: 'state', selfId, room: expected })
+  assert.deepEqual(next.room.loading, { [selfId]: zero })
+  assert(read(JSON.stringify({ ...full, base: room.match!.id })))
+  assert.equal(read(first), null)
+  assert(read(JSON.stringify({ ...full, room: fixture() })))
+  assert.equal(read(first), null)
+  assert(read(JSON.stringify(full)))
+  assert.equal(read(JSON.stringify({ type: 'live', base, ping: [1, 0], scores: [1, 1], teamScores: [] })), null)
+})
+
+test('loading updates reject malformed columns and reports from ready seats', () => {
+  const room = { ...fixture(), phase: 'loading', ready: [], startedAt: null, scores: {} }
+  const base = room.match!.id
+  const full = JSON.stringify({ type: 'state', selfId, base, room })
+  const report = { step: 'download', percent: 100 }
+  const notice = { type: 'loading', base, ping: [7, 0], ready: [0], loading: [null, report] }
+  for (const change of [
+    { base: undefined }, { extra: 'unexpected' }, { ready: [0, 0] }, { ready: [0, 1, 0] },
+    { ready: [1] }, { ready: [-1] }, { ready: [0.5] }, { ready: [2] }, { ready: ['0'] }, { ready: {} },
+    { loading: [null] }, { loading: [null, report, null] }, { loading: undefined }, { loading: [null, {}] },
+    { loading: [null, { ...report, percent: 101 }] }, { loading: [null, { ...report, name: 'other' }] },
+    { ping: [] }, { ping: [null, '0'] }, { ping: [null, -1] }
+  ]) {
+    const read = noticeReader(catalog)
+    assert(read(full), 'Loading state before testing invalid columns')
+    assert.equal(read(JSON.stringify({ ...notice, ...change })), null, JSON.stringify(change))
+    assert.equal(read(JSON.stringify(notice)), null)
+  }
+})
+
 test('live values are complete replacements bound to the latest full playing room', () => {
   const read = noticeReader(catalog)
   const base = '1c2a00c3-85e3-49ec-8e74-88bd546ad997'

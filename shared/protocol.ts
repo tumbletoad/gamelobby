@@ -100,6 +100,15 @@ export interface LiveNotice {
   teamScores: (number | null)[]
 }
 
+/** Indexed by the players of a full loading state. All columns replace the previous values. */
+export interface LoadingNotice {
+  type: 'loading'
+  base: string
+  ready: number[]
+  loading: (LoadingReport | null)[]
+  ping: (number | null)[]
+}
+
 export const inputLimit = 16 * 1024
 export const inputRate = 90
 export const snapshotLimit = 64 * 1024

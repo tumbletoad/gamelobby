@@ -30,6 +30,45 @@ test('only the authority receives inputs, labels come from the socket, and snaps
   for (const c of [leader, guest, other]) assert.deepEqual(await c.next(), packet(matchHeader(id), publicData))
 })
 
+test('after cancellation, an eight-seat retry starts in reverse ready order with an active owner', async t => {
+  const { clients, leader, games } = await lobby(t, 8)
+  const first = await launch(clients)
+  leader.send({ type: 'preparing', matchId: first, percent: 100 })
+  leader.send({ type: 'return' })
+  assert.equal((await state(clients, 'lobby')).loading, undefined)
+  const matchId = await launch(clients)
+  assert.notEqual(matchId, first)
+  leader.send({ type: 'preparing', matchId, percent: 0 })
+  leader.send({ type: 'progress', matchId, percent: 100 })
+  leader.send({ type: 'preparing', matchId: first, percent: 100 })
+  leader.send({ type: 'ready', matchId: first })
+  assert.deepEqual(await leader.drain(), [])
+  const ready: string[] = []
+  for (const seat of [...clients].reverse()) {
+    assert.equal(games.length, 0)
+    seat.send({ type: 'ready', matchId })
+    ready.push(seat.id)
+    const room = await state(clients, 'loading')
+    assert.deepEqual(room.ready, ready)
+    const owner = seat === leader ? undefined : { step: 'prepare', percent: 0 }
+    assert.deepEqual(room.loading?.[leader.id], owner)
+  }
+  assert.equal((await state(clients, 'playing')).loading, undefined)
+  assert.equal(games.length, 1)
+  for (const [i, client] of clients.entries()) client.data(matchId, i)
+  for (const client of clients) assert.deepEqual(await client.drain(), [])
+  const { inputs, output } = games[0]
+  assert.equal(inputs.length, clients.length)
+  for (const [i, client] of clients.entries()) {
+    const input = inputs.find(entry => entry.id === client.id)
+    assert.deepEqual(input && [...input.payload], [i])
+    output.send(Uint8Array.of(42, i), client.id)
+  }
+  for (const [i, client] of clients.entries()) {
+    assert.deepEqual(await client.next(), packet(matchHeader(matchId), Uint8Array.of(42, i)))
+  }
+})
+
 test('browsers cannot send state or scores, old packets cannot control a rematch', async t => {
   const { leader, clients, games } = await lobby(t)
   const id = await play(clients)

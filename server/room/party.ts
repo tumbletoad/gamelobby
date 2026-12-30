@@ -3,14 +3,14 @@ import { accepts, defaults, type Catalog, type Game, type MapDefinition } from '
 import {
   advancesLoading, inputLimit, launchBlocker, loadingIdleMs, loadingLimitMs, loadingReport, matchHeader, packet,
   readPacket, reconnectWindow, scoreRoster, validName, validResult, validRoundInfo, validScores, type Control,
-  type ErrorEvent, type LiveNotice, type LoadingReport, type Notice, type Room, type Scores, type Settings
+  type ErrorEvent, type LiveNotice, type LoadingNotice, type LoadingReport, type Notice, type Room, type Scores, type Settings
 } from '../../shared/protocol'
 import { resultDetail } from './diagnostic'
 import type { Dispatch, Host } from './host'
 import type { Report } from './simulation'
 
 export interface Peer {
-  write(message: Notice | LiveNotice | Uint8Array): void
+  write(message: Notice | LiveNotice | LoadingNotice | Uint8Array): void
   close(code: number): void
   rtt: number | null
 }
@@ -67,11 +67,25 @@ export class Party {
     // This state already carries any queued loading updates.
     this.cancelLoadingNotice()
     // A reconnect, departure or any other structural change gets a new reference.
-    this.base = this.room.phase === 'playing' ? randomUUID() : undefined
+    this.base = this.room.match ? randomUUID() : undefined
     for (const [selfId, { peer }] of this.members) peer?.write({ type: 'state', selfId, room: this.room, base: this.base })
   }
 
+  private broadcastLoading() {
+    if (!this.base || this.room.phase !== 'loading') return this.broadcast()
+    this.cancelLoadingNotice()
+    const { players, ready, loading, ping } = this.room
+    const message: LoadingNotice = {
+      type: 'loading', base: this.base,
+      ready: ready.map(id => players.findIndex(p => p.id === id)),
+      loading: players.map(p => loading?.[p.id] ?? null),
+      ping: players.map(p => ping[p.id])
+    }
+    for (const { peer } of this.members.values()) peer?.write(message)
+  }
+
   private broadcastLive() {
+    if (this.room.phase === 'loading') return this.broadcastLoading()
     const { match, players, ping, scores, teamScores } = this.room
     if (!this.base || !match || this.room.phase !== 'playing') return this.broadcast()
     // A player can leave a running match and still have a score. A computer
@@ -229,7 +243,7 @@ export class Party {
     reports[id] = report
     this.advanced()
     // Share one timer across both stages and all seats. A burst cannot postpone delivery.
-    this.loadingNotice ??= setTimeout(() => this.broadcast(), 1000)
+    this.loadingNotice ??= setTimeout(() => this.broadcastLoading(), 1000)
   }
 
   private advanced() {
@@ -334,6 +348,8 @@ export class Party {
         this.advanced()
         room.ready.push(id)
         this.tryStart()
+        this.broadcastLoading()
+        return
       }
       this.broadcast()
       return
