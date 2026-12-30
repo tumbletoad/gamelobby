@@ -19,7 +19,11 @@ test('two hosts may share a build, but publishing cannot replace their files', a
   const first = claimBuild(dist, 'host')!
   const second = claimBuild(dist, 'host')!
   try {
-    assert.throws(() => claimBuild(dist, 'build'), /Stop the running/)
+    assert.throws(() => claimBuild(dist, 'build'), error => {
+      assert.match(String(error), /Stop the running/)
+      assert.ok(String(error).includes('process ' + process.pid + ' and .audit/gamelobby-host-' + process.pid + '-'))
+      return true
+    })
     first()
     assert.throws(() => claimBuild(dist, 'build'), /Stop the running/)
   } finally { first(); second() }

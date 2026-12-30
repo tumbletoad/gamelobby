@@ -33,9 +33,10 @@ export function claimBuild(dist: string, role: 'host' | 'build') {
           continue
         }
       }
-      throw new Error(match[1] === 'host'
+      const reason = match[1] === 'host'
         ? 'Stop the running GameLobby host before rebuilding. Its current files are unchanged.'
-        : 'A GameLobby build is being published. Try again when it finishes.')
+        : 'A GameLobby build is being published. Try again when it finishes.'
+      throw new Error(reason + ' Check process ' + match[2] + ' and .audit/' + other)
     }
     process.once('exit', release)
     return release
