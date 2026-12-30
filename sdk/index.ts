@@ -1,7 +1,7 @@
 import type { Match, Settings } from './catalog'
 
 export * from './catalog'
-export type { Authority, AuthorityFactory, AuthorityOutput } from './authority'
+export type { Authority, AuthorityFactory, AuthorityOutput, ComputerPlayer } from './authority'
 
 export interface GameSession {
   selfId: string
