@@ -11,54 +11,72 @@ export function Confirm({ ask, onConfirm, children, icon, kind, label, disabled 
 }) {
   const [asking, setAsking] = useState(false)
   const button = useRef<HTMLElement | null>(null)
+  // A withdrawn question can stay in view for the rest of a press. It no longer acts from the moment this is false.
+  const open = useRef(false)
+  const rushed = useRef(false)
   if (asking && disabled) setAsking(false)
   useLayoutEffect(() => {
     if (!asking) return
-    const forget = () => setAsking(false)
-    // The shorter label moves its neighbours, and the button itself changes what it does. So a press that has begun
-    // reaches its button first, however long it is held. A touch clicks a moment after its release.
-    let pressed: 'here' | 'elsewhere' | '' = '', late = false
+    const began = performance.now()
+    const presses = new Set<number>(), space = -1
+    let late = false, here = false
     let settling: ReturnType<typeof setTimeout> | undefined
-    const timer = setTimeout(() => { late = true; if (!pressed) forget() }, 4000)
-    const settle = () => {
+    const forget = () => { open.current = false; setAsking(false) }
+    // The shorter label moves its neighbours, so a press that has begun reaches its button first.
+    const close = () => { open.current = false; if (!presses.size) forget() }
+    const rest = setTimeout(() => { late = true; if (!presses.size || !here) close() }, 4000)
+    // A release over the game never arrives here.
+    const limit = setTimeout(forget, 9000)
+    const press = (id: number, target: EventTarget | null) => {
       clearTimeout(settling)
-      if (late || pressed === 'elsewhere') forget()
-      pressed = ''
+      presses.add(id)
+      here = !!button.current?.contains(target as Node)
+      if (!here) close()
     }
-    const press = ({ target }: Event) => {
-      settle()
-      pressed = button.current?.contains(target as Node) ? 'here' : 'elsewhere'
+    // A touch clicks a moment after its release.
+    const release = (id: number) => {
+      clearTimeout(settling)
+      settling = setTimeout(() => {
+        presses.delete(id)
+        if (late || !open.current) close()
+      }, 100)
     }
-    const release = () => { clearTimeout(settling); settling = setTimeout(settle, 100) }
-    // Safari gives a clicked button no focus, or gives it to a panel around it. So listen everywhere.
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      event.stopPropagation()
-      forget()
-    }
-    const moved = ({ target }: FocusEvent) => { if (!pressed && !(target as Node).contains(button.current)) forget() }
-    const listeners = new AbortController(), { signal } = listeners
-    window.addEventListener('keydown', escape, { capture: true, signal })
-    window.addEventListener('focusin', moved, { signal })
-    window.addEventListener('pointerdown', press, { capture: true, signal })
-    window.addEventListener('pointerup', release, { capture: true, signal })
-    window.addEventListener('pointercancel', release, { capture: true, signal })
+    const listeners = new AbortController(), options = { capture: true, signal: listeners.signal }
+    window.addEventListener('pointerdown', event => {
+      rushed.current = event.pointerType === 'touch' && performance.now() - began < 500
+      press(event.pointerId, event.target)
+    }, options)
+    window.addEventListener('pointerup', event => release(event.pointerId), options)
+    window.addEventListener('pointercancel', event => release(event.pointerId), options)
+    window.addEventListener('keydown', event => {
+      rushed.current = false
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        close()
+      } else if (event.key === ' ' && !event.repeat) press(space, event.target)
+    }, options)
     // Space clicks when it is let go.
-    window.addEventListener('keydown', event => { if (event.key === ' ' && !event.repeat) press(event) }, { capture: true, signal })
-    window.addEventListener('keyup', event => { if (event.key === ' ') release() }, { capture: true, signal })
-    window.addEventListener('blur', forget, { signal })
-    return () => { clearTimeout(timer); clearTimeout(settling); listeners.abort() }
+    window.addEventListener('keyup', event => { if (event.key === ' ') release(space) }, options)
+    // Safari gives a clicked button no focus, or gives it to a panel around it. So listen everywhere.
+    window.addEventListener('focusin', event => { if (!(event.target as Node).contains(button.current)) close() }, options)
+    window.addEventListener('blur', event => { if (event.target === window) forget() }, options)
+    return () => {
+      for (const timer of [rest, limit, settling]) clearTimeout(timer)
+      listeners.abort()
+    }
   }, [asking])
   return (
     <Button kind={kind} icon={icon} disabled={disabled} label={asking ? undefined : label} class={asking ? 'asking' : ''}
       onClick={event => {
-        // Nobody read the question between the two clicks of a double-click, or while holding Enter.
+        // Nobody read the question between the two clicks of a double-click, two quick taps, or while holding Enter.
         if (event.detail > 1) return
-        if (asking) return onConfirm()
+        if (asking) return rushed.current ? undefined : open.current ? onConfirm() : setAsking(false)
         button.current = event.currentTarget as HTMLElement
         withdraw()
-        withdraw = () => setAsking(false)
+        withdraw = () => { open.current = false; setAsking(false) }
+        open.current = true
+        rushed.current = false
         setAsking(true)
       }}>
       {asking ? ask : children}
