@@ -1,7 +1,7 @@
 // Drives the real interface, server and sandbox with two sample games.
 // node --import tsx tests/app/lobby.ts [--only=party,keys]
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -22,11 +22,30 @@ manifest.maps[0].fill = 'bots'
 Object.assign(manifest.maps[1], { minPlayers: 2, teamBalance: { target: 'equal', fill: 'crew' } })
 await writeFile(orbit, JSON.stringify(manifest))
 await stage(join(out, 'dist'), games)
-const service = spawn(process.execPath, [join(out, 'dist/server.mjs')], {
-  env: { ...process.env, HOST: '127.0.0.1', PORT: '0' }, stdio: ['ignore', 'pipe', 'inherit']
-})
-let base = ''
 let browser: Browser
+const running = new Set<ChildProcess>()
+
+/** Every scenario has a server of its own. A server runs one game less than it has processors, so scenarios that share one
+ *  can take each other's place. It sees the same few processors here on every computer. */
+async function serve(processors = 4) {
+  const few = `import os from 'node:os'; import { syncBuiltinESMExports } from 'node:module'; os.availableParallelism = () => ${processors}; syncBuiltinESMExports()`
+  const service = spawn(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(few), join(out, 'dist/server.mjs')], {
+    env: { ...process.env, HOST: '127.0.0.1', PORT: '0' }, stdio: ['ignore', 'pipe', 'inherit']
+  })
+  running.add(service)
+  const ended = once(service, 'exit').then(() => { running.delete(service) })
+  const [line] = await Promise.race([once(service.stdout, 'data'), ended.then(() => { throw new Error('The server exited') })])
+  const base = String(line).trim().split(/\s+/).at(-1)!
+  const open = (name = '', url = base) => visit(name, url)
+  async function create(name: string, gameName = 'Signal') {
+    const page = await open(name)
+    await page.locator('.game', { hasText: gameName }).getByRole('button', { name: 'Create party' }).click()
+    await heading(page, 'Your party').waitFor()
+    return page
+  }
+  return { base, open, create, close: () => { service.kill(); return ended } }
+}
+type Host = Awaited<ReturnType<typeof serve>>
 
 let failed = false
 
@@ -34,7 +53,7 @@ const button = (page: Page, name: string | RegExp) => page.getByRole('button', {
 const heading = (page: Page, name: string | RegExp) => page.getByRole('heading', { name, exact: true })
 const game = (page: Page) => page.frameLocator('iframe')
 
-async function open(name = '', url = base) {
+async function visit(name: string, url: string) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
   if (engine === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const page = await context.newPage()
@@ -45,15 +64,9 @@ async function open(name = '', url = base) {
   if (name) await page.getByLabel('Your name').fill(name)
   return page
 }
-async function create(name: string, gameName = 'Signal') {
-  const page = await open(name)
-  await page.locator('.game', { hasText: gameName }).getByRole('button', { name: 'Create party' }).click()
-  await heading(page, 'Your party').waitFor()
-  return page
-}
 async function invite(host: Page, name: string) {
   const link = await host.getByLabel('Invite link').inputValue()
-  const page = await open(name, link)
+  const page = await visit(name, link)
   await button(page, 'Join party').click()
   await heading(page, /'s party$/).waitFor()
   await host.locator('.board .name', { hasText: name }).waitFor()
@@ -64,13 +77,21 @@ async function chooseMap(host: Page, name: string, index = 0) {
   await host.getByRole('dialog').locator('.choice', { hasText: name }).nth(index).click()
   await button(host, 'Use this map').click()
 }
-const playing = (page: Page) => game(page).locator('body[data-started="true"]').waitFor({ timeout: 15_000 })
+/** Waits for the game to start. Without it, what the page says instead is the reason. */
+async function playing(page: Page) {
+  try {
+    await game(page).locator('body[data-started="true"]').waitFor({ timeout: 15_000 })
+  } catch (cause) {
+    const shown = await page.locator('h1, .notice, [role=alert], .loading > .step, .loading li').allInnerTexts()
+    throw new Error('The game did not start. The page says: ' + shown.join(' | ').replaceAll('\n', ' '), { cause })
+  }
+}
 
 // Safari on a Mac passes over buttons unless Option is held.
 const tabKey = engine === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab'
 
-const scenarios: Record<string, () => Promise<void>> = {
-  async party() {
+const scenarios: Record<string, (host: Host) => Promise<void>> = {
+  async party({ create }) {
     const host = await create('Morgan')
     await button(host, 'Copy link').click()
     await button(host, 'Copied').waitFor()
@@ -132,8 +153,30 @@ const scenarios: Record<string, () => Promise<void>> = {
     assert.equal(await guest.locator('iframe').count(), 0)
   },
 
+  /** A computer with two processors has room for one game. The next party hears why it has to wait, and can start after that. */
+  async crowded() {
+    const { create, close } = await serve(2)
+    try {
+      const first = await create('Ilse'), second = await create('Joost')
+      await button(first, 'Launch').click()
+      await playing(first)
+      await button(second, 'Launch').click()
+      await second.getByText('The host is running too many games. Try again after a round ends.').waitFor()
+      await heading(second, 'Your party').waitFor()
+      assert.equal(await first.locator('iframe').count(), 1, 'the running game goes on')
+      await button(first, 'End match').click()
+      await button(first, 'End for everyone?').click()
+      await heading(first, 'Your party').waitFor()
+      await button(second, 'Launch').click()
+      await playing(second)
+      assert.equal(await second.getByText('running too many games').count(), 0)
+    } finally {
+      await close()
+    }
+  },
+
   /** The line beside Launch says who else will play, for as long as that is true. */
-  async bots() {
+  async bots({ create }) {
     const line = (page: Page, text: string) => page.locator('.launch').getByText(text, { exact: true }).waitFor()
     const plain = await create('Noor')
     await line(plain, 'Ready to launch.')
@@ -163,7 +206,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     assert.equal(await host.locator('.launch').getByText(/bot/).count(), 0)
   },
 
-  async teams() {
+  async teams({ create }) {
     const canCapture = engine !== 'webkit' || await checkWebKitPointer(browser)
     if (!canCapture) console.log('SKIP  WebKit denied pointer lock even outside the game.')
     const host = await create('Kit', 'Orbit')
@@ -261,7 +304,7 @@ const scenarios: Record<string, () => Promise<void>> = {
   },
 
   /** Answers arrive late and in order, as they do from a friend across town. */
-  async delays() {
+  async delays({ base, create }) {
     const context = await browser.newContext()
     const page = await context.newPage()
     let delay = 0
@@ -322,7 +365,7 @@ const scenarios: Record<string, () => Promise<void>> = {
   },
 
   /** Fetching a game ahead stays out of the way and never asks for a map. */
-  async ahead() {
+  async ahead({ base, open }) {
     const page = await open('Ties')
     const asked: string[] = []
     page.on('request', request => asked.push(new URL(request.url()).pathname))
@@ -417,7 +460,7 @@ const scenarios: Record<string, () => Promise<void>> = {
   },
 
   /** A friend can fetch the game while waiting. Nothing is fetched for them, whatever the host picks. */
-  async waiting() {
+  async waiting({ base, open, create }) {
     const host = await create('Bram')
     const link = await host.getByLabel('Invite link').inputValue()
     const page = await open('Lotte')
@@ -571,7 +614,7 @@ const scenarios: Record<string, () => Promise<void>> = {
   },
 
   /** A browser that saves nothing says so where the player is, and never claims otherwise. */
-  async unsaved() {
+  async unsaved({ base, create }) {
     const page = await create('Roos')
     await button(page, 'Launch').click()
     await playing(page)
@@ -639,7 +682,7 @@ const scenarios: Record<string, () => Promise<void>> = {
   },
 
   /** On a computer with several networks the host picks the one the friends are on. */
-  async networks() {
+  async networks({ base, create }) {
     const context = await browser.newContext()
     if (engine === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write'])
     await context.addInitScript('globalThis.__name = value => value')
@@ -748,7 +791,7 @@ const scenarios: Record<string, () => Promise<void>> = {
   },
 
   /** The switch for friends elsewhere exists only with a relay, and only for whoever made the party. */
-  async internet() {
+  async internet({ base }) {
     const context = await browser.newContext()
     // The test runner wraps named functions in a helper the page does not have.
     await context.addInitScript('globalThis.__name = value => value')
@@ -882,7 +925,7 @@ const scenarios: Record<string, () => Promise<void>> = {
   },
 
   /** A friend with a one-use link. The relay is a stand-in here, the party behind it is real. */
-  async guest() {
+  async guest({ base, create }) {
     const host = await create('Jip')
     const code = (await host.evaluate(() => location.hash)).slice(-8)
     const { revision } = await (await fetch(base + 'catalog.json')).json()
@@ -1173,7 +1216,7 @@ const scenarios: Record<string, () => Promise<void>> = {
   },
 
   /** Two windows of one browser share the history, but each stays its own player. */
-  async windows() {
+  async windows({ base }) {
     const context = await browser.newContext()
     const [one, two] = [await context.newPage(), await context.newPage()]
     for (const [page, name] of [[one, 'Fenna'], [two, 'Guus']] as const) {
@@ -1215,7 +1258,7 @@ const scenarios: Record<string, () => Promise<void>> = {
   },
 
   /** A player who was away when the round began has nothing to remember. */
-  async absent() {
+  async absent({ create }) {
     const host = await create('Pim')
     const guest = await (await browser.newContext()).newPage()
     let away = false
@@ -1245,7 +1288,7 @@ const scenarios: Record<string, () => Promise<void>> = {
   },
 
   /** What goes wrong for someone who is here for the first time. */
-  async first() {
+  async first({ base, open, create }) {
     const cut = await open('', base + '#join=ABC')
     await cut.getByRole('alert').filter({ hasText: 'This invitation is incomplete.' }).waitFor()
     assert.equal(new URL(cut.url()).hash, '')
@@ -1386,7 +1429,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     assert.equal(asked.length, 3, 'nothing asks between rounds')
   },
 
-  async refusals() {
+  async refusals({ open, create }) {
     const page = await open()
     // The host updates between the page and its list of games.
     await page.route('**/catalog.json', async route => {
@@ -1430,7 +1473,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     await heading(heir, 'Your party').waitFor()
   },
 
-  async interruption() {
+  async interruption({ create }) {
     const host = await create('Wim')
     const context = await browser.newContext()
     const guest = await context.newPage()
@@ -1477,7 +1520,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     await heading(guest, 'Your party').waitFor()
   },
 
-  async keys() {
+  async keys({ open }) {
     const page = await open('Luc')
     await button(page, 'Settings').click()
     const tap = page.getByRole('button', { name: /^Tap:/ }).first()
@@ -1519,7 +1562,7 @@ const scenarios: Record<string, () => Promise<void>> = {
   },
 
   /** From a cold start to a running match without a mouse. */
-  async keyboard() {
+  async keyboard({ open }) {
     const page = await open()
     const press = async (...keys: string[]) => { for (const key of keys) await page.keyboard.press(key) }
     async function reach(name: string) {
@@ -1549,27 +1592,35 @@ const scenarios: Record<string, () => Promise<void>> = {
 }
 
 const only = process.argv.find(arg => arg.startsWith('--only='))?.slice(7).split(',')
+const unknown = only?.filter(name => !Object.hasOwn(scenarios, name))
+if (unknown?.length) {
+  await rm(out, { recursive: true, force: true })
+  console.error(`No scenario is called "${unknown.join('", "')}". Choose from ${Object.keys(scenarios).join(', ')}.`)
+  process.exit(2)
+}
 const chosen = Object.keys(scenarios).filter(name => !only || only.includes(name))
 async function check(name: string) {
+  const host = await serve()
   try {
-    await scenarios[name]!()
+    await scenarios[name]!(host)
     console.log('PASS ', name)
   } catch (error) {
     failed = true
     console.error('FAIL ', name, error)
+  } finally {
+    await host.close()
   }
 }
 try {
-  const died = once(service, 'exit').then(() => { throw new Error('The server exited') })
-  const [line] = await Promise.race([once(service.stdout, 'data'), died])
-  base = String(line).trim().split(/\s+/).at(-1)!
   browser = await launch()
-  await Promise.all(chosen.filter(name => name !== 'teams').map(check))
+  // Three at a time, each with its own server and windows, also fit a small computer.
+  const queue = chosen.filter(name => name !== 'teams')
+  await Promise.all(Array.from({ length: 3 }, async () => { for (let name; name = queue.shift();) await check(name) }))
   // Capturing the mouse needs the focus, which other windows would take.
   if (chosen.includes('teams')) await check('teams')
 } finally {
   await browser!?.close()
-  service.kill()
+  for (const service of running) service.kill()
   await rm(out, { recursive: true, force: true })
 }
 process.exit(failed ? 1 : 0)
