@@ -46,7 +46,8 @@ export function Downloads({ lobby, state: { catalog, saving, cores, files, deskt
       <div class="setting">
         <div>
           <span>Game files</span>
-          <p>{held?.persistent === false ? 'Kept until you close this window.' : 'Kept so a map you played opens faster.'} Clearing them only means a new download.</p>
+          <p>{held?.persistent === false ? 'Kept until you close this window.' : 'Kept so a map you played opens faster.'} {desktop
+            ? 'The app has its own copy, so clearing them costs no download.' : 'Clearing them only means a new download.'}</p>
           {failed && <p class="mistake" role="alert">The files could not be cleared. Close other GameLobby windows and try again.</p>}
         </div>
         <div class="row">

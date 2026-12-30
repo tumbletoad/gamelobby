@@ -15,7 +15,9 @@ export function Confirm({ ask, onConfirm, children, icon, kind, label, disabled 
   useLayoutEffect(() => {
     if (!asking) return
     const forget = () => setAsking(false)
-    const timer = setTimeout(forget, 4000)
+    let pressed = false
+    // The shorter label moves its neighbours. A press on one of them has to reach it first, also when time runs out meanwhile.
+    let timer = setTimeout(() => { if (pressed) timer = setTimeout(forget, 1000); else forget() }, 4000)
     // Safari gives a clicked button no focus, or gives it to a panel around it. So listen everywhere.
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
@@ -23,8 +25,6 @@ export function Confirm({ ask, onConfirm, children, icon, kind, label, disabled 
       event.stopPropagation()
       forget()
     }
-    // The shorter label moves its neighbours. A press on one of them has to reach it first.
-    let pressed = false
     const press = ({ target }: PointerEvent) => { pressed = !button.current?.contains(target as Node) }
     const release = () => { if (pressed) setTimeout(forget) }
     const moved = ({ target }: FocusEvent) => { if (!pressed && !(target as Node).contains(button.current)) forget() }

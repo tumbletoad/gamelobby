@@ -1029,6 +1029,18 @@ const scenarios: Record<string, () => Promise<void>> = {
     await guest.getByRole('complementary', { name: 'Preferences' }).waitFor(soon)
     await button(guest, 'Leave').waitFor(soon)
     await button(guest, 'Close').click()
+    // Also when the question runs out of time during the press.
+    await button(guest, 'Leave').click()
+    const target = (await button(guest, 'Preferences').boundingBox())!
+    await guest.mouse.move(target.x + target.width / 2, target.y + target.height / 2)
+    await guest.waitForTimeout(3600)
+    await button(guest, 'Leave the party?').waitFor()
+    await guest.mouse.down()
+    await guest.waitForTimeout(700)
+    await guest.mouse.up()
+    await guest.getByRole('complementary', { name: 'Preferences' }).waitFor(soon)
+    await button(guest, 'Leave').waitFor(soon)
+    await button(guest, 'Close').click()
 
     // The browser asks before a reload ends the round here. After that only the next round is open.
     const asked: string[] = []
