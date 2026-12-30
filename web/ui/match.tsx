@@ -47,7 +47,7 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
         {isHost && <Confirm kind="quiet" icon="stop" ask="End for everyone?" disabled={link !== 'online'} onConfirm={() => lobby.send({ type: 'return' })}>End match</Confirm>}
         <Confirm kind="quiet" icon="leave" ask="Leave the party?" onConfirm={lobby.leave}>Leave</Confirm>
       </header>
-      {room.phase === 'loading' && <Loading room={room} match={match} state={state} values={lobby.localSettings(match.gameId)} />}
+      {room.phase === 'loading' && <Loading key={match.id} room={room} match={match} state={state} values={lobby.localSettings(match.gameId)} />}
       {interrupted && (
         <main class="loading"><Notice text="The game stopped on this device. You can stay for the result or leave." /></main>
       )}
@@ -85,6 +85,10 @@ function Sheet({ lobby, sharing, unsaved, gameId, fields, onClose }: { lobby: Lo
   )
 }
 
+/** How long the preparation may stand still before the lobby says that this happens. */
+const patience = 10_000
+const calm = 'This can take a while on some devices.'
+
 /** Covers the game until everyone is ready, so no game needs a loading screen of its own. */
 function Loading({ room, match, state: { catalog, progress, preparation, selfId }, values }:
   { room: Room; match: Match; state: State; values: Settings }) {
@@ -98,6 +102,17 @@ function Loading({ room, match, state: { catalog, progress, preparation, selfId 
   const done = !!self && ready(self)
   const words = stageText(own)
   const share = done ? 100 : own.percent
+  // Where the preparation is, and where it last stood still for long. Any progress makes these differ.
+  const at = own.step === 'prepare' && !done ? `${own.percent}` : ''
+  const [stuck, setStuck] = useState('')
+  useEffect(() => {
+    if (!at) return
+    const timer = setTimeout(() => setStuck(at), patience)
+    return () => clearTimeout(timer)
+  }, [at])
+  const slow = !!at && at === stuck
+  const step = done ? 'Ready. Waiting for the others.' : words === 'Preparing' ? 'Preparing the map' : words
+  const still = 'Still preparing the map'
   /** This device knows more about itself than the room does. */
   function status(player: Player): string {
     if (ready(player)) return 'Ready'
@@ -120,9 +135,12 @@ function Loading({ room, match, state: { catalog, progress, preparation, selfId 
           and a new bar is the only way to that: Preact turns a value it takes away into 0. */}
       <progress key={own.step + (share === undefined)} max={100} value={share} aria-label={own.step === 'download' ? 'Download' : 'Preparation'} />
       <p class="step">
-        <span role="status">{done ? 'Ready. Waiting for the others.' : words === 'Preparing' ? 'Preparing the map' : words}</span>
+        <span role={stuck ? undefined : 'status'}>{slow ? still : step}</span>
         {!done && stagePercent(own) && `, ${stagePercent(own)}`}
       </p>
+      <p class="note calm">{slow && calm}</p>
+      {/* From the first standstill on this speaks for the line above: a screen reader hears it once, however often it returns. */}
+      <span class="heard" role="status">{stuck && (slow || (at && own.percent !== 100) ? `${still}. ${calm}` : step)}</span>
       <ul>
         {match.players.map(player => (
           <li key={player.id} class={ready(player) ? 'ready' : ''}>

@@ -963,7 +963,8 @@ img {
 }
 
 /* Still there for a screen reader, which counts the columns. */
-.stacked :is(thead, td:empty) {
+.stacked :is(thead, td:empty),
+.loading > .heard {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -1453,6 +1454,12 @@ progress:indeterminate::-moz-progress-bar {
 
 .loading progress {
   margin-top: 8px;
+}
+
+/* Holds its line while it is empty, so nothing moves when it speaks. */
+.loading > .calm {
+  min-height: 1lh;
+  margin-top: -10px;
 }
 
 .loading ul {
