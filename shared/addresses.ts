@@ -34,7 +34,3 @@ export function lanNetworks(interfaces: NodeJS.Dict<NetworkInterfaceInfo[]>): La
   }
   return networks.sort((a, b) => rank(a) - rank(b))
 }
-
-export function lanAddresses(interfaces: NodeJS.Dict<NetworkInterfaceInfo[]>) {
-  return lanNetworks(interfaces).map(network => network.address)
-}

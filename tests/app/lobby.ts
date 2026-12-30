@@ -602,6 +602,115 @@ const scenarios: Record<string, () => Promise<void>> = {
     assert.equal(await record.isChecked(), false, 'an unsaved choice still holds here')
   },
 
+  /** On a computer with several networks the host picks the one the friends are on. */
+  async networks() {
+    const context = await browser.newContext()
+    if (engine === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await context.addInitScript('globalThis.__name = value => value')
+    await context.addInitScript(() => {
+      const listeners: ((state: unknown) => void)[] = []
+      Object.assign(window, { tell: (state: unknown) => listeners.forEach(listener => listener(state)), gamelobby: {
+        platform: 'win32', version: 'test', sharing: async () => ({ on: false, addresses: [], port: null, error: null }),
+        onSharing(listener: (state: unknown) => void) { listeners.push(listener); return () => {} },
+        setTheme() {}, setPlaying() {}, leaveHost: async () => {},
+        // Answers at once, unless the test holds it.
+        copy: (text: string) => new Promise<void>((done, fail) => {
+          Object.assign(window, { asked: text, done, fail })
+          if (!('hold' in window)) done()
+        }),
+        resolveInvite: async (text: string) => ({ ok: true, socketUrl: location.origin.replace('http', 'ws') + '/ws', code: text.slice(-8) })
+      } })
+    })
+    const page = await context.newPage()
+    page.setDefaultTimeout(8000)
+    page.on('pageerror', error => { failed = true; console.error('FAIL  networks', error.message) })
+    await page.goto(base)
+    await page.getByLabel('Your name').fill('Noor')
+    await page.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+    await heading(page, 'Your party').waitFor()
+    const home = { address: '192.168.1.20', name: 'Wi-Fi', kind: 'network', subnet: '192.168.1.0/24' }
+    const cable = { address: '10.0.0.5', name: 'Ethernet', kind: 'network', subnet: '10.0.0.0/24' }
+    const tunnel = { address: '100.101.102.103', name: 'wg0', kind: 'vpn', subnet: '100.101.102.103/32' }
+    const tell = (...networks: (typeof home)[]) => page.evaluate(state => (window as unknown as { tell(state: object): void }).tell(state),
+      { on: true, addresses: networks.map(network => network.address), port: 4200, error: null, ...networks.length > 1 && { networks } })
+    const link = page.getByLabel('Invite link'), list = page.getByRole('combobox', { name: 'Network for link', exact: true })
+    const leads = (address: string) => page.waitForFunction(start => document.querySelector<HTMLInputElement>('.invite input[readonly]')?.value.startsWith(start), `http://${address}:4200/#join=`)
+    await tell(home)
+    await leads(home.address)
+    assert.equal(await list.count(), 0, 'one network leaves nothing to choose')
+    await tell(home, cable, tunnel)
+    assert.deepEqual(await list.locator('option').allTextContents(), ['Wi-Fi, 192.168.1.20', 'Ethernet, 10.0.0.5', 'wg0 (VPN or tunnel), 100.101.102.103'])
+    await leads(home.address)
+    await button(page, 'Copy link').click()
+    await button(page, 'Copied').waitFor()
+    assert.equal(await page.evaluate(() => (window as unknown as { asked: string }).asked), await link.inputValue())
+    await list.selectOption(cable.subnet)
+    await leads(cable.address)
+    await button(page, 'Copy link').waitFor({ timeout: 1000 })
+    // Back within the time "Copied" stays: it was about an earlier press, not about this link now.
+    await list.selectOption(home.subnet)
+    await leads(home.address)
+    assert.equal(await button(page, 'Copied').count(), 0)
+    // The link changes while the copy is under way. Neither answer may say or do anything afterwards.
+    await page.evaluate("window.hold = true; window.fallbacks = 0; document.execCommand = () => { fallbacks++; return false }")
+    for (const answer of ['done()', 'fail(new Error())']) {
+      await button(page, 'Copy link').click()
+      await list.selectOption(cable.subnet)
+      await leads(cable.address)
+      await page.evaluate(answer)
+      await page.waitForTimeout(100)
+      assert.equal(await button(page, 'Copied').count(), 0)
+      assert.equal(await page.getByText('Link selected.').count(), 0)
+      await list.selectOption(home.subnet)
+      await leads(home.address)
+    }
+    assert.equal(await page.evaluate('fallbacks'), 0, 'a late refusal does not copy the next link')
+    await button(page, 'Copy link').click()
+    await page.evaluate('fail(new Error())')
+    await page.getByText('Link selected.').waitFor()
+    await list.selectOption(cable.subnet)
+    await page.getByText('Link selected.').waitFor({ state: 'detached' })
+    await page.evaluate('delete window.hold')
+    // The same network under a new address is still the choice.
+    await tell(home, { ...cable, address: '10.0.0.77' }, tunnel)
+    await leads('10.0.0.77')
+    await tell(home, cable, tunnel)
+    await leads(cable.address)
+    // The chosen network goes away and comes back.
+    await button(page, 'Copy link').click()
+    await button(page, 'Copied').waitFor()
+    await tell(home, tunnel)
+    await leads(home.address)
+    await button(page, 'Copy link').waitFor({ timeout: 1000 })
+    assert.equal(await list.inputValue(), home.subnet)
+    await tell(tunnel)
+    await leads(tunnel.address)
+    await tell(home, cable)
+    await leads(cable.address)
+    assert.equal(await list.inputValue(), cable.subnet)
+    // Sharing again and another party both begin with the default.
+    await page.evaluate(() => (window as unknown as { tell(state: object): void }).tell({ on: false, addresses: [], port: null, error: null }))
+    await list.waitFor({ state: 'detached' })
+    await tell(home, cable)
+    await leads(home.address)
+    await list.selectOption(cable.subnet)
+    await leads(cable.address)
+    await button(page, 'Leave').click()
+    await button(page, 'Leave the party?').click()
+    await page.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+    await leads(home.address)
+    assert.equal(await list.inputValue(), home.subnet)
+    // In a friend's party the link is theirs, whatever this computer shares.
+    const friend = await create('Morgan')
+    await button(page, 'Leave').click()
+    await button(page, 'Leave the party?').click()
+    await page.getByLabel('Join a friend').fill('http://192.168.7.7:4200/' + await friend.evaluate(() => location.hash))
+    await button(page, 'Join').click()
+    await heading(page, "Morgan's party").waitFor()
+    await leads('192.168.7.7')
+    assert.equal(await list.count(), 0)
+  },
+
   /** The switch for friends elsewhere exists only with a relay, and only for whoever made the party. */
   async internet() {
     const context = await browser.newContext()

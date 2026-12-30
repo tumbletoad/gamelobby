@@ -78,7 +78,7 @@ const stats = Object.fromEntries(Object.entries(scores).map(([id, n]) => [id, { 
 
 const alone: State = {
   catalog, page: 'games', link: 'offline', room: null, selfId: '', invited: '', inviteUrl: '', hosting: false, problem: '', progress: 0, preparation: null, saving: null, interrupted: false,
-  profile: { name: 'Morgan', theme: 'light', fullscreen: true, games: {} }, rounds: [], recording: true, unsaved: false, cores: [], ready: '', files: 0, desktop: null, sharing: null,
+  profile: { name: 'Morgan', theme: 'light', fullscreen: true, games: {} }, rounds: [], recording: true, unsaved: false, cores: [], ready: '', files: 0, desktop: null, sharing: null, network: '',
   internet: null, created: false, guest: null
 }
 const inParty = (value: Room, patch: Partial<State> = {}): State => ({
@@ -141,6 +141,8 @@ export const states: Record<string, State> = {
   'settings-failed': { ...alone, cores: ['arena'], page: 'settings', catalog: shelf, saving: { gameId: 'circuit', party: false, progress: 0, state: 'failed' } },
   'party-alone': inParty(room(1), { desktop, hosting: true, inviteUrl: '', sharing: { on: false, addresses: [], port: null, error: null } }),
   'party-teams': inParty(team, { desktop, hosting: true, sharing: { on: true, addresses: ['192.168.1.20'], port: 4200, error: null } }),
+  'party-networks': inParty(team, { ...hosting, network: '10.20.30.0/24', inviteUrl: 'http://10.20.30.40:4200/#join=QK7MX2RD', sharing: { on: true, addresses: ['192.168.1.20', '10.20.30.40', '100.101.102.103'], port: 4200, error: null, networks: [
+    { address: '192.168.1.20', name: 'Wi-Fi', kind: 'network', subnet: '192.168.1.0/24' }, { address: '10.20.30.40', name: 'Ethernet at the office behind the desk', kind: 'network', subnet: '10.20.30.0/24' }, { address: '100.101.102.103', name: 'Tailscale', kind: 'vpn', subnet: '100.101.102.103/32' }] } }),
   'guest-link': { ...alone, catalog: { ...catalog, revision: '', games: [] }, guest: { host: unbroken, used: false }, problem: 'The party did not answer. Try again in a moment.' },
   'guest-used': { ...alone, guest: { host: internet.operator, used: true }, problem: 'The host stopped Internet sharing.' },
   'guest-party': inParty(team, { selfId: 'p1', inviteUrl: '', guest: { host: internet.operator, used: true } }),

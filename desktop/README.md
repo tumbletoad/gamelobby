@@ -56,7 +56,11 @@ The tests need no lobby build and no Arena. They use `playwright-core` and `ws` 
 
 A browser on such a link has no WebGPU, because plain HTTP is not a [secure context](https://developer.mozilla.org/en-US/docs/Web/API/GPU). Games then use WebGL 2. The desktop app has both.
 
-A computer can have several addresses, for example through a VPN. The app offers the likeliest one. If a friend gets no answer, check that both are on the same network and not on a guest network that keeps devices apart. The link does not work across the internet.
+A computer can be on several networks, for example by cable, Wi-Fi and a VPN. The app then shows a **Network for link** list above the link and starts with the likeliest one. Pick the network your friend is on, and copy the link again. Two connections to the same network count as one. Adapters of virtual machines are only listed when there is no ordinary network.
+
+The list only changes the address in the link. It does not limit who can connect. While **Open to your network** is on, GameLobby listens on every IPv4 network of this computer, including a VPN and networks the list leaves out, as far as the firewall allows. To listen on one address only, set `GAMELOBBY_SHARE_HOST` to it before you start the app.
+
+If a friend gets no answer, check that both are on the same network and not on a guest network that keeps devices apart. The link does not work across the internet.
 
 ### Over the internet
 
@@ -71,7 +75,7 @@ A party you made then shows **Invite over the internet**. Each **Copy one-use li
 ## Trust model
 
 - **The window only shows this computer's lobby.** The page and every game come from `http://127.0.0.1`. A friend's host supplies messages, never code. Other navigation, popups and requests are refused.
-- **The server listens on loopback.** Sharing opens a separate listener that forwards TCP to it. Turning it off stops new connections and keeps current ones, so remove a player to end theirs. It is plain HTTP, so share on a network you trust.
+- **The server listens on loopback.** Sharing opens a separate listener that forwards TCP to it. Turning it off stops new connections and keeps current ones, so remove a player to end theirs. It is plain HTTP and by default open on every IPv4 network of the computer, so share only when you trust them all.
 - **One friend at a time.** The app reads `/catalog.json` from the host in an invitation without following redirects and compares the revision. Only then may the page open `/ws` on that host. A document's policy cannot change after it loads, so it admits `ws:` and `wss:`, and the main process refuses every address but the friend's. Leaving or reloading ends the permission. The comparison shows that both sides run the same build. It does not prove who answers, so only open invitations from people you trust.
 - **A relay sees what passes.** Its operator can read names, IP addresses and match data, and both sides read that before they start. The key stays in the main process and the server. The page never sees the key or a link, and a link goes only to the clipboard. Only the app's own page can open a party to a relay, never a guest on the network.
 - **Games get nothing.** The bridge exists only in the page itself. The main process checks the sender and the arguments of each call. Of all web permissions only pointer lock and fullscreen are granted. The app takes WebRTC away from the page and the game, because a policy cannot forbid it and it opens ports on the network. This prevents accidents, not intent: a game could still reach it through a blank frame of its own, and in a browser it is simply there. Only include games you reviewed.

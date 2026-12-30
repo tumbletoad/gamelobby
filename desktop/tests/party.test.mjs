@@ -128,7 +128,7 @@ test('sharing comes and goes without dropping anyone', async () => {
 
   const on = await share(true)
   assert.deepEqual([on.on, on.port, on.error], [true, port, null])
-  assert.ok(on.addresses.every(a => /^\d+(\.\d+){3}$/.test(a) && !a.startsWith('127.')))
+  assert.deepEqual([on.addresses, on.networks], [['127.0.0.1'], undefined], 'the only address it listens on')
   assert.deepEqual(await page.evaluate(() => gamelobby.sharing()), on)
   const url = `ws://127.0.0.1:${port}/ws?revision=fixture-1`
   const guest = new WebSocket(url, { origin: `http://127.0.0.1:${port}` })

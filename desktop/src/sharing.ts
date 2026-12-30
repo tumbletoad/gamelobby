@@ -2,7 +2,8 @@ import { connect, createServer, type Server } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { pipeline } from 'node:stream'
 import type { Sharing } from '../bridge.ts'
-import { lanAddresses } from '../../shared/addresses.ts'
+import { lanNetworks } from '../../shared/addresses.ts'
+import { reach } from './networks.ts'
 
 /** Forwards TCP from the network to the loopback lobby. Open connections outlive the listener. */
 export function createSharing(host: string, port: number, target: () => number, changed: (s: Sharing) => void) {
@@ -33,7 +34,7 @@ export function createSharing(host: string, port: number, target: () => number, 
     }
     listener = server
     const bound = server.address()
-    const live = () => update({ on: true, addresses: lanAddresses(networkInterfaces()),
+    const live = () => update({ on: true, ...reach(host, lanNetworks(networkInterfaces())),
       port: bound && typeof bound === 'object' ? bound.port : port, error: null })
     // Networks come and go. Keep the invitation the page shows current.
     watch = setInterval(live, 5000)

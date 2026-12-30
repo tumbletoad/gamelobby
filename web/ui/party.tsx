@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Player, Team } from '../../sdk/index'
 import type { Room } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
@@ -164,15 +164,23 @@ function Seat({ player, lobby, room, selfId, online, remote }: Omit<RosterProps,
 
 const copyKeys = /Mac|iPhone|iPad/.test(navigator.platform) ? 'Cmd+C' : 'Ctrl+C'
 
-function Invite({ lobby, state: { inviteUrl, hosting, sharing, internet, created } }: { lobby: Lobby; state: State }) {
+function Invite({ lobby, state: { inviteUrl, hosting, sharing, network, internet, created } }: { lobby: Lobby; state: State }) {
   const [copied, setCopied] = useState(false)
   const [refused, setRefused] = useState(false)
   const field = useRef<HTMLInputElement>(null)
+  const attempt = useRef(0)
+  // Another link: nothing said or still under way is about this one.
+  useLayoutEffect(() => {
+    attempt.current++
+    setCopied(false)
+    setRefused(false)
+  }, [inviteUrl])
   useEffect(() => {
     if (!copied) return
     const timer = setTimeout(() => setCopied(false), 2500)
     return () => clearTimeout(timer)
   }, [copied])
+  const networks = hosting && sharing?.on && sharing.networks
   const onlyHere = /^http:\/\/(localhost|127\.|\[::1\])/.test(inviteUrl)
   return (
     <section class="invite" aria-label="Invite">
@@ -187,12 +195,23 @@ function Invite({ lobby, state: { inviteUrl, hosting, sharing, internet, created
           <Switch id="invite-sharing" checked={!!sharing?.on} onChange={on => void lobby.share(on)} />
         </div>
       )}
+      {networks && (
+        <div class="setting">
+          <label for="invite-network">Network for link</label>
+          <select id="invite-network" class="field" value={networks.some(({ subnet }) => subnet === network) ? network : networks[0]?.subnet}
+            onChange={event => lobby.chooseNetwork(event.currentTarget.value)}>
+            {networks.map(({ address, name, kind, subnet }) => <option key={subnet} value={subnet}>{`${name}${kinds[kind]}, ${address}`}</option>)}
+          </select>
+        </div>
+      )}
       {inviteUrl && (
         <div class="row">
           <input ref={field} class="field" readOnly value={inviteUrl} aria-label="Invite link"
             onFocus={event => event.currentTarget.select()} />
           <Button icon={copied ? 'check' : 'copy'} class="copy" onClick={async () => {
-            const done = await copy(field.current!)
+            const own = ++attempt.current
+            const done = await copy(field.current!, () => own === attempt.current)
+            if (own !== attempt.current) return
             setCopied(done)
             setRefused(!done)
           }}>
@@ -208,15 +227,19 @@ function Invite({ lobby, state: { inviteUrl, hosting, sharing, internet, created
   )
 }
 
+/** Said beside the name of a network that is not an ordinary one. */
+const kinds = { network: '', vpn: ' (VPN or tunnel)', virtual: ' (virtual)' }
+
 /** Addresses that mean nothing outside a home or office. */
 const nearby = /^http:\/\/(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[f[cd]|[^/:]+\.local[:/])/
 
 /** Plain HTTP on a LAN has no clipboard API, so fall back to copying the selected field. */
-async function copy(field: HTMLInputElement): Promise<boolean> {
+async function copy(field: HTMLInputElement, current: () => boolean): Promise<boolean> {
   try {
     await (window.gamelobby ? window.gamelobby.copy(field.value) : navigator.clipboard.writeText(field.value))
     return true
   } catch {
+    if (!current()) return false
     field.focus()
     field.select()
     return document.execCommand('copy')

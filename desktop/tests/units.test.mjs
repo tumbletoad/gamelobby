@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { lanAddresses } from '../../shared/addresses.ts'
+import { lanNetworks } from '../../shared/addresses.ts'
 import { parseInvite } from '../src/invite.ts'
+import { choices, reach } from '../src/networks.ts'
 import { placement } from '../src/placement.ts'
 
 test('reads an invitation', () => {
@@ -23,7 +24,7 @@ test('refuses anything else', () => {
 
 test('ranks real private networks before virtual adapters', () => {
   const at = (address, mac = '9c:6b:00:11:22:33', internal = false) => ({ address, mac, internal, family: 'IPv4' })
-  assert.deepEqual(lanAddresses({
+  assert.deepEqual(lanNetworks({
     'vEthernet (WSL)': [at('172.28.0.1', '00:15:5d:aa:bb:cc')],
     'Docker NAT': [at('192.168.65.1', '02:42:aa:bb:cc:dd')],
     Tailscale: [at('100.101.102.103', '00:00:00:00:00:00')],
@@ -31,7 +32,25 @@ test('ranks real private networks before virtual adapters', () => {
     'Ethernet 3': [at('169.254.10.1')],
     Office: [at('10.0.0.8'), { address: 'fe80::1', mac: '9c:6b:00:11:22:33', internal: false, family: 'IPv6' }],
     'Wi-Fi': [at('192.168.1.20')]
-  }), ['192.168.1.20', '10.0.0.8', '100.101.102.103', '192.168.65.1', '172.28.0.1'])
+  }).map(network => network.address), ['192.168.1.20', '10.0.0.8', '100.101.102.103', '192.168.65.1', '172.28.0.1'])
+})
+
+test('offers one address for each network, and a virtual adapter only when there is no ordinary network', () => {
+  const at = (name, kind, address, subnet) => ({ name, kind, address, subnet })
+  const wifi = at('Wi-Fi', 'network', '192.168.1.20', '192.168.1.0/24'), cable = at('Ethernet', 'network', '192.168.1.21', '192.168.1.0/24')
+  const dock = at('Dock', 'network', '10.0.0.5', '10.0.0.0/8'), tail = at('Tailscale', 'vpn', '100.101.102.103', '100.101.102.103/32')
+  const wsl = at('vEthernet (WSL)', 'virtual', '172.28.0.1', '172.28.0.0/20'), outside = at('vEthernet (External)', 'virtual', '192.168.1.30', '192.168.1.0/24')
+  assert.deepEqual(choices([]), [])
+  assert.deepEqual(choices([wifi, wsl]), [wifi])
+  assert.deepEqual(choices([wifi, cable]), [wifi])
+  assert.deepEqual(choices([wifi, cable, dock, tail, wsl]), [wifi, dock, tail])
+  assert.deepEqual(choices([outside]), [outside])
+  assert.deepEqual(choices([tail, outside, wsl]), [tail, outside, wsl], 'an external switch stays within reach behind a VPN')
+
+  assert.deepEqual(reach('0.0.0.0', [wifi, cable, wsl]), { addresses: [wifi.address, cable.address, wsl.address] }, 'one network leaves nothing to choose')
+  assert.deepEqual(reach('0.0.0.0', [wifi, tail]), { addresses: [wifi.address, tail.address], networks: [wifi, tail] })
+  assert.deepEqual(reach(tail.address, [wifi, tail]), { addresses: [tail.address] }, 'nothing listens on the other addresses')
+  assert.deepEqual(reach('fd00::1', [wifi]), { addresses: ['[fd00::1]'] })
 })
 
 test('restores a window only where it can be reached', () => {

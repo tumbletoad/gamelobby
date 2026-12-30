@@ -46,6 +46,8 @@ export interface State {
   interrupted: boolean
   desktop: DesktopBridge | null
   sharing: Sharing | null
+  /** The subnet the host chose for the invitation, on a computer with several networks. Its address can change. */
+  network: string
   /** This player's way to friends elsewhere. Null when there is none. */
   internet: Internet | null
   /** This page made the party. It leads it until it leaves, and only it may open the party to the internet. */
@@ -121,7 +123,7 @@ export class Lobby {
     if (guest && location.hash || broken) history.replaceState(null, '', location.pathname)
     this.state = {
       catalog, page: 'games', profile: loadProfile(), rounds: loadRounds(), recording: keepsHistory(), unsaved: false, link: 'offline', room: null, selfId: '', invited,
-      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : '', progress: 0, preparation: null, saving: null, cores: [], ready: '', files: 0, interrupted: false, desktop, sharing: null, internet: null, created: false, guest
+      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : '', progress: 0, preparation: null, saving: null, cores: [], ready: '', files: 0, interrupted: false, desktop, sharing: null, network: '', internet: null, created: false, guest
     }
     window.addEventListener('hashchange', () => {
       const { room } = this.state
@@ -545,11 +547,16 @@ export class Lobby {
     // Keep a failed invitation in view so the player can try it again.
     const code = problem ? codeIn(location.hash) : ''
     if (!code) history.replaceState(null, '', location.pathname)
-    this.set({ link: 'offline', room: null, selfId: '', invited: code, page: 'games', problem })
+    this.set({ link: 'offline', room: null, selfId: '', invited: code, page: 'games', network: '', problem })
   }
 
   private setSharingState(sharing: Sharing) {
-    this.set({ sharing })
+    this.set({ sharing, ...!sharing.on && { network: '' } })
+    if (this.state.room) this.set({ inviteUrl: this.inviteUrl(this.state.room.code) })
+  }
+
+  readonly chooseNetwork = (network: string) => {
+    this.set({ network })
     if (this.state.room) this.set({ inviteUrl: this.inviteUrl(this.state.room.code) })
   }
 
@@ -569,12 +576,14 @@ export class Lobby {
 
   /** Empty when no other computer can use a link yet. */
   private inviteUrl(code: string): string {
-    const { desktop, sharing, guest } = this.state
+    const { desktop, sharing, network, guest } = this.state
     if (guest) return ''
     let origin = this.hostOrigin
     if (desktop && origin === location.origin) {
-      if (!sharing?.on || !sharing.port || !sharing.addresses[0]) return ''
-      origin = `http://${sharing.addresses[0]}:${sharing.port}`
+      // A network can go away. Then the best of the others takes over until it is back.
+      const address = sharing?.networks?.find(other => other.subnet === network)?.address ?? sharing?.addresses[0]
+      if (!sharing?.on || !sharing.port || !address) return ''
+      origin = `http://${address}:${sharing.port}`
     }
     return `${origin}/#join=${code}`
   }

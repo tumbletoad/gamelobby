@@ -1,6 +1,9 @@
 import type { InternetState } from '../relay/messages.ts'
+import type { LanNetwork } from '../shared/addresses.ts'
 
-export type Sharing = { on: boolean; addresses: string[]; port: number | null; error: string | null }
+export type Sharing = { on: boolean; addresses: string[]; port: number | null; error: string | null
+  /** Only when this computer is on more than one network. The first one is the default. The names stay on this computer. */
+  networks?: LanNetwork[] }
 export type Theme = 'system' | 'light' | 'dark'
 export type Resolved =
   | { ok: true; socketUrl: string; code: string }
