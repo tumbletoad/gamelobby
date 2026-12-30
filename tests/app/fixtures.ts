@@ -39,6 +39,7 @@ export const catalog: Catalog = {
     stats: [{ id: 'kills', label: 'Kills' }, { id: 'deaths', label: 'Deaths' }, { id: 'damage', label: 'Damage' }, { id: 'accuracy', label: 'Accuracy', format: 'percent' }],
     maps: [
       { id: 'sluice', name: 'Sluice', format: 'Two teams', minPlayers: 1, maxPlayers: 8, bytes: 21_300_000,
+        teamBalance: { target: 'equal', fill: 'bots' },
         description: 'Work the gates of a tidal lock. Your water level is your score.', image: scene('#b9d3d2', '#4f8a8b', '#1f4a50'),
         stats: [{ id: 'turns', label: 'Winch turns' }],
         teams: [{ id: 'ebb', name: 'Ebb', color: '#d9772b' }, { id: 'flood', name: 'Flood', color: '#2b7fc4' }],
@@ -91,6 +92,8 @@ const unbroken = 'a'.repeat(63) + '.example'
 const internet: Internet = { operator: 'games.friends-of-the-harbour.example', state: 'off', error: null, links: [], until: null, guests: [] }
 const hosting: Partial<State> = { desktop, hosting: true, created: true, sharing: { on: true, addresses: ['192.168.1.20'], port: 4200, error: null } }
 const solo = room(4, 'heliostat')
+/** Seven players without bots, so the teams cannot be even. */
+const odd = room(7, 'sluice', { gameSettings: { ...defaults(game.settings), bots: 0 } })
 
 // A fuller shelf: other genres, more maps and four teams, through the same screens.
 const shelf: Catalog = { ...catalog, games: [game,
@@ -143,6 +146,9 @@ export const states: Record<string, State> = {
   'internet-off': inParty(team, { ...hosting, internet: { ...internet, operator: unbroken, error: 'unreachable' } }),
   'internet-on': inParty(team, { ...hosting, internet: { ...internet, state: 'on', links: [minutes(9)], until: minutes(110), guests: ['p1'] } }),
   'internet-ending': inParty(team, { ...hosting, internet: { ...internet, state: 'on', links: [minutes(4), minutes(9)], until: minutes(12), guests: ['p1', 'p2'] } }),
+  'party-uneven': inParty(odd, { desktop, hosting: true, sharing: { on: true, addresses: ['192.168.1.20'], port: 4200, error: null } }),
+  'party-uneven-guest': inParty({ ...odd, players: odd.players.slice(0, 6).map((player, n) => ({ ...player, team: n < 4 ? 'ebb' : 'flood' })) }, { selfId: 'p1' }),
+  'party-uneven-problem': inParty(odd, { problem: 'That map is not available any more. Choose another one.' }),
   'party-full': inParty(room(8, 'sluice', { disconnected: ['p4'], note: 'Kit left. The round was interrupted.' })),
   'party-guest': inParty(team, { selfId: 'p1' }),
   'party-saving': inParty(team, { selfId: 'p1', saving: { gameId: 'arena', mapId: 'sluice', party: true, progress: 0.42, state: 'busy' } }),

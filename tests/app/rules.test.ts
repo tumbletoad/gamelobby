@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { Room } from '../../shared/protocol'
+import type { Game } from '../../sdk/index'
+import { unevenTeams, type GameMap } from '../../web/rules'
+import { catalog } from './fixtures'
+
+const game = catalog.games[0]!
+const sluice = game.maps[0]!
+const humans: GameMap = { ...sluice, teamBalance: { target: 'equal' } }
+const four: GameMap = { ...sluice, teams: ['Amber', 'Teal', 'Violet', 'Stone'].map(name => ({ id: name.toLowerCase(), name, color: '#fff' })) }
+const three: GameMap = { ...four, teams: four.teams.slice(0, 3) }
+
+/** Sizes gives the players of each team. The first player is the host. */
+function say(sizes: number[], { bots = 0 as number | boolean, map = sluice, of = game, self = 0 } = {}): string {
+  const players = sizes.flatMap((size, index) => Array(size).fill(map.teams[index]?.id ?? null))
+    .map((team, index) => ({ id: 'p' + index, name: 'Player', team, settings: {} }))
+  return unevenTeams({ players, hostId: 'p0', gameSettings: { bots } } as unknown as Room, of, map, 'p' + self)
+}
+
+test('only a map that asks for equal teams warns', () => {
+  const { teamBalance, ...open } = sluice
+  assert.equal(say([3, 1], { map: open }), '', 'one strong player against three can be the idea')
+  assert.equal(say([5], { map: { ...sluice, teams: [] } }), '')
+  assert.equal(say([4, 4]), '')
+  assert.equal(say([2, 2, 2, 2], { map: four }), '')
+  assert.equal(say([1, 0]), '', 'a single player practises')
+})
+
+test('a game that fills the teams evens them out as far as the map has room', () => {
+  assert.equal(say([4, 3], { bots: 6 }), '')
+  assert.equal(say([4, 0], { bots: 1 }), '')
+  assert.equal(say([1, 0], { bots: 6 }), '')
+  assert.equal(say([5, 1], { bots: 6 }), 'Uneven teams after filling: Ebb 5, Flood 3. You can join Flood.')
+  assert.equal(say([5, 3], { bots: 8, self: 6 }), 'Uneven teams after filling: Ebb 5, Flood 3. Someone in Ebb can join Flood.')
+  assert.equal(say([2, 1, 1], { bots: 6, map: three }), '')
+})
+
+test('a minimum that no equal teams can reach is too high', () => {
+  assert.equal(say([1, 1, 1], { bots: 8, map: three }), 'Uneven teams after filling: Amber 3, Teal 3, Violet 2. Set "Fill with bots up to" to 6 to even them out.')
+  assert.equal(say([1, 0, 0], { bots: 7, map: three }), 'Uneven teams after filling: Amber 3, Teal 3, Violet 2. Set "Fill with bots up to" to 6 to even them out.')
+  assert.equal(say([1, 1, 1], { bots: 8, map: three, self: 1 }), 'Uneven teams after filling: Amber 3, Teal 3, Violet 2.')
+  assert.equal(say([3, 3, 2], { bots: 6, map: three }), 'Uneven teams after filling: Amber 3, Teal 3, Violet 2.', 'eight people do not fit in three equal teams')
+})
+
+test('only a number the setting can take is suggested', () => {
+  const steps = (min: number, max: number, step: number): Game =>
+    ({ ...game, settings: [{ id: 'bots', label: 'Bots', kind: 'number', default: min, min, max, step }] })
+  const filled = 'Uneven teams after filling: Amber 3, Teal 3, Violet 2.'
+  assert.equal(say([1, 1, 1], { bots: 8, map: three, of: steps(0, 8, 4) }), filled + ' Set "Bots" to 4 to even them out.')
+  assert.equal(say([1, 1, 1], { bots: 7, map: three, of: steps(1, 7, 3) }), filled + ' Set "Bots" to 4 to even them out.')
+  assert.equal(say([1, 1, 1], { bots: 8, map: three, of: steps(0, 8, 8) }), filled + ' Set "Bots" to 0 to even them out.')
+  assert.equal(say([2, 1, 1], { bots: 8, map: three, of: steps(0, 8, 8) }), filled, 'at 0 the teams would be uneven too')
+  assert.equal(say([1, 1, 1], { bots: 7, map: three, of: steps(7, 8, 1) }), filled, 'every number is too high')
+  assert.equal(say([2, 1, 1], { map: three, of: steps(0, 8, 4) }), 'Uneven teams: Amber 2, Teal 1, Violet 1. Set "Bots" to 4 to even them out.')
+  assert.equal(say([2, 1, 1], { map: three, of: steps(0, 8, 8) }), 'Uneven teams: Amber 2, Teal 1, Violet 1.')
+  assert.equal(say([2, 1], { map: { ...sluice, maxPlayers: 4 }, of: steps(0, 8, 8) }), 'Uneven teams: Ebb 2, Flood 1. Set "Bots" above 0 to even them out.', 'the map caps the number')
+  assert.equal(say([2, 1], { of: steps(0, 6, 2) }), 'Uneven teams: Ebb 2, Flood 1. Set "Bots" above 0 to even them out.')
+})
+
+test('a move is suggested only where it leads somewhere', () => {
+  const steps = (step: number): Game => ({ ...game, settings: [{ id: 'bots', label: 'Bots', kind: 'number', default: 0, min: 0, max: 8, step }] })
+  const filled = 'Uneven teams after filling: Amber 3, Teal 3, Violet 2.'
+  assert.equal(say([3, 1, 1], { bots: 8, map: three, of: steps(8) }), filled, 'the filled teams would stay the same')
+  assert.equal(say([3, 1, 1], { bots: 8, map: three, of: steps(1) }), filled + ' You can join Teal.')
+  assert.equal(say([2, 2, 1], { bots: 8, map: three, of: steps(1) }), filled + ' Set "Bots" to 6 to even them out.')
+  assert.equal(say([3, 1, 1], { map: three, of: steps(8) }), 'Uneven teams: Amber 3, Teal 1, Violet 1. You can join Teal.')
+})
+
+test('many teams stay one short line', () => {
+  const many: GameMap = { ...sluice, maxPlayers: 32, teams: Array.from({ length: 16 }, (_, n) => ({ id: 't' + n, name: 'Team ' + n, color: '#fff' })) }
+  assert.equal(say([2, 3, ...Array(14).fill(1)], { map: many }), 'Uneven teams: Team 1 3, Team 2 1. Someone in Team 1 can join Team 2.')
+})
+
+test('an odd party can turn the filling on, which only the host can do', () => {
+  assert.equal(say([4, 3]), 'Uneven teams: Ebb 4, Flood 3. Set "Fill with bots up to" above 0 to even them out.')
+  assert.equal(say([3, 4]), 'Uneven teams: Ebb 3, Flood 4. Set "Fill with bots up to" above 0 to even them out.')
+  assert.equal(say([4, 3], { self: 1 }), 'Uneven teams: Ebb 4, Flood 3.')
+  assert.equal(say([3, 3, 2], { map: three }), 'Uneven teams: Amber 3, Teal 3, Violet 2.', 'nine places are needed and there are eight')
+  const toggle: Game = { ...game, settings: [{ id: 'bots', label: 'Bots', kind: 'toggle', default: false }] }
+  assert.equal(say([2, 1], { of: toggle, bots: false }), 'Uneven teams: Ebb 2, Flood 1. Turn on "Bots" to even them out.')
+  assert.equal(say([2, 1], { of: toggle, bots: true }), '')
+  assert.equal(say([5, 2], { of: toggle, bots: true }), 'Uneven teams after filling: Ebb 5, Flood 3. You can join Flood.')
+})
+
+test('players who chose their own teams can move first', () => {
+  assert.equal(say([4, 2]), 'Uneven teams: Ebb 4, Flood 2. You can join Flood.')
+  assert.equal(say([4, 2], { self: 5 }), 'Uneven teams: Ebb 4, Flood 2. Someone in Ebb can join Flood.')
+  assert.equal(say([0, 2]), 'Uneven teams: Ebb 0, Flood 2. You can join Ebb.')
+  assert.equal(say([5, 2]), 'Uneven teams: Ebb 5, Flood 2. You can join Flood.')
+  assert.equal(say([3, 1, 2, 2], { map: four }), 'Uneven teams: Amber 3, Teal 1, Violet 2, Stone 2. You can join Teal.')
+})
+
+test('without a rule that fills the teams, only people count', () => {
+  assert.equal(say([4, 3], { map: humans, bots: 6 }), 'Uneven teams: Ebb 4, Flood 3.')
+  assert.equal(say([3, 1], { map: humans, bots: 6 }), 'Uneven teams: Ebb 3, Flood 1. You can join Flood.')
+})

@@ -3,7 +3,7 @@ import type { Player, Team } from '../../sdk/index'
 import type { Room } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
 import { fitSettings } from '../profile'
-import { findGame, findMap, inputCaution, launchBlocker, type GameMap } from '../rules'
+import { findGame, findMap, inputCaution, launchBlocker, unevenTeams, type GameMap } from '../rules'
 import { Confirm } from './confirm'
 import { Button, DeviceFields, Facts, Fields, Notice, Segments, Switch } from './controls'
 import { PartyDownload } from './downloads'
@@ -31,6 +31,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
   const online = link === 'online'
   const blocker = online ? launchBlocker(room, map) : 'Connection lost. Your place is kept for a moment.'
   const status = blocker && (isHost || !online) ? blocker : isHost ? 'Ready to launch.' : `Waiting for ${host?.name} to launch.`
+  const uneven = blocker ? '' : unevenTeams(room, game, map, selfId)
   return (
     <>
     <div class="scroll"><div class="page">
@@ -70,7 +71,10 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
       </div>
     </div></div>
       <footer class="launch">
-        {problem ? <Notice text={problem} onClose={lobby.dismiss} /> : <p role="status">{status}</p>}
+        <div class="state">
+          {problem ? <Notice text={problem} onClose={lobby.dismiss} /> : <p role="status">{status}</p>}
+          <p class="uneven" role="status">{uneven}</p>
+        </div>
         {ending && (
           <p class="ending">Internet sharing ends at {ending}. <Renew lobby={lobby} /></p>
         )}

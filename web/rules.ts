@@ -1,4 +1,5 @@
 import type { Catalog, ComputerPlayer, Game, InputMethod, Player, Selection, Stat } from '../sdk/index'
+import type { Room } from '../shared/protocol'
 
 export { launchBlocker } from '../shared/protocol'
 
@@ -30,6 +31,60 @@ export function inputCaution(game: Game | undefined): string {
   if (!game?.inputs?.length || game.inputs.some(input => input === 'touch' || input === 'gamepad')) return ''
   if (!matchMedia('(any-pointer: coarse)').matches || matchMedia('(any-pointer: fine)').matches) return ''
   return `${game.name} needs a ${playedWith(game)}. This device may not have one.`
+}
+
+/** A caution when a map that asks for equal teams would start without them, and one way to fix it. It never stops a launch.
+ *  Players who move come first. Only the host can change the rule that fills the teams. */
+export function unevenTeams({ players, hostId, gameSettings }: Room, game: Game, map: GameMap, selfId: string): string {
+  const { teams, teamBalance, maxPlayers } = map
+  if (teamBalance?.target !== 'equal' || teams.length < 2) return ''
+  const sizes = teams.map(team => players.filter(player => player.team === team.id).length)
+  const rule = game.settings.find(setting => setting.id === teamBalance.fill)
+  const minimum = rule ? Number(gameSettings[rule.id] ?? rule.default) : 0
+  // Without company it is practice, not a match with uneven teams.
+  if (!minimum && players.length < 2) return ''
+
+  /** The teams as they would start. */
+  const filled = (sizes: number[]) => {
+    const final = [...sizes]
+    if (!minimum) return final
+    // A toggle has no minimum of its own.
+    const each = Math.max(...sizes, Math.ceil((rule?.kind === 'number' ? minimum : 0) / teams.length))
+    let open = Math.min(maxPlayers, each * teams.length) - players.length
+    while (open-- > 0) final[final.indexOf(Math.min(...final))]!++
+    return final
+  }
+  const gap = (sizes: number[]) => Math.max(...sizes) - Math.min(...sizes)
+  const final = filled(sizes)
+  if (!gap(final)) return ''
+
+  /** What the host can do about teams that players cannot make more even. */
+  const setting = (sizes: number[]) => {
+    const limit = Math.floor(maxPlayers / teams.length) * teams.length
+    if (!rule || Math.max(...sizes) * teams.length > limit) return ''
+    if (rule.kind === 'toggle') return minimum ? '' : `Turn on "${rule.label}" to even them out.`
+    if (rule.kind !== 'number') return ''
+    // The highest number this setting can take, up to a limit.
+    const reach = (limit: number) => rule.min + Math.floor((Math.min(limit, rule.max) - rule.min) / rule.step) * rule.step
+    // A full map without a remainder is even too, however high the number is.
+    const best = reach(limit === maxPlayers ? rule.max : limit)
+    // Nothing in between may fit. At 0 the teams stay as the players chose them.
+    if (best < 0 || best < rule.min || !best && gap(sizes)) return ''
+    return `Set "${rule.label}" ${!minimum && best === reach(rule.max) ? 'above 0' : `to ${best}`} to even them out.`
+  }
+
+  const largest = sizes.indexOf(Math.max(...sizes)), smallest = sizes.indexOf(Math.min(...sizes))
+  // A long list would push Launch away, and these two say enough.
+  const shown = teams.length > 4 ? [final.indexOf(Math.max(...final)), final.indexOf(Math.min(...final))] : teams.keys()
+  const facts = `Uneven teams${minimum ? ' after filling' : ''}: ${[...shown].map(index => `${teams[index]!.name} ${final[index]}`).join(', ')}.`
+  const level = teams.map((_, index) => Math.floor((players.length + index) / teams.length))
+  if (gap(sizes) > 1 && (gap(filled(level)) < gap(final) || setting(level))) {
+    const own = teams.findIndex(team => team.id === players.find(player => player.id === selfId)?.team)
+    const who = sizes[own] === sizes[largest] ? 'You' : `Someone in ${teams[largest]!.name}`
+    return `${facts} ${who} can join ${teams[smallest]!.name}.`
+  }
+  const fix = selfId === hostId && setting(sizes)
+  return fix ? `${facts} ${fix}` : facts
 }
 
 /** A hint after a game failed to start, not proof: a game may use WebGPU instead. */

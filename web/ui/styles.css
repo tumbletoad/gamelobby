@@ -1115,23 +1115,31 @@ img {
   border-top: 1px solid var(--line);
 }
 
-.launch > :first-child {
+.launch > .state {
   flex: 1 1 170px;
   min-width: 0;
-  margin: 0;
   overflow-wrap: anywhere;
 }
 
-.launch > .notice {
+.launch > .state:has(.notice, .uneven:not(:empty)) {
   flex-basis: 300px;
 }
 
-.launch > p {
+.launch p {
+  margin: 0;
   color: var(--dim);
 }
 
-.launch > .ending {
+.launch .notice {
   margin: 0;
+}
+
+.launch .uneven {
+  color: var(--text);
+}
+
+.launch .notice + .uneven:not(:empty) {
+  margin-top: 6px;
 }
 
 .launch .primary {

@@ -116,7 +116,7 @@ const sizes = { desktop: [1280, 800], minimum: [720, 540], wide: [2560, 1300], p
 const browser = await launch()
 const faults = []
 try {
-  const names = only ?? ['games', 'history', 'history-empty', 'shelf', 'party-shelf', 'newcomer', 'invited', 'settings', 'settings-saving', 'settings-failed', 'party-alone', 'party-teams', 'guest-link', 'guest-used', 'guest-party', 'internet-off', 'internet-on', 'internet-ending', 'party-full', 'party-guest', 'party-saving', 'party-saving-other', 'party-saving-game', 'party-saving-failed', 'party-problem', 'guest-lost', 'games-lost', 'match-four', 'match-names', 'match-bots', 'match-duel', 'party-words', 'results-bot', 'results-names', 'match-practice', 'match-interrupted', 'results-practice',
+  const names = only ?? ['games', 'history', 'history-empty', 'shelf', 'party-shelf', 'newcomer', 'invited', 'settings', 'settings-saving', 'settings-failed', 'party-alone', 'party-teams', 'guest-link', 'guest-used', 'guest-party', 'internet-off', 'internet-on', 'internet-ending', 'party-uneven', 'party-uneven-guest', 'party-uneven-problem', 'party-full', 'party-guest', 'party-saving', 'party-saving-other', 'party-saving-game', 'party-saving-failed', 'party-problem', 'guest-lost', 'games-lost', 'match-four', 'match-names', 'match-bots', 'match-duel', 'party-words', 'results-bot', 'results-names', 'match-practice', 'match-interrupted', 'results-practice',
     'party-solo', 'party-unable', 'party-lost', 'results-teams', 'results-rotated', 'results-solo', 'loading', 'waiting', 'match', 'match-solo', 'match-unsaved', 'match-internet']
   const runs = Object.entries(sizes).flatMap(([size, box]) => ['light', 'dark'].map(theme => [size, box, theme]))
   // Three pages at a time keep the memory of a whole run modest.

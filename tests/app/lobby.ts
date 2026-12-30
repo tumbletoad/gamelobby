@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Browser, Page, WebSocketRoute } from 'playwright-core'
 import { WebSocket } from 'ws'
@@ -14,6 +14,10 @@ import { engine, launch } from './browser.mjs'
 await mkdir('.audit', { recursive: true })
 const out = await mkdtemp('.audit/app-check-')
 const games = await Promise.all(['signal', 'orbit'].map(id => makeFixture(join(out, 'games', id), id)))
+const orbit = join(out, 'games/orbit/game.json'), manifest = JSON.parse(await readFile(orbit, 'utf8'))
+manifest.settings.push({ id: 'crew', label: 'Fill teams', kind: 'toggle', default: false })
+Object.assign(manifest.maps[1], { minPlayers: 2, teamBalance: { target: 'equal', fill: 'crew' } })
+await writeFile(orbit, JSON.stringify(manifest))
 await stage(join(out, 'dist'), games)
 const service = spawn(process.execPath, [join(out, 'dist/server.mjs')], {
   env: { ...process.env, HOST: '127.0.0.1', PORT: '0' }, stdio: ['ignore', 'pipe', 'inherit']
@@ -135,8 +139,51 @@ const scenarios: Record<string, () => Promise<void>> = {
     const to = from === 'Sun' ? 'Moon' : 'Sun'
     await button(guest, `Join ${to}`).click()
     await side(host, to).getByText('Ash').waitFor()
+    // What stops a launch comes before any advice about even teams, even with filling on.
+    const caution = (page: Page, hasText?: RegExp) => page.locator('.launch .uneven', { hasText })
+    const fill = host.getByRole('switch', { name: 'Fill teams' })
+    for (const on of [false, true]) {
+      await fill.setChecked(on)
+      await guest.locator('.setting', { hasText: 'Fill teams' }).getByText(on ? 'On' : 'Off', { exact: true }).waitFor()
+      await host.locator('.launch').getByText('Each team needs a player.').waitFor()
+      assert.ok(await button(host, 'Launch').isDisabled())
+      for (const page of [host, guest]) assert.equal(await caution(page).textContent(), '')
+    }
+    await fill.uncheck()
     await button(guest, `Join ${from}`).click()
     await side(host, from).getByText('Ash').waitFor()
+
+    // Uneven teams are a warning for everyone. Players resolve it, or launch as they are.
+    assert.equal(await caution(host).textContent(), '')
+    const third = await invite(host, 'Noor')
+    const odd = /^Uneven teams: (Sun 2, Moon 1|Sun 1, Moon 2)\./
+    for (const page of [guest, third]) await caution(page, odd).waitFor()
+    await caution(host, odd).filter({ hasText: / Turn on "Fill teams" to even them out\.$/ }).waitFor()
+    assert.ok(await button(host, 'Launch').isEnabled())
+    await fill.check()
+    for (const page of [host, guest, third]) await caution(page, /./).waitFor({ state: 'detached' })
+    await fill.uncheck()
+    await caution(host, odd).waitFor()
+    await button(host, 'Launch').click()
+    await Promise.all([host, guest, third].map(playing))
+    await button(host, 'End match').click()
+    await button(host, 'End for everyone?').click()
+    await caution(host, odd).waitFor()
+    const fourth = await invite(host, 'Jules')
+    await caution(host, /./).waitFor({ state: 'detached' })
+    const joined = await side(fourth, 'Sun').getByText('Jules').count() ? 'Moon' : 'Sun'
+    await button(fourth, `Join ${joined}`).click()
+    await caution(fourth, /^Uneven teams: (Sun 3, Moon 1|Sun 1, Moon 3)\. You can join (Sun|Moon)\.$/).waitFor()
+    await caution(host, / can join (Sun|Moon)\.$/).waitFor()
+    await button(fourth, joined === 'Sun' ? 'Join Moon' : 'Join Sun').click()
+    await caution(host, /./).waitFor({ state: 'detached' })
+    for (const [page, left] of [[third, 3], [fourth, 2]] as const) {
+      await button(page, 'Leave').click()
+      await button(page, 'Leave the party?').click()
+      // A window that closes before its goodbye arrives keeps its place for a while.
+      await host.locator('.board header').getByText(`${left} of `).waitFor()
+      await page.context().close()
+    }
     await button(host, 'Launch').click()
     await Promise.all([playing(host), playing(guest)])
     if (canCapture) {
