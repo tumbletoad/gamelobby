@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { setTimeout as wait } from 'node:timers/promises'
 import { chromium, firefox, webkit } from 'playwright-core'
 import { host } from './host.mjs'
 import { arena, matchBudgetMs, shortMatchRules } from './play/arena.mjs'
-import { visit, button, label, exercise, rebind, scoreTable, waitForGo } from './play/seat.mjs'
+import { visit, button, label, exercise, rebind, scoreTable, waitForGo, checkMovement } from './play/seat.mjs'
+import { observeDownload, uploadLimit } from './play/upload.ts'
 import { fileURL } from '../shared/package.ts'
 
 const { values } = parseArgs({ options: {
   tour: { type: 'boolean' }, full: { type: 'boolean' }, four: { type: 'boolean' }, delay: { type: 'boolean' },
-  together: { type: 'boolean' }, mbps: { type: 'string' }, capture: { type: 'boolean' },
+  together: { type: 'boolean' }, mbps: { type: 'string' }, upload: { type: 'string' },
+  ahead: { type: 'string' }, capture: { type: 'boolean' },
   http: { type: 'boolean' }, dist: { type: 'string', default: 'dist' }
 } })
 const engine = process.env.BROWSER || 'chromium'
@@ -18,6 +21,10 @@ if (mbps !== undefined) {
   assert.ok(engine === 'chromium', 'The download limit needs Chrome or Edge')
   assert.ok(Number.isFinite(mbps) && mbps > 0, 'Use a positive number of Mbps')
 }
+const upload = values.upload === undefined ? undefined : Number(values.upload)
+if (upload !== undefined) assert.ok(Number.isFinite(upload) && upload > 0, 'Use a positive upload speed in Mbps')
+const ahead = values.ahead === undefined ? 0 : Number(values.ahead)
+assert.ok(Number.isFinite(ahead) && ahead >= 0 && ahead <= 600, 'Use 0–600 seconds for --ahead')
 const captures = values.capture ? join('.audit', 'screens', engine + (values.http ? '-http' : '')) : undefined
 const four = values.four || values.together
 const viewport = four ? { width: 992, height: 640 } : { width: 1280, height: 800 }
@@ -26,7 +33,8 @@ const service = await host(resolve(values.dist))
 const start = values.http ? service.base.replace('127.0.0.1', 'local-fixture.test') : service.base
 const party = []
 const played = new Set()
-let browser
+let browser, pipe
+let guestBytes = 0
 
 async function manifest(map) {
   const url = new URL('play/arena/' + map + '/package.json', service.base)
@@ -58,7 +66,7 @@ async function choose(page, map) {
 async function launch(map, action, expected) {
   const t = performance.now()
   await button(party[0].page, action).click()
-  const games = await Promise.all(party.map(s => s.entered(map)))
+  const games = await Promise.all(party.map(s => s.entered(map, mbps !== undefined || !!pipe)))
   const ms = Math.round(performance.now() - t)
   const id = party[0].room().match.id
   assert.ok(!played.has(id), 'Each launch has its own match ID')
@@ -71,11 +79,14 @@ async function launch(map, action, expected) {
     assert.equal(room.match.players.length, party.length)
     assert.equal(room.match.mapId, map)
     const { bytes: packageBytes, paths } = seat.takeDownloads()
+    if (seat !== party[0]) guestBytes += packageBytes
     assert.deepEqual(paths.sort(), [...expected].sort(), seat.name + ' fetches the missing files once')
     const { loading, fetched, ready } = seat.matches.at(-1)
     assert.ok(loading <= fetched && fetched <= ready, 'All bytes verified before ready')
-    timing.push({ name: seat.name, packageBytes, downloadAndVerifyMs: Math.round(fetched - loading), initializeMs: Math.round(ready - fetched) })
+    timing.push({ name: seat.name, combinedBodyBytes: packageBytes,
+      loadingToVerifiedMs: Math.round(fetched - loading), verifiedToReadyMs: Math.round(ready - fetched) })
   }
+  if (pipe) assert.ok(pipe.bytes() >= guestBytes, 'Every guest download must use the shared budget')
   console.log('PASS ', map, action, ms + ' ms', games.map(g => g.info.backend).join(', '), expected.length + ' files per seat')
   console.log('Each seat', timing)
   return games
@@ -83,6 +94,7 @@ async function launch(map, action, expected) {
 
 try {
   assert.ok(!values.http || engine === 'chromium', 'The HTTP fixture uses Chromium host mapping')
+  if (upload !== undefined) pipe = await uploadLimit(service.base, upload)
   const plans = await Promise.all(game.maps.map(map => manifest(map.id)))
   const downloaded = new Set()
   for (const plan of plans) assert.deepEqual(plan.core, plans[0].core)
@@ -104,7 +116,7 @@ try {
   const names = four ? ['River', 'Kit', 'Ash'] : ['River']
   async function joinGuest(name) {
     const shaped = values.together || name === 'River'
-    const member = await visit(browser, link, name, {
+    const member = await visit(browser, pipe ? pipe.link(link) : link, name, {
       driver, captures, viewport, lag: shaped && values.delay ? 45 : 0,
       mbps: shaped ? mbps : undefined
     })
@@ -132,7 +144,28 @@ try {
     await leader.picture(map.id + '-party')
     const all = new Set([...plans[i].core, ...plans[i].map])
     const missing = [...all].filter(path => !downloaded.has(path))
+    if (!i && ahead) {
+      // Count all game requests together, even across a mid-download launch.
+      const guests = party.slice(1)
+      const readings = guests.map(s => observeDownload(s.page))
+      await Promise.all(guests.map(s => s.page.getByRole('button', { name: /^Download now/ }).click()))
+      await wait(1000 * ahead)
+      assert.equal(leader.room().phase, 'lobby')
+      assert.equal(leader.files.length, 0)
+      const active = await Promise.all(guests.map(async ({ page, name }) => {
+        assert.equal(await page.locator('iframe').count(), 0)
+        assert.equal(await page.getByRole('button', { name: /^Try again:/ }).count(), 0, name + ' could save')
+        return !!await page.getByRole('progressbar', { name: 'Downloading Arena' }).count()
+      }))
+      console.log('Before Launch', readings.map((read, index) => {
+        const sample = read()
+        if (!active[index]) assert.equal(sample.complete, missing.length, 'A finished save received every file')
+        return { name: guests[index].name, downloading: active[index], ...sample }
+      }))
+    }
+    const pressed = performance.now()
     const current = await launch(map.id, 'Launch', missing)
+    if (!i && pipe) console.log('Host upload through first launch:', pipe.bytes(), 'bytes at', upload, 'Mbps shared')
     for (const path of all) downloaded.add(path)
     if (!i) console.log('First page to all players in the match:', Math.round(performance.now() - startVisit), 'ms')
     if (values.http) assert.ok(current.every(g => g.info.backend === 'webgl2' && !g.info.secure))
@@ -149,17 +182,26 @@ try {
           Promise.all(signals),
           exercise(party[pilot], current[pilot], signals[pilot])
         ])
-        console.log('Invitation to each player seeing Go:', starts.map((when, index) => ({
-          name: party[index].name, ms: Math.round(when - guestVisit)
-        })))
+        console.log('Invitation to latest Go signal:', Math.round(Math.max(...starts) - guestVisit), 'ms')
+        // One mouse cannot belong to four screens. Keep the pilot timing
+        // independent and check the other three in sequence afterwards.
+        for (const [j, seat] of party.entries()) {
+          if (j !== pilot) await checkMovement(seat, current[j], starts[j])
+        }
+        console.log('Control checks in sequence after the pilot', starts.map((go, j) => {
+          const { firstMovement, displaced } = party[j].matches.at(-1)
+          return { name: party[j].name, inviteToGoMs: Math.round(go - guestVisit),
+            commandToConfirmedMs: Math.round(displaced - firstMovement) }
+        }))
       }
       if (!i) {
         const { firstMovement, go, displaced } = party[pilot].matches.at(-1)
         assert.ok(go > startVisit)
-        console.log('First page to guest seeing Go:', Math.round(go - startVisit), 'ms')
+        console.log('First page to', party[pilot].name, 'seeing Go:', Math.round(go - startVisit), 'ms')
         console.log('First page to guest movement command:', Math.round(firstMovement - startVisit), 'ms')
         console.log('First page to confirmed movement at guest:', Math.round(displaced - startVisit), 'ms')
-        console.log('Invitation to confirmed movement at guest:', Math.round(displaced - guestVisit), 'ms')
+        console.log('Invitation to confirmed movement for', party[pilot].name, Math.round(displaced - guestVisit), 'ms')
+        console.log('Launch to confirmed movement for', party[pilot].name, Math.round(displaced - pressed), 'ms')
         await rebind(party[pilot], current[pilot], leader, game)
       }
     }
@@ -208,5 +250,6 @@ try {
   throw error
 } finally {
   await browser?.close()
+  await pipe?.close()
   await service.close()
 }

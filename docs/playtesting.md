@@ -64,7 +64,18 @@ To try three friends following one invitation at once, add `--together`.
 npm run test:browser -- --together --mbps=25 --delay
 ```
 
-This starts three separate guest contexts in parallel. Each gets the specified download limit and delay. The host stays on the local connection. The test records the last join, watches for **Go** in all four views and checks movement on River’s seat. It samples the HUD once per animation frame. A stalled or hidden window can delay that observation. All four share a computer and a browser process. They can compete for CPU and GPU time. The test does not model a shared limit on the host's upload.
+This starts three separate guest contexts in parallel. Each gets the specified download limit and delay. The host stays on the local connection. The test records the last join, watches for **Go** in all four views and times the first movement on River’s seat. Then it checks control of the other three players in turn because they share one mouse. Only River’s timing includes a complete path from invitation to movement without waiting for the earlier control checks. It samples the HUD once per animation frame. A stalled or hidden window can delay that observation. All four share a computer and a browser process. They can compete for CPU and GPU time.
+
+To give all guests one shared upload budget, add `--upload`. Run the same check twice and give the guests a ten-second head start on the second run.
+
+```sh
+npm run test:browser -- --together --upload=50 --mbps=100 --delay
+npm run test:browser -- --together --upload=50 --mbps=100 --delay --ahead=10
+```
+
+The test limits outgoing traffic to guests over a separate loopback port, including live game messages. The host plays on its usual link. The limit covers TCP payloads, excluding packet headers. It does not simulate congestion or packet loss. It applies to the computer serving the files. A separate internet operator can serve them instead of the host.
+
+With `--ahead`, the guests choose **Download now** before launch. The test still counts each missing file exactly once. Compare the time from the invitation with the time from **Launch**. The first includes the time spent downloading in the party. The second shows how much waiting remains. Before launch, the test counts only completed file bodies and records outstanding requests separately. The combined body total covers both phases. Loading to verification and verification to ready measure only the launch phase. A game can start preparing before verification finishes.
 
 Compare the time from the invitation to confirmed movement with the time from the host’s first page. The invitation clock starts when the script opens the guest browser context. Neither clock includes time a person might spend reading or choosing options. Each launch reports file body bytes as transferred, after any compression and excluding headers. Expect zero on an immediate rematch with the files still cached. Keep the four-second countdown in the total.
 

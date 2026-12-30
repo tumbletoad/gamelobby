@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { inputLimit, matchHeader, readPacket, snapshotLimit } from '../../shared/protocol.ts'
+import { inputLimit, loadingLimitMs, matchHeader, readPacket, snapshotLimit } from '../../shared/protocol.ts'
 
 export const button = (page, name) => page.getByRole('button', { name, exact: true })
 export const label = (page, name) => page.getByLabel(name, { exact: true })
@@ -147,10 +147,13 @@ export async function visit(browser, url, name, { driver, lag, captures, viewpor
     await mkdir(captures, { recursive: true })
     await page.screenshot({ path: join(captures, name + '-' + step + '.png') })
   }
-  async function entered(map) {
+  async function entered(map, shaped = false) {
+    // At 10 Mbps, three uncached guests can take over two minutes while
+    // making steady progress. Allow the host to report its own deadline.
+    const timeout = shaped ? loadingLimitMs + 5000 : 125_000
     await Promise.race([
-      page.locator('.matchbar .tally').first().waitFor({ timeout: 125_000 }),
-      page.getByText(/could not load|unexpectedly|too long to load|stopped on this device/).waitFor({ timeout: 125_000 })
+      page.locator('.matchbar .tally').first().waitFor({ timeout }),
+      page.getByText(/could not load|unexpectedly|too long to load|stopped on this device/).waitFor({ timeout })
         .then(() => { throw Error(name + ' could not enter ' + map) })
     ])
     const frame = page.frames().find(f => f.url().endsWith('/play/arena/' + map + '/'))
@@ -210,6 +213,23 @@ export async function waitForGo(frame) {
   // A locator wait backs off by up to half a second during the countdown.
   await frame.waitForFunction(() => document.querySelector('.count > span')?.textContent === 'Go')
   return performance.now()
+}
+
+/** Verify the rest of the party one seat at a time. Only one page owns the mouse. */
+export async function checkMovement(seat, round, go) {
+  const { page, matches } = seat
+  const { frame } = round
+  const locked = await takeControl(page, round)
+  const m = matches.at(-1)
+  m.go = go
+  assert.ok(m.latest?.live && m.latest.alive, seat.name + ' can move')
+  await page.keyboard.down('KeyW')
+  const limit = performance.now() + 3000
+  while (!m.displaced && performance.now() < limit) await delay(10)
+  await page.keyboard.up('KeyW')
+  assert.ok(m.firstMovement >= go && m.displaced >= m.firstMovement,
+    seat.name + ' sent movement after Go and the host confirmed it')
+  await release(page, frame, locked)
 }
 
 /** Real keyboard, pointer lock and mouse events on the invited player's page. */
