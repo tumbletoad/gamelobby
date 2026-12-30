@@ -5,7 +5,7 @@ import type { IconName } from './icons'
 
 let withdraw = () => {}
 
-/** The first press asks, the second acts. Escape, looking elsewhere, another question or a moment of rest withdraws it. */
+/** The first press asks, the second acts. Escape, a press or focus elsewhere, another question or a moment of rest withdraws it. */
 export function Confirm({ ask, onConfirm, children, icon, kind, label, disabled }: {
   ask: string; onConfirm: () => void; children?: ComponentChildren; icon?: IconName; kind?: 'plain' | 'quiet'; label?: string; disabled?: boolean
 }) {
@@ -23,10 +23,12 @@ export function Confirm({ ask, onConfirm, children, icon, kind, label, disabled 
       event.stopPropagation()
       forget()
     }
-    const elsewhere = ({ target }: FocusEvent) => { if (!(target as Node).contains(button.current)) forget() }
+    const moved = ({ target }: FocusEvent) => { if (!(target as Node).contains(button.current)) forget() }
+    const pressed = ({ target }: PointerEvent) => { if (!button.current?.contains(target as Node)) forget() }
     const listeners = new AbortController(), { signal } = listeners
     window.addEventListener('keydown', escape, { capture: true, signal })
-    window.addEventListener('focusin', elsewhere, { signal })
+    window.addEventListener('focusin', moved, { signal })
+    window.addEventListener('pointerdown', pressed, { capture: true, signal })
     window.addEventListener('blur', forget, { signal })
     return () => { clearTimeout(timer); listeners.abort() }
   }, [asking])

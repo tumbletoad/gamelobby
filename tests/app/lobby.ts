@@ -651,6 +651,20 @@ const scenarios: Record<string, () => Promise<void>> = {
       socket.onClose(() => room?.close(1001))
     })
 
+    // A link that lost a part replaces the one before it, and uses neither. Another kind of address means nothing here.
+    await page.goto(relay + '/#guest=' + secret('b'))
+    await heading(page, 'You are invited').waitFor()
+    await page.evaluate(() => { location.hash = '#join=ABC' })
+    await page.waitForFunction(() => !location.hash)
+    await heading(page, 'You are invited').waitFor()
+    await page.evaluate(() => { location.hash = '#guest=short' })
+    await heading(page, 'Ask for a new link').waitFor()
+    await page.getByRole('alert').filter({ hasText: 'This invitation is incomplete.' }).waitFor()
+    assert.equal(await button(page, 'Join party').count(), 0)
+    await page.goto('about:blank')
+    assert.deepEqual(sent, [])
+    asked.length = 0
+
     await page.goto(relay + '/#guest=' + secret('c'))
     await heading(page, 'You are invited').waitFor()
     assert.equal(page.url(), relay + '/', 'the secret leaves the address bar')
@@ -996,6 +1010,9 @@ const scenarios: Record<string, () => Promise<void>> = {
     await button(guest, 'Leave').click()
     await button(guest, 'Leave the party?').waitFor()
     await button(guest, 'Preferences').focus()
+    await button(guest, 'Leave').waitFor(soon)
+    await button(guest, 'Leave').click()
+    await guest.locator('.matchbar h1').click()
     await button(guest, 'Leave').waitFor(soon)
 
     // The browser asks before a reload ends the round here. After that only the next round is open.

@@ -91,7 +91,7 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
         {games.map(item => (
           <GameCard key={item.id} game={item} busy={busy || isGuest} inParty={!!room}
             onCreate={() => item.maps[0] && create(item.id, item.maps[0].id)}
-            onMaps={games.length > 1 ? () => { 
+            onMaps={games.length > 1 ? () => {
               setChosen(item.id)
               mapsTitle.current?.focus({ preventScroll: true })
               mapsTitle.current?.scrollIntoView({ block: 'start' })

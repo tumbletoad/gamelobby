@@ -66,8 +66,8 @@ const entryProblems: Partial<Record<Extract<Event, { type: 'error' }>['code'], s
   'in-progress': 'A round is still going. Join again when it is over.'
 }
 const cutOff = 'This invitation is incomplete. Ask your friend for the whole link.'
-/** A link to a party that lost a part of its code on the way. */
-const isCutOff = (hash: string) => /^#join\b/.test(hash) && !codeIn(hash)
+/** An invitation of the kind this page takes, that lost a part of its secret on the way. */
+const isCutOff = (hash: string, guest: boolean) => guest ? /^#guest\b/.test(hash) && !guestLink(hash) : /^#join\b/.test(hash) && !codeIn(hash)
 /** A round cannot be joined again, so the browser asks before a stray reload or Back leaves it. */
 const askToStay = (event: BeforeUnloadEvent) => event.preventDefault()
 
@@ -108,11 +108,10 @@ export class Lobby {
   constructor(catalog: Catalog, private readonly changed: () => void, private readonly link?: string, updated = false) {
     const desktop = window.gamelobby ?? null
     const guest = link === undefined ? null : { host: location.host, used: !link }
-    // A relay takes one-use links only. Anything else in its address means nothing.
-    if (guest && location.hash) history.replaceState(null, '', location.pathname)
     const invited = guest ? '' : codeIn(location.hash)
-    const broken = !guest && isCutOff(location.hash)
-    if (broken) history.replaceState(null, '', location.pathname)
+    const broken = isCutOff(location.hash, !!guest)
+    // A relay takes one-use links only. Anything else in its address means nothing.
+    if (guest && location.hash || broken) history.replaceState(null, '', location.pathname)
     this.state = {
       catalog, page: 'games', profile: loadProfile(), rounds: loadRounds(), recording: keepsHistory(), unsaved: false, link: 'offline', room: null, selfId: '', invited,
       inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : '', progress: 0, saving: null, cores: [], files: 0, interrupted: false, desktop, sharing: null, internet: null, created: false, guest
@@ -123,6 +122,12 @@ export class Lobby {
       const elsewhere = guest ? guestLink(location.hash) : codeIn(location.hash)
       // Going to another invitation, or Back to an earlier one, stays within this page. The browser does not ask then.
       if (this.frame && elsewhere && elsewhere !== room?.code && !confirm('Leave this round?')) return history.replaceState(null, '', own)
+      if (isCutOff(location.hash, !!guest)) {
+        // Whatever was open before it is not what this link meant.
+        if (room) history.replaceState(null, '', own)
+        else this.leave()
+        return this.set({ problem: cutOff, guest: guest && { ...guest, used: true } })
+      }
       if (guest) {
         // The operator may have moved to another build since this page opened. Start with the page that is there now.
         const link = guestLink(location.hash)
@@ -131,12 +136,6 @@ export class Lobby {
         return
       }
       const code = codeIn(location.hash)
-      if (isCutOff(location.hash)) {
-        // Whatever was open before it is not what this link meant.
-        if (room) history.replaceState(null, '', own)
-        else this.leave()
-        this.set({ problem: cutOff })
-      }
       if (!code || code === this.state.room?.code) return
       this.leave()
       history.replaceState(null, '', `#join=${code}`)

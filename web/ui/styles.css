@@ -1608,7 +1608,7 @@ kbd {
 
 /* A small window at 200% zoom. The result of a round still shows without scrolling. */
 @media (max-height: 440px) {
-  .page {
+  .scroll > .page {
     padding-top: 8px;
   }
 
@@ -1628,6 +1628,33 @@ kbd {
 
   .main .stage .facts {
     display: none;
+  }
+}
+
+@media (max-height: 440px) and (min-width: 560px) {
+  .main .stage {
+    grid-template-columns: 72px minmax(0, 1fr);
+  }
+
+  .main .stage > div {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0 12px;
+    padding: 6px 12px;
+  }
+
+  .main .stage h2 {
+    font-size: 16px;
+    line-height: 20px;
+  }
+
+  .main .stage .actions {
+    margin-top: 0;
+  }
+
+  .main .stage .mistake {
+    grid-row: 2;
+    grid-column: 1 / -1;
   }
 }
 

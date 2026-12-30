@@ -89,6 +89,9 @@ function measure() {
     }
   }
   for (const scroller of scrollers) scroller.scrollTop = 0
+  // Whoever returns from a round sees that there is a result without scrolling.
+  const table = document.querySelector('.scores thead'), footer = document.querySelector('.launch')
+  if (table && footer && table.getBoundingClientRect().bottom > footer.getBoundingClientRect().top + 1) lost.push('the result without scrolling')
   const content = document.querySelector('.scroll, .loading') ?? document.documentElement
   return { art, lost, wide: content.scrollWidth - content.clientWidth }
 }
@@ -102,7 +105,9 @@ try {
   const names = only ?? ['games', 'history', 'history-empty', 'shelf', 'party-shelf', 'newcomer', 'invited', 'settings', 'settings-saving', 'settings-failed', 'party-alone', 'party-teams', 'guest-link', 'guest-used', 'guest-party', 'internet-off', 'internet-on', 'internet-ending', 'party-full', 'party-guest', 'party-saving', 'party-saving-other', 'party-saving-failed', 'party-problem', 'guest-lost', 'games-lost', 'match-four', 'match-names', 'match-bots', 'match-duel', 'party-words', 'results-bot', 'results-names', 'match-practice', 'match-interrupted', 'results-practice',
     'party-solo', 'party-unable', 'party-lost', 'results-teams', 'results-rotated', 'results-solo', 'loading', 'waiting', 'match', 'match-solo', 'match-unsaved', 'match-internet']
   const runs = Object.entries(sizes).flatMap(([size, box]) => ['light', 'dark'].map(theme => [size, box, theme]))
-  await Promise.all(runs.map(async ([size, [width, height], theme]) => {
+  // Three pages at a time keep the memory of a whole run modest.
+  await Promise.all(Array.from({ length: 3 }, async () => { for (let run; run = runs.shift();) await look(run) }))
+  async function look([size, [width, height], theme]) {
     const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme })
     page.on('pageerror', error => faults.push(`${size}: ${error.message}`))
     for (const name of names) {
@@ -127,7 +132,7 @@ try {
       }
     }
     await page.close()
-  }))
+  }
 } finally {
   await browser.close()
   server.close()
