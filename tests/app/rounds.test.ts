@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
 import type { Result } from '../../shared/protocol'
 import { addRound, clearRounds, loadRounds, roundOf, type Round } from '../../web/rounds'
+import { loadProfile, saveProfile } from '../../web/profile'
 import { catalog } from './fixtures'
 
 const store = new Map<string, string>()
@@ -49,6 +50,32 @@ test('survives damaged and blocked storage', () => {
     store.set('gamelobby.rounds', text)
     assert.deepEqual(loadRounds(), [])
   }
-  localStorage.setItem = () => { throw new Error('Quota') }
-  assert.equal(addRound(good).length, 1)
+  store.set('gamelobby.rounds', JSON.stringify([good]))
+  const { setItem, removeItem } = localStorage
+  localStorage.setItem = localStorage.removeItem = () => { throw new Error('Quota') }
+  assert.equal(addRound({ ...good, at: 2000 }), false)
+  assert.equal(clearRounds(), false)
+  assert.equal(saveProfile(profile => ({ ...profile, record: false })), false)
+  assert.deepEqual(loadRounds(), [good], 'what could not be cleared is still there')
+  Object.assign(localStorage, { setItem, removeItem })
+  assert.equal(clearRounds(), true)
+  assert.deepEqual(loadRounds(), [])
+})
+
+test('drops anything else that was put in storage', () => {
+  const good = seen({})!
+  store.set('gamelobby.rounds', JSON.stringify([{ ...good, name: 'River', stats: [{ ...good.stats[0], url: 'http://host/#join=X' }] }]))
+  assert.equal(addRound({ ...good, at: 2000 }), true)
+  assert.doesNotMatch(store.get('gamelobby.rounds')!, /River|join/)
+  const long = 'x'.repeat(81)
+  for (const bad of [{ ...good, map: long }, { ...good, stats: [{ label: long, value: 1 }] }, { ...good, stats: Array(33).fill(good.stats[0]) }]) {
+    store.set('gamelobby.rounds', JSON.stringify([bad]))
+    assert.deepEqual(loadRounds(), [])
+  }
+})
+
+test('changes only its own part of a profile another window wrote', () => {
+  store.set('gamelobby.profile', JSON.stringify({ name: 'Morgan', record: false }))
+  assert.equal(saveProfile(profile => ({ ...profile, theme: 'dark' })), true)
+  assert.deepEqual([loadProfile().name, loadProfile().record, loadProfile().theme], ['Morgan', false, 'dark'])
 })

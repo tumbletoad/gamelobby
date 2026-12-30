@@ -37,15 +37,19 @@ test('gives the game frame nothing', async () => {
   // A blank frame inside the game keeps WebRTC, which the README states. It never gets the bridge.
   await page.frames()[1].evaluate(() => { document.body.append(document.createElement('iframe')) })
   const has = names => names.filter(name => name in globalThis)
+  assert.deepEqual(await page.evaluate(has, ['RTCPeerConnection', 'webkitRTCPeerConnection']), [])
   assert.deepEqual(await page.frames()[1].evaluate(has, ['RTCPeerConnection', 'webkitRTCPeerConnection', 'gamelobby']), [])
   assert.equal(page.frames().length, 3)
   assert.deepEqual(await page.frames()[2].evaluate(has, ['gamelobby', 'require', 'process']), [])
   const transport = await page.frames()[1].evaluate(async () => {
+    // Nothing listens there, so only the policy's own report proves who refused.
+    const blocked = new Promise(resolve => addEventListener('securitypolicyviolation', event => resolve(event.effectiveDirective), { once: true }))
     const link = new WebTransport('https://127.0.0.1:9/')
     link.closed.catch(() => {})
-    return link.ready.then(() => 'open', () => 'refused')
+    link.ready.catch(() => {})
+    return Promise.race([blocked, new Promise(resolve => setTimeout(resolve, 3000, 'not by policy'))])
   })
-  assert.equal(transport, 'refused')
+  assert.equal(transport, 'connect-src')
 })
 
 test('refuses navigation, popups, foreign requests and permissions', async () => {

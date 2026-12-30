@@ -71,7 +71,7 @@ const scores = { p0: 14, p1: 19, p2: 7, p3: 11 }
 const stats = Object.fromEntries(Object.entries(scores).map(([id, n]) => [id, { kills: n, deaths: 20 - n, accuracy: 20 + n }]))
 
 const alone: State = {
-  catalog, page: 'games', link: 'offline', room: null, selfId: '', invited: '', inviteUrl: '', hosting: false, problem: '', progress: 0, interrupted: false,
+  catalog, page: 'games', link: 'offline', room: null, selfId: '', invited: '', inviteUrl: '', hosting: false, problem: '', progress: 0, saving: null, interrupted: false,
   profile: { name: 'Morgan', theme: 'light', fullscreen: true, record: true, games: {} }, rounds: [], desktop: null, sharing: null
 }
 const inParty = (value: Room, patch: Partial<State> = {}): State => ({
@@ -96,7 +96,20 @@ const rounds = (['won', 'lost', 'practice', 'draw', 'won', 'lost'] as const).map
   at: Date.UTC(2026, 11, 29 - n, 20, 15), game: n > 3 ? 'Circuit' : 'Arena', map: ['Sluice', 'Heliostat', 'Heliostat', 'Sluice', 'Old Harbour', 'Causeway'][n]!,
   outcome, score: 25 - n * 3, stats: n > 3 ? [] : [{ label: 'Kills', value: 25 - n }, { label: 'Deaths', value: 9 + n }, { label: 'Hit %', value: 31 }] }))
 
+// Long words, as other languages have them.
+const words: Catalog = { ...catalog, games: [{ ...game, settings: [
+  { id: 'speed', label: 'Bewegingssnelheidslimiet', description: 'Geldt voor iedereen.', kind: 'number', default: 250, min: 50, max: 900, step: 50, unit: 'milliseconden' },
+  { id: 'order', label: 'Startvolgordebepaling voor nieuwe deelnemers', kind: 'choice', default: 'a', options: [{ value: 'a', label: 'Willekeurig' }] },
+  { id: 'late', label: 'Nieuwe deelnemers toelaten tijdens de wedstrijd', kind: 'toggle', default: true },
+  ...game.settings] }] }
+const bots = ['Wolfram Winterwarmbloed W', 'Mimosa', 'Wendelmoet Wijdewormer Wm'].map((name, n) => ({ id: `bot-${n}`, name, team: null }))
+const botScores = { 'bot-0': 31, 'bot-1': 28, 'bot-2': 22 }
+
 export const states: Record<string, State> = {
+  'party-words': inParty({ ...team, gameSettings: { ...team.gameSettings, speed: 250, order: 'a', late: true } }, { catalog: words }),
+  'match-bots': inParty({ ...solo, phase: 'playing', match: matchOf(solo), scores: { ...scores, ...botScores }, startedAt: 0, computerPlayers: bots }),
+  'results-names': inParty({ ...solo, result: { match: matchOf(solo), scores: { ...scores, ...botScores }, teamScores: {}, winner: 'bot-0', computerPlayers: bots,
+    stats: { ...stats, 'bot-0': { kills: 31, deaths: 4, accuracy: 41 } } } }),
   history: { ...alone, page: 'history', rounds },
   'history-empty': { ...alone, page: 'history', desktop, profile: { ...alone.profile, record: false } },
   games: alone,
@@ -105,6 +118,8 @@ export const states: Record<string, State> = {
   newcomer: { ...alone, profile: { ...alone.profile, name: '' }, problem: 'No answer from 192.168.1.20:4200. Check that you are on the same network and that your friend is still sharing.' },
   invited: { ...alone, invited: 'QK7MX2RD', profile: { ...alone.profile, name: '' } },
   settings: { ...alone, page: 'settings', desktop, sharing: { on: false, addresses: [], port: null, error: null } },
+  'settings-saving': { ...alone, page: 'settings', catalog: shelf, saving: { gameId: 'arena', progress: 0.42, failed: false } },
+  'settings-failed': { ...alone, page: 'settings', catalog: shelf, saving: { gameId: 'circuit', progress: 0, failed: true } },
   'party-alone': inParty(room(1), { desktop, hosting: true, inviteUrl: '', sharing: { on: false, addresses: [], port: null, error: null } }),
   'party-teams': inParty(team, { desktop, hosting: true, sharing: { on: true, addresses: ['192.168.1.20'], port: 4200, error: null } }),
   'party-full': inParty(room(8, 'sluice', { disconnected: ['p4'], note: 'Kit left. The round was interrupted.' })),

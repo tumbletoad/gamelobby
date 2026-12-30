@@ -188,8 +188,16 @@ const scenarios: Record<string, () => Promise<void>> = {
     assert.equal(await target.inputValue(), '6', 'an answer to an older step does not undo a newer one')
     await page.getByRole('switch', { name: 'Practice' }).check()
     await page.waitForTimeout(2500)
-    assert.equal(await target.inputValue(), '6', 'the host holds the same value')
-    assert.equal(await page.getByRole('switch', { name: 'Practice' }).isChecked(), true)
+    assert.equal(await target.inputValue(), '6')
+    const witness = await invite(page, 'Els')
+    await witness.locator('.setting', { hasText: 'Target' }).getByText('6', { exact: true }).waitFor()
+    await witness.locator('.setting', { hasText: 'Practice' }).getByText('On', { exact: true }).waitFor()
+    // The host never answers this one, so its own word returns.
+    delay = 60_000
+    await target.press('ArrowUp')
+    assert.equal(await target.inputValue(), '7')
+    await page.waitForFunction(() => (document.querySelector('[id^="map-"][role="spinbutton"]') as HTMLInputElement).value === '6')
+    delay = 400
 
     const other = await create('Teun')
     const link = await other.getByLabel('Invite link').inputValue()
@@ -212,6 +220,129 @@ const scenarios: Record<string, () => Promise<void>> = {
     await button(page, 'Join party').click()
     await page.getByRole('alert').waitFor()
     await button(page, 'Join party').waitFor()
+  },
+
+  /** Fetching a game ahead stays out of the way and never asks for a map. */
+  async ahead() {
+    const page = await open('Ties')
+    const asked: string[] = []
+    page.on('request', request => asked.push(new URL(request.url()).pathname))
+    let mode: 'fail' | 'stall' | 'pass' = 'fail'
+    await page.route('**/files/**', route => mode === 'fail' ? route.abort() : mode === 'pass' ? route.continue() : undefined)
+    await button(page, 'Settings').click()
+    const files = page.getByRole('region', { name: 'Downloads' })
+    await button(page, 'Download Signal').click()
+    await files.getByRole('alert').filter({ hasText: 'did not finish' }).waitFor()
+    mode = 'stall'
+    await button(page, 'Try again: Signal').click()
+    await button(page, 'Cancel the Signal download').waitFor()
+    assert.equal(await button(page, 'Download Orbit').isDisabled(), true, 'one game at a time')
+    await button(page, 'Games').click()
+    await button(page, 'Settings').click()
+    await button(page, 'Cancel the Signal download').click()
+    await button(page, 'Download Signal').waitFor()
+    assert.equal(await files.getByRole('alert').count(), 0, 'a cancelled download is not a mistake')
+
+    // A launch goes first and says nothing about it.
+    await button(page, 'Download Orbit').click()
+    await button(page, 'Cancel the Orbit download').waitFor()
+    await button(page, 'Games').click()
+    await page.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+    await button(page, 'Launch').click()
+    await page.locator('.loading').waitFor()
+    await button(page, 'End match').click()
+    await button(page, 'End for everyone?').click()
+    await button(page, 'Settings').click()
+    await button(page, 'Download Orbit').waitFor()
+    assert.equal(await files.getByRole('alert').count(), 0)
+
+    mode = 'pass'
+    asked.length = 0
+    await button(page, 'Download Signal').click()
+    await files.locator('.setting', { hasText: 'Signal' }).getByText('Downloaded', { exact: true }).waitFor()
+    assert.equal(await button(page, 'Download Signal').count(), 0)
+    const cores: Record<string, { digest: string }[]> = await page.evaluate(() => fetch('/cores.json').then(response => response.json()))
+    const own = cores.signal!.map(file => '/files/' + file.digest.replaceAll('+', '-').replaceAll('/', '_'))
+    assert.deepEqual([...new Set(asked.filter(path => path !== '/cores.json'))].filter(path => !own.includes(path)), [], 'only the core, never a map')
+    await page.reload()
+    await button(page, 'Settings').click()
+    await files.locator('.setting', { hasText: 'Signal' }).getByText('Downloaded', { exact: true }).waitFor()
+    await button(page, 'Clear game files').click()
+    await button(page, 'Clear all?').click()
+    await button(page, 'Download Signal').waitFor()
+  },
+
+  /** Two windows of one browser share the history, but each stays its own player. */
+  async windows() {
+    const context = await browser.newContext()
+    const [one, two] = [await context.newPage(), await context.newPage()]
+    for (const [page, name] of [[one, 'Fenna'], [two, 'Guus']] as const) {
+      await page.goto(base)
+      await page.getByLabel('Your name').fill(name)
+    }
+    const round = async () => {
+      if (!await button(two, 'Rematch').count()) {
+        await two.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+        await button(two, 'Launch').click()
+      } else await button(two, 'Rematch').click()
+      await playing(two)
+      for (let tap = 0; tap < 3; tap++) await game(two).getByText('Tap').click()
+      await button(two, 'Rematch').waitFor()
+    }
+    await two.bringToFront()
+    await round()
+    await two.locator('.board .name, .scores th', { hasText: 'Guus' }).first().waitFor()
+    await button(one, 'History').click()
+    await one.locator('.rounds li').waitFor()
+    await one.getByRole('switch', { name: 'Keep a history' }).uncheck()
+    await round()
+    await button(two, 'Settings').click()
+    await two.getByRole('radio', { name: 'Dark' }).check()
+    await button(two, 'History').click()
+    assert.equal(await two.getByRole('switch', { name: 'Keep a history' }).isChecked(), false)
+    assert.equal(await two.locator('.rounds li').count(), 1, 'nothing is recorded after the other window switched it off')
+    assert.equal(await two.evaluate(() => JSON.parse(localStorage.getItem('gamelobby.profile')!).record), false)
+    // A failed deletion keeps the rounds in view and says so.
+    await one.evaluate(() => { Storage.prototype.removeItem = () => { throw new Error('Blocked') } })
+    await button(one, 'Clear history').click()
+    await button(one, 'Clear all?').click()
+    await one.getByRole('alert').filter({ hasText: 'could not be cleared' }).waitFor()
+    assert.equal(await one.locator('.rounds li').count(), 1)
+    await button(two, 'Clear history').click()
+    await button(two, 'Clear all?').click()
+    await one.locator('.rounds li').waitFor({ state: 'detached' })
+    await button(one, 'Games').click()
+    assert.equal(await one.getByLabel('Your name').inputValue(), 'Fenna', 'each window keeps its own name')
+  },
+
+  /** A player who was away when the round began has nothing to remember. */
+  async absent() {
+    const host = await create('Pim')
+    const guest = await (await browser.newContext()).newPage()
+    let away = false
+    let missing = true
+    await guest.routeWebSocket('**/ws*', socket => {
+      if (away) return void socket.close()
+      const server = socket.connectToServer()
+      server.onMessage(message => {
+        if (typeof message === 'string' && JSON.parse(message).room?.phase === 'playing' && missing) {
+          away = true
+          void socket.close()
+        } else socket.send(message)
+      })
+    })
+    await guest.goto(await host.getByLabel('Invite link').inputValue())
+    await guest.getByLabel('Your name').fill('Jet')
+    await button(guest, 'Join party').click()
+    await heading(guest, "Pim's party").waitFor()
+    await button(host, 'Launch').click()
+    await playing(host)
+    for (let tap = 0; tap < 3; tap++) await game(host).getByText('Tap').click()
+    await heading(host, 'You win').waitFor()
+    missing = away = false
+    await heading(guest, 'Pim wins').waitFor({ timeout: 15_000 })
+    await button(guest, 'History').click()
+    assert.equal(await guest.locator('.rounds li').count(), 0, 'a round that never started here is not a loss')
   },
 
   async refusals() {
@@ -275,6 +406,24 @@ const scenarios: Record<string, () => Promise<void>> = {
     blocked = false
     await guest.locator('.status .online').waitFor()
     await host.locator('.board li', { hasText: 'Zoë' }).getByText('Reconnecting').waitFor({ state: 'detached' })
+
+    // Nobody hears a host without a connection, so nothing pretends to end the round.
+    await button(host, 'Leave').click()
+    await button(host, 'Leave the party?').click()
+    await button(guest, 'Launch').click()
+    await playing(guest)
+    await button(guest, 'End match').click()
+    await button(guest, 'End for everyone?').waitFor()
+    blocked = true
+    await line!.close()
+    await guest.getByText('Connection lost. Trying again', { exact: true }).waitFor()
+    assert.equal(await button(guest, 'End match').isDisabled(), true)
+    assert.equal(await button(guest, 'Leave').isEnabled(), true)
+    blocked = false
+    await guest.locator('.matchbar .tally').waitFor()
+    await button(guest, 'End match').click()
+    await button(guest, 'End for everyone?').click()
+    await heading(guest, 'Your party').waitFor()
   },
 
   async keys() {

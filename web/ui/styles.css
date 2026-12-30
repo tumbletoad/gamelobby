@@ -432,8 +432,9 @@ select.field {
 }
 
 .number input[type='range'] {
-  flex: 0 1 96px;
-  min-width: 48px;
+  flex: 1 1 48px;
+  width: 48px;
+  max-width: 96px;
   margin: 0;
   accent-color: var(--accent);
 }
@@ -449,7 +450,7 @@ select.field {
 .unit {
   flex: none;
   min-width: 24px;
-  max-width: 64px;
+  max-width: 160px;
   overflow-wrap: break-word;
   color: var(--dim);
 }
@@ -876,6 +877,17 @@ img {
   white-space: nowrap;
 }
 
+.scores th > div {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.scores th > div span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .scores thead th {
   color: var(--dim);
   font-size: 12px;
@@ -945,13 +957,31 @@ img {
   border-top: 1px solid var(--line);
 }
 
-/* The slider gives way before its label wraps. */
+.setting > div:first-child > :is(label, span) {
+  overflow-wrap: anywhere;
+}
+
+.setting progress {
+  width: 96px;
+  height: 6px;
+  accent-color: var(--accent);
+}
+
+/* The slider gives way first. Then the whole control moves below its label. */
 .setting:has(> .number) {
-  grid-template-columns: fit-content(calc(100% - 186px)) minmax(0, 1fr);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.setting:has(> .number) p {
+  flex: 0 0 100%;
 }
 
 .setting > .number {
+  flex: 1 1 0;
   justify-content: flex-end;
+  min-width: min-content;
 }
 
 .setting > div:first-child {
@@ -1305,7 +1335,11 @@ img {
   text-overflow: ellipsis;
 }
 
-.matchbar:has(.initial) h1 {
+.tally > .name {
+  min-width: 40px;
+}
+
+.matchbar:has(.tally) h1 {
   flex-shrink: 10000;
 }
 
@@ -1436,12 +1470,16 @@ kbd {
   }
 
   .number input[type='range'] {
-    flex-basis: 72px;
+    max-width: 72px;
   }
 }
 
 @media (max-width: 860px) {
   .elapsed {
+    display: none;
+  }
+
+  .tally.extra {
     display: none;
   }
 

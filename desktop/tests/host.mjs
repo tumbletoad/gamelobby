@@ -40,17 +40,20 @@ async function host() {
   await page.getByLabel('Your name').fill('Host')
   await page.getByRole('button', { name: 'Create party', exact: true }).first().click()
   await page.getByRole('switch', { name: 'Open to your network' }).check()
-  const link = new URL(await page.getByLabel('Invite link').inputValue())
-  const { addresses } = await page.evaluate(() => gamelobby.sharing())
-  if (!options.lan) link.hostname = '127.0.0.1'
-  say({ event: 'ready', invite: String(link), ...(options.lan && { addresses }), pid: app.pid })
+  // A computer without a network shows no link, but loopback still works there.
+  const { port, addresses } = await (await page.waitForFunction(async () => {
+    const sharing = await gamelobby.sharing()
+    return sharing.on && sharing.port && sharing
+  })).jsonValue()
+  const invite = `http://${options.lan ? addresses[0] : '127.0.0.1'}:${port}/${await page.evaluate(() => location.hash)}`
+  say({ event: 'ready', invite, ...(options.lan && { addresses }), pid: app.pid })
 
   // A party of the asked size launches by itself, and the page is read for what a player would see.
   let before = ''
   for (;;) {
     const now = await page.evaluate(() => ({
       players: [...document.querySelectorAll('.board .name')].map(name => name.textContent),
-      phase: document.querySelector('.loading') ? 'loading' : document.querySelector('.matchbar') ? 'playing' : 'lobby',
+      phase: document.querySelector('.loading .notice') ? 'interrupted' : document.querySelector('.loading') ? 'loading' : document.querySelector('.matchbar') ? 'playing' : 'lobby',
       result: document.querySelector('.board .scores') && document.querySelector('.board h2').textContent
     }))
     const text = JSON.stringify(now)

@@ -14,8 +14,11 @@ export interface Round {
   stats: { label: string; value: number }[]
 }
 
-const key = 'gamelobby.rounds'
+export const roundsKey = 'gamelobby.rounds'
 const limit = 50
+// As the game manifest allows them.
+const labelLimit = 80
+const statLimit = 32
 
 export function roundOf(catalog: Catalog, { match, winner, scores, stats, practice }: Result, selfId: string, at: number): Round | null {
   const self = match.players.find(player => player.id === selfId)
@@ -33,30 +36,41 @@ export function roundOf(catalog: Catalog, { match, winner, scores, stats, practi
 // Storage can be blocked, edited or written by another version. Keep what still reads as a round.
 export function loadRounds(): Round[] {
   try {
-    const stored: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
-    return Array.isArray(stored) ? stored.filter(readable).slice(0, limit) : []
+    const stored: unknown = JSON.parse(localStorage.getItem(roundsKey) ?? '[]')
+    return Array.isArray(stored) ? stored.flatMap(readRound).slice(0, limit) : []
   } catch {
     return []
   }
 }
 
-function readable(round: Round | null): round is Round {
-  return !!round && Number.isFinite(round.at) && Math.abs(round.at) < 8.64e15 && Number.isFinite(round.score) &&
-    typeof round.game === 'string' && typeof round.map === 'string' && outcomes.includes(round.outcome) &&
-    Array.isArray(round.stats) && round.stats.every(stat => typeof stat?.label === 'string' && Number.isFinite(stat.value))
+const labelled = (text: unknown) => typeof text === 'string' && text.length <= labelLimit
+
+/** Builds the round anew, so nothing else that sits in storage survives the next save. */
+function readRound(round: Round | null): Round[] {
+  if (!round || !Number.isFinite(round.at) || Math.abs(round.at) >= 8.64e15 || !Number.isFinite(round.score) ||
+    !labelled(round.game) || !labelled(round.map) || !outcomes.includes(round.outcome) ||
+    !Array.isArray(round.stats) || round.stats.length > statLimit ||
+    !round.stats.every(stat => labelled(stat?.label) && Number.isFinite(stat.value))) return []
+  const { at, game, map, outcome, score, stats } = round
+  return [{ at, game, map, outcome, score, stats: stats.map(({ label, value }) => ({ label, value })) }]
 }
 
-/** Newest first. Reads again before writing, because another window may have added one. */
-export function addRound(round: Round): Round[] {
-  return save([round, ...loadRounds()].slice(0, limit))
-}
-
-export const clearRounds = () => save([])
-
-function save(rounds: Round[]): Round[] {
+/** Newest first. Reads again before writing, because another window may have added one. False when it was not kept. */
+export function addRound(round: Round): boolean {
   try {
-    if (rounds.length) localStorage.setItem(key, JSON.stringify(rounds))
-    else localStorage.removeItem(key)
-  } catch {}
-  return rounds
+    localStorage.setItem(roundsKey, JSON.stringify([round, ...loadRounds()].slice(0, limit)))
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** False when the rounds are still there. */
+export function clearRounds(): boolean {
+  try {
+    localStorage.removeItem(roundsKey)
+    return true
+  } catch {
+    return false
+  }
 }

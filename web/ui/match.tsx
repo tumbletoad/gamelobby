@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Match, Player, Setting, Settings } from '../../sdk/index'
 import type { Room } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
-import { contenders, findGame, findMap } from '../rules'
+import { contenders, findGame, findMap, type Contender } from '../rules'
 import { Button, DeviceFields, Notice } from './controls'
 import { Confirm } from './confirm'
 import { Icon } from './icons'
@@ -31,7 +31,7 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
         {fields.length > 0 && !interrupted && (
           <Button id="open-preferences" kind="quiet" icon="settings" expanded={open} onClick={() => setOpen(!open)}>Preferences</Button>
         )}
-        {isHost && <Confirm kind="quiet" icon="stop" ask="End for everyone?" onConfirm={() => lobby.send({ type: 'return' })}>End match</Confirm>}
+        {isHost && <Confirm kind="quiet" icon="stop" ask="End for everyone?" disabled={link !== 'online'} onConfirm={() => lobby.send({ type: 'return' })}>End match</Confirm>}
         <Confirm kind="quiet" icon="leave" ask="Leave the party?" onConfirm={lobby.leave}>Leave</Confirm>
       </header>
       {room.phase === 'loading' && <Loading room={room} match={match} state={state} values={lobby.localSettings(match.gameId)} />}
@@ -111,7 +111,10 @@ function Scoreline({ state, room, match }: { state: State; room: Room; match: Ma
   ))}</>
   const ranked = contenders(match.players, room.computerPlayers).sort((a, b) => (room.scores[b.id] ?? 0) - (room.scores[a.id] ?? 0))
   const shown = ranked.filter((player, rank) => rank < 3 || player.id === state.selfId)
+  // A narrow bar keeps this player and the best of the others.
+  const rival = ranked.find(player => player.id !== state.selfId)
+  const rank = (player: Contender) => player.id === state.selfId ? 'self' : player === rival ? '' : 'extra'
   return <>{shown.map(player => (
-    <span key={player.id} class={player.id === state.selfId ? 'tally self' : 'tally'}><span>{player.name}</span>{player.bot && <small>bot</small>}<b>{room.scores[player.id] ?? 0}</b></span>
+    <span key={player.id} class={`tally ${rank(player)}`}><span class="name">{player.name}</span>{player.bot && <small>bot</small>}<b>{room.scores[player.id] ?? 0}</b></span>
   ))}</>
 }

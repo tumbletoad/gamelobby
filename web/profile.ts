@@ -12,13 +12,13 @@ export interface Profile {
   games: Record<string, { player?: Settings; local?: Settings }>
 }
 
-const key = 'gamelobby.profile'
+export const profileKey = 'gamelobby.profile'
 const blank: Profile = { name: '', theme: 'system', fullscreen: true, record: true, games: {} }
 
 // Storage can be blocked or hold an older shape. The profile is a convenience, so start fresh.
-export function loadProfile(): Profile {
+export function loadProfile(read = () => localStorage.getItem(profileKey)): Profile {
   try {
-    const { name, theme, fullscreen, record, games } = JSON.parse(localStorage.getItem(key) ?? '{}')
+    const { name, theme, fullscreen, record, games } = JSON.parse(read() ?? '{}')
     return {
       name: typeof name === 'string' ? name.slice(0, 24) : '',
       theme: theme === 'light' || theme === 'dark' ? theme : 'system',
@@ -31,10 +31,14 @@ export function loadProfile(): Profile {
   }
 }
 
-export function saveProfile(profile: Profile) {
+/** Changes what is stored now, which another window may have written. False when it was not kept. */
+export function saveProfile(change: (profile: Profile) => Profile): boolean {
   try {
-    localStorage.setItem(key, JSON.stringify(profile))
-  } catch {}
+    localStorage.setItem(profileKey, JSON.stringify(change(loadProfile())))
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** Keep stored values the current schema still accepts, and default the rest. */

@@ -29,7 +29,7 @@ export function Results({ state, result: { match, scores, teamScores, stats, com
   const ranked = contenders(match.players, computerPlayers).sort((a, b) => (scores[b.id] ?? 0) - (scores[a.id] ?? 0))
   const row = (player: Contender) => (
     <tr key={player.id} class={player.id === state.selfId ? 'self' : ''}>
-      <th scope="row" title={player.name}>{player.name}{player.bot && <small> bot</small>}</th>
+      <th scope="row" title={player.name}><div><span>{player.name}</span>{player.bot && <small> bot</small>}</div></th>
       {columns.map(column => <td key={column.id}>{stats?.[player.id]?.[column.id] ?? 0}</td>)}
       <td><b>{scores[player.id] ?? 0}</b></td>
     </tr>

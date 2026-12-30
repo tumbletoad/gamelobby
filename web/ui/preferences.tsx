@@ -62,7 +62,7 @@ export function Preferences({ lobby, state }: { lobby: Lobby; state: State }) {
             onChange={(id, value) => lobby.personalize(game.id, 'local', id, value)} />
         </div>
       ))}
-      <Downloads />
+      <Downloads lobby={lobby} state={state} />
       <p class="note build">
         {desktop ? `GameLobby ${desktop.version}, build` : 'Build'} {catalog.revision.slice(0, 7)}. Both sides of a party need the same build.
       </p>

@@ -65,6 +65,24 @@ function measure() {
   for (const unit of scope.querySelectorAll('.setting .unit')) {
     if (unit.getBoundingClientRect().height > 24) lost.push(unit.textContent + ' on one line')
   }
+  // A name keeps enough letters to tell people apart, and a bot is always marked as one.
+  for (const name of scope.querySelectorAll('.tally .name, .scores tbody:has(.self) tr:not(.team) th span')) {
+    if (name.checkVisibility() && name.getBoundingClientRect().width < Math.min(38, name.scrollWidth - 1)) lost.push('enough of ' + name.textContent)
+  }
+  for (const mark of scope.querySelectorAll('.tally small, .scores small')) {
+    const frame = mark.closest('th, .report').getBoundingClientRect(), box = mark.getBoundingClientRect()
+    if (mark.checkVisibility({ visibilityProperty: true }) && (box.width < 10 || box.right > frame.right + 1 || box.left < frame.left - 1)) lost.push('the bot mark')
+  }
+  for (const row of scope.querySelectorAll('.setting')) {
+    const boxes = [...row.querySelectorAll(':scope > div:first-child > *, :scope > :not(div:first-child)')].map(node => {
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      return node.matches('label, span, p') && !node.matches('.number') ? range.getBoundingClientRect() : node.getBoundingClientRect()
+    })
+    if (boxes.some((a, i) => boxes.some((b, j) => i < j && a.right > b.left + 1 && b.right > a.left + 1 && a.bottom > b.top + 1 && b.bottom > a.top + 1))) {
+      lost.push('a clear row for ' + row.textContent)
+    }
+  }
   for (const scroller of scrollers) scroller.scrollTop = 0
   const content = document.querySelector('.scroll, .loading') ?? document.documentElement
   return { art, lost, wide: content.scrollWidth - content.clientWidth }
@@ -76,7 +94,7 @@ const sizes = { desktop: [1280, 800], minimum: [720, 540], wide: [2560, 1300], p
 const browser = await launch()
 const faults = []
 try {
-  const names = only ?? ['games', 'history', 'history-empty', 'shelf', 'party-shelf', 'newcomer', 'invited', 'settings', 'party-alone', 'party-teams', 'party-full', 'party-guest', 'party-problem', 'guest-lost', 'games-lost', 'match-four', 'match-names', 'results-bot', 'match-practice', 'match-interrupted', 'results-practice',
+  const names = only ?? ['games', 'history', 'history-empty', 'shelf', 'party-shelf', 'newcomer', 'invited', 'settings', 'settings-saving', 'settings-failed', 'party-alone', 'party-teams', 'party-full', 'party-guest', 'party-problem', 'guest-lost', 'games-lost', 'match-four', 'match-names', 'match-bots', 'party-words', 'results-bot', 'results-names', 'match-practice', 'match-interrupted', 'results-practice',
     'party-solo', 'party-lost', 'results-teams', 'results-solo', 'loading', 'waiting', 'match', 'match-solo']
   const runs = Object.entries(sizes).flatMap(([size, box]) => ['light', 'dark'].map(theme => [size, box, theme]))
   await Promise.all(runs.map(async ([size, [width, height], theme]) => {

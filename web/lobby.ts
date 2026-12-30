@@ -2,9 +2,10 @@ import type { Catalog, Setting, Settings, Value } from '../sdk/index'
 import { validName, type Command, type Event, type Room } from '../shared/protocol'
 import type { DesktopBridge, Sharing } from '../desktop/bridge'
 import { connectRoom } from './network'
+import { saveCore } from './packages'
 import { mountGame } from './frame'
-import { fitSettings, loadProfile, saveProfile, type Profile } from './profile'
-import { addRound, clearRounds, loadRounds, roundOf, type Round } from './rounds'
+import { fitSettings, loadProfile, profileKey, saveProfile, type Profile } from './profile'
+import { addRound, clearRounds, loadRounds, roundOf, roundsKey, type Round } from './rounds'
 import { codeIn, findGame, findMap, readInvitation } from './rules'
 
 export type Page = 'games' | 'party' | 'history' | 'settings'
@@ -26,6 +27,8 @@ export interface State {
   problem: string
   /** Own game download, 0 to 1. */
   progress: number
+  /** A game the player asked to download ahead, or the one that did not finish. */
+  saving: { gameId: string; progress: number; failed: boolean } | null
   /** The game stopped here while the round goes on for the others. */
   interrupted: boolean
   desktop: DesktopBridge | null
@@ -52,6 +55,11 @@ export class Lobby {
   private synced = false
   /** Counts entries, so an answer to an abandoned one is ignored. */
   private attempt = 0
+  /** The match this device started playing and has not seen end. */
+  private played = ''
+  private download?: AbortController
+  /** The player knows that this browser keeps nothing. */
+  private warned = false
   /** Where friends reach the host this page is connected to. */
   private hostOrigin = location.origin
 
@@ -60,7 +68,7 @@ export class Lobby {
     const invited = codeIn(location.hash)
     this.state = {
       catalog, page: 'games', profile: loadProfile(), rounds: loadRounds(), link: 'offline', room: null, selfId: '', invited,
-      inviteUrl: '', hosting: false, problem: '', progress: 0, interrupted: false, desktop, sharing: null
+      inviteUrl: '', hosting: false, problem: '', progress: 0, saving: null, interrupted: false, desktop, sharing: null
     }
     window.addEventListener('hashchange', () => {
       const code = codeIn(location.hash)
@@ -68,6 +76,14 @@ export class Lobby {
       this.leave()
       history.replaceState(null, '', `#join=${code}`)
       this.set({ invited: code })
+    })
+    // Another window of this browser. Its name and choices stay its own, but the history is one and the same.
+    window.addEventListener('storage', ({ key, oldValue, newValue }) => {
+      if (key === roundsKey || key === null) this.set({ rounds: loadRounds() })
+      const { record } = loadProfile(() => key === null ? null : newValue)
+      if (key === null || (key === profileKey && record !== loadProfile(() => oldValue).record)) {
+        this.set({ profile: { ...this.state.profile, record } })
+      }
     })
     if (desktop) {
       desktop.onSharing(sharing => this.setSharingState(sharing))
@@ -86,13 +102,42 @@ export class Lobby {
   readonly forgetInvitation = () => this.leave()
 
   readonly remember = (patch: Partial<Profile>) => {
-    const profile = { ...this.state.profile, ...patch }
-    saveProfile(profile)
+    this.change(profile => ({ ...profile, ...patch }))
     if (patch.theme) this.state.desktop?.setTheme(patch.theme)
-    this.set({ profile })
   }
 
-  readonly clearRounds = () => this.set({ rounds: clearRounds() })
+  /** What shows here changes in any case. Only this change reaches storage, not the rest of this window's view. */
+  private change(change: (profile: Profile) => Profile) {
+    const before = this.state.profile
+    const kept = saveProfile(change)
+    this.set({ profile: change(before) })
+    if (kept) return
+    if (this.state.profile.record !== before.record) this.set({ problem: 'That could not be saved. It holds until you close this window.' })
+    else this.warnUnsaved()
+  }
+
+  private warnUnsaved() {
+    if (this.warned) return
+    this.warned = true
+    this.set({ problem: 'Nothing can be saved on this device right now. Your choices hold until you close this window.' })
+  }
+
+  /** Goes on while the player looks elsewhere. A launch ends it, because that needs the connection more. */
+  readonly saveGame = async (gameId: string) => {
+    this.download?.abort()
+    const download = this.download = new AbortController()
+    const show = (saving: State['saving']) => { if (this.download === download) this.set({ saving }) }
+    show({ gameId, progress: 0, failed: false })
+    await saveCore(gameId, download.signal, progress => show({ gameId, progress, failed: false })).then(
+      () => show(null),
+      error => show(error?.name === 'AbortError' ? null : { gameId, progress: 0, failed: true }))
+  }
+  readonly cancelSaving = () => this.download?.abort()
+
+  readonly clearRounds = () => {
+    if (clearRounds()) this.set({ rounds: [], problem: '' })
+    else this.set({ problem: 'The history could not be cleared. It is still on this device.' })
+  }
 
   /** False when no host would accept the name. */
   readonly rename = (name: string): boolean => {
@@ -113,6 +158,8 @@ export class Lobby {
     this.edits.set(scope + ' ' + id, { scope, id, value, until: performance.now() + editWindow })
     this.set({ room: this.edited(this.confirmed) })
     this.send({ type: 'setting', scope, id, value })
+    // Without an answer the host's word returns by itself.
+    setTimeout(() => { if (this.confirmed) this.set({ room: this.edited(this.confirmed) }) }, editWindow + 50)
   }
 
   private edited(room: Room): Room {
@@ -135,9 +182,11 @@ export class Lobby {
   }
 
   readonly personalize = (gameId: string, kind: 'player' | 'local', id: string, value: Value) => {
-    const { profile, room } = this.state
-    const stored = profile.games[gameId]
-    this.remember({ games: { ...profile.games, [gameId]: { ...stored, [kind]: { ...stored?.[kind], [id]: value } } } })
+    const { room } = this.state
+    this.change(profile => {
+      const stored = profile.games[gameId]
+      return { ...profile, games: { ...profile.games, [gameId]: { ...stored, [kind]: { ...stored?.[kind], [id]: value } } } }
+    })
     if (room?.gameId !== gameId) return
     if (kind === 'local') return this.frame?.setLocalSettings(this.localSettings(gameId))
     this.configure('player', id, value)
@@ -226,16 +275,21 @@ export class Lobby {
       problem: entered || before.phase !== room.phase ? '' : this.state.problem,
       ...(entered || (playing && before.phase === 'lobby') ? { page: 'party' as const } : {})
     })
-    this.record(before, room)
+    this.record(room)
     if (!this.synced && room.phase === 'lobby') this.sync(room)
     this.follow(room, selfId)
   }
 
-  /** Only a round this device was in and saw end. Joining a party later shows its last result too. */
-  private record(before: Room | null, { result }: Room) {
-    if (!result || before?.result || before?.match?.id !== result.match.id || !this.state.profile.record) return
+  /** Only a round this device played. A party also shows its last result to someone who joins later or never got to start. */
+  private record({ result }: Room) {
+    if (!result || result.match.id !== this.played) return
+    this.played = ''
+    // Another window may have switched the history off a moment ago.
+    if (!this.state.profile.record || !loadProfile().record) return
     const round = roundOf(this.state.catalog, result, this.state.selfId, Date.now())
-    if (round) this.set({ rounds: addRound(round) })
+    if (!round) return
+    if (addRound(round)) this.set({ rounds: loadRounds() })
+    else this.warnUnsaved()
   }
 
   private self = () => this.confirmed?.players.find(player => player.id === this.state.selfId)
@@ -268,7 +322,10 @@ export class Lobby {
         }
       })
     }
-    if (room.phase === 'playing') this.frame?.start()
+    if (match && room.phase === 'playing') {
+      this.played = match.id
+      this.frame?.start()
+    }
   }
 
   private closeGame() {
@@ -287,6 +344,7 @@ export class Lobby {
     this.attempt++
     this.connection = undefined
     this.confirmed = null
+    this.played = ''
     this.edits.clear()
     this.closeGame()
     if (this.hostOrigin !== location.origin || this.state.link === 'connecting') void this.state.desktop?.leaveHost()
