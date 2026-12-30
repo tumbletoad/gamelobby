@@ -46,7 +46,11 @@ export function KeyInput({ id, value, label, describedBy, onChange }:
     const options = { capture: true, passive: false, signal: listeners.signal }
     window.addEventListener('keydown', event => take(event, event.code), options)
     window.addEventListener('mousedown', event => { swallowClick(); take(event, `Mouse${event.button}`) }, options)
-    window.addEventListener('wheel', event => take(event, event.deltaY < 0 ? 'WheelUp' : 'WheelDown'), options)
+    window.addEventListener('wheel', event => {
+      // A sideways scroll is no key.
+      if (event.deltaY) take(event, event.deltaY < 0 ? 'WheelUp' : 'WheelDown')
+      else event.preventDefault()
+    }, options)
     window.addEventListener('blur', () => setWaiting(false), options)
     return () => listeners.abort()
   }, [waiting])
