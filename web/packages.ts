@@ -1,8 +1,8 @@
 import type { Assets } from '../sdk/connect'
 import { packageLimit } from '../sdk/catalog'
+import { loadingLimitMs } from '../shared/protocol'
 import { fileURL, type LaunchFiles, type Resource } from '../shared/package'
-import { remember, removeObsolete, saved } from './storage'
-export { packageStorage, clearPackageCache } from './storage'
+import { clearPackageCache as clearFiles, inventory, remember, removeObsolete, saved } from './storage'
 
 /** One script per package, plus named files. No descriptor can select a host or URL. */
 function size(files: Resource[]) {
@@ -69,17 +69,13 @@ async function verified(file: Resource, signal: AbortSignal, progress: (n: numbe
 }
 
 /** Download in the lobby's cache partition. A sandbox gets a new opaque origin every round. */
-export async function download(route: string, signal: AbortSignal, onProgress?: (fraction: number) => void) {
+async function transfer(groups: Resource[][], signal: AbortSignal, onProgress?: (fraction: number) => void,
+    collect?: (index: number, path: string, bytes: ArrayBuffer) => void) {
+  const total = groups.reduce((bytes, group) => bytes + size(group), 0)
   if (!pruned) {
     pruned = true
     void removeObsolete().catch(() => { /* Storage is optional. */ })
   }
-  const descriptor = await fetch(route + 'package.json', { ...request, signal, cache: 'no-store' })
-  if (!descriptor.ok) throw new Error('Game package not found')
-  const files: LaunchFiles = await descriptor.json()
-  const total = size(files.core) + size(files.map)
-  const assets: Assets = { core: new Map(), map: new Map() }
-  const scripts: string[] = []
   let received = 0
   let percent = 0
   function progress(bytes: number) {
@@ -91,21 +87,76 @@ export async function download(route: string, signal: AbortSignal, onProgress?: 
     }
   }
 
-  const queue = (['core', 'map'] as const).flatMap((pkg, index) =>
-    files[pkg].map(file => ({ pkg, index, file })))
+  const queue = groups.flatMap((files, index) => files.map(file => ({ index, file })))
   let cursor = 0
   async function load() {
     while (cursor < queue.length) {
       signal.throwIfAborted()
-      const { pkg, index, file } = queue[cursor++]
+      const { index, file } = queue[cursor++]
       const bytes = await verified(file, signal, progress)
       signal.throwIfAborted()
-      if (file.path) assets[pkg].set(file.path, new Blob([bytes]))
-      else scripts[index] = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+      collect?.(index, file.path, bytes)
     }
   }
   await Promise.all(Array.from({ length: Math.min(queue.length, 6) }, load))
+  signal.throwIfAborted()
+  onProgress?.(1)
+}
+
+let saving: AbortController | undefined
+
+export async function download(route: string, signal: AbortSignal, onProgress?: (fraction: number) => void) {
+  // A party launch always takes priority. Completed files remain available.
+  saving?.abort()
+  const descriptor = await fetch(route + 'package.json', { ...request, signal, cache: 'no-store' })
+  if (!descriptor.ok) throw new Error('Game package not found')
+  const files: LaunchFiles = await descriptor.json()
+  const assets: Assets = { core: new Map(), map: new Map() }
+  const scripts: string[] = []
+  await transfer([files.core, files.map], signal, onProgress, (index, path, bytes) => {
+    if (path) assets[index ? 'map' : 'core'].set(path, new Blob([bytes]))
+    else scripts[index] = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  })
   if (!scripts[0] || !scripts[1]) throw new Error('Empty game script')
-  if (!signal.aborted) onProgress?.(1)
   return { scripts, assets }
+}
+
+// The settings page needs a small inventory of current cores, never a map choice or any game code.
+async function coreFiles(signal: AbortSignal): Promise<Record<string, Resource[]>> {
+  const response = await fetch('/cores.json', { ...request, signal, cache: 'no-store' })
+  if (!response.ok) throw new Error('Game list unavailable')
+  const cores = await response.json()
+  for (const files of Object.values(cores)) size(files as Resource[])
+  return cores
+}
+
+export async function saveCore(gameId: string, cancel: AbortSignal, onProgress?: (fraction: number) => void) {
+  saving?.abort()
+  const controller = saving = new AbortController()
+  const signal = AbortSignal.any([controller.signal, cancel, AbortSignal.timeout(loadingLimitMs)])
+  try {
+    const cores = await coreFiles(signal)
+    if (!Object.hasOwn(cores, gameId)) throw new Error('Unknown game')
+    await transfer([cores[gameId]], signal, onProgress)
+    if (!cores[gameId].every((await inventory()).has)) throw new Error('Could not retain all files')
+    signal.throwIfAborted()
+  } finally {
+    controller.abort()
+    if (saving === controller) saving = undefined
+  }
+}
+
+export async function packageStorage() {
+  const { bytes, persistent, has } = await inventory()
+  const cores: string[] = []
+  if (bytes) {
+    const current = await coreFiles(AbortSignal.timeout(5000)).catch((): Record<string, Resource[]> => ({}))
+    for (const [id, files] of Object.entries(current)) if (files.every(has)) cores.push(id)
+  }
+  return { bytes, persistent, cores }
+}
+
+export async function clearPackageCache() {
+  saving?.abort()
+  await clearFiles()
 }

@@ -92,14 +92,16 @@ export async function remember(file: Resource, bytes: ArrayBuffer) {
   }
 }
 
-export async function packageStorage() {
+export async function inventory() {
   const db = await open()
   const keys = db && await run(db, 'readonly', files => files.getAllKeys()).catch(() => null)
-  let bytes = used
+  const sizes = new Map<string, number>()
   for (const pair of keys ?? []) {
-    if (Array.isArray(pair) && typeof pair[1] === 'number') bytes += pair[1]
+    if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'number') sizes.set(pair[0], pair[1])
   }
-  return { bytes, persistent: !!keys && memory.size === 0 }
+  for (const [digest, data] of memory) sizes.set(digest, data.byteLength)
+  const bytes = Array.from(sizes.values()).reduce((a, b) => a + b, 0)
+  return { bytes, persistent: !!keys && memory.size === 0, has: (file: Resource) => sizes.get(file.digest) === file.bytes }
 }
 
 export async function clearPackageCache() {

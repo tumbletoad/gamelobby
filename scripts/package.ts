@@ -101,5 +101,5 @@ export async function packageGame(site: Site, root: string, expectedId: string) 
   const authority = await file(join(dir, 'authority.mjs'), Infinity)
   await validateAuthority(authority, game.id)
   revision.push(digest(authority))
-  return { game, authority, revision: digest(JSON.stringify([game, revision])) }
+  return { game, authority, core: core.files, revision: digest(JSON.stringify([game, revision])) }
 }

@@ -2,6 +2,7 @@ import { build, type BuildOptions } from 'esbuild'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { protocolVersion, type Catalog, type Game } from '../sdk/catalog'
+import type { Resource } from '../shared/package'
 import { digest, Site } from './site'
 import { packageGame } from './package'
 
@@ -34,6 +35,7 @@ export async function stage(out: string, registrations: { id: string; root: stri
   }
 
   const games: Game[] = []
+  const cores: Record<string, Resource[]> = Object.create(null)
   const revisions = [
     digest(html), ...web.outputFiles.map(asset => digest(asset.contents)),
     digest(await readFile(join(out, 'server.mjs'))),
@@ -42,7 +44,8 @@ export async function stage(out: string, registrations: { id: string; root: stri
   if (!registrations.length) throw new Error('Register at least one game')
   for (const { id, root } of registrations) {
     if (games.some(game => game.id === id)) throw new Error('Duplicate game ID: ' + id)
-    const { game, authority, revision } = await packageGame(site, root, id)
+    const { game, authority, core, revision } = await packageGame(site, root, id)
+    cores[id] = core
     await writeFile(join(out, 'game-' + games.length + '.mjs'), authority)
     games.push(game)
     revisions.push(revision)
@@ -52,6 +55,7 @@ export async function stage(out: string, registrations: { id: string; root: stri
   const bytes = JSON.stringify(catalog)
   await writeFile(join(out, 'catalog.json'), bytes)
   await site.write('/catalog.json', 'application/json', bytes)
+  await site.write('/cores.json', 'application/json', JSON.stringify(cores))
   await site.finish()
   return catalog
 }
