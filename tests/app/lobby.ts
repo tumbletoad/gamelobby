@@ -287,7 +287,8 @@ const scenarios: Record<string, () => Promise<void>> = {
     await files.locator('.setting', { hasText: 'Signal' }).getByText('Downloaded', { exact: true }).waitFor()
     // One finishes, the next starts, and the network goes before anyone could look.
     let lists = 0
-    await page.route('**/cores.json', route => ++lists === 1 ? route.continue() : route.abort())
+    const held: (() => Promise<void>)[] = []
+    await page.route('**/cores.json', route => ++lists === 1 ? route.continue() : void held.push(() => route.abort()))
     await page.reload()
     await button(page, 'Settings').click()
     await button(page, 'Download Orbit').waitFor()
@@ -297,6 +298,8 @@ const scenarios: Record<string, () => Promise<void>> = {
     await button(page, 'Download Signal').click()
     await files.locator('.setting', { hasText: 'Signal' }).getByText('Downloaded', { exact: true }).waitFor()
     await button(page, 'Download Orbit').click()
+    await button(page, 'Cancel the Orbit download').waitFor()
+    for (const release of held) await release()
     await files.getByRole('alert').filter({ hasText: 'did not finish' }).waitFor()
     assert.equal(await button(page, 'Download Signal').count(), 0, 'the first one is still known')
     await page.unroute('**/cores.json')
@@ -338,7 +341,13 @@ const scenarios: Record<string, () => Promise<void>> = {
     await volume.press('ArrowUp')
     const notice = page.getByRole('alert').filter({ hasText: 'Nothing can be saved' })
     await notice.waitFor()
-    await page.locator('.sheet > div').last().evaluate(fields => fields.scrollTo(0, 1000))
+    const moved = await volume.evaluate(field => {
+      let scroller = field.parentElement!
+      while (!/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement!
+      scroller.scrollTop = 1000
+      return scroller.scrollTop
+    })
+    assert.ok(moved > 0, 'the fields scroll here')
     const { y, height } = (await notice.boundingBox())!
     assert.ok(y >= 0 && y + height <= 240, 'the notice stays in view')
     // A later refusal is news again once something was saved in between.
@@ -360,7 +369,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     await button(page, 'End match').click()
     await button(page, 'Leave').click()
     await button(page, 'Leave the party?').waitFor()
-    await button(page, 'End match').waitFor()
+    assert.equal(await button(page, 'End match').count(), 1, 'the other question is withdrawn at once')
     for (let tap = 0; tap < 3; tap++) await game(page).getByText('Tap').click()
     await button(page, 'Rematch').waitFor()
     await notice.waitFor()

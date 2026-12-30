@@ -19,8 +19,11 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
   function close() {
     setOpen(false)
     const next = room.phase === 'playing' ? document.querySelector('iframe') : document.getElementById('open-preferences')
-    // Firefox refuses to focus a sandboxed frame while it handles a key.
-    setTimeout(() => next?.focus({ preventScroll: true }))
+    // Firefox refuses to focus a sandboxed frame while it handles a key. Whatever took the focus since then keeps it.
+    setTimeout(() => {
+      const now = document.activeElement
+      if (now === document.body || now?.id === 'open-preferences') next?.focus({ preventScroll: true })
+    })
   }
   return (
     <>

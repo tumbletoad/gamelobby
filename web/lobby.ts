@@ -132,6 +132,7 @@ export class Lobby {
 
   readonly keepHistory = (on: boolean) => {
     const kept = keepHistory(on)
+    if (kept && !on) this.warned = false
     // Without a saved choice, off is the one that holds.
     this.optedOut = !kept && (this.optedOut || !on)
     this.set({ recording: !this.optedOut && keepsHistory(), problem: kept ? ''
