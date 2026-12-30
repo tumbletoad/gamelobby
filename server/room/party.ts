@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { accepts, defaults, type Catalog, type Game, type MapDefinition } from '../../sdk/catalog'
 import {
   launchBlocker, loadingIdleMs, loadingLimitMs, matchHeader, packet, readPacket, inputLimit, reconnectWindow, validName,
-  scoreRoster, validResult, validRoundInfo, validScores, type Control, type ErrorEvent, type Notice, type Room, type Settings
+  scoreRoster, validResult, validRoundInfo, validScores, type Control, type ErrorEvent, type Notice, type Room,
+  type Scores, type Settings
 } from '../../shared/protocol'
 import type { Dispatch, Host } from './host'
 import type { Report } from './simulation'
@@ -34,6 +35,11 @@ export function error(message: string, code: ErrorEvent['code'] = 'other'): Erro
 }
 
 export const badName = error('Choose a name with 1 to 24 visible characters.', 'bad-name')
+
+function sameScores(before: Scores, after: Scores): boolean {
+  const keys = Object.keys(after)
+  return keys.length === Object.keys(before).length && keys.every(id => before[id] === after[id])
+}
 
 export class Party {
   readonly room: Room
@@ -231,6 +237,9 @@ export class Party {
           this.host.warn(match, 'scores')
           return
         }
+        // A periodic scoreboard sample can be unchanged for many seconds.
+        // Avoid resending every player's full settings and roster in that case.
+        if (sameScores(room.scores, event.scores) && sameScores(room.teamScores, event.teamScores)) return
         room.scores = event.scores
         room.teamScores = event.teamScores
         break

@@ -93,6 +93,30 @@ test('the last result retains its map, roster, separate team scores and stats ac
   assert.equal((await state(clients, 'lobby')).result, null)
 })
 
+test('duplicate score samples stay off the wire while team changes and clears are immediate', async t => {
+  const { leader, clients, games } = await lobby(t)
+  leader.send({ type: 'select', gameId: 'example', mapId: 'sides' })
+  await state(clients, 'lobby')
+  await play(clients)
+  let now = performance.now()
+  t.mock.method(performance, 'now', () => now)
+  const { output } = games[0]
+  const scores = { [leader.id]: 1, [clients[1].id]: 2 }
+  output.update(scores, { sun: 1, sea: 2 })
+  assert.deepEqual((await state(clients, 'playing')).scores, scores)
+  now += 501
+  output.update({ [clients[1].id]: 2, [leader.id]: 1 }, { sea: 2, sun: 1 })
+  for (const client of clients) assert.deepEqual(await client.drain(), [])
+  now += 501
+  output.update(scores, { sun: 2, sea: 2 })
+  assert.deepEqual((await state(clients, 'playing')).teamScores, { sun: 2, sea: 2 })
+  now += 501
+  output.update({})
+  const cleared = await state(clients, 'playing')
+  assert.deepEqual(cleared.scores, {})
+  assert.deepEqual(cleared.teamScores, {})
+})
+
 test('bad game output cannot publish a false result or break another room', async t => {
   const warn = t.mock.method(console, 'warn', () => {})
   const { connect, clients, games } = await lobby(t)
