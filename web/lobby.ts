@@ -62,6 +62,7 @@ const refusals = {
 
 /** Long enough for the host to answer. After that its word counts. */
 const editWindow = 2000
+const reloadWindow = 5000
 const badName = 'Choose a name with 1 to 24 visible characters.'
 
 /** Holds what the interface shows and turns its actions into room commands. */
@@ -309,20 +310,26 @@ export class Lobby {
     this.connect({ type: 'join', name: name.trim(), code }, { url })
   }
 
-  /** This page is over. Until the next one is there, it must not act on any link. */
+  /** This page is over and must not act on any link. All it can still do is ask for the next page. */
   private restart(link: string, updated = false) {
+    this.leave()
     this.leaving = true
-    this.attempt++
-    this.connection?.close()
-    this.set({ link: 'connecting', problem: '' })
-    history.replaceState(null, '', passLink(link, updated) ? location.pathname : '#guest=' + link)
+    passLink(link, updated)
+    this.reload()
+  }
+  private reload() {
+    const { guest } = this.state
+    this.set({ link: 'connecting', problem: '', guest: guest && { ...guest, used: false } })
     location.reload()
+    // Only a page that was never replaced gets here.
+    setTimeout(() => this.set({ link: 'offline', problem: 'The new page did not open. Press Join party to try again.' }), reloadWindow)
   }
   /** Also true for a new link that is in the address before the browser reports it. */
   private replaced = () => this.leaving || !!guestLink(location.hash)
 
   /** Joins with a one-use link. The relay shows its games only after it accepts the link, which stays good until there is a seat. */
   readonly enter = async () => {
+    if (this.leaving && this.state.link === 'offline') return this.reload()
     if (this.replaced()) return
     const attempt = ++this.attempt
     this.connection?.close()

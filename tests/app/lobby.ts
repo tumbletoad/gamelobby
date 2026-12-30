@@ -608,6 +608,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     let shell: Promise<void> | undefined
     let verdict: Promise<void> | undefined
     let broken = false
+    let cancelled = false
     const sent: string[] = []
     const asked: string[] = []
     let line: WebSocketRoute | undefined
@@ -624,6 +625,7 @@ const scenarios: Record<string, () => Promise<void>> = {
       }
       if (pathname === '/catalog.json') await catalogue
       if (pathname === '/') await shell
+      if (pathname === '/' && cancelled) return route.abort('aborted')
       if (pathname === '/' && broken) return route.fulfill({ status: 503, contentType: 'text/html', body: '<h1>Unavailable</h1>' })
       if (!admitted && !['/', '/app.js', '/app.css'].includes(pathname)) return route.fulfill({ status: 401, headers: { 'X-GameLobby-Relay': '1' } })
       const response = await fetch(base + pathname.slice(1))
@@ -694,11 +696,15 @@ const scenarios: Record<string, () => Promise<void>> = {
     await heading(page, 'Ask for a new link').waitFor()
     assert.equal(await button(page, 'Create party').count(), 0)
     const paste = (hash: string) => page.evaluate(hash => { location.hash = hash }, hash)
-    await page.evaluate(() => { document.title = 'Before' })
-    await paste('#guest=' + secret('c'))
+    const renewed = async (action: () => Promise<void>) => {
+      await page.evaluate(() => { Object.assign(window, { before: true }) })
+      await action()
+      await page.waitForFunction(() => !('before' in window))
+    }
+    // Both pages show the same invitation, so wait for the new one.
+    await renewed(() => paste('#guest=' + secret('c')))
     await heading(page, 'You are invited').waitFor()
     assert.equal(page.url(), relay + '/')
-    assert.notEqual(await page.title(), 'Before', 'a new link starts with a new page')
     assert.equal(await active(), 'player-name', 'the keyboard follows to the new invitation')
     // Stopping also ends a link that has no seat yet.
     stopped = true
@@ -742,12 +748,6 @@ const scenarios: Record<string, () => Promise<void>> = {
     await heading(page, "Jip's party").waitFor()
     // The operator updates while a page with an unused link is open. The link survives the new page.
     expected = secret('f')
-    const renewed = async (action: () => Promise<void>) => {
-      await page.evaluate(() => { document.title = 'Before' })
-      await action()
-      await page.waitForFunction(() => document.title !== 'Before')
-    }
-    // Both pages show the same invitation, so wait for the new one.
     await renewed(() => paste('#guest=' + expected))
     await heading(page, 'You are invited').waitFor()
     const good = answer
@@ -756,7 +756,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     answer = good
     await heading(page, 'You are invited').waitFor()
     assert.equal(page.url(), relay + '/')
-    assert.equal(await page.evaluate(() => sessionStorage.length), 0, 'the link exists only in the page')
+    assert.equal(await page.evaluate(() => history.state), null, 'the link exists only in the page')
     await page.getByRole('alert').filter({ hasText: 'GameLobby was updated. Press Join party again.' }).waitFor()
     assert.equal(await page.getByLabel('Your name').inputValue(), 'Lot')
     await join.click()
@@ -768,10 +768,15 @@ const scenarios: Record<string, () => Promise<void>> = {
       return [new Promise<void>(resolve => { open = resolve }), () => open()] as const
     }
     // Chrome's driver gets no answer from a page that is about to be replaced, so the page does this by itself.
-    const pasteAndSubmit = (hash: string) => page.evaluate(hash => {
-      location.hash = hash
-      setTimeout(() => document.querySelector('form')!.requestSubmit(), 100)
-    }, hash)
+    const pasteAndSubmit = async (hash: string) => {
+      const submitted = page.waitForEvent('console', message => message.text() === 'submitted')
+      await page.evaluate(hash => {
+        document.addEventListener('submit', () => console.log('submitted'))
+        location.hash = hash
+        setTimeout(() => document.querySelector('form')!.requestSubmit(), 100)
+      }, hash)
+      await submitted
+    }
     const arrive = async () => {
       const loaded = page.waitForEvent('load')
       open()
@@ -822,10 +827,24 @@ const scenarios: Record<string, () => Promise<void>> = {
     await heading(page, 'Unavailable').waitFor()
     assert.equal(page.url(), relay + '/')
     broken = false
-    answer = { ok: false, reason: 'expired' }
-    await page.reload()
-    await heading(page, 'You are invited').waitFor()
     count = sent.length
+    // Another visit in the same tab knows nothing about it.
+    await page.goto(relay + '/?other')
+    await heading(page, 'Ask for a new link').waitFor()
+    await page.goBack()
+    await heading(page, 'You are invited').waitFor()
+    await page.waitForTimeout(200)
+    assert.equal(sent.length, count, 'only the player uses a link')
+    // The browser drops the reload and stays on the old page, which can only try again.
+    cancelled = true
+    await join.click()
+    await page.getByRole('alert').filter({ hasText: 'The new page did not open.' }).waitFor()
+    assert.equal(page.url(), relay + '/')
+    cancelled = false
+    count = sent.length
+    answer = { ok: false, reason: 'expired' }
+    await renewed(() => join.click())
+    await heading(page, 'You are invited').waitFor()
     await page.waitForTimeout(200)
     assert.equal(sent.length, count, 'only the player uses a link')
     await join.click()

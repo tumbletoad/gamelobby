@@ -37,29 +37,16 @@ export function readInvitation(text: string): Invitation | null {
 /** The secret in a one-use link over the internet, or nothing. */
 export const guestLink = (hash: string) => /^#guest=([\w-]{43})$/.exec(hash)?.[1] ?? ''
 
-const handover = 'gamelobby.guest'
-/** Keeps a one-use link for this tab's next page, so the address stays clean even if that page does not come. False without storage.
+/** Keeps a one-use link for the page that a reload brings, outside the address. No other visit or tab can see it.
  *  Updated tells that page that the player already pressed Join. */
-export function passLink(link: string, updated: boolean): boolean {
-  try {
-    sessionStorage.setItem(handover, link + (updated ? ' updated' : ''))
-    return true
-  } catch {
-    return false
-  }
-}
+export const passLink = (link: string, updated: boolean) => history.replaceState({ link, updated }, '', location.pathname)
 
-/** The link this page was opened with, or the one the page before it left. It exists nowhere else afterwards. */
+/** The link this page was opened with, or the one the page before it passed on. The browser keeps neither afterwards. */
 export function takeLink(): { link: string; updated: boolean } {
   const link = guestLink(location.hash)
-  if (link) history.replaceState(null, '', location.pathname)
-  try {
-    const [passed = '', updated] = (sessionStorage.getItem(handover) ?? '').split(' ')
-    sessionStorage.removeItem(handover)
-    return link ? { link, updated: false } : { link: guestLink('#guest=' + passed), updated: updated === 'updated' }
-  } catch {
-    return { link, updated: false }
-  }
+  const passed: { link?: string; updated?: boolean } | null = history.state
+  if (link || passed) history.replaceState(null, '', link ? location.pathname : location.href)
+  return link ? { link, updated: false } : { link: guestLink('#guest=' + passed?.link), updated: !!passed?.updated }
 }
 
 export function codeIn(hash: string): string {
