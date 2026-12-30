@@ -1,4 +1,4 @@
-import type { Catalog } from '../sdk/index'
+import { statColumns, statLimit, type Catalog } from '../sdk/catalog'
 import type { Result } from '../shared/protocol'
 import { findGame, findMap } from './rules'
 
@@ -21,7 +21,6 @@ const offKey = 'gamelobby.history-off'
 const limit = 50
 // As the game manifest allows them.
 const labelLimit = 80
-const statLimit = 32
 
 export function roundOf(catalog: Catalog, { match, winner, scores, stats, practice }: Result, selfId: string, at: number): Round | null {
   const self = match.players.find(player => player.id === selfId)
@@ -32,7 +31,7 @@ export function roundOf(catalog: Catalog, { match, winner, scores, stats, practi
   return {
     at, game: game.name, map: map.name, score: scores[selfId] ?? 0,
     outcome: practice ? 'practice' : winner === null ? 'draw' : winner === selfId || winner === self.team ? 'won' : 'lost',
-    stats: own ? (game.stats ?? []).map(({ id, label }) => ({ label, value: own[id] ?? 0 })) : []
+    stats: own ? statColumns(game, map).map(({ id, label }) => ({ label, value: own[id] ?? 0 })) : []
   }
 }
 

@@ -1,6 +1,7 @@
 /** A map is a complete playable ruleset. There is no independent mode selector. */
 export const protocolVersion = 2 as const
 export const packageLimit = 100_000_000
+export const statLimit = 32
 
 export type Value = string | number | boolean
 export type Settings = Record<string, Value>
@@ -13,6 +14,7 @@ export type Setting = { id: string; label: string; description?: string } & (
 )
 
 export interface Team { id: string; name: string; color: string }
+export interface Stat { id: string; label: string }
 
 export interface MapDefinition {
   id: string
@@ -25,6 +27,8 @@ export interface MapDefinition {
   maxPlayers: number
   /** Empty for individual play. */
   teams: Team[]
+  /** Extra result columns specific to this map and its rules. */
+  stats?: Stat[]
   settings: Setting[]
 }
 
@@ -36,7 +40,8 @@ export interface GameDefinition {
   description: string
   genre: string
   image: string
-  stats?: { id: string; label: string }[]
+  /** Result columns shared by every map. */
+  stats?: Stat[]
   settings: Setting[]
   playerSettings: Setting[]
   /** Device preferences stay on the player's machine. */
@@ -77,6 +82,11 @@ export interface Match extends Selection {
 }
 
 export type Scores = Record<string, number>
+
+/** Pass the map that produced the result, even if the party has since switched. */
+export function statColumns(game: GameDefinition, map: MapDefinition): Stat[] {
+  return [...(game.stats ?? []), ...(map.stats ?? [])]
+}
 
 export function defaults(fields: Setting[]): Settings {
   return Object.fromEntries(fields.map(field => [field.id, field.default]))

@@ -1,5 +1,6 @@
 import type { ComputerPlayer } from '../sdk/authority'
-import type { Catalog, Game, MapDefinition, Match, Player, Scores, Selection, Settings, Value } from '../sdk/catalog'
+import { statColumns, type Catalog, type Game, type MapDefinition, type Match,
+  type Player, type Scores, type Selection, type Settings, type Value } from '../sdk/catalog.ts'
 export type { ComputerPlayer, Match, Player, Scores, Selection, Settings, Value }
 
 /** Declared by the authority once. Computers never occupy seats or acquire profiles. */
@@ -155,10 +156,11 @@ export function validResult(result: Result, game: Game, map: MapDefinition): boo
   const { match, scores, teamScores, winner, stats } = result
   if (!validRoundInfo(result, match, map) || (result.practice && winner !== null)) return false
   const players = scoreRoster(match, result)
+  const columns = statColumns(game, map)
   return validScores(scores, players) && validScores(teamScores, map.teams) &&
     (winner === null || players.some(p => p.id === winner) || map.teams.some(t => t.id === winner)) &&
     (stats === undefined || (record(stats) && Object.entries(stats).every(([id, values]) =>
-      players.some(p => p.id === id) && validScores(values, game.stats ?? []))))
+      players.some(p => p.id === id) && validScores(values, columns))))
 }
 
 // Binary frames start with the 16 bytes of the match UUID, in display order.

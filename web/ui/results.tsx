@@ -1,4 +1,4 @@
-import type { Settings } from '../../sdk/index'
+import { statColumns, type Settings } from '../../sdk/catalog'
 import type { Result, Room } from '../../shared/protocol'
 import type { State } from '../lobby'
 import { contenders, findGame, findMap, type Contender } from '../rules'
@@ -24,8 +24,10 @@ export function verdict({ catalog, selfId }: State, { match, winner, computerPla
 }
 
 export function Results({ state, result: { match, scores, teamScores, stats, computerPlayers } }: { state: State; result: Result }) {
-  const teams = findMap(state.catalog, match)?.teams ?? []
-  const columns = stats ? findGame(state.catalog, match.gameId)?.stats ?? [] : []
+  const game = findGame(state.catalog, match.gameId)
+  const map = findMap(state.catalog, match)
+  const teams = map?.teams ?? []
+  const columns = stats && game && map ? statColumns(game, map) : []
   const ranked = contenders(match.players, computerPlayers).sort((a, b) => (scores[b.id] ?? 0) - (scores[a.id] ?? 0))
   const row = (player: Contender) => (
     <tr key={player.id} class={player.id === state.selfId ? 'self' : ''}>

@@ -114,6 +114,7 @@ async function play(game, map, action, changeVolume = false) {
   await button('Rematch').waitFor()
   assert.equal(await page.locator('iframe').count(), 0)
   assert.equal(await page.getByRole('columnheader', { name: 'Taps' }).count(), 1)
+  assert.equal(await page.getByRole('columnheader', { name: 'Bonus' }).count(), map === 'double' ? 1 : 0)
 }
 
 async function changeMap(index) {
@@ -315,8 +316,16 @@ async function exercise(url, secure) {
   await play('signal', 'double', 'Launch')
   assert.deepEqual(visited, [], 'Pruning stale versions keeps every current map')
   await changeMap(0)
+  // The host picked Relay, but the result still describes Double.
+  await page.getByRole('radio', { name: 'Last round', exact: true }).check()
+  await page.getByRole('columnheader', { name: 'Bonus' }).waitFor()
   await play('signal', 'relay', 'Launch')
   assert.deepEqual(visited, [], 'Current map is still cached')
+
+  await button('History').click()
+  const latest = page.getByRole('region', { name: 'Rounds' }).getByRole('listitem')
+  await latest.nth(0).getByText('Taps 3', { exact: true }).waitFor()
+  await latest.nth(1).getByText('Taps 2, Bonus 2', { exact: true }).waitFor()
 
   await button('Settings').click()
   await button('Clear game files').click()

@@ -19,7 +19,9 @@ Start with [the manifest schema](../sdk/game.schema.json) and [the TypeScript ty
 | `playerSettings` | Each player | Armour colour | All players and the host simulation |
 | `localSettings` | Each device | Sensitivity, volume, bindings | Only that device's game |
 
-Each field has an ID, a plain text label and a default. Describe a toggle, a stepped number, a choice with named options or a local key binding. Use a short description when changing the value has a consequence people might miss. Key bindings use physical codes such as `KeyW` and `Mouse0`. Keep Escape free. IDs for displayed statistics go in `stats`.
+Each field has an ID, a plain text label and a default. Describe a toggle, a stepped number, a choice with named options or a local key binding. Use a short description when changing the value has a consequence people might miss. Key bindings use physical codes such as `KeyW` and `Mouse0`. Keep Escape free.
+
+Declare shared result columns in `stats` and extra columns for one map in `maps[].stats`. Each entry has an `id` and a short `label`. For example, a racing game can report overtakes on every track and add gates cleared only on a slalom track. The game and the chosen map share a limit of 32 distinct IDs. Use only a few so the table is easy to read. The results and each player's history use the labels of the map just played, even after the host picks a different one.
 
 [Build validation](../scripts/manifest.ts) checks the schema, uniqueness, reserved IDs, defaults, ranges and keys. The service validates incoming changes again. Switching maps resets map settings and assigns teams. Switching games also resets the game and player fields to their defaults.
 

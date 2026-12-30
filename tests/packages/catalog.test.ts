@@ -28,6 +28,23 @@ test('stepped settings accept decimal round-off but never silently round bad inp
   for (const v of [0.12, -1.1, 1.1, Infinity, NaN, '0', false, null]) assert.equal(accepts(field, v), false)
 })
 
+test('one game and the chosen map share a single set of up to 32 stat IDs', () => {
+  const game = definition()
+  const map = game.maps[0]
+  map.stats = [{ id: 'bonus', label: 'Chain' }]
+  assert.equal(validateGame(game), game) // Another map can use the same local ID.
+  map.stats.push({ id: 'taps', label: 'Other' })
+  assert.throws(() => validateGame(game), /Duplicate stat/)
+  map.stats = Array.from({ length: 31 }, (_, i) => ({ id: 'item' + i, label: 'Item ' + i }))
+  assert.equal(validateGame(game), game)
+  map.stats.push({ id: 'extra', label: 'Extra' })
+  assert.throws(() => validateGame(game), /32/)
+  delete game.stats
+  assert.equal(validateGame(game), game)
+  map.stats[0].id = 'constructor'
+  assert.throws(() => validateGame(game), /Reserved stat/)
+})
+
 test('key choices are physical, local and leave Escape and modifier shortcuts available', () => {
   for (const code of ['KeyW', 'Mouse4', 'Tab', 'NumpadAdd', 'WheelUp', 'ShiftLeft']) assert.ok(acceptsKey(code))
   for (const code of ['Escape', 'ControlLeft', 'AltRight', 'MetaLeft', 'Keyé', 'Mouse5', 'KeyAB', '']) {

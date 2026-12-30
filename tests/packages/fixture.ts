@@ -24,6 +24,7 @@ export function definition(id = 'signal'): GameDefinition {
     stats: [{ id: 'taps', label: 'Taps' }],
     maps: [structuredClone(map), { ...structuredClone(map), id: 'double', name: 'Double', image: 'double.png',
       description: 'Score two points per tap.', format: 'Pairs',
+      stats: [{ id: 'bonus', label: 'Bonus' }],
       teams: [{ id: 'sun', name: 'Sun', color: '#b41c14' }, { id: 'moon', name: 'Moon', color: '#215898' }] }]
   }
 }
@@ -76,7 +77,10 @@ export function createAuthority(match, out) {
       if (team) teamScores[team] = scores[id]
       out.send(Uint8Array.of(scores[id]))
       if (scores[id] >= match.mapSettings.goal) {
-        out.finish(scores, teamScores, team || id, { [id]: { taps: scores[id] } })
+        const stats = match.mapId === 'double'
+          ? { taps: scores[id] / 2, bonus: scores[id] / 2 }
+          : { taps: scores[id] }
+        out.finish(scores, teamScores, team || id, { [id]: stats })
       } else out.update(scores, teamScores)
     }
   }

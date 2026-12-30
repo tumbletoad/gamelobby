@@ -102,6 +102,7 @@
         "description": { "$ref": "#/$defs/description" },
         "image": { "$ref": "#/$defs/image" },
         "format": { "$ref": "#/$defs/label" },
+        "stats": { "$ref": "#/properties/stats" },
         "minPlayers": { "$ref": "#/$defs/playerCount" },
         "maxPlayers": { "$ref": "#/$defs/playerCount" },
         "teams": {

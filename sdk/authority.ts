@@ -18,7 +18,7 @@ export interface AuthorityOutput {
   /** Omit playerId to broadcast. */
   send(payload: Uint8Array, playerId?: string): void
   update(scores: Scores, teamScores?: Scores): void
-  /** Stats are grouped by player, then by the stat IDs declared in game.json. */
+  /** Group stats by player, then by stat IDs from the game and the active map. */
   finish(scores: Scores, teamScores?: Scores, winner?: string | null, stats?: Record<string, Scores>): void
 }
 

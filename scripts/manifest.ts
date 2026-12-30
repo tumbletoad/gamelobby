@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { Ajv2020 } from 'ajv/dist/2020.js'
-import { accepts, type GameDefinition, type Setting } from '../sdk/catalog'
+import { accepts, statColumns, statLimit, type GameDefinition, type Setting } from '../sdk/catalog'
 
 const schema = JSON.parse(readFileSync(new URL('../sdk/game.schema.json', import.meta.url), 'utf8'))
 const validator = new Ajv2020().compile<GameDefinition>(schema)
@@ -38,11 +38,13 @@ export function validateGame(source: unknown): GameDefinition {
   }
   distinct('game', [source])
   distinct('map', source.maps)
-  distinct('stat', source.stats ?? [])
   for (const group of [source.settings, source.playerSettings, source.localSettings]) settings(group)
   unique('key binding', source.localSettings.filter(f => f.kind === 'key').map(f => f.default))
   for (const map of source.maps) {
     if (map.minPlayers > map.maxPlayers) throw new Error(`Invalid player count for ${map.id}`)
+    const stats = statColumns(source, map)
+    if (stats.length > statLimit) throw new Error(`Game and map share a limit of ${statLimit} stats for ${map.id}`)
+    distinct('stat', stats)
     distinct('team', map.teams)
     settings(map.settings)
   }
