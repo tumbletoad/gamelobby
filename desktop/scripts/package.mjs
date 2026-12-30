@@ -2,6 +2,7 @@ import { flipFuses, FuseV1Options as Fuse, FuseVersion } from '@electron/fuses'
 import { packager } from '@electron/packager'
 import { readFile, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { buildApp } from './build.mjs'
 
 const root = join(import.meta.dirname, '..')
 
@@ -36,4 +37,5 @@ export async function pack(app, out) {
   return folder
 }
 
-if (process.argv[1] === import.meta.filename) console.log(await pack(join(root, 'build/app'), join(root, 'out')))
+// One process stages and packs, so no other build can change the app in between.
+if (process.argv[1] === import.meta.filename) console.log(await pack(await buildApp(), join(root, 'out')))

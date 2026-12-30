@@ -1,8 +1,32 @@
 import { build } from 'esbuild'
-import { cp, readFile, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { rmSync } from 'node:fs'
+import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
 
 const root = join(import.meta.dirname, '..')
+
+function running(pid) {
+  try {
+    return process.kill(pid, 0)
+  } catch (error) {
+    return error.code !== 'ESRCH'
+  }
+}
+
+/** Until this process ends, no other one may write the same folders. Publish the claim before looking for others, so two never both go on. */
+export async function claim(folder) {
+  const claims = join(root, 'build/claims', folder)
+  const mine = String(process.pid)
+  await mkdir(claims, { recursive: true })
+  await writeFile(join(claims, mine), '')
+  process.once('exit', () => rmSync(join(claims, mine), { force: true }))
+  for (const other of await readdir(claims)) {
+    if (other === mine) continue
+    if (running(Number(other))) throw new Error(`Process ${other} is already writing the desktop ${folder}. Try again when it finishes.`)
+    await rm(join(claims, other), { force: true })
+  }
+}
 
 const copy = (from, to) => cp(from, to, { recursive: true })
 
@@ -18,9 +42,16 @@ export async function stage(lobby, out, add = copy) {
   await writeFile(join(out, 'package.json'), JSON.stringify({ name, productName, version, type: 'module', main: 'main.mjs' }))
 }
 
-if (process.argv[1] === import.meta.filename) {
+/** Stage the release in the root dist folder, or the one after --dist, for this app. */
+export async function buildApp() {
+  const { values } = parseArgs({ options: { dist: { type: 'string' } } })
+  const app = join(root, 'build/app')
+  await claim('app')
   // The root build decides which files belong to a release and refuses any that differ from the sources.
   const { tsImport } = await import('tsx/esm/api')
   const { stageDesktop } = await tsImport('../../scripts/release.ts', import.meta.url)
-  await stage(join(root, '../dist'), join(root, 'build/app'), (dist, lobby) => stageDesktop(lobby, dist))
+  await stage(resolve(values.dist ?? join(root, '../dist')), app, (dist, lobby) => stageDesktop(lobby, dist, console.log))
+  return app
 }
+
+if (process.argv[1] === import.meta.filename) await buildApp()

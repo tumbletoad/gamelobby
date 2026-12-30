@@ -2,13 +2,14 @@ import { build } from 'esbuild'
 import { spawn } from 'node:child_process'
 import { cp, mkdir, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { stage } from '../scripts/build.mjs'
+import { claim, stage } from '../scripts/build.mjs'
 import { pack } from '../scripts/package.mjs'
 
 const root = join(import.meta.dirname, '..')
 const work = join(root, 'build/test')
 const packaged = process.argv.includes('--packaged')
 
+await claim('test')
 await rm(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
 await mkdir(join(work, 'shots'), { recursive: true })
 await cp(join(root, 'tests/lobby'), join(work, 'lobby'), { recursive: true })

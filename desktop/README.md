@@ -4,7 +4,7 @@ An Electron window around the lobby. It runs the lobby server on the player's ow
 
 ## Run, package and test
 
-Install and build the lobby in the repository root first. The app takes only the files of that release from `dist/`, and stops when they are incomplete or differ from the sources here. Build the root again after every change to it.
+Install and build the lobby in the repository root first. The app takes only the files of that release from `dist/`. It stops when they are incomplete, or when the lobby, server or relay here changed since. It cannot see later changes to a game. So build the game and then the root again after every change to either. Only one build or package runs at a time. A second one stops with a message.
 
 ```sh
 npm ci
