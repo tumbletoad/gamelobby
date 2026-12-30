@@ -110,8 +110,11 @@ async function check() {
       assert.equal((await waitPhase(player, 'lobby')).result, null)
       assert.equal(await player.evaluate(() => window.probe.state.error), '')
     }
-    await leader.evaluate(() => window.probe.close())
+    await leader.reload()
     await guest.waitForFunction(() => window.probe.state.room?.hostId === window.probe.state.id)
+    assert.equal((await waitPhase(guest, 'lobby')).players.length, 1)
+    assert.notEqual((await waitPhase(leader, 'lobby')).code, code)
+    await leader.evaluate(() => window.probe.close())
     await guest.evaluate(() => window.probe.close())
     assert.deepEqual(errors, [])
     console.log(`${name} ${browsers.version()} passed. Invitation, revision, readiness, two resumes, scoring, rematch, return and host transfer. Host ${cdp ? 'frozen' : 'silent'}.`)

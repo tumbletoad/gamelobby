@@ -30,20 +30,6 @@ export function allowedOrigin({ headers: { origin, host } }: IncomingMessage, ex
     (!url.port && url.host + ':' + defaultPort === host?.toLowerCase())
 }
 
-/** Small bursts absorb packets released together after a stall. */
-export function allowance(perSecond: number, burst: number) {
-  let tokens = burst
-  let last = performance.now()
-  return () => {
-    const now = performance.now()
-    tokens = Math.min(burst, tokens + (now - last) * perSecond / 1000)
-    last = now
-    if (tokens < 1) return false
-    tokens--
-    return true
-  }
-}
-
 export function link(socket: WebSocket): Peer {
   let lastWrite = performance.now()
   const peer: Peer = {

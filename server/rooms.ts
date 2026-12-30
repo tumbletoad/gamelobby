@@ -3,12 +3,12 @@ import type { IncomingMessage, Server } from 'node:http'
 import { WebSocket, WebSocketServer } from 'ws'
 import type { Catalog } from '../sdk/catalog'
 import {
-  inputLimit, partyLimit, revisionChanged, validName, type Control, type ErrorEvent
+  allowance, inputLimit, inputRate, partyLimit, reconnectWindow, revisionChanged, validName, type Control, type ErrorEvent
 } from '../shared/protocol'
 import { parseCommand } from './room/commands'
 import { Host, type AuthoritySource } from './room/host'
 import { badName, choice, error, Party, type Member } from './room/party'
-import { allowance, allowedOrigin, link } from './room/transport'
+import { allowedOrigin, link } from './room/transport'
 
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 
@@ -20,12 +20,19 @@ function invitation(rooms: Map<string, Party>): string {
   return code
 }
 
-interface Seat { party: Party; member: Member; token: string }
+interface Seat { party: Party; member: Member; token: string; previous?: string }
 
 export function attachRooms(server: Server, catalog: Catalog, source: AuthoritySource, extraNames: readonly string[] = []) {
   const host = new Host(source, catalog.games)
   const rooms = new Map<string, Party>()
   const sessions = new Map<string, Seat>()
+  // A second interruption can swallow the reply to a resume. Keep at most one
+  // fallback per seat, only until the replacement reaches that client.
+  const pending = new Map<string, Seat>()
+  function acknowledge(seat: Seat) {
+    if (seat.previous) pending.delete(seat.previous)
+    delete seat.previous
+  }
   const capacity = partyLimit(catalog)
   let closed = false
   const sockets = new WebSocketServer({
@@ -45,6 +52,7 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
     clearInterval(refresh)
     for (const party of rooms.values()) party.dispose()
     sessions.clear()
+    pending.clear()
     rooms.clear()
     sockets.close()
   })
@@ -54,9 +62,11 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
     const revision = new URLSearchParams(request.url?.split('?')[1]).get('revision')
     if (revision !== catalog.revision) return socket.close(4001, revisionChanged)
     const peer = link(socket)
-    const allowAny = allowance(180, 180)
+    // A recovering stream can deliver many seconds of valid input at once.
+    // Limit game work separately from policing sustained connection floods.
+    const allowAny = allowance(2 * inputRate, inputRate * reconnectWindow / 1000 + 128)
     const allowControl = allowance(36, 64)
-    const allowInput = allowance(90, 60)
+    const allowInput = allowance(inputRate, 60)
     const idle = setTimeout(() => socket.close(1000, 'Idle connection'), 60_000)
     let seat: Seat | undefined
     let blocked = false
@@ -70,7 +80,8 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
 
     socket.on('message', (raw, binary) => {
       if (socket.readyState !== WebSocket.OPEN || seat && seat.member.peer !== peer) return
-      if (!allowAny() || !binary && !allowControl()) {
+      const input = binary && seat && Buffer.isBuffer(raw) && raw.length > 16
+      if (!allowAny() || !input && !allowControl()) {
         blocked = true
         return socket.close(1008, 'Too many requests')
       }
@@ -84,10 +95,15 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
       if (problem) peer.write(problem)
     })
 
-    function bind(next: Seat) {
+    function bind(next: Seat, used?: string) {
       seat = next
       clearTimeout(idle)
+      acknowledge(seat)
       sessions.delete(seat.token)
+      if (used) {
+        seat.previous = used
+        pending.set(used, seat)
+      }
       seat.token = randomBytes(32).toString('base64url')
       sessions.set(seat.token, seat)
       peer.write({ type: 'session', token: seat.token })
@@ -100,15 +116,19 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
         return
       }
       if (seat) {
+        if (command.type === 'session-ack') {
+          acknowledge(seat)
+          return
+        }
         if (command.type === 'create' || command.type === 'join' || command.type === 'resume') {
           return error('Leave your current room first.')
         }
         return seat.party.act(seat.member.id, command)
       }
       if (command.type === 'resume') {
-        const previous = sessions.get(command.token)
+        const previous = sessions.get(command.token) ?? pending.get(command.token)
         if (!previous) return error('Your seat expired. Join the party again.')
-        bind(previous)
+        bind(previous, command.token)
         previous.party.resume(previous.member, peer)
         return
       }
@@ -133,6 +153,7 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
       const member: Member = {
         id, peer,
         forget() {
+          acknowledge(seat!)
           sessions.delete(seat!.token)
           if (!party.room.players.length) rooms.delete(party.room.code)
         }

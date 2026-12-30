@@ -20,7 +20,7 @@ export interface Member {
   forget(): void
 }
 
-type Action = Exclude<Control, { type: 'create' | 'join' | 'resume' | 'leave' }>
+type Action = Exclude<Control, { type: 'create' | 'join' | 'resume' | 'session-ack' | 'leave' }>
 type Choice = { game: Game; map: MapDefinition }
 
 export function choice(catalog: Catalog, gameId?: string, mapId?: string): Choice | undefined {

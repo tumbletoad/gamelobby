@@ -125,6 +125,32 @@ test('game rate limits refill independently and a short burst cannot evict other
   assert.equal(games[0].inputs.length, 62)
 })
 
+test('six seconds of queued inputs stay within the seat grace while worker admission stays bounded', async t => {
+  const { leader, clients, games } = await lobby(t)
+  const id = await play(clients)
+  let now = performance.now()
+  t.mock.method(performance, 'now', () => now)
+  for (let i = 0; i < 6 * 90; i++) leader.data(id, i)
+  assert.deepEqual(await leader.drain(), [])
+  assert.equal(games[0].inputs.length, 60)
+  now += 100
+  leader.data(id, 241, 1)
+  await leader.drain()
+  assert.deepEqual([...games[0].inputs.at(-1)!.payload], [241, 1])
+  assert(!games[0].disposed)
+  assert.deepEqual(games[0].events, [])
+})
+
+test('malformed binary requests that generate replies count against the control budget', async t => {
+  const { connect } = await service(t)
+  const { socket } = await connect()
+  const now = performance.now()
+  t.mock.method(performance, 'now', () => now)
+  const closed = once(socket, 'close', { signal: AbortSignal.timeout(3000) })
+  for (let i = 0; i < 80; i++) socket.send(Uint8Array.of(0))
+  assert.equal((await closed)[0], 1008)
+})
+
 test('a backed-up socket drops stale snapshots before room state and closes on unbounded backlog', () => {
   const sent: unknown[] = []
   const socket = Object.assign(new EventEmitter(), {

@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict'
+import { EventEmitter, once } from 'node:events'
+import type { Duplex } from 'node:stream'
+import { test, type TestContext } from 'node:test'
+import type { Room } from '../../shared/protocol.ts'
+import { connectRoom } from '../../web/network.ts'
+import { catalog, lobby } from '../rooms/support.ts'
+
+/** One raw host and the browser connection implementation on a loopback WebSocket. */
+async function pair(t: TestContext, holdFirstResume = false) {
+  const { leader, server, url, code, games } = await lobby(t, 1)
+  leader.send({ type: 'select', gameId: 'example', mapId: 'duel' })
+  await leader.state('lobby')
+  const routes: Duplex[] = []
+  server.on('upgrade', (_req, socket) => {
+    routes.push(socket)
+    // The upgrade response has gone out. Withhold the first replacement
+    // session and state while the host receives the resume normally.
+    if (holdFirstResume && routes.length === 2) socket.cork()
+  })
+  const observed = new EventEmitter()
+  let opens = 0, drops = 0, id = ''
+  const errors: string[] = []
+  const guest = connectRoom(catalog, {
+    onOpen() { if (!opens++) guest.send({ type: 'join', name: 'Guest', code }) },
+    onEvent(event) {
+      if (event.type === 'error') errors.push(event.code)
+      if (event.type !== 'state') return
+      id ||= event.selfId
+      assert.equal(event.selfId, id)
+      const { phase, ready, match } = event.room
+      if (phase === 'loading' && !ready.includes(id)) guest.send({ type: 'ready', matchId: match!.id })
+      if (phase === 'playing') observed.emit('playing', event.room)
+    },
+    onReconnecting() { drops++ },
+    onClose(reason) { errors.push(reason) }
+  }, url)
+  function close() {
+    guest.close()
+    for (const route of routes) route.destroy()
+  }
+  t.after(close)
+  const playing = async (): Promise<Room> =>
+    (await once(observed, 'playing', { signal: AbortSignal.timeout(6000) }))[0]
+  assert.equal((await leader.state('lobby')).players.length, 2)
+  const started = playing()
+  leader.send({ type: 'launch' })
+  const matchId = (await leader.state('loading')).match!.id
+  leader.send({ type: 'ready', matchId })
+  await leader.state('loading')
+  await leader.state('loading')
+  await leader.state('playing')
+  assert.equal((await started).match?.id, matchId)
+  return { leader, guest, id, routes, games, matchId, playing, close, errors, counts: () => ({ opens, drops }) }
+}
+
+test('a game sending on every 240 Hz frame is paced on the client without losing the seat', async t => {
+  const { leader, guest, matchId, errors, close } = await pair(t)
+  try {
+    const sent = t.mock.method(WebSocket.prototype, 'send')
+    let now = performance.now()
+    t.mock.method(performance, 'now', () => now)
+    for (let frame = 0; frame < 6 * 240; frame++) {
+      now += 1000 / 240
+      guest.send({ type: 'data', matchId, payload: Uint8Array.of(frame) })
+    }
+    const count = sent.mock.calls.filter(call => call.arguments[0] instanceof Uint8Array).length
+    assert(count >= 535 && count <= 546, String(count))
+    guest.send({ type: 'leave' })
+    assert.equal((await leader.state('lobby')).players.length, 1)
+    assert.deepEqual(errors, [])
+  } finally { close() }
+})
+
+for (const mode of ['second interruption', 'watchdog retry']) {
+  test('a ' + mode + ' before the first resume reply preserves the same seat and round', async t => {
+    const { leader, guest, id, routes, games, matchId, playing, close, errors, counts } = await pair(t, true)
+    try {
+      routes[0].destroy()
+      assert.deepEqual((await leader.state('playing')).disconnected, [id])
+      assert.deepEqual((await leader.state('playing')).disconnected, [])
+      assert.deepEqual(counts(), { opens: 1, drops: 1 })
+      const resumed = playing()
+      if (mode === 'second interruption') routes[1].destroy()
+      else {
+        const late = performance.now() + 4500
+        t.mock.method(performance, 'now', () => late)
+      }
+      assert.equal((await resumed).match?.id, matchId)
+      assert.deepEqual(counts(), { opens: 2, drops: 1 })
+      assert.deepEqual(errors, [])
+      assert.equal(routes.length, 3)
+      guest.send({ type: 'data', matchId, payload: Uint8Array.of(7) })
+      guest.send({ type: 'leave' })
+      let back = await leader.state()
+      while (back.phase === 'playing') back = await leader.state()
+      assert.equal(back.players.length, 1)
+      assert(back.note.includes('Too few'))
+      assert.equal(games[0].inputs.at(-1)?.id, id)
+      assert.equal(games[0].inputs.at(-1)?.payload[0], 7)
+    } finally { close() }
+  })
+}

@@ -1,6 +1,6 @@
 import type { Catalog } from '../sdk/catalog'
 import {
-  controlLimit, inputLimit, matchHeader, packet, readPacket, reconnectWindow, revisionChanged, snapshotLimit,
+  allowance, controlLimit, inputLimit, inputRate, matchHeader, packet, readPacket, reconnectWindow, revisionChanged, snapshotLimit,
   type Command, type Event, type Room
 } from '../shared/protocol'
 import { readNotice } from './network/validate'
@@ -27,12 +27,20 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, url?: string) 
   let attempts = 0
   let retry: ReturnType<typeof setTimeout> | undefined
   let lastMessage = performance.now()
+  const allowInput = allowance(inputRate, 6)
+
+  function pageHidden(event: PageTransitionEvent) {
+    // A real reload discards the in-memory token. Release the seat while the
+    // socket is still usable. A cached page can instead return to its party.
+    if (!event.persisted) stop()
+  }
 
   function stop(reason?: string) {
     if (closed) return
     closed = true
     clearTimeout(retry)
     clearInterval(watchdog)
+    if (typeof window !== 'undefined') window.removeEventListener('pagehide', pageHidden)
     if (socket?.readyState === WebSocket.OPEN && reason === undefined) {
       socket.send(JSON.stringify({ type: 'leave' }))
     }
@@ -53,7 +61,7 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, url?: string) 
       const { payload } = command
       if (phase !== 'playing' || active?.id !== command.matchId ||
           !(payload instanceof Uint8Array) || payload.length < 1 || payload.length > inputLimit ||
-          socket.bufferedAmount > 16 * 1024) return
+          socket.bufferedAmount > 16 * 1024 || !allowInput()) return
       socket.send(packet(active.header, payload))
     } else {
       const text = JSON.stringify(command)
@@ -90,6 +98,9 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, url?: string) 
     if (event.type === 'pulse') return
     if (event.type === 'session') {
       token = event.token
+      // The reply itself may be lost during a route change. Retire the old
+      // credential only after we have stored its replacement in this page.
+      if (deadline && socket?.readyState === WebSocket.OPEN) socket.send('{"type":"session-ack"}')
       return
     }
     if (event.type === 'error') {
@@ -153,6 +164,7 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, url?: string) 
     if (deadline && now >= deadline) stop(lost)
     else if (socket && now - lastMessage > (deadline ? 3000 : 10_000)) recover()
   }, 1000)
+  if (typeof window !== 'undefined') window.addEventListener('pagehide', pageHidden)
   queueMicrotask(open)
   return { send, close: () => stop() }
 }

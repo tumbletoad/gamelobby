@@ -46,7 +46,10 @@ export class Client {
       }
       const notice = readNotice(catalog, raw.toString())
       assert(notice, 'Browser rejected a server message')
-      if (notice.type === 'session') this.token = notice.token
+      if (notice.type === 'session') {
+        this.token = notice.token
+        if (this.socket.readyState === WebSocket.OPEN) this.send({ type: 'session-ack' })
+      }
       else if (notice.type !== 'pulse') this.messages.push(notice)
     })
   }

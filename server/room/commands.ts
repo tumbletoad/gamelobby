@@ -25,6 +25,7 @@ export function parseCommand(text: string): Control | null {
           mapId !== undefined && typeof mapId !== 'string') return null
       return { type, name, gameId, mapId, settings: saved }
     }
+    case 'session-ack': return { type }
     case 'resume':
       return typeof token === 'string' && tokenPattern.test(token) ? { type, token } : null
     case 'select':

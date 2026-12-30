@@ -68,10 +68,11 @@ export type Event =
   | DataEvent
 
 // These messages stay inside the transport. The app and game never receive a seat credential.
-export type Control = Exclude<Command, { type: 'data' }> | { type: 'resume'; token: string }
+export type Control = Exclude<Command, { type: 'data' }> | { type: 'resume'; token: string } | { type: 'session-ack' }
 export type Notice = Exclude<Event, DataEvent> | { type: 'session'; token: string } | { type: 'pulse' }
 
 export const inputLimit = 16 * 1024
+export const inputRate = 90
 export const snapshotLimit = 64 * 1024
 export const controlLimit = 16 * 1024
 export const stateLimit = 256 * 1024
@@ -80,6 +81,20 @@ export const loadingIdleMs = 120_000
 export const loadingLimitMs = 600_000
 export const revisionChanged = 'The host has updated. Reload GameLobby to join.'
 export const tokenPattern = /^[A-Za-z0-9_-]{43}$/
+
+/** Refill against the monotonic clock. Short bursts accommodate uneven frame and packet delivery. */
+export function allowance(perSecond: number, burst: number) {
+  let tokens = burst
+  let last = performance.now()
+  return () => {
+    const now = performance.now()
+    tokens = Math.min(burst, tokens + (now - last) * perSecond / 1000)
+    last = now
+    if (tokens < 1) return false
+    tokens--
+    return true
+  }
+}
 
 export function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
