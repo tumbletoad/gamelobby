@@ -9,9 +9,14 @@ import { fileURL } from '../shared/package.ts'
 
 const { values } = parseArgs({ options: {
   tour: { type: 'boolean' }, full: { type: 'boolean' }, four: { type: 'boolean' }, delay: { type: 'boolean' },
-  capture: { type: 'boolean' }, http: { type: 'boolean' }, dist: { type: 'string', default: 'dist' }
+  mbps: { type: 'string' }, capture: { type: 'boolean' }, http: { type: 'boolean' }, dist: { type: 'string', default: 'dist' }
 } })
 const engine = process.env.BROWSER || 'chromium'
+const mbps = values.mbps === undefined ? undefined : Number(values.mbps)
+if (mbps !== undefined) {
+  assert.ok(engine === 'chromium', 'The download limit needs Chrome or Edge')
+  assert.ok(Number.isFinite(mbps) && mbps > 0, 'Use a positive number of Mbps')
+}
 const captures = values.capture ? join('.audit', 'screens', engine + (values.http ? '-http' : '')) : undefined
 const viewport = values.four ? { width: 992, height: 640 } : { width: 1280, height: 800 }
 const { driver, game } = await arena(resolve(values.dist))
@@ -63,10 +68,11 @@ async function launch(map, action, expected) {
     assert.equal(room.ready.length, party.length)
     assert.equal(room.match.players.length, party.length)
     assert.equal(room.match.mapId, map)
-    assert.deepEqual(seat.files.splice(0).sort(), [...expected].sort(), seat.name + ' fetches the missing files once')
+    const { bytes: packageBytes, paths } = seat.takeDownloads()
+    assert.deepEqual(paths.sort(), [...expected].sort(), seat.name + ' fetches the missing files once')
     const { loading, fetched, ready } = seat.matches.at(-1)
     assert.ok(loading <= fetched && fetched <= ready, 'All bytes verified before ready')
-    timing.push({ name: seat.name, downloadAndVerifyMs: Math.round(fetched - loading), initializeMs: Math.round(ready - fetched) })
+    timing.push({ name: seat.name, packageBytes, downloadAndVerifyMs: Math.round(fetched - loading), initializeMs: Math.round(ready - fetched) })
   }
   console.log('PASS ', map, action, ms + ' ms', games.map(g => g.info.backend).join(', '), expected.length + ' files per seat')
   console.log('Each seat', timing)
@@ -92,8 +98,12 @@ try {
   await page.locator('.game', { hasText: 'Arena' }).getByRole('button', { name: 'Create party' }).click()
   const link = await label(page, 'Invite link').inputValue()
   assert.match(link, /#join=[A-Z2-9]{8}$/)
+  const guestVisit = performance.now()
   for (const name of (values.four ? ['River', 'Kit', 'Ash'] : ['River'])) {
-    const member = await visit(browser, link, name, { driver, captures, viewport, lag: name === 'River' && values.delay ? 45 : 0 })
+    const member = await visit(browser, link, name, {
+      driver, captures, viewport, lag: name === 'River' && values.delay ? 45 : 0,
+      mbps: name === 'River' ? mbps : undefined
+    })
     party.push(member)
     await button(member.page, 'Join party').click()
     await page.locator('.board .name', { hasText: name }).waitFor()
@@ -131,7 +141,8 @@ try {
         console.log('First page to guest seeing Go:', Math.round(go - startVisit), 'ms')
         console.log('First page to guest movement command:', Math.round(firstMovement - startVisit), 'ms')
         console.log('First page to confirmed movement at guest:', Math.round(displaced - startVisit), 'ms')
-        await rebind(party[pilot], current[pilot], leader)
+        console.log('Invitation to confirmed movement at guest:', Math.round(displaced - guestVisit), 'ms')
+        await rebind(party[pilot], current[pilot], leader, game)
       }
     }
     await leader.picture(map.id)

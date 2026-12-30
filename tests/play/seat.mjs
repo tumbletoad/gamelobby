@@ -8,12 +8,14 @@ export const button = (page, name) => page.getByRole('button', { name, exact: tr
 export const label = (page, name) => page.getByLabel(name, { exact: true })
 
 /** Inspect the real messages leaving this browser, without adding test hooks to a game. */
-export async function visit(browser, url, name, { driver, lag, captures, viewport }) {
+export async function visit(browser, url, name, { driver, lag, captures, viewport, mbps }) {
   if (driver) assert.ok(driver.unpackInput && driver.Button && driver.createMotionProbe,
     'Rebuild Arena and the lobby to include the input and movement checks')
   const page = await browser.newPage({ viewport })
   const errors = []
   const files = []
+  let packageBytes = 0
+  let checkLimit
   const matches = []
   let state
   let probe
@@ -26,7 +28,12 @@ export async function visit(browser, url, name, { driver, lag, captures, viewpor
   page.on('console', m => { if (m.type() === 'error') report(m.text()) })
   page.on('response', r => {
     const path = new URL(r.url()).pathname
-    if (path.startsWith('/files/')) files.push(path)
+    if (path.startsWith('/files/')) {
+      files.push(path)
+      const bytes = Number(r.headers()['content-length'])
+      if (!Number.isSafeInteger(bytes) || bytes < 0) report('Missing file length')
+      else packageBytes += bytes
+    }
     if (r.status() >= 400) report(path + ' HTTP ' + r.status())
   })
   function received(payload) {
@@ -101,6 +108,36 @@ export async function visit(browser, url, name, { driver, lag, captures, viewpor
       socket.on('framesent', ({ payload }) => sent(payload))
     })
   }
+  if (mbps !== undefined) {
+    // Limit this guest's HTTP responses as a group. The optional socket
+    // delay above still applies separately to game messages in both directions.
+    const origin = new URL(url).origin
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send('Network.enable')
+    const { ruleIds } = await cdp.send('Network.emulateNetworkConditionsByRule', {
+      offline: false,
+      matchedNetworkConditions: [{
+        urlPattern: origin + '/*', latency: (lag ?? 0) * 2,
+        downloadThroughput: mbps * 125_000, uploadThroughput: -1
+      }]
+    })
+    assert.equal(ruleIds.length, 1)
+    const packages = new Set()
+    const limited = new Set()
+    cdp.on('Network.requestWillBeSent', ({ requestId, request }) => {
+      if (request.url.startsWith(origin + '/files/')) packages.add(requestId)
+    })
+    cdp.on('Network.requestWillBeSentExtraInfo', ({ requestId, appliedNetworkConditionsId }) => {
+      if (appliedNetworkConditionsId === ruleIds[0]) limited.add(requestId)
+    })
+    console.log(name, 'download limit', mbps, 'Mbps, minimum HTTP latency', 2 * (lag ?? 0), 'ms')
+    checkLimit = () => {
+      assert.equal(packages.size, files.length, 'All game downloads reached the network')
+      for (const request of packages) assert.ok(limited.has(request), 'Guest download limit was applied')
+      packages.clear()
+      limited.clear()
+    }
+  }
   await page.goto(url)
   await label(page, 'Your name').fill(name)
 
@@ -133,7 +170,13 @@ export async function visit(browser, url, name, { driver, lag, captures, viewpor
     assert.ok(info.size.every(n => n > 100))
     return { frame, canvas, info }
   }
-  return { page, name, entered, picture, files, matches, errors, room: () => state, driver }
+  function takeDownloads() {
+    checkLimit?.()
+    const result = { bytes: packageBytes, paths: files.splice(0) }
+    packageBytes = 0
+    return result
+  }
+  return { page, name, entered, picture, files, matches, errors, room: () => state, driver, takeDownloads }
 }
 
 async function takeControl(page, { frame, canvas }) {
@@ -204,11 +247,13 @@ export async function exercise(seat, round) {
 }
 
 /** Change an unused action from the lobby in the middle of a real match. */
-export async function rebind(guest, round, host) {
+export async function rebind(guest, round, host, game) {
   const { page } = guest
   const match = guest.matches.at(-1)
   const alt = guest.driver.Button.alt
-  const binding = p => p.getByRole('button', { name: /^Second function:/ })
+  const action = game.localSettings.find(s => s.id === 'alt' && s.kind === 'key')
+  assert.equal(action?.default, 'Mouse2', 'Exercise the alternate fire binding with a right click')
+  const binding = p => p.getByRole('button', { name: action.label + ':' })
   await button(page, 'Preferences').click()
   const original = await binding(page).innerText()
   await binding(page).click()

@@ -50,6 +50,16 @@ Measure from opening the lobby or invitation through the first controllable fram
 
 The browser test starts its clock as the host opens the first page. It includes creating the party and joining the other players. For the first map it records three times at the guest. The script sees **Go**, waits for a live host update and presses forward. It records the outgoing command and then the first later update that acknowledges that command and places the guest at least two centimetres away horizontally. With `--delay`, that update must cross the return delay too. These measurements include the test driver’s response time. They cannot tell you when the player first sees the movement on their display.
 
+Try a guest on a slower connection in Chrome or Edge.
+
+```sh
+npm run test:browser -- --mbps=25 --delay
+```
+
+Only the first guest, River, shares a 25 Mbps limit across HTTP downloads. The test checks that the browser applied the limit to every game file. Here `--delay` also sets a minimum HTTP latency of 90 ms and delays game messages by 45 ms each way. The host and any other guests stay on the local connection.
+
+Compare the time from the invitation to confirmed movement with the time from the host’s first page. The invitation clock starts when the script opens the guest browser context. Neither clock includes time a person might spend reading or choosing options. Each launch reports file body bytes as transferred, after any compression and excluding headers. Expect zero on an immediate rematch with the files still cached. Keep the four-second countdown in the total.
+
 For motion, record frame times, input response, snapshot gaps and correction distance, including the worst instances. Try a short burst of lost connectivity as well as a steady delay. A steady 45 ms each way adds approximately 90 ms to a round trip. It cannot reproduce a congested wireless link. Check what both players actually saw when a shot landed at the edge of cover.
 
 Use the [soak test](../tests/play/soak.mjs) to repeat real matches with scripted clients. It exercises the host, simulation and connections without rendering. Run browser checks separately for the graphics, audio and input paths. Label every observation as scripted, measured in an instrumented build, or reported by a player. Keep local, tunneled and public network results separate.
