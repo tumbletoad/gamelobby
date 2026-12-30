@@ -1,6 +1,6 @@
-import { build, type BuildOptions } from 'esbuild'
+import { build } from 'esbuild'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { protocolVersion, type Catalog, type Game } from '../sdk/catalog'
 import type { Resource } from '../shared/package'
 import { digest, Site } from './site'
@@ -9,18 +9,29 @@ import { packageGame } from './package'
 const shared = { bundle: true, minify: true, legalComments: 'eof', format: 'esm' } as const
 const license = async (dep: string) => '/*\n' + (await readFile(dep + '/LICENSE', 'utf8')) + '\n*/'
 
-/** Standalone Node processes use the same runtime and WebSocket library. */
-export async function bundleNode(out: string, entryPoints: Record<string, string>) {
-  const server: BuildOptions = {
+/** Compile all three from the same sources. Only the operator package needs relay.mjs. */
+export async function bundleNode() {
+  const { outputFiles } = await build({
     ...shared, platform: 'node', target: 'node22',
-    entryPoints,
-    outdir: out, outExtension: { '.js': '.mjs' },
+    entryPoints: { server: 'server/main.ts', worker: 'server/worker.ts', relay: 'relay/main.ts' },
+    outdir: 'dist', outExtension: { '.js': '.mjs' }, write: false,
     define: { 'process.env.WS_NO_BUFFER_UTIL': 'true', 'process.env.WS_NO_UTF_8_VALIDATE': 'true' },
     banner: { js: await license('node_modules/ws') +
       "\nimport { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" }
+  })
+  const file = (name: string) => {
+    const output = outputFiles.find(f => basename(f.path) === name + '.mjs')
+    if (!output) throw new Error('Missing build output for ' + name)
+    return output.contents
   }
-  await build(server)
+  return { server: file('server'), worker: file('worker'), relay: file('relay') }
 }
+
+export function processDigests({ server, worker, relay }: Awaited<ReturnType<typeof bundleNode>>) {
+  return { server: digest(server), worker: digest(worker), relay: digest(relay) }
+}
+
+export const releaseId = (manifest: string | Buffer) => digest(manifest).replaceAll('+', '-').replaceAll('/', '_')
 
 export function applicationStamp(revision: string) {
   return 'const __GAMELOBBY_REVISION__ = ' + JSON.stringify(revision) + ';\n'
@@ -30,11 +41,13 @@ export function applicationStamp(revision: string) {
 export async function stage(out: string, registrations: { id: string; root: string }[]) {
   const site = new Site(out)
   await mkdir(out, { recursive: true })
-  const [web] = await Promise.all([
+  const [web, processes] = await Promise.all([
     build({ ...shared, entryPoints: ['web/main.ts'], outfile: join(out, 'app.js'), target: 'es2022',
       write: false, banner: { js: await license('node_modules/preact') } }),
-    bundleNode(out, { server: 'server/main.ts', worker: 'server/worker.ts' })
+    bundleNode()
   ])
+  await writeFile(join(out, 'server.mjs'), processes.server)
+  await writeFile(join(out, 'worker.mjs'), processes.worker)
   const html = await readFile('web/index.html')
   const script = web.outputFiles.find(file => file.path.endsWith('.js'))
   const styles = web.outputFiles.find(file => file.path.endsWith('.css'))
@@ -47,11 +60,7 @@ export async function stage(out: string, registrations: { id: string; root: stri
 
   const games: Game[] = []
   const cores: Record<string, Resource[]> = Object.create(null)
-  const revisions = [
-    digest(html), digest(application('')), digest(styles.contents),
-    digest(await readFile(join(out, 'server.mjs'))),
-    digest(await readFile(join(out, 'worker.mjs')))
-  ]
+  const packages: { revision: string; authority: string }[] = []
   if (!registrations.length) throw new Error('Register at least one game')
   for (const { id, root } of registrations) {
     if (games.some(game => game.id === id)) throw new Error('Duplicate game ID: ' + id)
@@ -59,9 +68,16 @@ export async function stage(out: string, registrations: { id: string; root: stri
     cores[id] = core
     await writeFile(join(out, 'game-' + games.length + '.mjs'), authority)
     games.push(game)
-    revisions.push(revision)
+    packages.push({ revision, authority: digest(authority) })
   }
-  const revision = digest(JSON.stringify([protocolVersion, revisions])).replaceAll('+', '-').replaceAll('/', '_')
+  // This private manifest lets a later packaging step check the operator it
+  // compiled against the exact release, including changes only to relay code.
+  const release = JSON.stringify({
+    protocolVersion, html: digest(html), application: digest(application('')), styles: digest(styles.contents),
+    processes: processDigests(processes), packages
+  })
+  const revision = releaseId(release)
+  await writeFile(join(out, 'release.json'), release)
   await site.write('/app.js', 'text/javascript', application(revision))
   const catalog: Catalog = { protocolVersion, revision, games }
   const bytes = JSON.stringify(catalog)

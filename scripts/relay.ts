@@ -5,7 +5,7 @@ import { protocolVersion, packageLimit, type Catalog } from '../sdk/catalog'
 import type { Route } from '../server/assets'
 import { claimBuild } from '../shared/build'
 import { digest } from './site'
-import { applicationStamp, bundleNode } from './stage'
+import { applicationStamp, bundleNode, processDigests, releaseId } from './stage'
 
 async function read(path: string) {
   const stat = await lstat(path)
@@ -13,11 +13,29 @@ async function read(path: string) {
   return readFile(path)
 }
 
+async function matchingOperator(dist: string, catalog: Catalog) {
+  const rebuild = new Error('The host and relay must match. Rebuild GameLobby before packaging the relay.')
+  const manifest = await read(join(dist, 'release.json')).catch(() => { throw rebuild })
+  if (releaseId(manifest) !== catalog.revision) throw rebuild
+  const release = JSON.parse(manifest.toString('utf8'))
+  const compiled = await bundleNode()
+  const current = processDigests(compiled)
+  for (const name of ['server', 'worker', 'relay'] as const) {
+    if (release.processes[name] !== current[name]) throw rebuild
+    if (name !== 'relay' && digest(await read(join(dist, name + '.mjs'))) !== current[name]) throw rebuild
+  }
+  if (release.packages.length !== catalog.games.length) throw rebuild
+  for (const [i, game] of release.packages.entries()) {
+    if (digest(await readFile(join(dist, 'game-' + i + '.mjs'))) !== game.authority) throw rebuild
+  }
+  return compiled.relay
+}
+
 /**
- * Export only the page and files referenced by the approved release. Do not copy
- * the host, worker, simulation modules, unlisted files or operator configuration.
+ * Export one matched operator and the files referenced by the approved release.
+ * Never copy the host, worker, simulations, unlisted files or operator settings.
  */
-export async function exportSite(out: string, dist: string) {
+export async function stageRelay(out: string, dist: string) {
   const release = claimBuild(dist, 'host')
   try {
     await mkdir(out, { recursive: true })
@@ -29,6 +47,7 @@ export async function exportSite(out: string, dist: string) {
     if (catalog.protocolVersion !== protocolVersion || !/^[\w-]{64}$/.test(catalog.revision)) {
       throw new Error('Rebuild GameLobby before packaging the relay')
     }
+    const operator = await matchingOperator(dist, catalog)
     const table = await read(join(dist, 'routes.json'))
     const routes: Record<string, Route> = JSON.parse(table.toString('utf8'))
     if (!(await lstat(join(dist, 'site'))).isDirectory()) throw new Error('Expected a local site directory')
@@ -57,14 +76,9 @@ export async function exportSite(out: string, dist: string) {
     }
     await writeFile(join(out, 'catalog.json'), manifest, { flag: 'wx' })
     await writeFile(join(out, 'routes.json'), table, { flag: 'wx' })
+    await writeFile(join(out, 'relay.mjs'), operator, { flag: 'wx' })
     return catalog
   } finally {
     release?.()
   }
-}
-
-export async function stageRelay(out: string, dist: string) {
-  const catalog = await exportSite(out, dist)
-  await bundleNode(out, { relay: 'relay/main.ts' })
-  return catalog
 }
