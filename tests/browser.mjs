@@ -127,9 +127,10 @@ try {
       const pilot = i % 2 ? 0 : 1
       await exercise(party[pilot], current[pilot])
       if (!i) {
-        const first = party[pilot].matches.at(-1).firstMovement
-        assert.ok(first > startVisit)
-        console.log('First page to guest movement sent after countdown:', Math.round(first - startVisit), 'ms')
+        const { firstMovement, go } = party[pilot].matches.at(-1)
+        assert.ok(go > startVisit)
+        console.log('First page to guest seeing Go:', Math.round(go - startVisit), 'ms')
+        console.log('First page to guest movement command:', Math.round(firstMovement - startVisit), 'ms')
         await rebind(party[pilot], current[pilot], leader)
       }
     }

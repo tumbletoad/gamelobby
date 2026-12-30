@@ -149,8 +149,11 @@ export async function exercise(seat, round) {
   await frame.getByRole('cell', { name: seat.name, exact: true }).waitFor()
   await picture('standings')
   await page.keyboard.up('Tab')
-  // Let the game count down before sampling commands on the live clock.
-  await delay(3500)
+  // The client can transmit input during the countdown. Wait for the game's
+  // own Go signal. It stays in the HUD after the banner fades on a slow seat.
+  await frame.locator('.count > span').filter({ hasText: /^Go$/ }).waitFor({ state: 'attached' })
+  const m = matches.at(-1)
+  m.go = performance.now()
   await page.keyboard.down('KeyW')
   await page.keyboard.down('Space')
   await page.mouse.down()
@@ -166,9 +169,9 @@ export async function exercise(seat, round) {
   await page.keyboard.up('KeyW')
   await delay(750)
   await picture('playing')
-  const m = matches.at(-1)
   assert.ok(m.inputs > 20 && m.snapshots > 20, 'Two-way binary traffic')
   assert.ok(m.moved, 'Movement reached the wire')
+  assert.ok(m.firstMovement >= m.go, 'First movement command follows the start signal')
   for (const action of ['jump', 'slide', 'fire', 'ram', 'charge']) {
     assert.ok((m.buttons & seat.driver.Button[action]) !== 0, action + ' reached the wire')
   }
