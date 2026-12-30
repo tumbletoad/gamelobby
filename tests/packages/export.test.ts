@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { gunzipSync } from 'node:zlib'
-import { stageRelay } from '../../scripts/relay'
+import { stageDesktop, stageRelay } from '../../scripts/release'
 import { digest } from '../../scripts/site'
 import { releaseId, stage } from '../../scripts/stage'
 import type { Route } from '../../server/assets'
@@ -28,6 +28,7 @@ test('operator packaging requires the same relay, host, worker and game modules'
     const saved = await readFile(join(dist, module))
     await appendFile(join(dist, module), '\n')
     await assert.rejects(stageRelay(join(root, 'different-' + module), dist), /Rebuild GameLobby/)
+    await assert.rejects(stageDesktop(join(root, 'desktop-' + module), dist), /Rebuild GameLobby/)
     await writeFile(join(dist, module), saved)
   }
   // An operator-only source change can leave both the host and the game untouched.
@@ -37,6 +38,41 @@ test('operator packaging requires the same relay, host, worker and game modules'
   const revision = releaseId(JSON.stringify(previous))
   await writeFile(join(dist, 'catalog.json'), JSON.stringify({ ...catalog, revision }))
   await assert.rejects(stageRelay(join(root, 'old-relay'), dist), /Rebuild GameLobby/)
+})
+
+test('a desktop export from the desktop folder gets a complete host with only registered files', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'gamelobby-desktop-stage-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const dist = join(root, 'dist')
+  const out = join(root, 'out')
+  const catalog = await stage(dist, [await makeFixture(join(root, 'one')), await makeFixture(join(root, 'two'), 'orbit')])
+  await writeFile(join(dist, 'unused.mjs'), 'unlisted')
+  await writeFile(join(dist, 'site/config.json'), 'unlisted')
+  await writeFile(join(dist, 'relay.mjs'), 'unlisted')
+  const here = process.cwd()
+  try {
+    process.chdir('desktop')
+    assert.deepEqual(await stageDesktop(out, dist), catalog)
+  } finally {
+    process.chdir(here)
+  }
+  const files = ['catalog.json', 'game-0.mjs', 'game-1.mjs', 'release.json', 'routes.json', 'server.mjs', 'worker.mjs']
+  assert.deepEqual((await readdir(out)).sort(), [...files, 'site'].sort())
+  const routes: Record<string, Route> = JSON.parse(await readFile(join(dist, 'routes.json'), 'utf8'))
+  const site = new Set(Object.values(routes).map(r => r.file))
+  assert.equal((await readdir(join(out, 'site'))).length, site.size)
+  for (const file of [...files, ...site]) {
+    assert.deepEqual(await readFile(join(out, file)), await readFile(join(dist, file)))
+  }
+  await assert.rejects(stageDesktop(out, dist), /empty directory/)
+  // Both files still have the right digests, but they describe the wrong maps.
+  const [a, b] = Object.keys(routes).filter(path => path.endsWith('/package.json'))
+  const mixed = { ...routes, [a]: routes[b], [b]: routes[a] }
+  await writeFile(join(dist, 'routes.json'), JSON.stringify(mixed))
+  await assert.rejects(stageDesktop(join(root, 'mixed-app'), dist), /Rebuild GameLobby/)
+  await assert.rejects(stageRelay(join(root, 'mixed-relay'), dist), /Rebuild GameLobby/)
+  await rm(join(dist, 'release.json'))
+  await assert.rejects(stageDesktop(join(root, 'old'), dist), /npm run build/)
 })
 
 test('the relay gets only the registered files from one complete release', async t => {

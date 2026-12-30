@@ -6,8 +6,9 @@ import type { Resource } from '../shared/package'
 import { digest, Site } from './site'
 import { packageGame } from './package'
 
-const shared = { bundle: true, minify: true, legalComments: 'eof', format: 'esm' } as const
-const license = async (dep: string) => '/*\n' + (await readFile(dep + '/LICENSE', 'utf8')) + '\n*/'
+const root = join(import.meta.dirname, '..')
+const shared = { absWorkingDir: root, bundle: true, minify: true, legalComments: 'eof', format: 'esm' } as const
+const license = async (dep: string) => '/*\n' + (await readFile(join(root, 'node_modules', dep, 'LICENSE'), 'utf8')) + '\n*/'
 
 /** Compile all three from the same sources. Only the operator package needs relay.mjs. */
 export async function bundleNode() {
@@ -16,7 +17,7 @@ export async function bundleNode() {
     entryPoints: { server: 'server/main.ts', worker: 'server/worker.ts', relay: 'relay/main.ts' },
     outdir: 'dist', outExtension: { '.js': '.mjs' }, write: false,
     define: { 'process.env.WS_NO_BUFFER_UTIL': 'true', 'process.env.WS_NO_UTF_8_VALIDATE': 'true' },
-    banner: { js: await license('node_modules/ws') +
+    banner: { js: await license('ws') +
       "\nimport { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" }
   })
   const file = (name: string) => {
@@ -33,30 +34,28 @@ export function processDigests({ server, worker, relay }: Awaited<ReturnType<typ
 
 export const releaseId = (manifest: string | Buffer) => digest(manifest).replaceAll('+', '-').replaceAll('/', '_')
 
-export function applicationStamp(revision: string) {
-  return 'const __GAMELOBBY_REVISION__ = ' + JSON.stringify(revision) + ';\n'
+export async function bundleWeb() {
+  const web = await build({ ...shared, entryPoints: ['web/main.ts'], outfile: 'dist/app.js', target: 'es2022',
+    write: false, banner: { js: await license('preact') } })
+  const html = await readFile(join(root, 'web/index.html'))
+  const script = web.outputFiles.find(file => file.path.endsWith('.js'))
+  const styles = web.outputFiles.find(file => file.path.endsWith('.css'))
+  if (!script || !styles || web.outputFiles.length !== 2) throw new Error('Expected one lobby script and stylesheet')
+  // Hash a blank revision field, then fill it in the module itself. An old tab
+  // must know its own build even after a new one starts serving the same URL.
+  const application = (revision: string) => 'const __GAMELOBBY_REVISION__ = ' + JSON.stringify(revision) + ';\n' + script.text
+  return { html, application, styles: styles.contents }
 }
 
 /** Each registration is local and reviewed. Nothing a client sends can install a game. */
 export async function stage(out: string, registrations: { id: string; root: string }[]) {
   const site = new Site(out)
   await mkdir(out, { recursive: true })
-  const [web, processes] = await Promise.all([
-    build({ ...shared, entryPoints: ['web/main.ts'], outfile: join(out, 'app.js'), target: 'es2022',
-      write: false, banner: { js: await license('node_modules/preact') } }),
-    bundleNode()
-  ])
+  const [{ html, application, styles }, processes] = await Promise.all([bundleWeb(), bundleNode()])
   await writeFile(join(out, 'server.mjs'), processes.server)
   await writeFile(join(out, 'worker.mjs'), processes.worker)
-  const html = await readFile('web/index.html')
-  const script = web.outputFiles.find(file => file.path.endsWith('.js'))
-  const styles = web.outputFiles.find(file => file.path.endsWith('.css'))
-  if (!script || !styles || web.outputFiles.length !== 2) throw new Error('Expected one lobby script and stylesheet')
-  // Hash a blank revision field, then fill it in the module itself. An old tab
-  // must know its own build even after a new one starts serving the same URL.
-  const application = (revision: string) => applicationStamp(revision) + script.text
   await site.write('/', 'text/html', html)
-  await site.write('/app.css', 'text/css', styles.contents)
+  await site.write('/app.css', 'text/css', styles)
 
   const games: Game[] = []
   const cores: Record<string, Resource[]> = Object.create(null)
@@ -70,11 +69,11 @@ export async function stage(out: string, registrations: { id: string; root: stri
     games.push(game)
     packages.push({ revision, authority: digest(authority) })
   }
-  // This private manifest lets a later packaging step check the operator it
-  // compiled against the exact release, including changes only to relay code.
+  await site.write('/cores.json', 'application/json', JSON.stringify(cores))
+  // Both desktop and operator exports must come from the same complete release.
   const release = JSON.stringify({
-    protocolVersion, html: digest(html), application: digest(application('')), styles: digest(styles.contents),
-    processes: processDigests(processes), packages
+    protocolVersion, application: digest(application('')), processes: processDigests(processes),
+    games: digest(JSON.stringify(games)), routes: site.revision(), packages
   })
   const revision = releaseId(release)
   await writeFile(join(out, 'release.json'), release)
@@ -83,7 +82,6 @@ export async function stage(out: string, registrations: { id: string; root: stri
   const bytes = JSON.stringify(catalog)
   await writeFile(join(out, 'catalog.json'), bytes)
   await site.write('/catalog.json', 'application/json', bytes)
-  await site.write('/cores.json', 'application/json', JSON.stringify(cores))
   await site.finish()
   return catalog
 }
