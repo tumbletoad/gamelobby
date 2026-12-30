@@ -29,12 +29,35 @@ const captures = values.capture ? join('.audit', 'screens', engine + (values.htt
 const four = values.four || values.together
 const viewport = four ? { width: 992, height: 640 } : { width: 1280, height: 800 }
 const { driver, game } = await arena(resolve(values.dist))
+if (captures) {
+  const covers = [game.image, ...game.maps.map(m => m.image)]
+  assert.equal(new Set(covers).size, covers.length, 'Give Arena and every map their own cover')
+}
 const service = await host(resolve(values.dist))
 const start = values.http ? service.base.replace('127.0.0.1', 'local-fixture.test') : service.base
 const party = []
 const played = new Set()
 let browser, pipe
 let guestBytes = 0
+
+// Exercise the real packaged game as well as the small gallery fixtures.
+async function cover(page, item) {
+  const img = page.locator('img.art[src="' + item.image + '"]').first()
+  await img.waitFor()
+  const { active, total } = await img.evaluate(async image => {
+    await image.decode()
+    const share = node => {
+      const { left, top, right, bottom } = node.getBoundingClientRect()
+      const width = Math.max(0, Math.min(innerWidth, right) - Math.max(0, left))
+      const height = Math.max(0, Math.min(innerHeight, bottom) - Math.max(0, top))
+      return width * height / (innerWidth * innerHeight)
+    }
+    return { active: share(image), total: Array.from(document.images, share).reduce((a, b) => a + b, 0) }
+  })
+  assert.ok(active > 0, 'Expected a visible cover for ' + item.name)
+  assert.ok(total <= 0.5, 'Game images take more than half the lobby on ' + item.name)
+  console.log('Lobby images on', item.name, (total * 100).toFixed(1) + '%')
+}
 
 async function manifest(map) {
   const url = new URL('play/arena/' + map + '/package.json', service.base)
@@ -108,6 +131,7 @@ try {
   const leader = await visit(browser, start, 'Morgan', { driver, captures, viewport })
   party.push(leader)
   const { page } = leader
+  if (captures) await cover(page, game)
   await leader.picture('games')
   await page.locator('.game', { hasText: 'Arena' }).getByRole('button', { name: 'Create party' }).click()
   const link = await label(page, 'Invite link').inputValue()
@@ -141,6 +165,7 @@ try {
       await field.press('Enter')
       assert.equal(await field.inputValue(), String(min))
     }
+    if (captures) await Promise.all(party.map(s => cover(s.page, map)))
     await leader.picture(map.id + '-party')
     const all = new Set([...plans[i].core, ...plans[i].map])
     const missing = [...all].filter(path => !downloaded.has(path))
