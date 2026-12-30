@@ -141,6 +141,32 @@ test('bad game output cannot publish a false result or break another room', asyn
   for (const call of warn.mock.calls) assert.match(String(call.arguments[0]), /Invalid final scores/)
 })
 
+test('debug logs distinguish stat errors without echoing unknown keys or values', async t => {
+  const original = process.env.GAMELOBBY_DEBUG
+  t.after(() => {
+    if (original === undefined) delete process.env.GAMELOBBY_DEBUG
+    else process.env.GAMELOBBY_DEBUG = original
+  })
+  process.env.GAMELOBBY_DEBUG = '1'
+  const warn = t.mock.method(console, 'warn', () => {})
+  const { clients, leader, games } = await lobby(t)
+  const invalidStats: Record<string, number>[] = [{ jumps: 1, privateKey: 12345678 }, { jumps: Infinity }]
+  for (const stats of invalidStats) {
+    await play(clients)
+    games.at(-1)!.output.finish({}, {}, null, { [leader.id]: stats })
+    const back = await state(clients, 'lobby')
+    assert.equal(back.note, 'The game returned an invalid result.')
+    assert.equal(back.result, null)
+  }
+  const [unknown, value] = warn.mock.calls.map(call => String(call.arguments[0]))
+  assert.match(unknown, /Undeclared stat at position 2/)
+  assert.match(value, /finite value for stat jumps/)
+  for (const log of [unknown, value]) {
+    assert(!log.includes(leader.id) && !log.includes(leader.token))
+    assert.doesNotMatch(log, /privateKey|12345678|Infinity/)
+  }
+})
+
 test('a guest can finish a round after the host leaves, using the original roster', async t => {
   const { leader, clients, games } = await lobby(t)
   const guest = clients[1]

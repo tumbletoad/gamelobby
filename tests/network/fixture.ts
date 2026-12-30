@@ -7,11 +7,13 @@ export const createAuthority: AuthorityFactory = (match, out) => {
   let tick = 0
   let player = ''
   let points = 0
+  let fault = false
   return {
     tickRate: 120,
     computerPlayers: match.mapId === 'bots' ? [{ id: 'bot-1', name: 'Iris', team: 'sea' }] : undefined,
     tick(n) {
       tick = n
+      if (fault) throw new TypeError('Private message\n    at forged (file:///private:123:456)')
       if (player && points === 3) {
         out.finish({ [player]: points }, {}, player, { [player]: { jumps: 1 } })
       }
@@ -38,6 +40,7 @@ export const createAuthority: AuthorityFactory = (match, out) => {
           // Block only this fixture worker. A bounded kernel wait consumes no busy-loop CPU.
           Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 12_000)
           break
+        case 8: fault = true; break
       }
     }
   }

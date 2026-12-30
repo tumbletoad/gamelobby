@@ -23,7 +23,7 @@ export class TickClock {
   }
 }
 
-export function startClock(rate: number, advance: (tick: number) => void, failed: () => void) {
+export function startClock(rate: number, advance: (tick: number) => void, failed: (error: unknown) => void) {
   const clock = new TickClock(rate, performance.now())
   let tick = 0
   let timer: NodeJS.Timeout | undefined
@@ -32,8 +32,8 @@ export function startClock(rate: number, advance: (tick: number) => void, failed
       const count = clock.due(performance.now())
       for (let i = 0; i < count && timer; i++) advance(++tick)
       if (timer) timer = setTimeout(wake, clock.delay(performance.now()))
-    } catch {
-      failed()
+    } catch (error) {
+      failed(error)
     }
   }
   timer = setTimeout(wake, clock.delay(performance.now()))

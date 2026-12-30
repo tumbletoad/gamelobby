@@ -5,6 +5,7 @@ import {
   scoreRoster, validResult, validRoundInfo, validScores, type Control, type ErrorEvent, type Notice, type Room,
   type Scores, type Settings
 } from '../../shared/protocol'
+import { resultDetail } from './diagnostic'
 import type { Dispatch, Host } from './host'
 import type { Report } from './simulation'
 
@@ -251,13 +252,13 @@ export class Party {
           this.reset('')
           room.result = result
         } else {
-          this.host.warn(match, 'result')
+          this.host.warn(match, 'result', undefined, undefined, resultDetail(result, game, map))
           this.reset('The game returned an invalid result.')
         }
         break
       }
       case 'failed':
-        this.host.warn(match, event.operation, event.tick, event.stall)
+        this.host.warn(match, event.operation, event.tick, event.stall, event.detail)
         this.reset('The game stopped unexpectedly. The party is still here.')
         break
       case 'alive': return

@@ -1,6 +1,7 @@
 import type { AuthorityFactory } from '../../sdk/authority'
 import { record, snapshotLimit, type Match, type RoundInfo, type Scores } from '../../shared/protocol'
 import { startClock } from './clock'
+import { exceptionDetail } from './diagnostic'
 
 export type Request =
   | { type: 'start' | 'stop' }
@@ -17,7 +18,7 @@ export interface Stall {
 export type Report =
   | ({ type: 'online' } & RoundInfo)
   | { type: 'alive'; tick: number; longestStepMs: number }
-  | { type: 'failed'; operation: Failure; tick?: number; stall?: Stall }
+  | { type: 'failed'; operation: Failure; tick?: number; stall?: Stall; detail?: string }
   | { type: 'data'; payload: Uint8Array; playerId?: string }
   | { type: 'update'; scores: Scores; teamScores: Scores }
   | { type: 'finish'; scores: Scores; teamScores: Scores; winner: string | null; stats?: Record<string, Scores> }
@@ -25,7 +26,7 @@ export type Report =
 export type ReportToHost = (report: Report) => void
 
 /** The only adapter that calls the game. Production runs it inside a dedicated Node worker. */
-export function simulation(factory: AuthorityFactory, match: Match, emit: ReportToHost) {
+export function simulation(factory: AuthorityFactory, match: Match, emit: ReportToHost, bundle?: string) {
   let stop: (() => void) | undefined
   let disposed = false
   let lastScore = -Infinity
@@ -62,7 +63,8 @@ export function simulation(factory: AuthorityFactory, match: Match, emit: Report
   // Both host transports clone synchronously, before the game can change its roster.
   emit({ type: 'online', computerPlayers: game.computerPlayers, practice: game.practice })
   let current = 0
-  const failed = (operation: Failure) => emit({ type: 'failed', operation, tick: current })
+  const failed = (operation: Failure, error: unknown) =>
+    emit({ type: 'failed', operation, tick: current, detail: exceptionDetail(error, bundle) })
 
   return (request: Request) => {
     if (disposed) return
@@ -90,14 +92,14 @@ export function simulation(factory: AuthorityFactory, match: Match, emit: Report
             longest = 0
             lastSignal = now
           }
-        }, () => failed('tick'))
+        }, error => failed('tick', error))
       } else if (stop) {
         if (request.type === 'input') game.input(request.id, request.payload, request.rttMs)
         if (request.type === 'disconnect') game.disconnect?.(request.id)
         if (request.type === 'reconnect') game.reconnect?.(request.id)
       }
-    } catch {
-      failed(request.type)
+    } catch (error) {
+      failed(request.type, error)
     }
   }
 }

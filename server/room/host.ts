@@ -49,7 +49,7 @@ export class Host {
   }
 
   /** A game can throw player input in an exception. Only log known labels and public catalog IDs. */
-  warn(match: Match, problem: Problem, tick?: number, stall?: Stall) {
+  warn(match: Match, problem: Problem, tick?: number, stall?: Stall, detail?: string) {
     const seen = this.logged.get(match) ?? new Set<Problem>()
     if (seen.has(problem) || !this.allowLog()) return
     seen.add(problem)
@@ -59,7 +59,8 @@ export class Host {
     const when = Number.isSafeInteger(tick) ? (stall ? ' last reported tick ' : ' at tick ') + tick : ''
     const timing = stall ? ' Silence ' + stall.silenceMs + ' ms. Longest reported step gap ' +
       stall.longestStepMs + ' ms. Longest host check gap ' + stall.longestHostCheckMs + ' ms.' : ''
-    console.warn('[GameLobby] ' + where + when + ' — ' + reasons[problem] + timing)
+    const debug = process.env.GAMELOBBY_DEBUG === '1' && detail ? ' ' + detail : ''
+    console.warn('[GameLobby] ' + where + when + ' — ' + reasons[problem] + timing + debug)
   }
 
   open(match: Match, notify: ReportToHost): Dispatch | undefined {
@@ -92,7 +93,7 @@ export class Host {
         stall: { silenceMs: Math.round(now - last), longestStepMs, longestHostCheckMs } })
     }, 1000)
     const receive = (report: Report) => {
-      if (report.type === 'failed' && report.operation === 'stop') this.warn(match, 'stop', report.tick)
+      if (report.type === 'failed' && report.operation === 'stop') this.warn(match, 'stop', report.tick, undefined, report.detail)
       if (closed) return
       if (report.type === 'online') online = true
       if (report.type === 'online' || report.type === 'alive') {

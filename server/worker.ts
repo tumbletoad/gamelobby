@@ -12,7 +12,7 @@ const { createAuthority }: { createAuthority: AuthorityFactory } = await import(
 const dispatch = simulation(createAuthority, match, report => {
   if (report.type !== 'data') return port.postMessage(report)
   if (budget.claim('snapshot', report.playerId)) port.postMessage(report, [report.payload.buffer as ArrayBuffer])
-})
+}, url)
 port.on('message', (request: Request) => {
   if (request.type === 'input') budget.received('input', request.id)
   dispatch(request)

@@ -80,6 +80,31 @@ test('a live worker releases capacity on both sides of the message port', async 
   await leader.state('lobby')
 })
 
+test('only local debug mode reports the exception type and reviewed bundle position', async t => {
+  const original = process.env.GAMELOBBY_DEBUG
+  t.after(() => {
+    if (original === undefined) delete process.env.GAMELOBBY_DEBUG
+    else process.env.GAMELOBBY_DEBUG = original
+  })
+  const warn = t.mock.method(console, 'warn', () => {})
+  const { attach, authority, cleanup } = await bundleHost()
+  t.after(cleanup)
+  const { clients, leader } = await lobby(t, 1, authority, attach)
+  for (const flag of ['0', '1']) {
+    process.env.GAMELOBBY_DEBUG = flag
+    leader.data(await play(clients), 8)
+    const room = await leader.state('lobby')
+    assert.equal(room.note, 'The game stopped unexpectedly. The party is still here.')
+    assert.equal(room.result, null)
+    const log = String(warn.mock.calls.at(-1)?.arguments[0])
+    assert.match(log, /simulation step failed/)
+    if (flag === '1') assert.match(log, /TypeError in the authority bundle at [1-9]\d*:[1-9]\d*$/)
+    else assert.doesNotMatch(log, /TypeError|bundle/)
+    assert(!log.includes(leader.id) && !log.includes(leader.token))
+    assert.doesNotMatch(log, /private|forged|123:456|file:|\.mjs/i)
+  }
+})
+
 test('bundled worker keeps ticking while the party owner sends nothing, returns a result and survives a crash', async t => {
   const warn = t.mock.method(console, 'warn', () => {})
   const { attach, authority, cleanup } = await bundleHost()
