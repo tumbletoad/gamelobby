@@ -63,8 +63,10 @@ async function chooseMap(host: Page, name: string, index = 0) {
 }
 const playing = (page: Page) => game(page).locator('body[data-started="true"]').waitFor({ timeout: 15_000 })
 
-// Headless WebKit on Windows refuses pointer lock even while it reports focus.
-const canCapture = engine !== 'webkit' || process.platform !== 'win32'
+// Headless WebKit refuses pointer lock even while it reports focus, on Windows and on a Mac.
+const canCapture = engine !== 'webkit'
+// Safari on a Mac passes over buttons unless Option is held.
+const tabKey = engine === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab'
 
 const scenarios: Record<string, () => Promise<void>> = {
   async party() {
@@ -1333,6 +1335,11 @@ const scenarios: Record<string, () => Promise<void>> = {
     const page = await open('Luc')
     await button(page, 'Settings').click()
     const tap = page.getByRole('button', { name: /^Tap:/ }).first()
+    async function wheel(x: number, y: number) {
+      // WebKit on a Mac sends no wheel to a listener before it has drawn a frame with it.
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+      await page.mouse.wheel(x, y)
+    }
     await tap.click()
     await page.keyboard.press('Escape')
     assert.match(await tap.textContent() ?? '', /Space/)
@@ -1344,13 +1351,13 @@ const scenarios: Record<string, () => Promise<void>> = {
     assert.equal(await tap.textContent(), 'Right mouse')
     await tap.click()
     await page.evaluate(() => addEventListener('wheel', () => { document.body.dataset.wheel = 'true' }, { capture: true, once: true }))
-    await page.mouse.wheel(60, 0)
+    await wheel(60, 0)
     await page.locator('body[data-wheel]').waitFor()
     assert.equal(await tap.textContent(), 'Press a key', 'a sideways scroll is no key')
-    await page.mouse.wheel(0, 60)
+    await wheel(0, 60)
     await tap.filter({ hasText: 'Wheel down' }).waitFor()
     await tap.click()
-    await page.mouse.wheel(0, -60)
+    await wheel(0, -60)
     await tap.filter({ hasText: 'Wheel up' }).waitFor()
     await tap.click()
     await tap.click({ button: 'right' })
@@ -1373,7 +1380,7 @@ const scenarios: Record<string, () => Promise<void>> = {
       for (let i = 0; i < 60; i++) {
         const focused = await page.evaluate(() => document.activeElement?.getAttribute('aria-label') || document.activeElement?.textContent)
         if (focused?.trim() === name) return
-        await press('Tab')
+        await press(tabKey)
       }
       assert.fail(`Tab never reached ${name}`)
     }
@@ -1395,7 +1402,7 @@ const scenarios: Record<string, () => Promise<void>> = {
   }
 }
 
-if (!canCapture) console.log('SKIP  pointer lock is unverified in WebKit on Windows')
+if (!canCapture) console.log('SKIP  pointer lock is unverified in headless WebKit')
 const only = process.argv.find(arg => arg.startsWith('--only='))?.slice(7).split(',')
 const chosen = Object.keys(scenarios).filter(name => !only || only.includes(name))
 async function check(name: string) {
