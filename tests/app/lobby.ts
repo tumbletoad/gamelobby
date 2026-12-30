@@ -838,18 +838,18 @@ const scenarios: Record<string, () => Promise<void>> = {
     // The browser drops the reload and stays on the old page, which can only try again.
     cancelled = true
     await join.click()
-    await page.getByRole('alert').filter({ hasText: 'The new page did not open.' }).waitFor()
+    await page.getByRole('alert').filter({ hasText: 'The new page is taking long.' }).waitFor()
     assert.equal(page.url(), relay + '/')
     cancelled = false
-    count = sent.length
     answer = { ok: false, reason: 'expired' }
     await renewed(() => join.click())
     await heading(page, 'You are invited').waitFor()
     await page.waitForTimeout(200)
-    assert.equal(sent.length, count, 'only the player uses a link')
+    assert.deepEqual(sent.slice(count), [secret('k')], 'only the player uses a link, and a second try only loads the page')
     await join.click()
     await heading(page, 'Ask for a new link').waitFor()
     await page.getByRole('alert').filter({ hasText: 'This link has expired.' }).waitFor()
+    assert.deepEqual(sent.slice(count), [secret('k'), secret('k')])
     // The same link pasted into a lobby says what to do with it.
     await button(host, 'Leave').click()
     await button(host, 'Leave the party?').click()

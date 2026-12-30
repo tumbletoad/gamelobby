@@ -79,6 +79,7 @@ export class Lobby {
   /** Counts entries, so an answer to an abandoned one is ignored. */
   private attempt = 0
   private leaving = false
+  private slow?: ReturnType<typeof setTimeout>
   /** The match this device started playing and has not seen end. */
   private played = ''
   private download?: AbortController
@@ -321,8 +322,9 @@ export class Lobby {
     const { guest } = this.state
     this.set({ link: 'connecting', problem: '', guest: guest && { ...guest, used: false } })
     location.reload()
-    // Only a page that was never replaced gets here.
-    setTimeout(() => this.set({ link: 'offline', problem: 'The new page did not open. Press Join party to try again.' }), reloadWindow)
+    // The new page is slow, or the browser dropped it.
+    clearTimeout(this.slow)
+    this.slow = setTimeout(() => this.set({ link: 'offline', problem: 'The new page is taking long. Wait a little, or press Join party to try again.' }), reloadWindow)
   }
   /** Also true for a new link that is in the address before the browser reports it. */
   private replaced = () => this.leaving || !!guestLink(location.hash)
