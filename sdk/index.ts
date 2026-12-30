@@ -9,7 +9,6 @@ export interface GameSession {
   onStart(callback: () => void): void
   send(payload: unknown): void
   onMessage(callback: (sender: string, payload: unknown) => void): void
-  onLeave(callback: (id: string) => void): void
   update(scores: Scores): void
   finish(scores: Scores): void
 }

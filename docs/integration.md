@@ -4,7 +4,9 @@ Run Node.js 22.19 or later. Check out gamelobby and gamelobby-arena as siblings.
 
 ## Browser
 
-The platform entry imports createUI(root: HTMLElement, controls: Controls) from web/ui/index.ts. Return a function (view: View) => void. See web/interface.ts. The platform owns the WebSocket, hash invitation (#join=CODE), rendering the separate game iframe, and forwarding SDK messages. The UI owns its styles, imported from its entry point. During loading and playing, leave the central viewport free for the iframe. The platform sets the iframe to fill the viewport below a 48px UI header. The host can return the whole party to the room. Any member can leave by disconnecting. A rematch starts from results or after return.
+The platform opens the WebSocket, reads the invitation (`#join=CODE`) and mounts a separate game iframe. The lobby header shows readiness and live scores. Mouse capture gives the game the whole viewport. Press Escape to see the header again.
+
+The host can return the whole party to the room. Any member can leave by disconnecting. A rematch starts from results or after return.
 
 ## Room service
 

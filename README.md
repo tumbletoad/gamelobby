@@ -34,7 +34,9 @@ For remote players use an existing private network or an access-controlled HTTPS
 
 Run `npm start` for loopback only. Open the invitation in another window for a second player. The default port is 4200. Set `PORT` to change it or `HOST` to bind a specific address.
 
-After setup, `npm run test:browser` starts a temporary server and drives two isolated Chrome sessions. Install desktop Chrome for this check. Use `npm run test:browser -- --full` to play through the match timer, compare final scores and launch a rematch. The browser test takes over its own headless instances. Add `--capture` to save local screenshots under `.audit/screens`.
+After setup, `npm run test:browser` starts a temporary server and drives two isolated Chrome sessions. Install desktop Chrome for this check. Use `npm run test:browser -- --full` to play through the match timer, compare final scores and launch a rematch. Add `--capture` to save local screenshots under `.audit/screens`.
+
+Run `npm run test:browser -- --four --delay` for a four-player check. It delays one guest's WebSocket messages by 45 ms in each direction. This tests that guest's input and the resulting score across four browsers on the same machine. It cannot reproduce a congested home connection.
 
 ## Develop
 
