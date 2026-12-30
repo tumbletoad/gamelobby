@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { chromium, firefox, webkit } from 'playwright-core'
 import { join, dirname } from 'node:path'
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { appendFile, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { stage } from '../../scripts/stage.ts'
 import { fileURL } from '../../shared/package.ts'
@@ -331,6 +331,82 @@ async function preferencesDuringLoad() {
   } finally { await page.close() }
 }
 
+function waitForFile(digest, present) {
+  return page.waitForFunction(([expected, included]) => new Promise((resolve, reject) => {
+    const open = indexedDB.open('gamelobby-packages-v2')
+    open.onerror = () => reject(open.error)
+    open.onsuccess = () => {
+      const db = open.result
+      const request = db.transaction('files').objectStore('files').getAllKeys()
+      request.onsuccess = () => resolve(request.result.some(([id]) => id === expected) === included)
+      request.onerror = () => reject(request.error)
+      db.close()
+    }
+  }), [digest, present], { timeout: 5000 })
+}
+
+// Keep the same browser and origin through a real host upgrade. A publisher
+// can change the logic of one map without making players download another.
+async function upgrade(signal, orbit) {
+  const script = async () => {
+    const url = new URL('play/signal/double/package.json', service.base)
+    return (await (await fetch(url)).json()).map[0].digest
+  }
+  const enter = async () => {
+    await page.goto(service.base)
+    await page.getByLabel('Your name').fill('Piper')
+    await button('Create party').first().click()
+    await button('Launch').waitFor()
+  }
+  async function round(revised) {
+    await button('Launch').click()
+    const body = page.frameLocator('iframe').locator('body[data-started=true]')
+    await body.waitFor()
+    const map = await body.getAttribute('data-map')
+    assert.equal(await body.getAttribute('data-edition'), revised ? 'two' : null)
+    for (let i = 0; i < (map === 'relay' ? 3 : 2); i++) await body.locator('#tap').click()
+    await button('Rematch').waitFor()
+    return map
+  }
+
+  page = await browser.newPage()
+  page.on('pageerror', e => faults.push(e.message))
+  const old = await script()
+  await enter()
+  assert.equal(await round(false), 'relay')
+  await changeMap(1)
+  assert.equal(await round(false), 'double')
+  await waitForFile(old, true)
+  await page.goto('about:blank')
+
+  const finish = await beginGameBuild()
+  const dist = join(signal.root, 'dist')
+  await appendFile(join(dist, 'maps/double.js'), '\n;document.body.dataset.edition = "two"')
+  await finish(dist)
+  const updated = join(temp, 'updated')
+  await stage(updated, [{ ...signal, sdk: true }, orbit])
+  const base = service.base
+  await service.close()
+  visited.length = 0
+  service = await host(updated, '127.0.0.1', path => visited.push(path), undefined, new URL(base).port)
+  assert.equal(service.base, base)
+  const next = await script()
+  assert.notEqual(next, old)
+  await enter()
+  if (!await page.getByRole('heading', { name: 'Double', level: 2, exact: true }).count()) await changeMap(1)
+  assert.equal(await round(true), 'double')
+  assert.deepEqual(visited.splice(0), [fileURL(next)], 'only the revised map script should transfer')
+  await changeMap(0)
+  assert.equal(await round(false), 'relay')
+  assert.deepEqual(visited, [], 'an unselected map survives a release change')
+
+  await waitForFile(next, true)
+  await waitForFile(old, false)
+  await page.close()
+  assert.deepEqual(faults, [])
+  console.log('PASS  A new version replaced one script. The other map and the core stayed cached.')
+}
+
 async function exercise(url, secure) {
   visited.length = 0
   page = await browser.newPage({ viewport: { width: 1320, height: 900 } })
@@ -410,18 +486,7 @@ async function exercise(url, secure) {
   await play('signal', 'relay', 'Launch')
   assert.deepEqual(visited.splice(0), [fileURL(relay.map[0].digest)], 'Recover the bad file after reload')
   verifyingFailure = false
-  await page.waitForFunction(old => new Promise((resolve, reject) => {
-    const request = indexedDB.open('gamelobby-packages-v2')
-    request.onerror = () => reject(request.error)
-    request.onsuccess = () => {
-      const read = request.result.transaction('files').objectStore('files').getAllKeys()
-      read.onsuccess = () => {
-        request.result.close()
-        resolve(!read.result.some(([digest]) => digest === old))
-      }
-      read.onerror = () => reject(read.error)
-    }
-  }), stale)
+  await waitForFile(stale, false)
   await changeMap(1)
   await play('signal', 'double', 'Launch')
   assert.deepEqual(visited, [], 'Pruning stale versions keeps every current map')
@@ -480,7 +545,8 @@ try {
   const finish = await beginGameBuild()
   const signal = await makeFixture(join(temp, 'signal'), 'signal', ['media'])
   await finish(join(signal.root, 'dist'))
-  await stage(out, [{ ...signal, sdk: true }, await makeFixture(join(temp, 'orbit'), 'orbit')])
+  const orbit = await makeFixture(join(temp, 'orbit'), 'orbit')
+  await stage(out, [{ ...signal, sdk: true }, orbit])
   service = await host(out, '127.0.0.1', path => visited.push(path))
   const type = { chromium, firefox, webkit }[engine]
   const options = engine === 'chromium' ? {
@@ -498,6 +564,7 @@ try {
   await preferencesDuringLoad()
   await exercise(service.base, true)
   if (engine === 'chromium') await exercise(service.base.replace('127.0.0.1', 'local-fixture.test'), false)
+  await upgrade(signal, orbit)
 } catch (error) {
   if (page && !page.isClosed()) console.error((await page.locator('body').innerText()).slice(0, 1000))
   console.error(faults)

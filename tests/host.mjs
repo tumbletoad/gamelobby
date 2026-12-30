@@ -3,11 +3,11 @@ import { once } from 'node:events'
 import { join } from 'node:path'
 
 /** Run the built server as a separate user would. Pick a port without racing other tests. */
-export async function host(out, address = '127.0.0.1', onMessage, probe = './packages/traffic.mjs') {
+export async function host(out, address = '127.0.0.1', onMessage, probe = './packages/traffic.mjs', port = '0') {
   const preload = ['--import', new URL('./host-lifetime.mjs', import.meta.url).href]
   if (onMessage) preload.push('--import', new URL(probe, import.meta.url).href)
   const service = spawn(process.execPath, [...preload, join(out, 'server.mjs')], {
-    env: { ...process.env, HOST: address, PORT: '0', GAMELOBBY_HOSTS: 'local-fixture.test' },
+    env: { ...process.env, HOST: address, PORT: port, GAMELOBBY_HOSTS: 'local-fixture.test' },
     windowsHide: true, stdio: ['ignore', 'pipe', 'inherit', 'ipc']
   })
   if (onMessage) service.on('message', onMessage)
