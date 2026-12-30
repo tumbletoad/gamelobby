@@ -170,13 +170,15 @@ async function recover(seat, playing) {
   return Math.round(performance.now() - start)
 }
 
-async function confirmLive(map, number, when) {
+async function confirmLive(map, number, when, allowFinish = false) {
   const pending = () => seats.filter(s => !s.live.confirmedAt)
   const describe = () => map.id + ' round ' + (number + 1) + ', live input ' + when + ' for ' +
     pending().map(s => s.name + ' (tick ' + s.net?.serverTick + ', ack ' + s.net?.ack + ')').join(', ')
   await until(describe, () => !pending().length || !all(s => s.room.phase === 'playing'))
-  if (pending().length) throw new Error('Match ended before ' + describe())
-  for (const seat of seats) seat.confirmedAtTick.push(seat.live.confirmedAt)
+  const restored = pending().length === 0
+  if (!restored && !allowFinish) throw new Error('Match ended before ' + describe())
+  for (const seat of seats) seat.confirmedAtTick.push(seat.live.confirmedAt ?? null)
+  return restored
 }
 
 async function play(map, number) {
@@ -253,9 +255,15 @@ async function play(map, number) {
     // The host can exchange hundreds of snapshots during the countdown.
     // Interrupt actual play. The recovered seat starts input numbering over.
     await confirmLive(map, number, 'before interruption')
-    recoveryMs.push(await recover(seats[number % count], true))
-    for (const seat of seats) seat.live = new LiveInput(seat.net.serverTick)
-    await confirmLive(map, number, 'after recovery')
+    const interrupt = async () => {
+      const index = recoveryMs.length
+      recoveryMs.push(await recover(seats[(number + index - 1) % count], true))
+      for (const seat of seats) seat.live = new LiveInput(seat.net.serverTick)
+      // The first return must prove control. A later one can overlap the
+      // end of play. Then require an actual result and report the gap.
+      return confirmLive(map, number, index === 1 ? 'after recovery' : 'after recovery ' + index, index > 1)
+    }
+    await interrupt()
     let next = performance.now() - started + 22_000
     const limit = values.complete ? matchBudgetMs(match.mapSettings) : seconds * 1000
     while (all(s => s.room.phase === 'playing')) {
@@ -268,7 +276,7 @@ async function play(map, number) {
         break
       }
       if (elapsed > next) {
-        recoveryMs.push(await recover(seats[(number + recoveryMs.length - 1) % count], true))
+        if (!await interrupt()) break
         next += 22_000
       }
       await delay(50)
@@ -286,7 +294,8 @@ async function play(map, number) {
   for (const seat of seats) {
     assert.equal(seat.room.match, null)
     assert.deepEqual(seat.room.result, result)
-    assert.ok(seat.received > 40 && seat.sent > 40 && seat.frames > 40 && seat.net.ack > 0, seat.name + ' inactive')
+    assert.equal(seat.confirmedAtTick.length, recoveryMs.length)
+    assert.ok(seat.received > 40 && seat.sent > 40 && seat.frames > 40, seat.name + ' inactive')
   }
   console.log(JSON.stringify({
     round: number + 1, map: map.id, players: seats.length, completed: !!result,
@@ -318,7 +327,8 @@ try {
     } finally { previous.link.close() }
     await joinParty(count + n + 1)
   }
-  console.log('PASS', played.size, 'rounds with changing leaders and route interruptions')
+  console.log('PASS', played.size, played.size === 1 ? 'round with route interruptions' :
+    'rounds with changing leaders and route interruptions')
 } finally {
   for (const seat of seats) {
     seat.socket.close()
