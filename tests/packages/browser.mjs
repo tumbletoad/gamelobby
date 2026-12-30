@@ -16,6 +16,29 @@ const button = name => page.getByRole('button', { name, exact: true })
 const visited = []
 const faults = []
 const engine = process.env.BROWSER || 'chromium'
+let pointerAvailable = true
+
+// Some WebKit test builds deny capture even in a focused top-level document.
+// Compare with that case so an error specific to the sandbox still fails the test.
+async function checkWebKitPointer() {
+  const top = await browser.newPage()
+  try {
+    await top.setContent('<button>Test pointer</button>')
+    await top.evaluate(() => {
+      const finish = state => { document.body.dataset.capture = state }
+      document.addEventListener('pointerlockerror', () => finish('denied'), { once: true })
+      document.addEventListener('pointerlockchange', () => finish('locked'), { once: true })
+      document.querySelector('button').onclick = () => {
+        try { document.body.requestPointerLock()?.catch(() => finish('denied')) }
+        catch { finish('denied') }
+      }
+    })
+    await top.bringToFront()
+    await top.getByRole('button').click()
+    await top.waitForFunction(() => !!document.body.dataset.capture)
+    return await top.locator('body').getAttribute('data-capture') === 'locked'
+  } finally { await top.close() }
+}
 
 async function corrupt(file) {
   await page.evaluate(({ digest, bytes }) => new Promise((resolve, reject) => {
@@ -61,9 +84,8 @@ async function play(game, map, action, changeVolume = false) {
     await page.getByRole('spinbutton', { name: 'Volume' }).press('ArrowUp')
     await frame.waitForFunction(() => JSON.parse(document.body.dataset.local).volume === 0.6)
     await button('Close').click()
-    if (engine === 'webkit' && process.platform === 'win32') {
-      // Even a top-level focused document fails with WrongDocumentError on this port.
-      console.log('SKIP  Windows headless WebKit cannot lock the pointer.')
+    if (!pointerAvailable) {
+      console.log('SKIP  This WebKit build denied pointer capture even outside the game.')
     } else {
       await page.bringToFront()
       await frame.getByRole('button', { name: 'Capture' }).click()
@@ -109,15 +131,29 @@ async function exercise(url, secure) {
   const launch = async map => (await fetch(service.base + 'play/signal/' + map + '/package.json')).json()
   const relay = await launch('relay')
   const doubled = await launch('double')
+  const cores = await (await fetch(service.base + 'cores.json')).json()
+  assert.deepEqual(cores.signal, relay.core)
+  assert.deepEqual(cores.signal, doubled.core)
   const paths = files => files.map(f => fileURL(f.digest)).sort()
   await page.goto(url)
   assert.equal(await page.evaluate(() => isSecureContext), secure)
+  await button('Settings').click()
+  assert.deepEqual(visited.splice(0), [], 'Browsing cannot start a download')
+  await button('Download Signal').click()
+  const saved = page.getByRole('region', { name: 'Downloads' }).getByText('Downloaded', { exact: true })
+  await saved.waitFor()
+  assert.equal(await page.locator('iframe').count(), 0)
+  assert.deepEqual(visited.splice(0).sort(), paths(relay.core), 'Saving a core cannot prefetch any map')
+  await page.goto(url)
+  await button('Settings').click()
+  await saved.waitFor()
+  await button('Games').click()
   await page.getByLabel('Your name').fill('Piper')
   await button('Create party').first().click()
   const invite = await page.getByLabel('Invite link').inputValue()
   assert.deepEqual(visited.splice(0), [], 'Browsing and choosing a map must not fetch game code')
   await play('signal', 'relay', 'Launch', true)
-  assert.deepEqual(visited.sort(), paths([...relay.core, ...relay.map]), 'Only the chosen map and core should arrive')
+  assert.deepEqual(visited.sort(), paths(relay.map), 'After saving, only the chosen map should arrive')
   visited.length = 0
   await changeMap(1)
   await play('signal', 'double', 'Launch')
@@ -218,6 +254,7 @@ try {
     args: ['--host-resolver-rules=MAP local-fixture.test 127.0.0.1', '--no-proxy-server']
   } : {})
   console.log(engine, browser.version())
+  if (engine === 'webkit') pointerAvailable = await checkWebKitPointer()
   await exercise(service.base, true)
   if (engine === 'chromium') await exercise(service.base.replace('127.0.0.1', 'local-fixture.test'), false)
 } catch (error) {
