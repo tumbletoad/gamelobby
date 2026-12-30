@@ -63,7 +63,9 @@ export async function bundleWeb() {
   if (!script || !styles || web.outputFiles.length !== 2) throw new Error('Expected one lobby script and stylesheet')
   // Hash a blank revision field, then fill it in the module itself. An old tab
   // must know its own build even after a new one starts serving the same URL.
-  const application = (revision: string) => 'const __GAMELOBBY_REVISION__ = ' + JSON.stringify(revision) + ';\n' + script.text
+  const application = (revision: string, files: string) =>
+    'const __GAMELOBBY_REVISION__ = ' + JSON.stringify(revision) + ';\n' +
+    'const __GAMELOBBY_FILES__ = ' + JSON.stringify(files) + ';\n' + script.text
   return { html, application, styles: styles.contents }
 }
 
@@ -80,26 +82,32 @@ export async function stage(out: string, registrations: { id: string; root: stri
 
   const games: Game[] = []
   const cores: Record<string, Resource[]> = Object.create(null)
+  const inventory: Record<string, string[]> = Object.create(null)
   const packages: { revision: string; authority: string }[] = []
   if (!registrations.length) throw new Error('Register at least one game')
   for (const { id, root, sdk } of registrations) {
     if (games.some(game => game.id === id)) throw new Error('Duplicate game ID: ' + id)
-    const { game, authority, core, revision } = await packageGame(site, root, id, sdk)
+    const { game, authority, core, files, revision } = await packageGame(site, root, id, sdk)
     cores[id] = core
+    inventory[id] = files
     await writeFile(join(out, 'game-' + games.length + '.mjs'), authority)
     games.push(game)
     packages.push({ revision, authority: digest(authority) })
   }
   await site.write('/cores.json', 'application/json', JSON.stringify(cores))
+  // Keep the game IDs even for identical files shared by two games.
+  const index = JSON.stringify(inventory)
+  const files = digest(index)
+  await site.write('/files.json', 'application/json', index)
   if (packaging !== await packagingDigest()) throw new Error('Packaging sources changed. Run the build again.')
   // Both desktop and operator exports must come from the same complete release.
   const release = JSON.stringify({
-    protocolVersion, packaging, application: digest(application('')), processes: processDigests(processes),
+    protocolVersion, packaging, application: digest(application('', files)), processes: processDigests(processes), files,
     games: digest(JSON.stringify(games)), routes: site.revision(), packages
   })
   const revision = releaseId(release)
   await writeFile(join(out, 'release.json'), release)
-  await site.write('/app.js', 'text/javascript', application(revision))
+  await site.write('/app.js', 'text/javascript', application(revision, files))
   const catalog: Catalog = { protocolVersion, revision, games }
   const bytes = JSON.stringify(catalog)
   await writeFile(join(out, 'catalog.json'), bytes)

@@ -120,11 +120,13 @@ export async function packageGame(site: Site, root: string, expectedId: string, 
   }
   const loadLast = new Map(source.loadLast?.map(folder => [folder, false]))
   const core = await pack(site, join(dir, 'core'), loadLast, template.length)
+  const files = new Set(core.files.map(file => file.digest))
   const scripts: Record<string, string> = { 'core.js': core.files[0].digest }
   const game: Game = { ...source, image: await artwork(source.image), coreBytes: core.bytes, maps: [] }
   const revision = [digest(template), digest(bootstrap), digest(JSON.stringify(core.files))]
   for (const map of source.maps) {
     const active = await pack(site, join(dir, 'maps', map.id), loadLast)
+    for (const file of active.files) files.add(file.digest)
     scripts['maps/' + map.id + '.js'] = active.files[0].digest
     const route = playURL(game.id, map.id)
     await site.write(route, 'text/html', shell, [digest(bootstrap), core.files[0].digest, active.files[0].digest])
@@ -141,5 +143,5 @@ export async function packageGame(site: Site, root: string, expectedId: string, 
   scripts['authority.mjs'] = digest(authority)
   await verifyReceipt(dir, expectedId, sdk || !!source.loadLast, scripts)
   revision.push(scripts['authority.mjs'])
-  return { game, authority, core: core.files, revision: digest(JSON.stringify([game, revision])) }
+  return { game, authority, core: core.files, files: [...files], revision: digest(JSON.stringify([game, revision])) }
 }

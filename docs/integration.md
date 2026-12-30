@@ -110,7 +110,7 @@ To give this set of games its own desktop window, install the desktop dependenci
 npm --prefix desktop run package -- --dist ../parties/party-ABC123/dist --out ../parties/party-ABC123/app
 ```
 
-Open GameLobby from the new `app` folder. This step builds for the computer you're using and replaces any previous desktop package in that output folder. The standard desktop shortcut still opens your usual games.
+This builds for the computer you're using and replaces any previous desktop package in that output folder. Quit GameLobby before opening the new copy from the `app` folder. On Windows and Mac, a second launch brings the running copy to the front. On a Mac, use **GameLobby → Quit GameLobby** or Command-Q. The standard desktop shortcut still opens your usual games after you quit the other copy.
 
 ## Build the files
 
@@ -200,7 +200,7 @@ The SDK rounds down to whole percentages and ignores repeats, steps backwards an
 
 The game receives keyboard focus at the start and when the player closes Preferences during play. A shooter still needs an explicit click to capture the mouse. Catch errors when an optional feature is unavailable and provide a fallback. Report a fatal error with `session.failed()`. Avoid putting player names or secrets into exceptions.
 
-The loader verifies SHA-384 digests even when reusing local files. Files are stored by content in IndexedDB when possible. A later launch can remove files absent from the host's current inventory. Browsers can [evict site data](https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria). Blocked or full storage falls back to memory.
+The loader verifies SHA-384 digests even when reusing local files. Files are stored by content in IndexedDB when possible. Switching to another library at the same address keeps downloads for games that are temporarily absent. When a game changes, the lobby can discard an older file once no known game needs it. Files saved before the lobby tracked which games use them can remain until you clear them. Browsers can [evict site data](https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria). Blocked or full storage falls back to memory.
 
 **Settings → Downloads** shows the amount saved and lets players clear it. Saving a game here uses the core inventory at `/cores.json` and requests no map files. In the party, **Download now** also saves the selected map. The browser reads the same package descriptor as a launch to count the missing bytes. Neither action runs game code. A player who changes browser or host address may have to download again.
 

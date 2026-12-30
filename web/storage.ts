@@ -1,5 +1,6 @@
 import { packageLimit } from '../sdk/catalog'
-import { fileURL, type Resource } from '../shared/package'
+import type { Resource } from '../shared/package'
+import { fileIndexDigest } from './release'
 
 const name = 'gamelobby-packages-v2'
 const store = 'files'
@@ -41,28 +42,58 @@ const key = ({ digest, bytes }: Resource) => [digest, bytes]
 const memory = new Map<string, ArrayBuffer>()
 let used = 0
 
-// Keep every still-playable map, including the ones not chosen this round.
-// No file needs to be read and a failed inventory request leaves the cache intact.
+type FileIndex = Record<string, string[]>
+
+function isIndex(value: unknown): value is FileIndex {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const entries = Object.entries(value)
+  return entries.length > 0 && entries.every(([game, files]) => /^[a-z][a-z0-9-]{0,47}$/.test(game) &&
+    Array.isArray(files) && files.length > 0 &&
+    files.every(hash => typeof hash === 'string' && /^[a-zA-Z0-9+/]{64}$/.test(hash)))
+}
+
+// Different hosts can take turns at the same address. Only replace what we
+// know about games in this release. An absent game may come back tomorrow.
+const indexKey = 'games'
+let cleared = 0
 export async function removeObsolete() {
+  if (!fileIndexDigest) return
+  const generation = cleared
   const db = await open()
   if (!db) return
-  const keys = await run(db, 'readonly', files => files.getAllKeys())
-  if (!keys.length) return
+  const seen = await run(db, 'readonly', files => files.get(indexKey))
+  if (seen?.digest === fileIndexDigest) return
+  // The host can restart between the page and this request. A different
+  // release's file list must never decide what this page can discard.
   const response = await fetch('/files.json', {
-    mode: 'same-origin', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10_000)
+    mode: 'same-origin', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10_000),
+    integrity: 'sha384-' + fileIndexDigest
   })
   if (!response.ok) return
-  const inventory: unknown = await response.json()
-  if (!Array.isArray(inventory) || !inventory.length ||
-    !inventory.every(path => typeof path === 'string' && /^\/files\/[a-zA-Z0-9_-]{64}$/.test(path))) return
-  const active = new Set(inventory)
-  const obsolete = keys.filter(pair => Array.isArray(pair) && typeof pair[0] === 'string' &&
-    !active.has(fileURL(pair[0])))
-  if (obsolete.length) await run(db, 'readwrite', files => {
-    // Requests issued in a single transaction commit together.
-    const first = files.delete(obsolete[0])
-    for (let i = 1; i < obsolete.length; i++) files.delete(obsolete[i])
-    return first
+  const current: unknown = await response.json()
+  if (generation !== cleared || !isIndex(current)) return
+
+  // A string key cannot collide with [digest, bytes]. Serialize the read,
+  // update and cleanup across tabs, without loading any of the file bodies.
+  await run(db, 'readwrite', files => {
+    const read = files.get(indexKey)
+    read.onsuccess = () => {
+      // Another tab installed a release while our response was in flight.
+      if (read.result?.digest !== seen?.digest) return
+      const previous: FileIndex = isIndex(read.result?.games) ? read.result.games : {}
+      const next = { ...previous, ...current }
+      const obsolete = new Set(Object.values(previous).flat())
+      for (const list of Object.values(next)) for (const hash of list) obsolete.delete(hash)
+      files.put({ digest: fileIndexDigest, games: next }, indexKey)
+      if (!obsolete.size) return
+      const keys = files.getAllKeys()
+      keys.onsuccess = () => {
+        for (const key of keys.result) {
+          if (Array.isArray(key) && typeof key[0] === 'string' && obsolete.has(key[0])) files.delete(key)
+        }
+      }
+    }
+    return read
   })
 }
 
@@ -105,6 +136,7 @@ export async function inventory() {
 }
 
 export async function clearPackageCache() {
+  cleared++
   const db = await open()
   if (db) await run(db, 'readwrite', files => files.clear())
   memory.clear()

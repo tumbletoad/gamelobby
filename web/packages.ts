@@ -374,5 +374,6 @@ export async function packageStorage(selection?: Selection) {
 
 export async function clearPackageCache() {
   saving?.controller.abort()
+  pruned = false
   await clearFiles()
 }

@@ -13,6 +13,7 @@ import { beginGameBuild } from '../../sdk/build.mjs'
 import { preparation } from './preparation.mjs'
 import { makeFixture } from './fixture.ts'
 import { restart } from './restart.mjs'
+import { overlappingReleases } from './storage.mjs'
 
 const scratch = await realpath(tmpdir())
 const temp = await mkdtemp(join(scratch, 'gamelobby-test-'))
@@ -104,7 +105,7 @@ async function play(game, map, action, changeVolume = false) {
 }
 
 async function changeMap(index) {
-  await button('Change game or map').click()
+  await button(/^Change (game or )?map$/).click()
   const picker = page.getByRole('dialog')
   await picker.getByRole('radio').nth(index).check({ force: true })
   await button('Use this map').click()
@@ -318,27 +319,41 @@ async function preferencesDuringLoad() {
   } finally { await page.close() }
 }
 
-function waitForFile(digest, present) {
-  return page.waitForFunction(([expected, included]) => new Promise((resolve, reject) => {
+// IndexedDB is asynchronous. Check the resolved boolean on every attempt.
+async function waitForFile(digest, present) {
+  const hasFile = () => page.evaluate(expected => new Promise((resolve, reject) => {
     const open = indexedDB.open('gamelobby-packages-v2')
     open.onerror = () => reject(open.error)
     open.onsuccess = () => {
       const db = open.result
       const request = db.transaction('files').objectStore('files').getAllKeys()
-      request.onsuccess = () => resolve(request.result.some(([id]) => id === expected) === included)
+      request.onsuccess = () => resolve(request.result.some(key => Array.isArray(key) && key[0] === expected))
       request.onerror = () => reject(request.error)
       db.close()
     }
-  }), [digest, present], { timeout: 5000 })
+  }), digest)
+  const deadline = Date.now() + 5000
+  while (Date.now() < deadline) {
+    if (await hasFile() === present) return
+    await new Promise(resolve => setTimeout(resolve, 40))
+  }
+  assert.equal(await hasFile(), present, 'Cached digest ' + digest)
 }
 
 // Keep the same browser and origin through a real host upgrade. A publisher
 // can change the logic of one map without making players download another.
 async function upgrade(signal, orbit) {
-  const script = async () => {
-    const url = new URL('play/signal/double/package.json', service.base)
-    return (await (await fetch(url)).json()).map[0].digest
+  const base = service.base
+  const swap = async (label, games) => {
+    await page.goto('about:blank')
+    const dist = join(temp, label)
+    await stage(dist, games)
+    await service.close()
+    visited.length = 0
+    service = await host(dist, '127.0.0.1', path => visited.push(path), undefined, new URL(base).port)
+    assert.equal(service.base, base)
   }
+  const packages = async game => (await fetch(base + 'play/' + game + '/double/package.json')).json()
   const enter = async () => {
     await page.goto(service.base)
     await page.getByLabel('Your name').fill('Piper')
@@ -358,26 +373,27 @@ async function upgrade(signal, orbit) {
 
   page = await browser.newPage()
   page.on('pageerror', e => faults.push(e.message))
-  const old = await script()
+  const original = await packages('signal')
+  const old = original.map[0].digest
+  assert.equal((await packages('orbit')).map[0].digest, old, 'the two games share this script')
   await enter()
   assert.equal(await round(false), 'relay')
   await changeMap(1)
   assert.equal(await round(false), 'double')
   await waitForFile(old, true)
-  await page.goto('about:blank')
+  await swap('one-game', [orbit])
+  await enter()
+  assert.equal(await round(false), 'relay')
+  const onlyOrbit = (await packages('orbit')).core[1].digest
+  assert.deepEqual(visited.splice(0), [fileURL(onlyOrbit)], 'only the other game’s unique file should transfer')
+  await waitForFile(original.core[1].digest, true)
 
   const finish = await beginGameBuild()
   const dist = join(signal.root, 'dist')
   await appendFile(join(dist, 'maps/double.js'), '\n;document.body.dataset.edition = "two"')
   await finish(dist)
-  const updated = join(temp, 'updated')
-  await stage(updated, [{ ...signal, sdk: true }, orbit])
-  const base = service.base
-  await service.close()
-  visited.length = 0
-  service = await host(updated, '127.0.0.1', path => visited.push(path), undefined, new URL(base).port)
-  assert.equal(service.base, base)
-  const next = await script()
+  await swap('updated', [{ ...signal, sdk: true }])
+  const next = (await packages('signal')).map[0].digest
   assert.notEqual(next, old)
   await enter()
   if (!await page.getByRole('heading', { name: 'Double', level: 2, exact: true }).count()) await changeMap(1)
@@ -388,10 +404,20 @@ async function upgrade(signal, orbit) {
   assert.deepEqual(visited, [], 'an unselected map survives a release change')
 
   await waitForFile(next, true)
+  await waitForFile(old, true)
+  await waitForFile(onlyOrbit, true)
+
+  // Only after the last game drops a shared script can the browser discard it.
+  await appendFile(join(orbit.root, 'dist/maps/double.js'), '\n;document.body.dataset.edition = "two"')
+  await swap('together', [{ ...signal, sdk: true }, orbit])
+  await enter()
+  await changeMap(3)
+  assert.equal(await round(true), 'double')
+  assert.deepEqual(visited, [], 'each game kept its own files and shared the revised script')
   await waitForFile(old, false)
   await page.close()
   assert.deepEqual(faults, [])
-  console.log('PASS  A new version replaced one script. The other map and the core stayed cached.')
+  console.log('PASS  Swapping libraries kept both games and replaced one script after its last use.')
 }
 
 async function localParty() {
@@ -490,15 +516,16 @@ async function exercise(url, secure) {
   await button('Leave').click()
   await button('Leave the party?').click()
   await button('Create party').first().waitFor()
-  const stale = 'x'.repeat(64)
-  await corrupt({ digest: stale, bytes: 42 })
+  // Before the ownership index, a saved file could belong to another library.
+  const legacy = 'x'.repeat(64)
+  await corrupt({ digest: legacy, bytes: 42 })
   await page.reload()
   assert.equal(await page.getByLabel('Your name').inputValue(), 'Piper')
   await button('Create party').first().click()
   await play('signal', 'relay', 'Launch')
   assert.deepEqual(visited.splice(0), [fileURL(relay.map[0].digest)], 'Recover the bad file after reload')
   verifyingFailure = false
-  await waitForFile(stale, false)
+  await waitForFile(legacy, true)
   await changeMap(1)
   await play('signal', 'double', 'Launch')
   assert.deepEqual(visited, [], 'Pruning stale versions keeps every current map')
@@ -518,6 +545,7 @@ async function exercise(url, secure) {
   await button('Clear game files').click()
   await button('Clear all?').click()
   await page.getByRole('region', { name: 'Downloads' }).getByText('None').waitFor()
+  await waitForFile(legacy, false)
   await page.getByRole('button', { name: /^Party/ }).click()
   await play('signal', 'relay', 'Rematch')
   assert.deepEqual(visited.sort(), paths([...relay.core, ...relay.map]), 'Clearing releases all the files')
@@ -571,6 +599,7 @@ try {
   console.log(engine, browser.version())
   if (engine === 'webkit') pointerAvailable = await checkWebKitPointer(browser)
   await preparation(browser, service.base)
+  await overlappingReleases(browser, service.base)
   await overlap()
   await delayedStart()
   await preferencesDuringLoad()

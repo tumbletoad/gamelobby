@@ -112,6 +112,11 @@ test('a desktop export from the desktop folder gets a complete host with only re
     assert.deepEqual(await readFile(join(out, file)), await readFile(join(dist, file)))
   }
   await assert.rejects(stageDesktop(out, dist), /empty directory/)
+  // The ownership index belongs to the release, even if a different JSON file is valid.
+  const mislabelled = { ...routes, '/files.json': routes['/cores.json'] }
+  await writeFile(join(dist, 'routes.json'), JSON.stringify(mislabelled))
+  await assert.rejects(stageDesktop(join(root, 'wrong-files'), dist), /Rebuild GameLobby/)
+  await assert.rejects(stageRelay(join(root, 'wrong-files-relay'), dist), /Rebuild GameLobby/)
   // Both files still have the right digests, but they describe the wrong maps.
   const [a, b] = Object.keys(routes).filter(path => path.endsWith('/package.json'))
   const mixed = { ...routes, [a]: routes[b], [b]: routes[a] }

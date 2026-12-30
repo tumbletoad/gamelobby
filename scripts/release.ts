@@ -4,7 +4,7 @@ import { gunzipSync } from 'node:zlib'
 import { protocolVersion, packageLimit, type Catalog } from '../sdk/catalog'
 import type { Route } from '../server/assets'
 import { claimBuild } from '../shared/build'
-import { digest, fileIndex, routeDigest } from './site'
+import { digest, routeDigest } from './site'
 import { bundleNode, bundleWeb, packagingDigest, processDigests, releaseId } from './stage'
 
 type Target = 'desktop' | 'relay'
@@ -53,7 +53,7 @@ async function checkModules(target: Target, out: string, dist: string, catalog: 
   if (release.packaging !== packaging) {
     throw new Error('The game packager, loader or SDK changed. Rebuild GameLobby and its games with npm run setup in the repository root.')
   }
-  if (release.application !== digest(web.application(''))) throw rebuild()
+  if (!release.files || release.application !== digest(web.application('', release.files))) throw rebuild()
   const current = processDigests(compiled)
   for (const name of ['server', 'worker', 'relay'] as const) {
     if (release.processes[name] !== current[name]) throw rebuild()
@@ -74,7 +74,7 @@ async function checkModules(target: Target, out: string, dist: string, catalog: 
   } else {
     await put(out, 'relay.mjs', compiled.relay)
   }
-  return { web, routes: release.routes, authorities }
+  return { web, routes: release.routes, files: release.files, authorities }
 }
 
 async function copyRelease(target: Target, out: string, dist: string, log?: Report) {
@@ -88,7 +88,7 @@ async function copyRelease(target: Target, out: string, dist: string, log?: Repo
     const catalog: Catalog = metadata(manifest)
     if (catalog.protocolVersion !== protocolVersion || !/^[\w-]{64}$/.test(catalog.revision) ||
         !Array.isArray(catalog.games) || !catalog.games.length) throw rebuild()
-    const { web, routes: expected, authorities } = await checkModules(target, out, dist, catalog)
+    const { web, routes: expected, files, authorities } = await checkModules(target, out, dist, catalog)
     const table = await read(join(dist, 'routes.json'))
     const routes: Record<string, Route> = metadata(table)
     const site = await lstat(join(dist, 'site')).catch(() => null)
@@ -114,11 +114,11 @@ async function copyRelease(target: Target, out: string, dist: string, log?: Repo
           route.file !== 'site/' + releaseId(bytes) + (route.gzip ? '.gz' : '')) throw rebuild('Damaged release file: ' + path)
       if (path === '/' && !bytes.equals(web.html)) throw rebuild()
       if (path === '/app.css' && !bytes.equals(web.styles)) throw rebuild()
-      if (path === '/app.js' && !bytes.equals(Buffer.from(web.application(catalog.revision)))) {
+      if (path === '/files.json' && digest(bytes) !== files) throw rebuild('Wrong game file list')
+      if (path === '/app.js' && !bytes.equals(Buffer.from(web.application(catalog.revision, files)))) {
         throw new Error('Different lobby script in release')
       }
       if (path === '/catalog.json' && !bytes.equals(manifest)) throw new Error('Different catalogs in release')
-      if (path === '/files.json' && !bytes.equals(Buffer.from(fileIndex(Object.keys(routes))))) throw rebuild()
       if (written.has(route.file)) continue
       await put(out, route.file, raw)
       written.add(route.file)
