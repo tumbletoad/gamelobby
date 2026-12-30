@@ -170,6 +170,72 @@ async function overlap() {
   }
 }
 
+// Start with an empty browser profile. Leave a core file outstanding while
+// the captain switches maps. Restart the browser before actually playing.
+async function partyRestart(type, options) {
+  const descriptor = async id => (await fetch(service.base + 'play/signal/' + id + '/package.json')).json()
+  const { core, map } = await descriptor('relay')
+  const doubled = (await descriptor('double')).map
+  const files = group => group.map(file => fileURL(file.digest)).sort()
+  const held = fileURL(core[0].digest)
+  const old = fileURL(map[0].digest)
+  const profile = join(temp, 'party-profile')
+  for (const first of [true, false]) {
+    const session = await type.launchPersistentContext(profile, options)
+    const release = Promise.withResolvers()
+    const requests = []
+    try {
+      page = session.pages()[0] ?? await session.newPage()
+      page.setDefaultTimeout(15_000)
+      page.on('pageerror', e => faults.push(e.message))
+      page.on('request', request => {
+        const path = new URL(request.url()).pathname
+        if (path.startsWith('/files/')) requests.push(path)
+      })
+      if (first) {
+        for (const path of [held, old]) await page.route('**' + path, async route => {
+          await release.promise
+          await route.continue()
+        })
+      }
+      await page.goto(service.base)
+      await page.getByLabel('Your name').fill('Piper')
+      await button('Create party').first().click()
+      const save = page.getByRole('button', { name: /^Download now/ })
+      await page.getByRole('heading', { name: 'Relay', level: 2, exact: true }).waitFor()
+      await save.waitFor()
+      assert.deepEqual(requests, [], 'browsing a party never downloads a package')
+      if (first) {
+        const pending = Promise.all([held, old].map(path => page.waitForRequest('**' + path)))
+        await save.click()
+        await pending
+      }
+      await changeMap(1)
+      await page.getByRole('heading', { name: 'Double', level: 2, exact: true }).waitFor()
+      if (first) {
+        release.resolve()
+        await save.waitFor()
+        for (const path of files(core)) assert.equal(requests.filter(p => p === path).length, 1, 'keep each core request')
+        assert.ok(requests.every(path => files([...core, ...map]).includes(path)), 'new map waits for a new press')
+        requests.length = 0
+        await save.click()
+        await page.locator('.ahead').waitFor({ state: 'detached' })
+        assert.deepEqual(requests.sort(), files(doubled), 'only the newly chosen map should be missing')
+        assert.equal(await page.locator('iframe').count(), 0, 'saving cannot run the game')
+      } else {
+        await button('Launch').click()
+        await page.frameLocator('iframe').locator('body[data-started=true][data-map=double]').waitFor()
+        assert.deepEqual(requests, [], 'core and selected map survived a full browser restart')
+      }
+      assert.deepEqual(faults, [])
+    } finally {
+      release.resolve()
+      await session.close()
+    }
+  }
+  console.log('PASS  A party changed maps mid-download, saved the new choice and launched after restart.')
+}
+
 // The server may have started while this client still sees "loading".
 // Keep its notice on the wire until the game reports a failure.
 async function delayedStart() {
@@ -376,6 +442,7 @@ try {
     args: ['--host-resolver-rules=MAP local-fixture.test 127.0.0.1', '--no-proxy-server']
   } : {}
   await restart(temp, type, options)
+  await partyRestart(type, options)
   browser = await type.launch(options)
   console.log(engine, browser.version())
   if (engine === 'webkit') pointerAvailable = await checkWebKitPointer()
