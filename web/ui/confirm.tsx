@@ -20,24 +20,40 @@ export function Confirm({ ask, onConfirm, children, icon, kind, label, disabled 
     const began = performance.now()
     const presses = new Set<number>(), space = -1
     let late = false, here = false
+    // The press on this button that was still held when the time ran out. Only its release can act after that.
+    let owed: number | undefined
     let settling: ReturnType<typeof setTimeout> | undefined
     const forget = () => { open.current = false; setAsking(false) }
     // The shorter label moves its neighbours, so a press that has begun reaches its button first.
-    const close = () => { open.current = false; if (!presses.size) forget() }
-    const rest = setTimeout(() => { late = true; if (!presses.size || !here) close() }, 4000)
+    const close = () => {
+      open.current = false
+      owed = undefined
+      if (!presses.size && !settling) forget()
+    }
+    const rest = setTimeout(() => {
+      late = true
+      if (!here || !presses.size && !settling) return close()
+      if (!open.current || !presses.size) return
+      open.current = false
+      owed = [...presses].at(-1)
+    }, 4000)
     // A release over the game never arrives here.
     const limit = setTimeout(forget, 9000)
     const press = (id: number, target: EventTarget | null) => {
       clearTimeout(settling)
+      settling = undefined
       presses.add(id)
       here = !!button.current?.contains(target as Node)
-      if (!here) close()
+      if (late || !here) close()
     }
     // A touch clicks a moment after its release.
     const release = (id: number) => {
       clearTimeout(settling)
+      presses.delete(id)
+      if (id === owed) open.current = true
       settling = setTimeout(() => {
-        presses.delete(id)
+        settling = undefined
+        rushed.current = false
         if (late || !open.current) close()
       }, 100)
     }

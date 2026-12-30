@@ -18,6 +18,8 @@ const cases = {
   'neighbour past expiry': [async p => { await ask(p); await over(p, '#next'); await wait(3600); await p.mouse.down(); await wait(2000); await p.mouse.up(); await wait(300) }, 'next | End'],
   'space past expiry': [async p => { await ask(p); await p.locator(END).focus(); await wait(3600); await p.keyboard.down('Space'); await wait(900); await p.keyboard.up('Space'); await wait(300) }, 'END | End'],
   'drag into frame': [async p => { await ask(p); await p.mouse.down(); await over(p, 'iframe'); await p.mouse.up(); await wait(9300) }, ' | End'],
+  'drag into frame, then a late click': [async p => { await ask(p); await p.mouse.down(); await over(p, 'iframe'); await p.mouse.up(); await wait(4200); await ask(p); await wait(300) }, ' | End'],
+  'drag into frame, then late Enter': [async p => { await ask(p); await p.mouse.down(); await over(p, 'iframe'); await p.mouse.up(); await wait(4200); await p.locator(END).press('Enter'); await wait(300) }, ' | *'],
   'space then tab': [async p => { await ask(p); await p.locator(END).focus(); await p.keyboard.down('Space'); await p.keyboard.press('Tab'); await p.keyboard.up('Space'); await wait(300); await ask(p); await wait(100) }, ' | *'],
   'title then neighbour': [async p => { await ask(p); await over(p, '#title'); await p.mouse.down(); await p.mouse.up(); await over(p, '#next'); await p.mouse.down(); await wait(250); await p.mouse.up(); await wait(300) }, 'next | End'],
   'title then own': [async p => { await ask(p); await p.locator('#title').click(); await ask(p); await wait(300) }, ' | *'],
@@ -27,6 +29,9 @@ const cases = {
   'held enter': [async p => { await p.locator(END).focus(); for (let i = 0; i < 5; i++) await p.keyboard.down('Enter'); await p.keyboard.up('Enter') }, ' | End for everyone, really?'],
   'rest': [async p => { await ask(p); await wait(4300) }, ' | End'],
   'two quick taps': [async p => { await p.locator(END).tap(); await p.locator(END).tap(); await wait(200) }, ' | End for everyone, really?', true],
+  'quick taps, then a click without a pointer': [async p => { await p.locator(END).tap(); await p.locator(END).tap(); await wait(700); await p.evaluate(() => document.querySelector('button').click()) }, 'END | *', true],
+  'two quick taps elsewhere': [async p => { await p.locator(END).tap(); await p.locator('#title').tap(); await p.locator('#title').tap(); await wait(400) }, ' | End', true],
+  'touch past expiry on a neighbour': [async p => { await p.locator(END).tap(); await wait(3900); await p.locator('#next').tap(); await wait(400) }, 'next | End', true],
   'two calm taps': [async p => { await p.locator(END).tap(); await wait(700); await p.locator(END).tap(); await wait(200) }, 'END | *', true]
 }
 let bad = 0
