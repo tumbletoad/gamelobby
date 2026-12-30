@@ -15,7 +15,6 @@ const engine = process.env.BROWSER || 'chromium'
 const captures = values.capture ? join('.audit', 'screens', engine + (values.http ? '-http' : '')) : undefined
 const viewport = values.four ? { width: 992, height: 640 } : { width: 1280, height: 800 }
 const { driver, game } = await arena(resolve(values.dist))
-assert.ok(driver.unpackInput && driver.Button, 'Rebuild Arena and the lobby to include the input decoder')
 const service = await host(resolve(values.dist))
 const start = values.http ? service.base.replace('127.0.0.1', 'local-fixture.test') : service.base
 const party = []
@@ -127,10 +126,11 @@ try {
       const pilot = i % 2 ? 0 : 1
       await exercise(party[pilot], current[pilot])
       if (!i) {
-        const { firstMovement, go } = party[pilot].matches.at(-1)
+        const { firstMovement, go, displaced } = party[pilot].matches.at(-1)
         assert.ok(go > startVisit)
         console.log('First page to guest seeing Go:', Math.round(go - startVisit), 'ms')
         console.log('First page to guest movement command:', Math.round(firstMovement - startVisit), 'ms')
+        console.log('First page to confirmed movement at guest:', Math.round(displaced - startVisit), 'ms')
         await rebind(party[pilot], current[pilot], leader)
       }
     }

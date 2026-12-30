@@ -76,7 +76,7 @@ Stop the browser host before rebuilding. If Arena or the [SDK](sdk/index.ts) cha
 | `npm run test:internet -- --fixture` | Desktop host and Chrome through the relay, including a one-use invitation, renewal, rematch, release change and stop |
 | `npm run test:internet` | The same sequence with a full Arena round from the staged build |
 | `npm run test:packages` | Two games, separate maps, interrupted downloads, a browser restart and verified cache reuse in Chrome |
-| `npm run test:browser` | Two Chrome sessions, the guest’s first movement command after Go, a live key change and a visit to every map |
+| `npm run test:browser` | Two Chrome sessions, the host confirming guest movement after Go, a live key change and a visit to every map |
 | `npm run test:browser -- --full --capture` | Finish Heliostat, compare results, try a rematch and save screenshots under `.audit/screens/` |
 | `npm run test:browser -- --tour` | Play every map to the end at its shortest settings, compare the map's own statistics and rematch without downloading anything again |
 | `npm run test:browser -- --four --delay` | Four seats with 45 ms of added delay each way on one guest |

@@ -9,11 +9,14 @@ export const label = (page, name) => page.getByLabel(name, { exact: true })
 
 /** Inspect the real messages leaving this browser, without adding test hooks to a game. */
 export async function visit(browser, url, name, { driver, lag, captures, viewport }) {
+  if (driver) assert.ok(driver.unpackInput && driver.Button && driver.createMotionProbe,
+    'Rebuild Arena and the lobby to include the input and movement checks')
   const page = await browser.newPage({ viewport })
   const errors = []
   const files = []
   const matches = []
   let state
+  let probe
   const report = text => {
     errors.push(text.slice(0, 400))
     if (errors.length <= 6) console.error(name, errors.at(-1))
@@ -31,13 +34,24 @@ export async function visit(browser, url, name, { driver, lag, captures, viewpor
       const msg = JSON.parse(payload)
       if (msg.type !== 'state') return
       state = msg.room
+      if (!state.match) probe = undefined
       if (state.match && matches.at(-1)?.id !== state.match.id) {
+        probe = driver?.createMotionProbe(state.match, msg.selfId)
         matches.push({ id: state.match.id, header: matchHeader(state.match.id),
           loading: performance.now(), inputs: 0, snapshots: 0, buttons: 0, moved: false })
       }
     } else if (matches.length) {
-      if (!readPacket(matches.at(-1).header, payload, snapshotLimit)) return report('Unexpected snapshot header or size')
-      matches.at(-1).snapshots++
+      const m = matches.at(-1)
+      const bytes = readPacket(m.header, payload, snapshotLimit)
+      if (!bytes) return report('Unexpected snapshot header or size')
+      m.snapshots++
+      const next = probe?.(bytes)
+      if (!next) return
+      m.latest = next
+      if (m.origin && !m.displaced && next.live && next.alive && next.tick > m.origin.tick && next.ack >= m.seq &&
+          Math.hypot(next.x - m.origin.x, next.z - m.origin.z) >= 0.02) {
+        m.displaced = performance.now()
+      }
     }
   }
   function sent(payload) {
@@ -61,6 +75,8 @@ export async function visit(browser, url, name, { driver, lag, captures, viewpor
       if (!m.moved && (cmd.forward || cmd.right)) {
         m.moved = true
         m.firstMovement = performance.now()
+        m.seq = cmd.seq
+        m.origin = m.latest
       }
     }
   }
@@ -69,9 +85,13 @@ export async function visit(browser, url, name, { driver, lag, captures, viewpor
     await page.routeWebSocket('**/ws?*', client => {
       const upstream = client.connectToServer()
       let open = true
-      const forward = (to, msg) => setTimeout(() => { if (open) to.send(msg) }, lag)
+      const forward = (to, msg, inspect) => setTimeout(() => {
+        if (!open) return
+        inspect?.(msg)
+        to.send(msg)
+      }, lag)
       client.onMessage(msg => { sent(msg); forward(upstream, msg) })
-      upstream.onMessage(msg => { received(msg); forward(client, msg) })
+      upstream.onMessage(msg => forward(client, msg, received))
       client.onClose(() => { open = false; void upstream.close() })
       upstream.onClose(() => { open = false; void client.close() })
     })
@@ -154,6 +174,9 @@ export async function exercise(seat, round) {
   await frame.locator('.count > span').filter({ hasText: /^Go$/ }).waitFor({ state: 'attached' })
   const m = matches.at(-1)
   m.go = performance.now()
+  // The client's picture can lead the confirmed clock by a few ticks.
+  while (!m.latest?.live && performance.now() - m.go < 3000) await delay(10)
+  assert.ok(m.latest?.live && m.latest.alive, 'Live player in a host snapshot')
   await page.keyboard.down('KeyW')
   await page.keyboard.down('Space')
   await page.mouse.down()
@@ -172,6 +195,7 @@ export async function exercise(seat, round) {
   assert.ok(m.inputs > 20 && m.snapshots > 20, 'Two-way binary traffic')
   assert.ok(m.moved, 'Movement reached the wire')
   assert.ok(m.firstMovement >= m.go, 'First movement command follows the start signal')
+  assert.ok(m.displaced >= m.firstMovement, 'The host acknowledged movement and changed the player position')
   for (const action of ['jump', 'slide', 'fire', 'ram', 'charge']) {
     assert.ok((m.buttons & seat.driver.Button[action]) !== 0, action + ' reached the wire')
   }
