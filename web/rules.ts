@@ -1,5 +1,5 @@
 import type { Catalog, ComputerPlayer, Game, InputMethod, Player, Selection, Stat } from '../sdk/index'
-import type { Room } from '../shared/protocol'
+import type { LoadingReport, Room } from '../shared/protocol'
 import type { LoadFailure } from './frame'
 
 export { launchBlocker } from '../shared/protocol'
@@ -87,6 +87,18 @@ export function unevenTeams({ players, hostId, gameSettings }: Room, game: Game,
   const fix = selfId === hostId && setting(sizes)
   return fix ? `${facts} ${fix}` : facts
 }
+
+/** Where a device is while a round loads. Percent is absent when the game does not measure its preparation. */
+export type LoadingStage = Pick<LoadingReport, 'step'> & Partial<LoadingReport>
+
+/** The words for a stage. The number stands apart, so a screen reader hears each step once. */
+export function stageText({ step, percent }: LoadingStage): string {
+  if (step === 'download' && percent !== 100) return 'Downloading'
+  return percent === 100 && step === 'prepare' ? 'Almost ready' : 'Preparing'
+}
+
+/** Nothing at the end of a step, because the next one has begun. */
+export const stagePercent = ({ percent }: LoadingStage) => percent == null || percent === 100 ? '' : `${percent}%`
 
 /** What the player whose game did not load can do. Only what is known, never a guess about the device. */
 export function loadAdvice(name: string, reason: LoadFailure, desktop: boolean): string {

@@ -32,6 +32,8 @@ export interface State {
   problem: string
   /** Own game download, 0 to 1. */
   progress: number
+  /** What the game measured of its own preparation, 0 to 1. Null until it reports anything. */
+  preparation: number | null
   /** A game the player asked to download ahead, or the one that did not finish. */
   saving: { gameId: string; mapId?: string; party: boolean; progress: number; state: 'busy' | 'failed' } | null
   /** Games this browser holds completely, as far as it last could tell. */
@@ -119,7 +121,7 @@ export class Lobby {
     if (guest && location.hash || broken) history.replaceState(null, '', location.pathname)
     this.state = {
       catalog, page: 'games', profile: loadProfile(), rounds: loadRounds(), recording: keepsHistory(), unsaved: false, link: 'offline', room: null, selfId: '', invited,
-      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : '', progress: 0, saving: null, cores: [], ready: '', files: 0, interrupted: false, desktop, sharing: null, internet: null, created: false, guest
+      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : '', progress: 0, preparation: null, saving: null, cores: [], ready: '', files: 0, interrupted: false, desktop, sharing: null, internet: null, created: false, guest
     }
     window.addEventListener('hashchange', () => {
       const { room } = this.state
@@ -494,7 +496,7 @@ export class Lobby {
     const match = room.phase === 'lobby' ? null : room.match
     if (this.frame && this.frame.matchId !== match?.id) this.closeGame()
     if (match && !this.frame) {
-      this.set({ progress: 0 })
+      this.set({ progress: 0, preparation: null })
       this.failure = null
       this.state.desktop?.setPlaying(true, this.state.profile.fullscreen)
       // Electron closes a window without a word when a page objects, so the app never does.
@@ -502,6 +504,7 @@ export class Lobby {
       this.frame = mountGame(match, selfId, command => this.send(command), this.localSettings(match.gameId), {
         title: findMap(this.state.catalog, match)?.name,
         onProgress: progress => this.set({ progress }),
+        onPreparation: preparation => this.set({ preparation }),
         onLoadFailure: reason => { this.failure = reason },
         // The frame stays known, so the same round does not start here again.
         onInterrupted: () => {

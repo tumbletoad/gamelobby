@@ -77,7 +77,7 @@ const scores = { p0: 14, p1: 19, p2: 7, p3: 11 }
 const stats = Object.fromEntries(Object.entries(scores).map(([id, n]) => [id, { kills: n, deaths: 20 - n, damage: n * 137, accuracy: 20 + n, turns: n % 5, held: n * 9 }]))
 
 const alone: State = {
-  catalog, page: 'games', link: 'offline', room: null, selfId: '', invited: '', inviteUrl: '', hosting: false, problem: '', progress: 0, saving: null, interrupted: false,
+  catalog, page: 'games', link: 'offline', room: null, selfId: '', invited: '', inviteUrl: '', hosting: false, problem: '', progress: 0, preparation: null, saving: null, interrupted: false,
   profile: { name: 'Morgan', theme: 'light', fullscreen: true, games: {} }, rounds: [], recording: true, unsaved: false, cores: [], ready: '', files: 0, desktop: null, sharing: null,
   internet: null, created: false, guest: null
 }
@@ -166,7 +166,10 @@ export const states: Record<string, State> = {
   // The host already chose the next map. The columns belong to the one just played.
   'results-rotated': inParty({ ...solo, result: { match: matchOf(team), scores, teamScores: { ebb: 61, flood: 100 }, winner: 'flood', stats } }),
   'results-solo': inParty({ ...solo, result: { match: matchOf(solo), scores, teamScores: {}, winner: 'p1' } }, { selfId: 'p1' }),
-  loading: inParty({ ...team, phase: 'loading', match: matchOf(team), ready: ['p1'] }, { progress: 0.42 }),
+  loading: inParty({ ...team, phase: 'loading', match: matchOf(team), ready: ['p1'], loading: { p2: { step: 'download', percent: 71 }, p3: { step: 'prepare', percent: 8 } } }, { progress: 0.42 }),
+  'loading-preparing': inParty({ ...team, phase: 'loading', match: matchOf(team), ready: ['p1'], loading: { p2: { step: 'prepare', percent: 100 } } }, { progress: 1, preparation: 0.42 }),
+  'loading-unmeasured': inParty({ ...team, phase: 'loading', match: matchOf(team), ready: [], loading: { p2: { step: 'download', percent: 100 } } }, { progress: 1 }),
+  'loading-last': inParty({ ...team, phase: 'loading', match: matchOf(team), ready: ['p1', 'p2', 'p3'] }, { progress: 1, preparation: 1 }),
   waiting: inParty({ ...team, phase: 'loading', match: matchOf(team), ready: ['p0', 'p1'] }, { progress: 1 }),
   'match-four': inParty({ ...four, phase: 'playing', match: matchOf(four), teamScores: { amber: 34, teal: 52, violet: 8, stone: 100 }, startedAt: 0 }, { catalog: shelf }),
   'match-names': inParty({ ...solo, phase: 'playing', match: matchOf({ ...solo, players: solo.players.map((player, n) =>

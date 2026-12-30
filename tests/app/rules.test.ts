@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Room } from '../../shared/protocol'
 import type { Game } from '../../sdk/index'
-import { loadAdvice, unevenTeams, type GameMap } from '../../web/rules'
+import { loadAdvice, stagePercent, stageText, unevenTeams, type GameMap } from '../../web/rules'
 import { catalog } from './fixtures'
 
 const game = catalog.games[0]!
@@ -28,6 +28,16 @@ test('a game that did not load comes with advice that fits the reason and the de
   assert.equal(say('startup'), 'Arena could not start on this device. Try again, or use another browser.')
   assert.equal(say('startup', true), 'Arena could not start on this device. Try again.')
   for (const reason of ['download', 'verification', 'timeout', 'startup'] as const) assert.doesNotMatch(say(reason), /3D|graphics|driver/)
+})
+
+test('each stage of loading has its own words, and a finished step gives way to the next', () => {
+  const say = (step: 'download' | 'prepare', percent?: number) => `${stageText({ step, percent })} ${stagePercent({ step, percent })}`.trim()
+  assert.equal(say('download', 0), 'Downloading 0%')
+  assert.equal(say('download', 99), 'Downloading 99%')
+  assert.equal(say('download', 100), 'Preparing')
+  assert.equal(say('prepare'), 'Preparing')
+  assert.equal(say('prepare', 0), 'Preparing 0%')
+  assert.equal(say('prepare', 100), 'Almost ready')
 })
 
 test('only a map that asks for equal teams warns', () => {

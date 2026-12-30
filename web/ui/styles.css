@@ -1085,10 +1085,50 @@ img {
   overflow-wrap: anywhere;
 }
 
+/* Drawn here, because every browser has a height and a color of its own for it. */
+progress {
+  appearance: none;
+  height: 6px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 3px;
+  background: var(--line);
+}
+
+progress::-webkit-progress-bar {
+  background: none;
+}
+
+progress::-webkit-progress-value {
+  background: var(--accent);
+}
+
+progress::-moz-progress-bar {
+  background: var(--accent);
+}
+
+/* Work that nobody measured. It drifts around the middle, because a piece at the left edge would read as a share. */
+progress:indeterminate {
+  background: linear-gradient(var(--accent) 0 0) 50% / 30% 100% no-repeat var(--line);
+}
+
+progress:indeterminate::-moz-progress-bar {
+  background: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  progress:indeterminate {
+    animation: drift 2.4s ease-in-out -1.2s infinite alternate;
+  }
+}
+
+@keyframes drift {
+  from { background-position: 15% }
+  to { background-position: 85% }
+}
+
 :is(.setting, .ahead) progress {
   width: 96px;
-  height: 6px;
-  accent-color: var(--accent);
 }
 
 /* The slider gives way first. Then the whole control moves below its label. */
@@ -1412,9 +1452,7 @@ img {
 }
 
 .loading progress {
-  height: 6px;
   margin-top: 8px;
-  accent-color: var(--accent);
 }
 
 .loading ul {
@@ -1439,6 +1477,10 @@ img {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.loading :is(.step, li small) {
+  font-variant-numeric: tabular-nums;
 }
 
 .loading li small {
@@ -1960,7 +2002,8 @@ kbd {
 
 @media (forced-colors: active) {
   .swatch,
-  .switch {
+  .switch,
+  progress {
     forced-color-adjust: none;
   }
 

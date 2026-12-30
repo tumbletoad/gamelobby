@@ -3,7 +3,7 @@ import type { Match, Player, Setting, Settings } from '../../sdk/index'
 import type { Internet } from '../../desktop/bridge'
 import type { Room } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
-import { contenders, findGame, findMap, type Contender } from '../rules'
+import { contenders, findGame, findMap, stagePercent, stageText, type Contender, type LoadingStage } from '../rules'
 import { Button, DeviceFields, Facts, Notice } from './controls'
 import { Confirm } from './confirm'
 import { Icon } from './icons'
@@ -86,13 +86,25 @@ function Sheet({ lobby, sharing, unsaved, gameId, fields, onClose }: { lobby: Lo
 }
 
 /** Covers the game until everyone is ready, so no game needs a loading screen of its own. */
-function Loading({ room, match, state: { catalog, progress, selfId }, values }:
+function Loading({ room, match, state: { catalog, progress, preparation, selfId }, values }:
   { room: Room; match: Match; state: State; values: Settings }) {
   const map = findMap(catalog, match)
-  const percent = Math.round(progress * 100)
+  // Rounded down, so a step that still has work never looks finished. 0.29 * 100 is just below 29.
+  const percent = (fraction: number) => Math.floor(fraction * 100 + 1e-6)
+  const own: LoadingStage = progress < 1 ? { step: 'download', percent: percent(progress) }
+    : { step: 'prepare', ...(preparation !== null && { percent: percent(preparation) }) }
   const ready = (player: Player) => room.ready.includes(player.id)
   const self = match.players.find(player => player.id === selfId)
-  const step = self && ready(self) ? 'Ready. Waiting for the others.' : percent < 100 ? `Downloading, ${percent}%` : 'Preparing the map'
+  const done = !!self && ready(self)
+  const words = stageText(own)
+  const share = done ? 100 : own.percent
+  /** This device knows more about itself than the room does. */
+  function status(player: Player): string {
+    if (ready(player)) return 'Ready'
+    if (room.disconnected.includes(player.id)) return 'Reconnecting'
+    const stage = player.id === selfId ? own : room.loading?.[player.id]
+    return stage ? `${stageText(stage)} ${stagePercent(stage)}`.trim() : 'Loading'
+  }
   return (
     <main class="loading" tabIndex={0}>
       <section class="stage">
@@ -104,13 +116,18 @@ function Loading({ room, match, state: { catalog, progress, selfId }, values }:
           <p>{map?.description}</p>
         </div>
       </section>
-      <progress max={100} value={percent} aria-label="Download" />
-      <p class="step" role="status">{step}</p>
+      {/* Another bar for another step, so none of them ever runs back. Without a measurement it has no value at all,
+          and a new bar is the only way to that: Preact turns a value it takes away into 0. */}
+      <progress key={own.step + (share === undefined)} max={100} value={share} aria-label={own.step === 'download' ? 'Download' : 'Preparation'} />
+      <p class="step">
+        <span role="status">{done ? 'Ready. Waiting for the others.' : words === 'Preparing' ? 'Preparing the map' : words}</span>
+        {!done && stagePercent(own) && `, ${stagePercent(own)}`}
+      </p>
       <ul>
         {match.players.map(player => (
           <li key={player.id} class={ready(player) ? 'ready' : ''}>
             {ready(player) ? <Icon name="check" /> : <i />}
-            <span>{player.name}</span><small>{ready(player) ? 'Ready' : room.disconnected.includes(player.id) ? 'Reconnecting' : 'Loading'}</small>
+            <span>{player.name}</span><small>{status(player)}</small>
           </li>
         ))}
       </ul>

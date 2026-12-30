@@ -124,7 +124,7 @@ const browser = await launch()
 const faults = []
 try {
   const names = only ?? ['games', 'history', 'history-empty', 'shelf', 'party-shelf', 'newcomer', 'invited', 'settings', 'settings-saving', 'settings-failed', 'party-alone', 'party-teams', 'guest-link', 'guest-used', 'guest-party', 'internet-off', 'internet-on', 'internet-ending', 'party-uneven', 'party-uneven-guest', 'party-uneven-problem', 'party-full', 'party-guest', 'party-saving', 'party-saving-other', 'party-saving-game', 'party-saving-failed', 'party-problem', 'guest-lost', 'games-lost', 'match-four', 'match-names', 'match-bots', 'match-duel', 'party-words', 'results-bot', 'results-names', 'match-practice', 'match-interrupted', 'results-practice',
-    'party-solo', 'party-unable', 'party-lost', 'results-teams', 'results-rotated', 'results-solo', 'loading', 'waiting', 'match', 'match-solo', 'match-unsaved', 'match-internet']
+    'party-solo', 'party-unable', 'party-lost', 'results-teams', 'results-rotated', 'results-solo', 'loading', 'loading-preparing', 'loading-unmeasured', 'loading-last', 'waiting', 'match', 'match-solo', 'match-unsaved', 'match-internet']
   const runs = Object.entries(sizes).flatMap(([size, box]) => ['light', 'dark'].map(theme => [size, box, theme]))
   // Three pages at a time keep the memory of a whole run modest.
   await Promise.all(Array.from({ length: 3 }, async () => { for (let run; run = runs.shift();) await look(run) }))
@@ -148,6 +148,11 @@ try {
         if (art >= 0.5) faults.push(`${label}: artwork covers ${Math.round(art * 100)}% of the window`)
         if (wide > 0) faults.push(`${label}: scrolls sideways by ${wide}px`)
         for (const name of lost) faults.push(`${label}: cannot reach ${name}`)
+        if (name.startsWith('loading')) {
+          const value = await page.locator('.loading > progress').getAttribute('value')
+          const expected = { loading: '42', 'loading-preparing': '42', 'loading-unmeasured': null, 'loading-last': '100' }[name]
+          if (value !== expected) faults.push(`${label}: the bar stands at ${value} instead of ${expected}`)
+        }
         if (name.startsWith('results')) {
           // The map of the last round needs no introduction in a low window. Another map does.
           const about = await page.locator('.stage .about').isVisible(), low = size === 'window' && name !== 'results-rotated'
