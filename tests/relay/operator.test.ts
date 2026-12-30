@@ -8,7 +8,7 @@ import { large, party, random, reason, relay, revision } from './operator-suppor
 
 test('a visitor without an invitation gets the page and nothing about the release', async t => {
   const { http, origin } = await relay(t)
-  for (const path of ['/', '/app.js', '/app.css']) {
+  for (const path of ['/', '/?a', '/?fbclid=x', '/?next=/catalog.json', '/app.js', '/app.css']) {
     const { status, headers } = await http(path)
     assert.equal(status, 200, path)
     assert.equal(headers['x-gamelobby-relay'], undefined)
@@ -16,7 +16,7 @@ test('a visitor without an invitation gets the page and nothing about the releas
     assert.equal((await http(path, { method: 'POST' })).status, 405)
   }
   for (const path of ['/catalog.json', '/catalog.json?x=1', '/files.json', large, '/play/example/solo/', '/unknown', '/game-0.mjs',
-    '/routes.json', '/?a', '/app.js?a', '//app.js', '/./app.js', '/%61pp.js', '/APP.js', origin + '/app.js']) {
+    '/routes.json', '/app.js?a', '/app.css?a', '/admit?x', '//?a', '//app.js', '/./app.js', '/%61pp.js', '/APP.js', origin + '/app.js']) {
     const { status, headers, body } = await http(path)
     assert.equal(status, 403, path)
     assert.equal(body.length, 0)
@@ -45,8 +45,10 @@ test('a release cookie opens the staged files of a live guest and never a socket
   assert.equal(JSON.parse(catalog.body.toString()).revision, revision)
   assert.match(String((await http('/play/example/solo/', { headers })).headers['content-security-policy']), /sandbox allow-scripts/)
   assert.equal((await http(large, { headers })).body.length, 6_000_000)
-  for (const path of ['/game-0.mjs', '/routes.json', '/catalog.json?a', '/files/..%2fgame-0.mjs', '/__proto__']) {
+  for (const path of ['/game-0.mjs', '/routes.json', '/catalog.json?a', large + '?x', '/play/example/solo/?x',
+      '/files/..%2fgame-0.mjs', '/__proto__']) {
     assert.equal((await http(path, { headers })).status, 404, path)
+    assert.equal((await http(path, { headers, method: 'HEAD' })).status, 404, path)
   }
   for (const cookie of [pass.cookie.replace('-1=', '-0='), pass.cookie.replace('guest', 'other'), pass.cookie + 'A', pass.key]) {
     assert.equal((await http('/catalog.json', { headers: { Cookie: cookie } })).status, 403)
@@ -453,7 +455,8 @@ test('a stale or unstamped page cannot claim the invitation before a refresh', a
     assert.deepEqual(JSON.parse(result.body.toString()), { ok: false, reason: 'version' })
   }
   const allowed = await redeem(invite)
-  assert(allowed.reply.ok && allowed.reply.revision === revision)
+  assert.equal(reason(allowed.reply), 'ok')
+  assert.equal(allowed.reply.ok && allowed.reply.revision, revision)
 })
 
 test('renewing keeps every guest and its files, but no unused link', async t => {

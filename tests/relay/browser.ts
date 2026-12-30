@@ -33,7 +33,7 @@ test('two invited browser contexts play and recover together over scoped loopbac
   })
   t.after(() => browser.close())
   const errors: string[] = []
-  async function visit(capability: string, previous?: string) {
+  async function visit(capability: string, previous?: string, query = '') {
     const context = await browser.newContext()
     const page = await context.newPage()
     if (previous) await page.route('**/app.js', route => route.fulfill({ contentType: 'text/javascript', body: previous }))
@@ -41,7 +41,7 @@ test('two invited browser contexts play and recover together over scoped loopbac
     page.setDefaultTimeout(7500)
     const paths: string[] = []
     page.on('request', request => paths.push(new URL(request.url()).pathname))
-    try { await page.goto(origin + '/#guest=' + capability) }
+    try { await page.goto(origin + '/' + query + '#guest=' + capability) }
     catch { throw new Error('The local invitation page failed to load.') }
     assert.equal(page.url(), origin + '/')
     assert.deepEqual(paths, ['/', '/app.js'])
@@ -54,7 +54,7 @@ test('two invited browser contexts play and recover together over scoped loopbac
   assert.deepEqual(stale.paths, ['/', '/app.js', '/admit'])
   assert.deepEqual(await stale.context.cookies(), [])
   await stale.context.close()
-  const a = await visit(link), b = await visit(await pub.invite())
+  const a = await visit(link, undefined, '?fbclid=x'), b = await visit(await pub.invite())
   assert.equal(await a.page.evaluate(async () => (await fetch('/catalog.json')).status), 403)
 
   // A redirect must neither receive the capability nor turn into an admission.

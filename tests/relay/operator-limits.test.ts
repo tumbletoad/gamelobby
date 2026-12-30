@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { request } from 'node:https'
 import { connect as connectTCP, type AddressInfo, createServer } from 'node:net'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -204,6 +205,25 @@ test('a guest who keeps coming back cannot flood the desktop that everyone share
   assert.equal(await pipe.text(), 'still seated')
   calm.guest.send('calm')
   assert.equal(await calm.pipe.text(), 'calm')
+})
+
+test('tracking parameters never bypass the public landing page byte budget', async t => {
+  const root = await release(t)
+  // Give the page a price above the public burst without allocating a large file.
+  const manifest = new URL('routes.json', root)
+  const routes = JSON.parse(await readFile(manifest, 'utf8'))
+  routes['/'].bytes = 2 ** 25 + 1
+  await writeFile(manifest, JSON.stringify(routes))
+  const { origin, close } = await listenRelay(root, { origin: 'https://127.0.0.1:0', bind: '127.0.0.1', key: random(), ...tls })
+  t.after(close)
+  for (const path of ['/', '/?fbclid=x']) {
+    for (const method of ['GET', 'HEAD']) {
+      const req = request(origin + path, { method, ca: tls.certificate, agent: false }).end()
+      const [res] = await once(req, 'response', { signal: AbortSignal.timeout(4000) })
+      res.resume()
+      assert.equal(res.statusCode, method === 'HEAD' ? 200 : 429)
+    }
+  }
 })
 
 test('four guest tabs sharing cookies can each download a cold release', async t => {

@@ -62,7 +62,7 @@ Restart the desktop. A missing or invalid file hides the feature. Enrollment alo
 
 A temporary guest interruption can recover the same seat within the host's 15-second grace. The browser needs both its in-memory relay key and the desktop's rotating seat token. A reload loses those credentials. Ask the owner for a new link. The release cookie alone cannot join a room. Already downloaded files cannot be recalled.
 
-If a guest opens a link in an old tab, the browser sends its build revision with the invitation. A mismatch asks the guest to reload before the operator grants access or reserves the invitation. A guest already connected to the desktop when a link expires can finish that join within the original eight-second handshake window. An expired sharing session ends every guest connection immediately.
+When a guest presses Join, the browser sends its build revision with the invitation. A mismatch reloads the page with the same link so the guest can press Join again. The operator grants no access and leaves the link unclaimed until the versions match. A guest already connected to the desktop when a link expires can finish that join within the original eight-second handshake window. An expired sharing session ends every guest connection immediately.
 
 Owner departure, expiry, an operator outage or a broken publishing connection ends Internet access. The remaining direct players keep their party. Normal game rules still apply if a departure leaves too few players or interrupts loading. A restart never silently publishes the party again.
 

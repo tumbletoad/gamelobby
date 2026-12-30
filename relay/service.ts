@@ -98,10 +98,13 @@ export async function listenRelay(root: URL, { origin, bind, key, certificate, p
     if (url === '/admit') return void admit(req, res, source).catch(() => res.destroy())
     if (method !== 'GET' && method !== 'HEAD') return deny(res, 405)
     if (headers['transfer-encoding'] !== undefined || Number(headers['content-length'] ?? 0)) return deny(res, 400)
-    const guests = publicPaths.includes(url) ? undefined : visitors(headers.cookie)
+    // Messaging apps can append tracking parameters before the invitation fragment.
+    // Only the landing page accepts them. Charge the same bytes as a plain visit.
+    const path = url.startsWith('/?') ? '/' : url
+    const guests = publicPaths.includes(path) ? undefined : visitors(headers.cookie)
     if (guests?.length === 0) return deny(res, 403)
-    if (!Object.hasOwn(routes, url)) return deny(res, 404)
-    const cost = method === 'GET' ? routes[url].bytes : 0
+    if (!Object.hasOwn(routes, path)) return deny(res, 404)
+    const cost = method === 'GET' ? routes[path].bytes : 0
     if (guests) {
       // Tabs share cookies. Charge one live seat that can cover the entire request.
       const active = new Map<Slot, number>()
