@@ -22,7 +22,7 @@ export async function claim(folder) {
   await writeFile(join(claims, mine), '')
   process.once('exit', () => rmSync(join(claims, mine), { force: true }))
   for (const other of await readdir(claims)) {
-    if (other === mine) continue
+    if (other === mine || !/^[1-9]\d*$/.test(other)) continue
     if (running(Number(other))) throw new Error(`Process ${other} is already writing the desktop ${folder}. Try again when it finishes.`)
     await rm(join(claims, other), { force: true })
   }
