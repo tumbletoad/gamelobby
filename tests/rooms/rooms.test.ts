@@ -153,12 +153,20 @@ test('loading reports belong to their sender, coalesce across players and never 
   }
   leader.send({ type: 'progress', matchId, percent: 0 })
   guest.send({ type: 'progress', matchId, percent: 12 })
+  for (const c of clients) assert.deepEqual(await c.drain(), [])
+  // Later reports change the value, never the deadline of the first update.
+  t.mock.timers.tick(500)
   guest.socket.send(JSON.stringify({ type: 'progress', matchId, percent: 100, playerId: leader.id }))
   for (const c of clients) assert.deepEqual(await c.drain(), [])
-  t.mock.timers.tick(999)
+  t.mock.timers.tick(499)
   for (const c of clients) assert.deepEqual(await c.drain(), [])
   t.mock.timers.tick(1)
-  assert.deepEqual((await state(clients, 'loading')).loading, {
+  // Check what has already arrived, before the next periodic ping can send a room.
+  const first = await leader.drain()
+  assert.equal(first.length, 1)
+  const room = await guest.state('loading')
+  assert.deepEqual(first, [{ type: 'state', selfId: leader.id, room }])
+  assert.deepEqual(room.loading, {
     [leader.id]: { step: 'download', percent: 0 }, [guest.id]: { step: 'download', percent: 100 }
   })
 
@@ -242,6 +250,26 @@ test('only advancing milestones for unfinished seats refresh the loading idle ti
   const room = await state(clients, 'lobby')
   assert(room.note)
   assert.equal(room.loading, undefined)
+})
+
+test('a ready seat cannot keep the party waiting with late loading reports', async t => {
+  const { clients, leader } = await lobby(t)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const matchId = await launch(clients)
+  leader.send({ type: 'ready', matchId })
+  assert.deepEqual((await state(clients, 'loading')).ready, [leader.id])
+  t.mock.timers.tick(loadingIdleMs - 1)
+  leader.send({ type: 'progress', matchId, percent: 100 })
+  leader.send({ type: 'preparing', matchId, percent: 100 })
+  leader.send({ type: 'ready', matchId })
+  assert.deepEqual(await leader.drain(), [])
+  t.mock.timers.tick(1)
+  t.mock.timers.reset()
+  const due = await leader.drain()
+  assert.equal(due.length, 1)
+  const room = await clients[1].state('lobby')
+  assert(room.note)
+  assert.deepEqual(due, [{ type: 'state', selfId: leader.id, room }])
 })
 
 test('even a moving progress bar cannot extend a launch past ten minutes', async t => {
