@@ -1,6 +1,7 @@
 import { build } from 'esbuild'
 import { lstat, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { matchesGameBuild } from '../sdk/build.mjs'
 import { packageLimit, type Game } from '../sdk/catalog'
 import { fileURL, playURL, type Resource } from '../shared/package'
 import { validateGame } from './manifest'
@@ -68,7 +69,21 @@ async function pack(site: Site, base: string, bytes = 0) {
   return { files, bytes }
 }
 
-export async function packageGame(site: Site, root: string, expectedId: string) {
+// Verify what we staged, even if a game build was replaced partway through.
+// An engine using its own protocol adapter can register without this SDK.
+async function verifyReceipt(dir: string, id: string, required: boolean, scripts: Record<string, string>) {
+  const hint = 'Rebuild ' + id + ' with the current GameLobby SDK, then rebuild GameLobby.'
+  let stamp: Buffer
+  try {
+    stamp = await file(join(dir, 'gamelobby.json'), 128_000, 'Unexpected SDK receipt size')
+  } catch (error) {
+    if (!required && (error as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw new Error(hint, { cause: error })
+  }
+  if (!await matchesGameBuild(stamp.toString('utf8'), scripts)) throw new Error(hint)
+}
+
+export async function packageGame(site: Site, root: string, expectedId: string, sdk = false) {
   const source = validateGame(JSON.parse(text.decode(await file(join(root, 'game.json')))))
   if (source.id !== expectedId) throw new Error('Wrong game for ' + expectedId)
   const dir = join(root, 'dist')
@@ -87,10 +102,12 @@ export async function packageGame(site: Site, root: string, expectedId: string) 
     return url
   }
   const core = await pack(site, join(dir, 'core'), template.length)
+  const scripts: Record<string, string> = { 'core.js': core.files[0].digest }
   const game: Game = { ...source, image: await artwork(source.image), coreBytes: core.bytes, maps: [] }
   const revision = [digest(template), digest(bootstrap), digest(JSON.stringify(core.files))]
   for (const map of source.maps) {
     const active = await pack(site, join(dir, 'maps', map.id))
+    scripts['maps/' + map.id + '.js'] = active.files[0].digest
     const route = playURL(game.id, map.id)
     await site.write(route, 'text/html', shell, [digest(bootstrap), core.files[0].digest, active.files[0].digest])
     await site.write(route + 'package.json', 'application/json', JSON.stringify({ core: core.files, map: active.files }))
@@ -100,6 +117,8 @@ export async function packageGame(site: Site, root: string, expectedId: string) 
   // The host imports only this explicitly registered module. No manifest field selects executable code.
   const authority = await file(join(dir, 'authority.mjs'), Infinity)
   await validateAuthority(authority, game.id)
-  revision.push(digest(authority))
+  scripts['authority.mjs'] = digest(authority)
+  await verifyReceipt(dir, expectedId, sdk, scripts)
+  revision.push(scripts['authority.mjs'])
   return { game, authority, core: core.files, revision: digest(JSON.stringify([game, revision])) }
 }

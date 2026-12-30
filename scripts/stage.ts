@@ -40,7 +40,7 @@ export const releaseId = (manifest: string | Buffer) => digest(manifest).replace
 export async function packagingDigest() {
   const inputs = [
     'scripts/bootstrap.js', 'scripts/build.mjs', 'scripts/manifest.ts', 'scripts/package.ts',
-    'scripts/site.ts', 'scripts/stage.ts', 'shared/package.ts', 'sdk/authority.ts',
+    'scripts/site.ts', 'scripts/stage.ts', 'shared/package.ts', 'sdk/authority.ts', 'sdk/build.mjs',
     'sdk/catalog.ts', 'sdk/connect.ts', 'sdk/game.schema.json', 'sdk/index.ts', 'sdk/package.json'
   ]
   const parts = await Promise.all(inputs.map(async path => {
@@ -64,7 +64,7 @@ export async function bundleWeb() {
 }
 
 /** Each registration is local and reviewed. Nothing a client sends can install a game. */
-export async function stage(out: string, registrations: { id: string; root: string }[]) {
+export async function stage(out: string, registrations: { id: string; root: string; sdk?: boolean }[]) {
   const site = new Site(out)
   await mkdir(out, { recursive: true })
   const [{ html, application, styles }, processes, packaging] =
@@ -78,9 +78,9 @@ export async function stage(out: string, registrations: { id: string; root: stri
   const cores: Record<string, Resource[]> = Object.create(null)
   const packages: { revision: string; authority: string }[] = []
   if (!registrations.length) throw new Error('Register at least one game')
-  for (const { id, root } of registrations) {
+  for (const { id, root, sdk } of registrations) {
     if (games.some(game => game.id === id)) throw new Error('Duplicate game ID: ' + id)
-    const { game, authority, core, revision } = await packageGame(site, root, id)
+    const { game, authority, core, revision } = await packageGame(site, root, id, sdk)
     cores[id] = core
     await writeFile(join(out, 'game-' + games.length + '.mjs'), authority)
     games.push(game)

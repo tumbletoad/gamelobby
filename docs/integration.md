@@ -34,6 +34,7 @@ A game can use any authoring tools that produce this layout. A browser entry is 
 ```text
 game.json
 dist/
+  gamelobby.json            build receipt for games using the SDK
   index.html                shared game document
   core.js                   browser engine, controls, shared rules
   core/                     optional shared binary assets
@@ -63,6 +64,18 @@ For a reviewed local game, add its ID and source directory to the registration l
 ## Run one round
 
 Use `"gamelobby-sdk": "file:../gamelobby/sdk"` in a sibling project's dependencies. Bundle the imports from [the SDK](../sdk/index.ts). Games own the interface between their core and maps. Arena's core publishes one function and the selected map calls it with its implementation.
+
+Wrap your game's build in the Node helper from `gamelobby-sdk/build`. Start in a clean output directory. Set `sdk: true` alongside `id` and `root` in the local registration so a missing receipt stops the lobby build.
+
+```js
+import { beginGameBuild } from 'gamelobby-sdk/build'
+
+const finish = await beginGameBuild()
+await buildGame() // Write the core, maps, assets and host module into dist.
+await finish('dist')
+```
+
+The helper writes `dist/gamelobby.json`. GameLobby checks that the SDK and the actual scripts still match that build. Rebuild the game first and GameLobby second after changing the SDK. The receipt only catches build mistakes. You still need to review the code. A different engine that implements the protocol independently can omit the receipt and `sdk` flag.
 
 The package provides TypeScript source. Use a bundler that resolves [package imports](https://www.typescriptlang.org/docs/handbook/modules/reference.html#packagejson-imports-and-self-name-imports), such as esbuild. For the browser, TypeScript's `module: "ESNext"`, `moduleResolution: "Bundler"`, `target: "ES2022"` and the `ES2022` and `DOM` libraries work with strict checking. The simulation can use `import type { AuthorityFactory, Match, Scores } from 'gamelobby-sdk/authority'` without a DOM library. A [compilation test](../tests/packages/sdk.test.ts) exercises both imports in an independent project.
 

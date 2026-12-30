@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { mkdtemp, readFile, realpath, rm, stat, truncate, writeFile } from 'node:fs/promises'
+import { appendFile, cp, mkdtemp, readFile, realpath, rm, stat, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 import { once } from 'node:events'
 import { createServer, get } from 'node:http'
 import { pathToFileURL } from 'node:url'
+import { beginGameBuild } from '../../sdk/build.mjs'
 import { packageLimit } from '../../sdk/catalog'
 import { serveSite } from '../../server/assets'
 import { digest, Site } from '../../scripts/site'
@@ -20,9 +21,9 @@ async function setup(t: TestContext) {
     if (dirname(await realpath(temp)) === parent) await rm(temp, { recursive: true, force: true })
   })
   const { root, id } = await makeFixture(join(temp, 'fixture'))
-  const packageIt = async () => {
+  const packageIt = async (sdk = false) => {
     const site = new Site(join(temp, 'site'))
-    const result = await packageGame(site, root, id)
+    const result = await packageGame(site, root, id, sdk)
     await site.finish()
     return { ...result, site }
   }
@@ -55,6 +56,43 @@ test('revisions include sidecars and private authority code, and repeat builds a
   assert.notEqual(second.revision, first.revision)
   await writeFile(join(dist, 'authority.mjs'), 'export function createAuthority() {}')
   assert.notEqual((await packageIt()).revision, second.revision)
+})
+
+test('a bundled game must match the SDK and the actual scripts used for its release', async t => {
+  const { dist, packageIt } = await setup(t)
+  const receipt = join(dist, 'gamelobby.json')
+  const original = await packageIt()
+  await assert.rejects(packageIt(true), /Rebuild signal/)
+  const finish = await beginGameBuild()
+  await finish(dist)
+  const first = await readFile(receipt, 'utf8')
+  assert.equal((await packageIt(true)).revision, original.revision, 'the receipt stays out of player downloads')
+
+  // Use a second installation. A path, an unrelated file and another OS's
+  // line endings cannot change the identity of the bundled SDK.
+  const sdk = join(dirname(dist), 'other-sdk')
+  await cp(new URL('../../sdk', import.meta.url), sdk, { recursive: true })
+  await writeFile(join(sdk, 'README.md'), 'Different documentation')
+  const connect = join(sdk, 'connect.ts')
+  await writeFile(connect, (await readFile(connect, 'utf8')).replace(/\r?\n/g, '\r\n'))
+  const other: typeof import('../../sdk/build.mjs') = await import(pathToFileURL(join(sdk, 'build.mjs')).href)
+  const again = await other.beginGameBuild()
+  await again(dist)
+  assert.equal(await readFile(receipt, 'utf8'), first)
+  await appendFile(connect, '\nexport const newer = true\n')
+  await assert.rejects(again(dist), /changed during the build/)
+  await (await other.beginGameBuild())(dist)
+  await assert.rejects(packageIt(true), /Rebuild signal/)
+  await finish(dist)
+  for (const entry of ['core.js', 'maps/double.js', 'authority.mjs']) {
+    const path = join(dist, entry)
+    const bytes = await readFile(path)
+    await appendFile(path, '\n// changed\n')
+    await assert.rejects(packageIt(true), /Rebuild signal/)
+    await writeFile(path, bytes)
+  }
+  await writeFile(receipt, '{')
+  await assert.rejects(packageIt(), /Rebuild signal/)
 })
 
 test('validate standalone host modules without executing them, and keep preview images small', async t => {
