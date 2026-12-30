@@ -44,16 +44,15 @@ try {
   assert.equal(await host.getByLabel('Invite link').count(), 0, 'no link before sharing')
   await shot(host, 'party-private')
   await host.getByRole('switch', { name: 'Open to your network' }).check()
-  // The test listens on loopback, while the link names the network address.
-  const link = new URL(await host.getByLabel('Invite link').inputValue())
-  assert.notEqual(link.hostname, '127.0.0.1')
-  link.hostname = '127.0.0.1'
+  // Sharing listens on loopback only here, so that is the address the link names. The guest gets it as it is.
+  const link = await host.getByLabel('Invite link').inputValue()
+  assert.match(link, /^http:\/\/127\.0\.0\.1:\d+\/#join=[A-Z0-9]{8}$/)
 
   await guest.getByLabel('Your name').fill('River')
-  await guest.getByLabel('Join a friend').fill(link.hash.slice(-8))
+  await guest.getByLabel('Join a friend').fill(link.slice(-8))
   await button(guest, 'Join').click()
   await guest.getByRole('alert').filter({ hasText: 'Paste the whole link' }).waitFor()
-  await guest.getByLabel('Join a friend').fill(String(link))
+  await guest.getByLabel('Join a friend').fill(link)
   await button(guest, 'Join').click()
   await heading(guest, "Morgan's party").waitFor()
   await host.locator('.board .name', { hasText: 'River' }).waitFor()
