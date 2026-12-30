@@ -453,6 +453,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     await start.waitFor()
     assert.match(await page.evaluate(() => document.activeElement?.textContent ?? ''), /^Download now/, 'the keyboard keeps its place')
     asked.length = 0
+    await page.keyboard.down('Space') // A held key repeats, now on the other button.
     await page.keyboard.up('Space')
     await page.waitForTimeout(300)
     assert.deepEqual(asked, [])
@@ -1095,7 +1096,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     // A press that starts in time answers the question, however late it ends.
     await button(phone, 'Leave').click()
     await button(phone, 'Leave the party?').hover()
-    await phone.waitForTimeout(3300)
+    await phone.waitForTimeout(2500)
     await phone.mouse.down()
     await phone.waitForTimeout(2200)
     await phone.mouse.up()
@@ -1129,7 +1130,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     await button(guest, 'Leave').click()
     const target = (await button(guest, 'Preferences').boundingBox())!
     await guest.mouse.move(target.x + target.width / 2, target.y + target.height / 2)
-    await guest.waitForTimeout(3300)
+    await guest.waitForTimeout(2500)
     await button(guest, 'Leave the party?').waitFor()
     await guest.mouse.down()
     await guest.waitForTimeout(2200)
@@ -1161,9 +1162,9 @@ const scenarios: Record<string, () => Promise<void>> = {
     await button(host, 'End match').focus()
     await host.keyboard.press('Space')
     await button(host, 'End for everyone?').waitFor()
-    await host.waitForTimeout(3300)
+    await host.waitForTimeout(2500)
     await host.keyboard.down('Space')
-    await host.waitForTimeout(1200)
+    await host.waitForTimeout(2200)
     await host.keyboard.up('Space')
     await heading(host, 'Your party').waitFor()
     await button(guest, 'Join party').click()

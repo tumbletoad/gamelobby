@@ -14,9 +14,11 @@ const END = 'button >> nth=0', state = page => page.evaluate(() => done.join() +
 const ask = page => page.locator(END).click()
 const cases = {
   'confirm': [async p => { await ask(p); await wait(100); await ask(p) }, 'END | *'],
-  'own press past expiry': [async p => { await ask(p); await wait(3600); await p.mouse.down(); await wait(900); await p.mouse.up(); await wait(300) }, 'END | End'],
-  'neighbour past expiry': [async p => { await ask(p); await over(p, '#next'); await wait(3600); await p.mouse.down(); await wait(2000); await p.mouse.up(); await wait(300) }, 'next | End'],
-  'space past expiry': [async p => { await ask(p); await p.locator(END).focus(); await wait(3600); await p.keyboard.down('Space'); await wait(900); await p.keyboard.up('Space'); await wait(300) }, 'END | End'],
+  'own press past expiry': [async p => { await ask(p); await wait(2800); await p.mouse.down(); await wait(1700); await p.mouse.up(); await wait(300) }, 'END | End'],
+  'neighbour past expiry': [async p => { await ask(p); await over(p, '#next'); await wait(2800); await p.mouse.down(); await wait(2800); await p.mouse.up(); await wait(300) }, 'next | End'],
+  'space past expiry': [async p => { await ask(p); await p.locator(END).focus(); await wait(2800); await p.keyboard.down('Space'); await wait(1700); await p.keyboard.up('Space'); await wait(300) }, 'END | End'],
+  'space past expiry, repeating': [async p => { await ask(p); await p.locator(END).focus(); await wait(2800); for (let i = 0; i < 18; i++) { await p.keyboard.down('Space'); await wait(90) } await p.keyboard.up('Space'); await wait(300) }, 'END | End'],
+  'repeating space on a first press': [async p => { await p.locator(END).focus(); for (let i = 0; i < 5; i++) await p.keyboard.down('Space'); await p.keyboard.up('Space'); await wait(200) }, ' | End for everyone, really?'],
   'drag into frame': [async p => { await ask(p); await p.mouse.down(); await over(p, 'iframe'); await p.mouse.up(); await wait(9300) }, ' | End'],
   'drag into frame, then a late click': [async p => { await ask(p); await p.mouse.down(); await over(p, 'iframe'); await p.mouse.up(); await wait(4200); await ask(p); await wait(300) }, ' | End'],
   'drag into frame, then late Enter': [async p => { await ask(p); await p.mouse.down(); await over(p, 'iframe'); await p.mouse.up(); await wait(4200); await p.locator(END).press('Enter'); await wait(300) }, ' | *'],

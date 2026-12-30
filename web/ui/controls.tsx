@@ -21,7 +21,8 @@ export function Button({ children, icon, kind = 'plain', label, id, disabled, ex
   return (
     <button id={id} type={onClick ? 'button' : 'submit'} class={`button ${kind} ${extra}`} disabled={disabled}
       aria-label={label} title={label} aria-expanded={expanded} onClick={onClick}
-      onKeyDown={event => { if (event.repeat && event.key === 'Enter') event.preventDefault() }}>
+      // A key held since another button had the focus is no press on this one.
+      onKeyDown={event => { if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault() }}>
       {icon && <Icon name={icon} />}{children && <span>{children}</span>}
     </button>
   )
