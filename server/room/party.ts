@@ -257,7 +257,7 @@ export class Party {
         break
       }
       case 'failed':
-        this.host.warn(match, event.operation, event.tick)
+        this.host.warn(match, event.operation, event.tick, event.stall)
         this.reset('The game stopped unexpectedly. The party is still here.')
         break
       case 'alive': return

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { TickClock } from '../../server/room/clock.ts'
+import { Host } from '../../server/room/host.ts'
 import { simulation, type Report } from '../../server/room/simulation.ts'
 import type { AuthorityOutput } from '../../sdk/authority.ts'
 import type { Match } from '../../sdk/catalog.ts'
@@ -26,6 +27,49 @@ test('normal jitter recovers the missed steps and a long sleep discards obsolete
   assert.equal(clock.due(100_000), 6)
   assert.equal(clock.due(100_001), 0)
   assert.equal(clock.due(100_009), 1)
+})
+
+test('a slow but advancing authority reports real-time progress despite bounded catch-up', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let now = 0, tick = 0
+  t.mock.method(performance, 'now', () => now)
+  const signals: { at: number; tick: number; gap: number }[] = []
+  const post = simulation(() => ({ tickRate: 120, tick(n) { tick = n }, input() {} }), {} as Match, report => {
+    if (report.type === 'alive') signals.push({ at: now, tick: report.tick, gap: report.longestStepMs })
+  })
+  post({ type: 'start' })
+  for (let i = 0; i < 24; i++) {
+    now += 500
+    t.mock.timers.tick(500)
+  }
+  post({ type: 'stop' })
+  assert.equal(tick, 144)
+  assert.equal(signals.length, 12)
+  for (const [i, signal] of signals.entries()) {
+    assert.equal(signal.at, 1000 * (i + 1))
+    assert.equal(signal.gap, 500)
+    assert(signal.tick > (signals[i - 1]?.tick ?? 0))
+  }
+})
+
+test('a late host check gives queued worker progress a chance to arrive after a machine pause', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+  let now = 0, tick = 0
+  t.mock.method(performance, 'now', () => now)
+  const host = new Host(() => ({ tickRate: 120, tick(n) { tick = n }, input() {} }), [])
+  const reports: Report[] = []
+  const dispatch = host.open({} as Match, report => reports.push(report))!
+  try {
+    await Promise.resolve()
+    dispatch({ type: 'start' })
+    for (const delay of [11_000, 1000, 1000]) {
+      now += delay
+      t.mock.timers.tick(1000)
+      await Promise.resolve()
+    }
+    assert.equal(tick, 18)
+    assert.deepEqual(reports.map(report => report.type), ['online'])
+  } finally { dispatch({ type: 'stop' }) }
 })
 
 test('a worker reports only the active bytes even if a game reuses an encoding buffer', () => {

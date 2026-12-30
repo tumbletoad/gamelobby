@@ -8,11 +8,16 @@ export type Request =
   | { type: 'disconnect' | 'reconnect'; id: string }
 
 export type Failure = Request['type'] | 'startup' | 'tick' | 'worker' | 'timeout'
+export interface Stall {
+  silenceMs: number
+  longestStepMs: number
+  longestHostCheckMs: number
+}
 
 export type Report =
   | ({ type: 'online' } & RoundInfo)
-  | { type: 'alive' }
-  | { type: 'failed'; operation: Failure; tick?: number }
+  | { type: 'alive'; tick: number; longestStepMs: number }
+  | { type: 'failed'; operation: Failure; tick?: number; stall?: Stall }
   | { type: 'data'; payload: Uint8Array; playerId?: string }
   | { type: 'update'; scores: Scores; teamScores: Scores }
   | { type: 'finish'; scores: Scores; teamScores: Scores; winner: string | null; stats?: Record<string, Scores> }
@@ -68,11 +73,23 @@ export function simulation(factory: AuthorityFactory, match: Match, emit: Report
         stop = undefined
         game.dispose?.()
       } else if (request.type === 'start' && !stop) {
+        let lastSignal = performance.now()
+        let lastStep = lastSignal
+        let longest = 0
         stop = startClock(game.tickRate, tick => {
           current = tick
           game.tick(tick)
           flush()
-          if (tick % game.tickRate === 0) emit({ type: 'alive' })
+          // Catch-up is bounded, so simulated seconds can stretch under load.
+          // Use elapsed time but only signal after a step actually completed.
+          const now = performance.now()
+          longest = Math.max(longest, now - lastStep)
+          lastStep = now
+          if (now - lastSignal >= 1000) {
+            emit({ type: 'alive', tick, longestStepMs: Math.round(longest) })
+            longest = 0
+            lastSignal = now
+          }
         }, () => failed('tick'))
       } else if (stop) {
         if (request.type === 'input') game.input(request.id, request.payload, request.rttMs)

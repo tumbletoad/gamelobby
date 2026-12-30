@@ -112,7 +112,10 @@ test('a stalled worker returns the party and frees the host for another game', a
   time.mock.restore()
   assert.equal(room.result, null)
   assert.match(room.note, /stopped unexpectedly/)
-  assert.match(String(warn.mock.calls[0].arguments[0]), /did not respond/)
+  const diagnostic = String(warn.mock.calls[0].arguments[0])
+  assert.match(diagnostic, /last reported tick \d+ .*did not respond/)
+  assert.match(diagnostic, /Silence \d+ ms.*step gap \d+ ms.*host check gap \d+ ms/)
+  assert(!room.note.includes('tick'))
   // This also has to work on hosts with a single worker slot.
   await setTimeout(750)
   await readTick(leader, await play(clients))
