@@ -1,7 +1,7 @@
 import { h, render } from 'preact'
 import { fetchCatalog, noGames } from './catalog'
 import { Lobby } from './lobby'
-import { guestLink } from './rules'
+import { takeLink } from './rules'
 import { App } from './ui/app'
 import { Stopped } from './ui/shell'
 import './ui/styles.css'
@@ -9,15 +9,9 @@ import './ui/styles.css'
 const root = document.getElementById('app')!
 
 async function open() {
-  let link = ''
+  let { link, updated } = takeLink()
   // The link leaves the address bar at once, also when it arrives while the page still starts. Nothing uses it before the player joins.
-  function take() {
-    const found = guestLink(location.hash)
-    if (!found) return
-    link = found
-    history.replaceState(null, '', location.pathname)
-  }
-  take()
+  const take = () => { link = takeLink().link || link }
   let start = { catalog: noGames, relay: true }
   if (!link) {
     window.addEventListener('hashchange', take)
@@ -31,7 +25,7 @@ async function open() {
     if (queued) return
     queued = true
     queueMicrotask(draw)
-  }, relay ? link : undefined)
+  }, relay ? link : undefined, updated)
   function draw() {
     queued = false
     render(h(App, { lobby, state: lobby.state }), root)

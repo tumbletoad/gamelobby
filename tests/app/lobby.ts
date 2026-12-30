@@ -543,6 +543,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     await button(friend, 'Leave').click()
     await button(friend, 'Leave the party?').click()
     await heading(friend, 'Games').waitFor()
+    await page.locator('.board .name', { hasText: 'Puk' }).waitFor({ state: 'detached' })
     await friend.close()
     // It ends during a round. The round goes on.
     await tell({ state: 'on', until: Date.now() + minute })
@@ -556,7 +557,15 @@ const scenarios: Record<string, () => Promise<void>> = {
     await tell({ state: 'on', until: Date.now() + two, guests: [self] })
     await sharing.getByRole('button', { name: 'Renew for two hours' }).waitFor({ state: 'detached' })
     assert.equal(await page.evaluate(() => document.activeElement?.className), 'sheet')
-    await sharing.getByRole('button', { name: 'Stop internet sharing' }).click()
+    // Time that comes in while the player is on something else takes nothing away.
+    await tell({ state: 'on', until: Date.now() + minute, guests: [self] })
+    await sharing.getByRole('button', { name: 'Renew for two hours' }).waitFor()
+    const stop = sharing.getByRole('button', { name: 'Stop internet sharing' })
+    await stop.focus()
+    await tell({ state: 'on', until: Date.now() + two, guests: [self] })
+    await sharing.getByRole('button', { name: 'Renew for two hours' }).waitFor({ state: 'detached' })
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Stop internet sharing')
+    await stop.click()
     assert.deepEqual((await calls()).slice(before), ['renew'], 'the first press only asks')
     await sharing.getByRole('button', { name: 'Disconnect 1 friend?' }).click()
     assert.deepEqual((await calls()).slice(before), ['renew', null])
@@ -596,6 +605,10 @@ const scenarios: Record<string, () => Promise<void>> = {
     let expected = secret('c')
     let stopped = false
     let catalogue: Promise<void> | undefined
+    let shell: Promise<void> | undefined
+    let verdict: Promise<void> | undefined
+    let broken = false
+    const sent: string[] = []
     const asked: string[] = []
     let line: WebSocketRoute | undefined
     await page.route(relay + '/**', async route => {
@@ -603,10 +616,15 @@ const scenarios: Record<string, () => Promise<void>> = {
       asked.push(pathname)
       if (pathname === '/admit') {
         assert.deepEqual(route.request().postDataJSON(), { invite: expected, revision })
-        admitted = 'code' in answer
-        return route.fulfill({ json: answer })
+        sent.push(expected)
+        const reply = answer
+        await verdict
+        admitted = 'code' in reply
+        return route.fulfill({ json: reply }).catch(() => {}) // Its page may be gone.
       }
       if (pathname === '/catalog.json') await catalogue
+      if (pathname === '/') await shell
+      if (pathname === '/' && broken) return route.fulfill({ status: 503, contentType: 'text/html', body: '<h1>Unavailable</h1>' })
       if (!admitted && !['/', '/app.js', '/app.css'].includes(pathname)) return route.fulfill({ status: 401, headers: { 'X-GameLobby-Relay': '1' } })
       const response = await fetch(base + pathname.slice(1))
       const headers = Object.fromEntries([...response.headers].filter(([name]) => !/^(content-(length|encoding)|date|connection|keep-alive)$/.test(name)))
@@ -709,6 +727,7 @@ const scenarios: Record<string, () => Promise<void>> = {
       const { fetch } = globalThis
       if (late) globalThis.fetch = async (...request) => {
         const response = await fetch(...request)
+        globalThis.fetch = fetch
         location.hash = late
         return response
       }
@@ -718,6 +737,9 @@ const scenarios: Record<string, () => Promise<void>> = {
     await page.reload()
     await heading(page, 'You are invited').waitFor()
     assert.equal(page.url(), relay + '/')
+    expected = secret('g')
+    await join.click()
+    await heading(page, "Jip's party").waitFor()
     // The operator updates while a page with an unused link is open. The link survives the new page.
     expected = secret('f')
     const renewed = async (action: () => Promise<void>) => {
@@ -734,8 +756,81 @@ const scenarios: Record<string, () => Promise<void>> = {
     answer = good
     await heading(page, 'You are invited').waitFor()
     assert.equal(page.url(), relay + '/')
+    assert.equal(await page.evaluate(() => sessionStorage.length), 0, 'the link exists only in the page')
+    await page.getByRole('alert').filter({ hasText: 'GameLobby was updated. Press Join party again.' }).waitFor()
+    assert.equal(await page.getByLabel('Your name').inputValue(), 'Lot')
     await join.click()
     await heading(page, "Jip's party").waitFor()
+
+    // While the page for a newer link is on its way, the old page does nothing with its own.
+    const gate = () => {
+      let open = () => {}
+      return [new Promise<void>(resolve => { open = resolve }), () => open()] as const
+    }
+    // Chrome's driver gets no answer from a page that is about to be replaced, so the page does this by itself.
+    const pasteAndSubmit = (hash: string) => page.evaluate(hash => {
+      location.hash = hash
+      setTimeout(() => document.querySelector('form')!.requestSubmit(), 100)
+    }, hash)
+    const arrive = async () => {
+      const loaded = page.waitForEvent('load')
+      open()
+      await loaded
+    }
+    await renewed(() => paste('#guest=' + secret('h')))
+    await heading(page, 'You are invited').waitFor()
+    let count = sent.length
+    let [wait, open] = gate()
+    shell = wait
+    await pasteAndSubmit('#guest=' + secret('i'))
+    await page.waitForTimeout(400)
+    assert.equal(sent.length, count, 'the old page asks for nothing')
+    assert.equal(page.url(), relay + '/')
+    await arrive()
+    await heading(page, 'You are invited').waitFor()
+    assert.equal(await page.getByText('GameLobby was updated').count(), 0, 'a new link needs no second press')
+
+    // An answer about the older link cannot bring it back.
+    const [asking, respond] = gate()
+    verdict = asking
+    answer = { ok: false, reason: 'version' }
+    expected = secret('i')
+    await join.click()
+    await button(page, 'Joining').waitFor()
+    for (let i = 0; i < 100 && sent.length === count; i++) await page.waitForTimeout(20)
+    assert.equal(sent.length, count + 1)
+    ;[wait, open] = gate()
+    shell = wait
+    await paste('#guest=' + secret('j'))
+    respond()
+    await page.waitForTimeout(300)
+    await arrive()
+    await heading(page, 'You are invited').waitFor()
+    answer = good
+    expected = secret('j')
+    await join.click()
+    await heading(page, "Jip's party").waitFor()
+    assert.deepEqual(sent.slice(count), [secret('i'), secret('j')])
+
+    // The new page does not come. The address stays clean, and a later try still has the link.
+    await renewed(() => paste('#guest=' + secret('k')))
+    await heading(page, 'You are invited').waitFor()
+    expected = secret('k')
+    answer = { ok: false, reason: 'version' }
+    broken = true
+    await join.click()
+    await heading(page, 'Unavailable').waitFor()
+    assert.equal(page.url(), relay + '/')
+    broken = false
+    answer = { ok: false, reason: 'expired' }
+    await page.reload()
+    await heading(page, 'You are invited').waitFor()
+    count = sent.length
+    await page.waitForTimeout(200)
+    assert.equal(sent.length, count, 'only the player uses a link')
+    await join.click()
+    await heading(page, 'Ask for a new link').waitFor()
+    await page.getByRole('alert').filter({ hasText: 'This link has expired.' }).waitFor()
     // The same link pasted into a lobby says what to do with it.
     await button(host, 'Leave').click()
     await button(host, 'Leave the party?').click()

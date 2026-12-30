@@ -8,7 +8,7 @@ import { clearPackageCache, saveCore } from './packages'
 import { mountGame } from './frame'
 import { fitSettings, loadProfile, saveProfile, type Profile } from './profile'
 import { addRound, clearRounds, isHistory, keepHistory, keepsHistory, loadRounds, roundOf, type Round } from './rounds'
-import { codeIn, findGame, findMap, guestLink, readInvitation } from './rules'
+import { codeIn, findGame, findMap, guestLink, passLink, readInvitation } from './rules'
 
 export type Page = 'games' | 'party' | 'history' | 'settings'
 
@@ -77,6 +77,7 @@ export class Lobby {
   private synced = false
   /** Counts entries, so an answer to an abandoned one is ignored. */
   private attempt = 0
+  private leaving = false
   /** The match this device started playing and has not seen end. */
   private played = ''
   private download?: AbortController
@@ -89,7 +90,7 @@ export class Lobby {
   private hostOrigin = location.origin
 
   /** A page from a relay passes the secret of its link, or an empty text when it has none. */
-  constructor(catalog: Catalog, private readonly changed: () => void, private readonly link?: string) {
+  constructor(catalog: Catalog, private readonly changed: () => void, private readonly link?: string, updated = false) {
     const desktop = window.gamelobby ?? null
     const guest = link === undefined ? null : { host: location.host, used: !link }
     // A relay takes one-use links only. Anything else in its address means nothing.
@@ -97,12 +98,13 @@ export class Lobby {
     const invited = guest ? '' : codeIn(location.hash)
     this.state = {
       catalog, page: 'games', profile: loadProfile(), rounds: loadRounds(), recording: keepsHistory(), unsaved: false, link: 'offline', room: null, selfId: '', invited,
-      inviteUrl: '', hosting: false, problem: '', progress: 0, saving: null, cores: [], files: 0, interrupted: false, desktop, sharing: null, internet: null, created: false, guest
+      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : '', progress: 0, saving: null, cores: [], files: 0, interrupted: false, desktop, sharing: null, internet: null, created: false, guest
     }
     window.addEventListener('hashchange', () => {
       if (guest) {
         // The operator may have moved to another build since this page opened. Start with the page that is there now.
-        if (guestLink(location.hash)) location.reload()
+        const link = guestLink(location.hash)
+        if (link) this.restart(link)
         else if (location.hash) history.replaceState(null, '', location.pathname)
         return
       }
@@ -307,25 +309,35 @@ export class Lobby {
     this.connect({ type: 'join', name: name.trim(), code }, { url })
   }
 
+  /** This page is over. Until the next one is there, it must not act on any link. */
+  private restart(link: string, updated = false) {
+    this.leaving = true
+    this.attempt++
+    this.connection?.close()
+    this.set({ link: 'connecting', problem: '' })
+    history.replaceState(null, '', passLink(link, updated) ? location.pathname : '#guest=' + link)
+    location.reload()
+  }
+  /** Also true for a new link that is in the address before the browser reports it. */
+  private replaced = () => this.leaving || !!guestLink(location.hash)
+
   /** Joins with a one-use link. The relay shows its games only after it accepts the link, which stays good until there is a seat. */
   readonly enter = async () => {
+    if (this.replaced()) return
     const attempt = ++this.attempt
     this.connection?.close()
     this.set({ link: 'connecting', problem: '' })
     const answer = await redeem(this.link ?? '')
-    if (attempt !== this.attempt) return
+    if (attempt !== this.attempt || this.replaced()) return
     if (!answer.ok) {
       // The operator updated since this page opened. The link is still good, so begin again with it.
-      if (answer.reason === 'version') {
-        history.replaceState(null, '', '#guest=' + this.link)
-        return location.reload()
-      }
+      if (answer.reason === 'version') return this.restart(this.link!, true)
       const { guest } = this.state
       const over = answer.reason === 'used' || answer.reason === 'expired'
       return this.set({ link: 'offline', problem: refusals[answer.reason], guest: guest && { ...guest, used: over } })
     }
     const found = await fetchCatalog().catch(() => null)
-    if (attempt !== this.attempt) return
+    if (attempt !== this.attempt || this.replaced()) return
     if (!found?.catalog.revision) return this.set({ link: 'offline', problem: refusals.offline })
     this.set({ catalog: found.catalog })
     this.connect({ type: 'join', name: this.state.profile.name.trim(), code: answer.code }, { admission: answer.admission })
