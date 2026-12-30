@@ -2,9 +2,37 @@ import assert from 'node:assert/strict'
 import { setTimeout } from 'node:timers/promises'
 import { test } from 'node:test'
 import { Host } from '../../server/room/host.ts'
+import { PortBudget } from '../../server/room/port.ts'
 import { matchHeader, readPacket, snapshotLimit } from '../../shared/protocol.ts'
 import { launch, lobby, play, state, type Client } from '../rooms/support.ts'
 import { bundleHost } from './bundle.ts'
+
+test('a stopped consumer bounds game traffic independently for each seat, direction and broadcast', () => {
+  const players = [{ id: 'one' }, { id: 'two' }]
+  const host = new PortBudget(players)
+  // Node passes workerData by structured clone. Only the counters are shared.
+  const worker = new PortBudget(players, structuredClone(host.pending))
+  assert.equal(host.claim('input', 'absent'), false)
+  assert.equal(worker.claim('snapshot', 'absent'), false)
+  assert.equal(host.claim('input'), false)
+  for (let i = 0; i < 32; i++) assert(host.claim('input', 'one'))
+  for (let i = 0; i < 8; i++) assert(worker.claim('snapshot', 'one'))
+  for (let i = 0; i < 8; i++) assert(worker.claim('snapshot'))
+  assert(!host.claim('input', 'one'))
+  assert(!worker.claim('snapshot', 'one'))
+  assert(!worker.claim('snapshot'))
+  assert(host.claim('input', 'two'))
+  assert(worker.claim('snapshot', 'two'))
+  worker.received('input', 'one')
+  host.received('snapshot')
+  assert(host.claim('input', 'one'))
+  assert(!host.claim('input', 'one'))
+  assert(worker.claim('snapshot'))
+  assert(!worker.claim('snapshot', 'one'))
+  host.received('snapshot', 'one')
+  assert(worker.claim('snapshot', 'one'))
+  assert(!worker.claim('snapshot', 'one'))
+})
 
 test('local registration rejects missing authority files, remote URLs and network shares', () => {
   const games = [{ id: 'one' }, { id: 'two' }]
@@ -41,6 +69,16 @@ async function readTick(client: Client, match: string) {
   assert(data && data.length === 5)
   return new DataView(data.buffer, data.byteOffset, data.length).getUint32(1)
 }
+
+test('a live worker releases capacity on both sides of the message port', async t => {
+  const { attach, authority, cleanup } = await bundleHost()
+  t.after(cleanup)
+  const { clients, leader } = await lobby(t, 1, authority, attach)
+  const match = await play(clients)
+  for (let i = 0; i < 40; i++) await readTick(leader, match)
+  leader.send({ type: 'return' })
+  await leader.state('lobby')
+})
 
 test('bundled worker keeps ticking while the party owner sends nothing, returns a result and survives a crash', async t => {
   const warn = t.mock.method(console, 'warn', () => {})

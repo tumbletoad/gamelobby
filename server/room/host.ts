@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import type { AuthorityFactory } from '../../sdk/authority'
 import { allowance, type Match } from '../../shared/protocol'
+import { PortBudget } from './port'
 import { simulation, type Failure, type Report, type ReportToHost, type Request, type Stall } from './simulation'
 
 export type Dispatch = (request: Request) => void
@@ -116,16 +117,21 @@ export class Host {
           if (request.type === 'stop') this.active--
         }
       } else {
+        const budget = new PortBudget(match.players)
         const worker = new Worker(new URL('./worker.mjs', import.meta.url), {
-          workerData: { match, url: source },
+          workerData: { match, url: source, pending: budget.pending },
           resourceLimits: { maxOldGenerationSizeMb: 256 }
         })
-        worker.on('message', receive)
+        worker.on('message', (report: Report) => {
+          if (report.type === 'data') budget.received('snapshot', report.playerId)
+          receive(report)
+        })
         const stopped = () => failed(online ? 'worker' : 'startup')
         worker.on('error', stopped)
         worker.on('exit', () => { this.active--; stopped() })
         post = request => {
           if (request.type === 'input') {
+            if (!budget.claim('input', request.id)) return
             // A ws Buffer can share a larger slab with unrelated messages.
             const payload = new Uint8Array(request.payload)
             worker.postMessage({ ...request, payload }, [payload.buffer])
