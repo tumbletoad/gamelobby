@@ -3,5 +3,12 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "exports": "./index.ts"
+  "exports": {
+    ".": "./index.ts",
+    "./authority": "./authority.ts"
+  },
+  "imports": {
+    "#catalog": "./catalog.ts",
+    "#connect": "./connect.ts"
+  }
 }

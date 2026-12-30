@@ -1,6 +1,6 @@
 import type { Match, Settings } from './catalog.ts'
 
-export * from './catalog.ts'
+export * from '#catalog'
 export type { Authority, AuthorityFactory, AuthorityOutput, ComputerPlayer } from './authority.ts'
 
 export interface GameSession {
@@ -18,4 +18,4 @@ export interface GameSession {
   onMessage(callback: (sender: 'server', payload: Uint8Array) => void): void
 }
 
-export { connect } from './connect.ts'
+export { connect } from '#connect'

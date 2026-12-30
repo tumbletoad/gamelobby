@@ -1,4 +1,5 @@
 import type { Match, Scores } from './catalog.ts'
+export type * from './catalog.ts'
 
 /** Only a reviewed game on the local host can create a simulation. */
 export type AuthorityFactory = (match: Match, output: AuthorityOutput) => Authority
