@@ -59,7 +59,9 @@ On Windows open `desktop/out/GameLobby-win32-x64/GameLobby.exe`. To run directly
 
 From `gamelobby/` run `npm start` and open the printed address to play on one computer. Loopback links work only on that computer. The default port is 4200. Use `PORT` to change it or `HOST` to bind a specific address.
 
-For a trusted LAN use `npm start -- --lan` or double-click **Play on LAN.cmd** on Windows. The service listens on all IPv4 interfaces over plain HTTP. Open the printed address for your private network before copying an invitation. Press Ctrl+C to stop the service. For remote friends use a private network or an access-controlled HTTPS endpoint as described in [SECURITY.md](SECURITY.md).
+For a trusted LAN use `npm start -- --lan` or double-click **Play on LAN.cmd** on Windows. The service listens on all IPv4 interfaces over plain HTTP. Open the address for the network you share with friends, usually Wi-Fi or Ethernet. Then create a party and copy its link. The launcher lists VPNs and virtual adapters separately when it recognises them. Press Ctrl+C to stop the service.
+
+For remote friends use a private network or an access-controlled HTTPS endpoint as described in [SECURITY.md](SECURITY.md).
 
 WebGPU needs a [secure context](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Secure_Contexts). Loopback, HTTPS and the desktop app can use it with compatible hardware and drivers. Arena uses WebGL 2 for plain HTTP on a LAN.
 
@@ -79,7 +81,7 @@ Stop the browser host before rebuilding. If Arena or the [SDK](sdk/index.ts) cha
 | --- | --- |
 | `npm run check:game -- ../gamelobby-arena --sdk` | [Check a game](docs/integration.md#check-a-game-locally) and measure the files a guest downloads |
 | `npm run try:game -- ../gamelobby-arena --trust-game arena --players 2` | [Try your own SDK game](docs/integration.md#try-your-game-in-a-private-party) with two Chrome players on this computer |
-| `npm run test:example` | [Play both maps](docs/integration.md#verify-the-integration) of the built SDK example in Chrome |
+| `npm run test:example` | [Build Bell Garden first](docs/integration.md#verify-the-integration), then play both maps in Chrome |
 | `npm test` | Schema, packaging, parties, simulation and networking |
 | `npm run test:app` | Live lobby flows, settings, invitations, recovery and local history |
 | `npm run test:network` | Browser transport interruption, resumption, host transfer and a background tab |

@@ -1,12 +1,12 @@
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
-import { networkInterfaces } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import type { Catalog } from '../sdk/catalog'
 import { createPublisher } from '../relay/publisher'
 import { claimBuild } from '../shared/build'
 import { serveSite } from './assets'
 import { attachRooms } from './rooms'
+import { startupMessage } from './startup'
 
 const root = new URL('./', import.meta.url)
 claimBuild(fileURLToPath(root), 'host')
@@ -35,15 +35,7 @@ server.on('error', (error: NodeJS.ErrnoException) => {
 server.listen(port, host, () => {
   const address = server.address()
   if (!address || typeof address === 'string') return
-  const names = host === '0.0.0.0'
-    ? Object.values(networkInterfaces()).flatMap(list =>
-        list?.filter(a => a.family === 'IPv4' && !a.internal).map(a => a.address) ?? [])
-    : [host]
-  if (!names.length) console.warn('No LAN address found. Check your network connection.')
-  for (const name of names) {
-    const authority = name.includes(':') ? '[' + name + ']' : name
-    console.log('GameLobby  http://' + authority + ':' + address.port + '/')
-  }
+  console.log(startupMessage(host, address.port))
   if (parent) {
     // Install the receiver before the parent can reply to the listening notice.
     // Ordinary Node hosts have no publisher and take no Internet configuration.

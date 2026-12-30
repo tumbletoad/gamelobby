@@ -2,7 +2,7 @@ import { connect, createServer, type Server } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { pipeline } from 'node:stream'
 import type { Sharing } from '../bridge.ts'
-import { lanAddresses } from './addresses.ts'
+import { lanAddresses } from '../../shared/addresses.ts'
 
 /** Forwards TCP from the network to the loopback lobby. Open connections outlive the listener. */
 export function createSharing(host: string, port: number, target: () => number, changed: (s: Sharing) => void) {

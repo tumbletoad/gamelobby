@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { lanAddresses } from '../src/addresses.ts'
+import { lanAddresses } from '../../shared/addresses.ts'
 import { parseInvite } from '../src/invite.ts'
 import { placement } from '../src/placement.ts'
 
@@ -31,7 +31,7 @@ test('ranks real private networks before virtual adapters', () => {
     'Ethernet 3': [at('169.254.10.1')],
     Office: [at('10.0.0.8'), { address: 'fe80::1', mac: '9c:6b:00:11:22:33', internal: false, family: 'IPv6' }],
     'Wi-Fi': [at('192.168.1.20')]
-  }), ['192.168.1.20', '10.0.0.8', '192.168.65.1', '172.28.0.1', '100.101.102.103'])
+  }), ['192.168.1.20', '10.0.0.8', '100.101.102.103', '192.168.65.1', '172.28.0.1'])
 })
 
 test('restores a window only where it can be reached', () => {
