@@ -69,6 +69,8 @@ Start with [Bell Garden](examples/bell-garden/README.md). Two players can race t
 
 The [tutorial](examples/bell-garden/README.md#play-it) needs just the GameLobby checkout, Node.js, npm and Chrome. It opens a private party on your computer. You can try your own rule change without rebuilding Arena or adding the example to the library. Only run host code you wrote or reviewed.
 
+The [integration guide](docs/integration.md) covers the manifest, packaging and SDK. [Choosing what travels between players](docs/networking.md) walks through a contested bell strike and the movement of an Arena player.
+
 ## Develop and test
 
 Stop the browser host before rebuilding. If Arena or the [SDK](sdk/index.ts) changed, run `npm run build` in Arena first. Then run `npm run build` in GameLobby. Repackage the app to test a new desktop build.
