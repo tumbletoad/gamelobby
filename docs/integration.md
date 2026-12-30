@@ -1,19 +1,84 @@
-# First integration
+# Bring a game to GameLobby
 
-Run Node.js 22.19 or later. Check out gamelobby and gamelobby-arena as siblings. Each repository owns its dependencies. Use TypeScript with strict checks and browser ES modules. The platform owns sdk/index.ts and shared/protocol.ts.
+Protocol 2 is for reviewed games in a private playtest. Expect changes while Arena and the lobby evolve together. [Arena](https://github.com/tumbletoad/gamelobby-arena) exercises the whole contract. The much smaller [two-map test game](../tests/packages/fixture.ts) is a runnable example.
 
-## Browser
+## What players choose
 
-The platform opens the WebSocket, reads the invitation (`#join=CODE`) and mounts a separate game iframe. The lobby header shows readiness and live scores. Mouse capture gives the game the whole viewport. Press Escape to see the header again.
+GameLobby owns the invitation, party, map selection, settings, teams, download, start and result. Every game uses the same controls. A game can show its world, controls, objectives, match HUD and final action. Start in the selected map. Leave party management to the lobby.
 
-The host can return the whole party to the room. Any member can leave by disconnecting. A rematch starts from results or after return.
+**One map is one ruleset.** A map can add a moving objective, new scenery or even a different win condition. If two rulesets share a layout, give the two maps distinct IDs and put any shared geometry in a common file. Two files with identical bytes can reuse the same download. A change to a map must not require every player to download new core assets.
 
-## Room service
+### Describe the game
 
-server/rooms.ts exports attachRooms(server: import('node:http').Server): void. Use ws at /ws. The server sends a full state to each player on changes. Use epoch milliseconds for startedAt. Start with FFA. Let players change teams while in the lobby. Both colors must be represented to launch teams. Support 2–8 players. A party is invite-only. Create a fresh match ID on launch. Freeze the roster for the match. Wait for every game to be ready before starting. Abort cleanly on a loading timeout or disconnect in a match. Keep the remaining party together and promote a new host if necessary.
+Start with [the manifest schema](../sdk/game.schema.json) and [the TypeScript types](../sdk/catalog.ts). Put `game.json` in the game repository root. Give every game and map a stable ID, name, description and preview image. Each map declares its player limits, teams, display format and controls. Use an empty team list for individual play. The format is a label, never a second selector.
 
-## Game
+| Field | Who changes it | Example | Sent to the match |
+| --- | --- | --- | --- |
+| `settings` | Party host | Bot difficulty | All players and the host simulation |
+| `maps[].settings` | Party host | Time limit on this map | All players and the host simulation |
+| `playerSettings` | Each player | Armour colour | All players and the host simulation |
+| `localSettings` | Each device | Sensitivity, volume, bindings | Only that device's game |
 
-Arena imports connect from 'gamelobby-sdk' (local dependency file:../gamelobby/sdk). Use const session = await connect(). Register handlers, then call session.ready() after assets and controls initialize. The lobby releases onStart once all players are ready. Each guest sends inputs only to the host. A host send broadcasts to guests, with no loopback. Sender identity comes from the platform. Keep each data message under 16 KiB and below 60 messages per second per sender. The host reports scores keyed by player ID at most twice per second and calls finish once. The platform owns teardown and results. An interrupted round returns everyone to the room.
+Each field has an ID, a plain text label and a default. Describe a toggle, a stepped number, a choice with named options or a local key binding. Use a short description when changing the value has a consequence people might miss. Key bindings use physical codes such as `KeyW` and `Mouse0`. Keep Escape free. IDs for displayed statistics go in `stats`.
 
-Arena builds a self-contained dist/index.html and dist/game.js using browser APIs and bundled Three.js. Use relative URLs, no remote assets, no external requests, no storage, no eval, no inline scripts. HTML can use inline styles. The game runs in an opaque sandbox with scripts and pointer lock. Require a click for mouse capture. The platform handles all network I/O. Only the reviewed Arena package can be served in this milestone.
+[Build validation](../scripts/manifest.ts) checks the schema, uniqueness, reserved IDs, defaults, ranges and keys. The service validates incoming changes again. Switching maps resets map settings and assigns teams. Switching games also resets the game and player fields to their defaults.
+
+## Build the files
+
+A game can use any authoring tools that produce this layout. A browser entry is a self-contained, classic UTF-8 script without a byte order mark. Bundle runtime dependencies. The host module is a standalone ES module.
+
+```text
+game.json
+dist/
+  index.html                shared game document
+  core.js                   browser engine, controls, shared rules
+  core/                     optional shared binary assets
+  maps/
+    lock.js                 client logic for the map with ID lock
+    lock/                   optional private assets of this map
+    ridge.js                a second ruleset
+    ridge/
+  art/                      lobby previews named in game.json
+  authority.mjs             trusted host implementation for this game
+```
+
+Include exactly one `<!--gamelobby-->` inside the body of `index.html`. The loader runs there. Use inline styles and create the game canvas or other elements in the document. Do not include scripts, frames, base URLs, plug-ins or third-party requests.
+
+| Package | Files counted before HTTP compression | Ceiling |
+| --- | --- | --- |
+| Game core | Original HTML, `core.js` and all files under `core/` | 100,000,000 bytes |
+| Each map | `maps/<id>.js` and all files under `maps/<id>/` | 100,000,000 bytes |
+| Each lobby preview | One JPG, WebP or PNG in `art/` | 2,000,000 bytes |
+
+Keep files well below these ceilings. The time to first play includes verification, decoding and GPU preparation. Shared assets should earn their place in every first launch. Choose filenames with letters, digits, dots, underscores or hyphens, beginning with a letter or digit. Keep previews useful at thumbnail size. A guest may see them before selecting anything.
+
+For a reviewed local game, add its ID and source directory to the registration list in [the build script](../scripts/build.mjs). No registration comes from a link, a player or the game manifest. Read [the trust requirements](../SECURITY.md) before registering a game. Stop a running host before replacing its build.
+
+## Run one round
+
+Use `"gamelobby-sdk": "file:../gamelobby/sdk"` in a sibling project's dependencies. Bundle the imports from [the SDK](../sdk/index.ts). Games own the interface between their core and maps. Arena's core publishes one function and the selected map calls it with its implementation.
+
+1. GameLobby freezes a new `Match` with a fresh ID, the game and map IDs, their settings, the party host and the human roster. The lobby starts a fresh sandbox. It fetches and verifies only the selected browser packages. The core runs first, then the map.
+2. Call `await connect()` once from the game. Use `session.match`, `session.selfId` and `session.localSettings`. Read binary assets with `await session.asset('map', 'mesh.glb')` or `await session.asset('core', 'sound/jump.ogg')`. Each call returns its own buffer. The path is relative to that package.
+3. Register `onMessage`, `onStart` and `onLocalSettings`. Apply live preferences without restarting the game. Warm up graphics and initialize controls. Call `session.ready()` when play can start, or `session.failed()` on a loading error. The party waits for every connected player. The loading timeout is two minutes without progress, ten minutes total.
+4. The service creates a worker for this match and loads the game's host module. The lobby signals `onStart` when the simulation is ready. Begin accepting input then. Request pointer lock and resume audio on a user gesture. Releasing the pointer makes the common match controls available again.
+5. Send commands with `session.send(bytes)`. Only the host simulation can publish game state. Incoming `onMessage(sender, bytes)` identifies it as `'server'`. The lobby owns the network connection, including short interruptions.
+6. The simulation publishes the result. GameLobby removes the frame, stops the worker and shows the scores in the same party. Rematching creates another match ID. An interrupted round returns to the party without inventing a winner.
+
+The loader verifies SHA-384 digests even when reusing local files. Files are stored by content in IndexedDB when possible. A later launch can remove files absent from the host's current inventory. Browsers can [evict site data](https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria). Blocked or full storage falls back to memory. **Settings → Downloads** shows the amount saved and lets players clear it.
+
+## Write the host simulation
+
+Export `createAuthority(match, output)` from `authority.mjs`. Its return type is [Authority](../sdk/authority.ts). The party leader controls the launch. The host process runs gameplay for every player, including the leader. A browser may lose focus without becoming the match clock.
+
+- Choose an integer `tickRate` from 1 through 240. The host calls `tick(tick)` with whole steps starting at 1. After a long stall the host bounds catch-up work. Avoid wall-clock gameplay timers.
+- In `input(playerId, payload, rttMs)`, use the supplied seat identity. Check message length, values, order, rates and game rules. Calculate movement, hits, inventory, cooldowns and points in the simulation. Never trust a client's score or elapsed time.
+- Use `output.send(bytes)` to broadcast or supply a player ID for a private snapshot. Design snapshots to tolerate gaps. A player may miss a frame under pressure. Handle `disconnect`, `reconnect` and `dispose` if the game maintains per-player resources.
+- Set `computerPlayers` once if the host fills empty positions. Give each a unique ID such as `bot-3`, a name and a valid team ID or null. Their results can include a victory. They never own connections or account history. Use `practice: true` for a training round and finish it with a null winner.
+- Call `output.update(scores, teamScores)` for the live lobby scores. The host coalesces these to at most twice a second. Use `output.finish(scores, teamScores, winner, stats)` once. The winner is a player ID, a team ID or null for a draw or practice. Use finite numbers keyed by player or team ID. The optional stats object is keyed by player ID and then by a declared stat ID.
+
+The game does not construct WebSocket messages. The [wire types](../shared/protocol.ts) separate JSON control events from binary input and snapshots. Each binary message begins with the 16 bytes of the match UUID. Inputs contain 1–16,384 payload bytes, snapshots 1–65,536. Keep input below 90 messages per second. The lobby reconnects a lost seat within a short window, currently 15 seconds. The match can continue after a departure if the map still has enough people. Moving party leadership cannot migrate a host process that has shut down.
+
+## Verify the integration
+
+Run `npm test` and `npm run test:packages` in this repository. The latter builds two local games, plays both in Chrome and verifies the real requests reaching the host. It checks same-party map changes, cache reuse, damaged files, live settings, scores and teardown. Then test the actual game with two devices. Include a cold start, a rematch, a different map and a player who drops out and returns.

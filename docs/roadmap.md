@@ -4,7 +4,9 @@
 
 Get a group from one link to a shared result. Use Arena to expose network problems. Test the game from the guest seat. Check that the host and guest agree on damage, cover, pickups, deaths, and score. Play again in the same room.
 
-The first transport relays messages through the lobby over WebSockets. The host browser runs the simulation. This works behind a single HTTP endpoint but delayed packets can hold up later ones. Keep transport selection outside game code. Compare direct WebRTC and relayed data channels under jitter before changing the default.
+GameLobby owns the invitation, teams, settings and results in its own window or a browser. Each map supplies its rules. Verify that changing maps keeps the party together and downloads only missing files. Check that the host and guest can use different controls. Keep the same flow across games.
+
+The host runs a simulation worker for each match. Clients exchange inputs and snapshots over a WebSocket. A background browser tab should never slow the match for the rest of the party. Delayed packets can still hold up later ones. Compare other transports with real game traffic, including jitter, bursts of loss, connectivity and hosting costs. Keep transport selection outside game code.
 
 Test mixed connections, slow laptops and a host leaving. Aim for under thirty seconds from opening the link to playing, excluding time spent waiting for people. Count failed launches too. A successful test on one PC cannot establish this.
 
