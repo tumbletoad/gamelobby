@@ -37,6 +37,7 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
   let assets: Assets | undefined
   let ready = false
   let started = false
+  let failed = false
   let lastReport = performance.now()
   let idle = setTimeout(fail, loadingIdleMs)
   const limit = setTimeout(fail, loadingLimitMs)
@@ -71,6 +72,7 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
   }
   function fail() {
     if (loading.signal.aborted) return
+    failed = true
     dispose()
     // A client losing its GPU after the start must not end the other players' round.
     if (started) options.onInterrupted?.()
@@ -117,7 +119,16 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
   return {
     matchId,
     start() {
-      if (started || !ready || loading.signal.aborted) return
+      if (started || !ready) return
+      // The server can cross the ready barrier just before our failure reaches it.
+      // In that case the party is already playing and this device needs the same
+      // explanation as a failure after we received the start notice.
+      if (failed) {
+        started = true
+        options.onInterrupted?.()
+        return
+      }
+      if (loading.signal.aborted) return
       started = true
       port?.postMessage({ type: 'start' })
       if (!document.activeElement?.closest('.sheet')) frame.focus({ preventScroll: true })

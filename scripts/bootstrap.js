@@ -10,7 +10,14 @@
   }
   // Give the game a chance to handle an optional feature failing. Send the
   // lobby a single status, never an exception message or a stack trace.
-  const unhandled = event => setTimeout(() => { if (!event.defaultPrevented) fail() }, 0)
+  const unhandled = event => {
+    // ResizeObserver reports deferred layout notifications as an ErrorEvent
+    // without an exception. The browser will deliver them on a later frame.
+    if (event instanceof ErrorEvent && event.error == null &&
+        (event.message === 'ResizeObserver loop completed with undelivered notifications.' ||
+         event.message === 'ResizeObserver loop limit exceeded')) return
+    setTimeout(() => { if (!event.defaultPrevented) fail() }, 0)
+  }
   loader.onmessage = ({ data: scripts }) => {
     loader.onmessage = null
     addEventListener('securitypolicyviolation', fail, { once: true })

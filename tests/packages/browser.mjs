@@ -168,6 +168,58 @@ async function overlap() {
   }
 }
 
+// The server may have started while this client still sees "loading".
+// Keep its notice on the wire until the game reports a failure.
+async function delayedStart() {
+  page = await browser.newPage()
+  page.setDefaultTimeout(10_000)
+  const start = Promise.withResolvers()
+  await page.routeWebSocket('**/ws?*', client => {
+    const server = client.connectToServer()
+    let held = false, first = true
+    const queue = []
+    server.onMessage(message => {
+      if (first && typeof message === 'string' && JSON.parse(message).room?.phase === 'playing') {
+        first = false
+        held = true
+        start.resolve(() => {
+          held = false
+          for (const packet of queue.splice(0)) client.send(packet)
+        })
+      }
+      if (held) queue.push(message)
+      else client.send(message)
+    })
+  })
+  try {
+    await page.goto(service.base)
+    await page.getByLabel('Your name').fill('Piper')
+    await button('Create party').first().click()
+    await button('Launch').click()
+    const fixture = page.frameLocator('iframe')
+    await fixture.locator('body[data-map]').waitFor({ state: 'attached' })
+    const release = await Promise.race([start.promise, page.waitForTimeout(10_000)])
+    assert.ok(release, 'Reached the start barrier')
+    await fixture.locator('#interrupt').evaluate(button => button.click())
+    await page.locator('iframe').waitFor({ state: 'detached' })
+    release()
+    await page.getByRole('alert').filter({ hasText: 'The game stopped on this device.' }).waitFor()
+    await button('End match').click()
+    await button('End for everyone?').click()
+    await button('Launch').click()
+    const playing = fixture.locator('body[data-started=true]')
+    await playing.waitFor()
+    // A resize can defer another notification to the next paint without a script throwing.
+    await playing.evaluate(() => new Promise(resolve => {
+      dispatchEvent(new ErrorEvent('error', { message: 'ResizeObserver loop completed with undelivered notifications.' }))
+      setTimeout(resolve, 50)
+    }))
+    await fixture.locator('#tap').click()
+    await fixture.locator('body[data-score="1"]').waitFor()
+    console.log('PASS  A late start shows the interruption. A resize notice leaves the next round playable.')
+  } finally { await page.close() }
+}
+
 async function exercise(url, secure) {
   visited.length = 0
   page = await browser.newPage({ viewport: { width: 1320, height: 900 } })
@@ -315,6 +367,7 @@ try {
   console.log(engine, browser.version())
   if (engine === 'webkit') pointerAvailable = await checkWebKitPointer()
   await overlap()
+  await delayedStart()
   await exercise(service.base, true)
   if (engine === 'chromium') await exercise(service.base.replace('127.0.0.1', 'local-fixture.test'), false)
 } catch (error) {
