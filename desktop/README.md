@@ -4,19 +4,21 @@ An Electron window around the lobby. It runs the lobby server on the player's ow
 
 ## Run, package and test
 
-Install and build the lobby in the repository root first. The app takes only the files of that release from `dist/`. It stops when they are incomplete, or when the lobby, server or relay here changed since. It cannot see later changes to a game. So build the game and then the root again after every change to either. Only one build or package runs at a time. A second one stops with a message.
+Start with [Build from source](../README.md#build-from-source). It names the tools you need and puts Arena's checkout beside this one. With both in place, `npm run setup:desktop` in the repository root tests and builds the two projects and packages this app.
+
+Once the root has a build, work from here:
 
 ```sh
-npm ci
-npm run build
 cd desktop
-npm install
+npm ci
 npm start             # run from source
 npm run package       # runnable folder in out/, or the one after -- --out
 npm test              # drive the real app
 npm run test:package  # the same tests against a packaged build
 npm run icon          # redraw the icon files after editing icon/icon.svg
 ```
+
+The app takes only the files of that release from the root's `dist/`. It stops when they are incomplete, or when the lobby, server or relay here changed since. It cannot see later changes to a game. So after a change to Arena, run `npm run build` in its checkout and then in the root. After a change to the lobby, only the root needs it. Only one build or package of the app runs at a time. A second one stops with a message.
 
 ### A steadier host on Windows
 
@@ -34,7 +36,11 @@ This needs 64-bit Windows, the C++ x64 tools of Visual Studio or its Build Tools
 - **How it stays contained.** The package holds the size and digest of the file it was built with. The server looks in the app's own `resources` folder only and starts nothing that differs. The program takes no input, opens no files or connections, and ends with the round. It only says when to look at the clock, never how far the round has come.
 - **When it runs.** Only in a 120 Hz round of the party made in this app. If it is missing, changed or late, the round goes on with JavaScript timers.
 
-The tests need no lobby build. They use `playwright-core` and `ws` from the root `node_modules` and their own small lobby in `tests/lobby`. On Windows they run on a private desktop, so no window appears and nothing takes focus. Elsewhere the window stays hidden and the fullscreen test is skipped. Everything listens on 127.0.0.1.
+### What the tests need
+
+The tests need no lobby build and no Arena. They use `playwright-core` and `ws` from the root `node_modules`, so run `npm ci` there first, and their own small lobby in `tests/lobby`. On Windows they also need [PowerShell 7](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell-on-windows) (`pwsh`). The Windows PowerShell that comes with the system is not enough. There they run on a private desktop, so no window appears and nothing takes focus. Elsewhere the window stays hidden and the fullscreen test is skipped. Everything listens on 127.0.0.1.
+
+### Environment variables
 
 | Variable | Use |
 |---|---|
