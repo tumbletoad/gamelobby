@@ -1,16 +1,32 @@
 import { validSettings, type Catalog, type Game, type MapDefinition } from '../../sdk/catalog'
 import {
   partyLimit, record, scoreRoster, stateLimit, tokenPattern, validName, validResult, validRoundInfo, validScores,
-  type Match, type Notice, type Player, type Result, type Room
+  type ErrorEvent, type Match, type Notice, type Player, type Result, type Room, type Settings
 } from '../../shared/protocol'
 
 const utf8 = new TextEncoder()
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const errors = ['room-not-found', 'room-full', 'in-progress', 'bad-name', 'version', 'removed', 'other']
+const selectedFields = ['gameId', 'mapId', 'gameSettings', 'mapSettings', 'players', 'hostId']
+const playerFields = new Set(['id', 'name', 'team', 'settings'])
+const matchFields = new Set([...selectedFields, 'id'])
+const scoreFields = ['match', 'scores', 'teamScores', 'computerPlayers', 'practice']
+const resultFields = new Set([...scoreFields, 'winner', 'stats'])
+const roomFields = new Set([...selectedFields, ...scoreFields, 'code', 'phase', 'ready', 'disconnected', 'ping',
+  'startedAt', 'result', 'note'])
+
+function only(value: Record<string, unknown>, fields: Set<string>) {
+  return Object.keys(value).every(key => fields.has(key))
+}
+
+function sameSettings(a: Settings, b: Settings) {
+  // Both objects have already passed the same catalog schema.
+  return Object.keys(a).every(key => a[key] === b[key])
+}
 
 function validRoster(players: unknown, game: Game, map: MapDefinition, max: number): players is Player[] {
   return Array.isArray(players) && players.length > 0 && players.length <= max &&
-    players.every(p => record(p) && typeof p.id === 'string' && uuid.test(p.id) &&
+    players.every(p => record(p) && only(p, playerFields) && typeof p.id === 'string' && uuid.test(p.id) &&
       typeof p.name === 'string' && validName(p.name) &&
       (map.teams.length ? map.teams.some(team => team.id === p.team) : p.team === null) &&
       validSettings(game.playerSettings, p.settings)) &&
@@ -25,7 +41,7 @@ function selection(catalog: Catalog, value: Record<string, unknown>) {
 }
 
 function validMatch(catalog: Catalog, value: unknown): value is Match {
-  if (!record(value) || typeof value.id !== 'string' || !uuid.test(value.id)) return false
+  if (!record(value) || !only(value, matchFields) || typeof value.id !== 'string' || !uuid.test(value.id)) return false
   const selected = selection(catalog, value)
   if (!selected) return false
   const { game, map } = selected
@@ -34,14 +50,14 @@ function validMatch(catalog: Catalog, value: unknown): value is Match {
 }
 
 function resultFits(catalog: Catalog, value: unknown): value is Result {
-  if (!record(value) || !validMatch(catalog, value.match)) return false
+  if (!record(value) || !only(value, resultFields) || !validMatch(catalog, value.match)) return false
   const game = catalog.games.find(g => g.id === (value.match as Match).gameId)!
   const map = game.maps.find(m => m.id === (value.match as Match).mapId)!
   return validResult(value as unknown as Result, game, map)
 }
 
 function validRoom(catalog: Catalog, value: unknown, selfId: string): value is Room {
-  if (!record(value) || typeof value.code !== 'string' || !/^[A-Z0-9]{8}$/.test(value.code) ||
+  if (!record(value) || !only(value, roomFields) || typeof value.code !== 'string' || !/^[A-Z0-9]{8}$/.test(value.code) ||
       typeof value.note !== 'string' || value.note.length > 512) return false
   const selected = selection(catalog, value)
   if (!selected) return false
@@ -62,10 +78,14 @@ function validRoom(catalog: Catalog, value: unknown, selfId: string): value is R
       validScores(scores, []) && validScores(teamScores, []) && (result === null || resultFits(catalog, result))
   }
   if (!validMatch(catalog, match) || match.gameId !== game.id || match.mapId !== map.id || result !== null ||
-      !players.every(p => match.players.some(m => m.id === p.id)) ||
+      !sameSettings(match.gameSettings, value.gameSettings as Settings) ||
+      !sameSettings(match.mapSettings, value.mapSettings as Settings) ||
+      !players.every(p => match.players.some(m => m.id === p.id && p.team === m.team && p.name === m.name &&
+        sameSettings(p.settings, m.settings))) ||
       !validRoundInfo(info, match, map) ||
       !validScores(scores, scoreRoster(match, info)) || !validScores(teamScores, map.teams)) return false
-  if (phase === 'loading') return startedAt === null && players.length === match.players.length
+  if (phase === 'loading') return startedAt === null && hostId === match.hostId && players.length === match.players.length &&
+    !Object.keys(scores).length && !Object.keys(teamScores).length
   return phase === 'playing' && ready.length === ids.size && Number.isSafeInteger(startedAt)
 }
 
@@ -84,7 +104,9 @@ export function readNotice(catalog: Catalog, text: string): Notice | null {
       break
     case 'error':
       if (typeof value.code === 'string' && errors.includes(value.code) &&
-          typeof value.message === 'string' && value.message.length <= 512) return value as unknown as Notice
+          typeof value.message === 'string' && value.message.length <= 512) {
+        return { type: 'error', code: value.code as ErrorEvent['code'], message: value.message }
+      }
       break
     case 'state':
       if (typeof value.selfId === 'string' && validRoom(catalog, value.room, value.selfId)) {

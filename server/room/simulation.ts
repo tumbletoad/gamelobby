@@ -1,5 +1,5 @@
 import type { AuthorityFactory } from '../../sdk/authority'
-import { snapshotLimit, type Match, type RoundInfo, type Scores } from '../../shared/protocol'
+import { record, snapshotLimit, type Match, type RoundInfo, type Scores } from '../../shared/protocol'
 import { startClock } from './clock'
 
 export type Request =
@@ -41,7 +41,10 @@ export function simulation(factory: AuthorityFactory, match: Match, emit: Report
     },
     update(scores, teamScores = {}) {
       if (!stop) return
-      pending = { type: 'update', scores: { ...scores }, teamScores: { ...teamScores } }
+      // Preserve malformed values for validation. Spreading a Map or null
+      // into an object would silently turn it into an empty score update.
+      pending = { type: 'update', scores: record(scores) ? { ...scores } : scores,
+        teamScores: record(teamScores) ? { ...teamScores } : teamScores }
       flush()
     },
     finish(scores, teamScores = {}, winner = null, stats) {

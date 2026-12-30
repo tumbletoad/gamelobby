@@ -97,7 +97,9 @@ export function allowance(perSecond: number, burst: number) {
 }
 
 export function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
+  if (value === null || typeof value !== 'object') return false
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
 }
 
 export function validName(name: string): boolean {
