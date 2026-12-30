@@ -517,18 +517,28 @@ select.field {
   overflow-wrap: anywhere;
 }
 
+/* A line stands before each fact. The first one of every row falls outside and is cut off. */
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 17px;
+  overflow-x: clip;
+}
+
 .facts span {
-  display: inline-block;
+  position: relative;
+}
+
+.facts span::before {
+  content: '';
+  position: absolute;
+  inset: 4px auto 3px -9px;
+  width: 1px;
+  background: var(--edge);
 }
 
 .place {
   display: contents;
-}
-
-.facts span:not(:last-child)::after {
-  content: '|';
-  margin: 0 8px;
-  color: var(--edge);
 }
 
 .swatch {
@@ -772,17 +782,33 @@ img {
   padding: 8px 16px;
 }
 
+/* A long name wraps beside the switch between both views, so that one never moves. */
+.board > header {
+  flex-wrap: nowrap;
+  align-items: start;
+}
+
+.board > header > div:first-child {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+  min-width: 0;
+  min-height: 32px;
+}
+
 .board h2 {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 
-.board > header > span {
+.board > header > div > span {
   color: var(--dim);
 }
 
 .board .segments {
-  margin-left: auto;
+  flex: none;
 }
 
 .sides {
@@ -1630,6 +1656,17 @@ kbd {
   }
 }
 
+/* Whoever just played this map knows it, and wants to see the result. */
+@media (max-height: 760px) {
+  .played .stage .art {
+    min-height: 120px;
+  }
+
+  .played .stage .about {
+    display: none;
+  }
+}
+
 @media (max-height: 640px) {
   .stage .art {
     min-height: min(140px, 26vh);
@@ -1700,6 +1737,10 @@ kbd {
 
   .main .stage .facts {
     display: none;
+  }
+
+  .board h2 {
+    font-size: 16px;
   }
 }
 

@@ -91,6 +91,13 @@ function measure() {
       lost.push('a clear row for ' + row.textContent)
     }
   }
+  // The last row of a result comes out from under the launch bar.
+  const last = scope.querySelector('.scores tbody:last-child tr:last-child')
+  if (last) {
+    last.scrollIntoView({ block: 'end' })
+    const { top, bottom } = last.getBoundingClientRect(), frame = last.closest('.scroll').getBoundingClientRect()
+    if (bottom > frame.bottom + 1 || top < frame.top - 1) lost.push('the last row of the result')
+  }
   for (const scroller of scrollers) scroller.scrollTop = 0
   // Every number of a result is on the page, with its whole heading.
   for (const cell of scope.querySelectorAll('.scores :is(th, td)')) {
@@ -112,7 +119,7 @@ const sizes = { desktop: [1280, 800], minimum: [720, 540], wide: [2560, 1300], p
   // 1280 by 720 at 200% zoom
   zoomed: [640, 360],
   // Two columns with little room, only for tables.
-  laptop: [960, 640] }
+  laptop: [960, 640], window: [1080, 690] }
 const browser = await launch()
 const faults = []
 try {
@@ -125,7 +132,7 @@ try {
     const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme })
     page.on('pageerror', error => faults.push(`${size}: ${error.message}`))
     for (const name of names) {
-      if (size === 'laptop' && !name.startsWith('results')) continue
+      if (['laptop', 'window'].includes(size) && !name.startsWith('results')) continue
       // Some states have a second view behind a button.
       const second = { 'party-teams': 'Change map', 'party-shelf': 'Change map', 'match-names': 'Leave', 'match-four': 'Leave', 'match-bots': 'End match', 'match-duel': 'End match', 'match-unsaved': 'Preferences', 'match-internet': 'Preferences' }[name]
       for (const press of second ? ['', second] : ['']) {
@@ -141,6 +148,18 @@ try {
         if (art >= 0.5) faults.push(`${label}: artwork covers ${Math.round(art * 100)}% of the window`)
         if (wide > 0) faults.push(`${label}: scrolls sideways by ${wide}px`)
         for (const name of lost) faults.push(`${label}: cannot reach ${name}`)
+        if (name.startsWith('results')) {
+          // The map of the last round needs no introduction in a low window. Another map does.
+          const about = await page.locator('.stage .about').isVisible(), low = size === 'window' && name !== 'results-rotated'
+          if (['window', 'desktop'].includes(size) && about === low) faults.push(`${label}: ${low ? 'repeats' : 'misses'} the description of the map`)
+          const place = () => page.locator('.board .segments').evaluate(node => { const { x, y, width } = node.getBoundingClientRect(); return [x, y, x + width] })
+          const before = await place()
+          await page.getByRole('radio', { name: 'Players' }).check()
+          const after = await place()
+          // The bold label of the other choice is a fraction of a pixel wider.
+          if (after.some((edge, index) => Math.abs(edge - before[index]) > 1)) faults.push(`${label}: the switch moves from ${before} to ${after}`)
+          await page.getByRole('radio', { name: 'Last round' }).check()
+        }
         await page.evaluate(axe)
         const { violations } = await page.evaluate(() => globalThis.axe.run({ runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] }))
         for (const { id, nodes } of violations) faults.push(`${label}: ${id}: ${nodes.map(node => node.target.join(' ')).slice(0, 3).join(', ')}`)

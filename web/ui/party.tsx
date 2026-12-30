@@ -38,7 +38,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
       <h1 tabIndex={-1}>{isHost ? 'Your party' : `${host?.name}'s party`}</h1>
       {room.note && <Notice text={room.note} mistake={false} />}
       <div class="columns">
-        <div class="main">
+        <div class={last?.gameId === game.id && last.mapId === map.id ? 'main played' : 'main'}>
           <section class="stage" aria-label="Map">
             <img class="art" src={map.image} alt="" />
             <div>
@@ -55,8 +55,10 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
           </section>
           <section class="board" aria-label={result ? 'Last round' : 'Players'}>
             <header>
-              <h2>{result ? verdict(state, result) : 'Players'}</h2>
-              <span>{result ? findMap(catalog, result.match)?.name : `${room.players.length} of ${map.maxPlayers}`}</span>
+              <div>
+                <h2>{result ? verdict(state, result) : 'Players'}</h2>
+                <span>{result ? findMap(catalog, result.match)?.name : `${room.players.length} of ${map.maxPlayers}`}</span>
+              </div>
               {room.result && <Segments name="view" legend="Show" value={view} onChange={setView}
                 options={[{ value: 'result', label: 'Last round' }, { value: 'players', label: 'Players' }]} />}
             </header>
