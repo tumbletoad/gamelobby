@@ -50,7 +50,7 @@ function partyCode(value: unknown): value is string {
   return typeof value === 'string' && /^[A-HJ-NP-Z2-9]{8}$/.test(value)
 }
 
-function revisionId(value: unknown): value is string {
+export function revisionId(value: unknown): value is string {
   return typeof value === 'string' && /^[\w-]{64}$/.test(value)
 }
 
@@ -101,9 +101,14 @@ export function parseGuest(text: string): GuestMessage | undefined {
   if (type === 'resume' && secret(key)) return { type, key }
 }
 
-export function parseInvite(text: string): string | undefined {
+export function parseInvite(text: string) {
   const value = fields(text)
-  if (value && Object.keys(value).length === 1 && secret(value.invite)) return value.invite
+  if (!value || !secret(value.invite)) return
+  const { invite, revision } = value
+  const size = Object.keys(value).length
+  // An older page has no stamp. Recognize it only to request a refresh before admission.
+  if (size === 1) return { invite, revision: undefined }
+  if (size === 2 && revisionId(revision)) return { invite, revision }
 }
 
 export function parseAdmission(text: string): AdmissionReply | undefined {

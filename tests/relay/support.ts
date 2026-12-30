@@ -99,7 +99,7 @@ export async function setup(t: TestContext, root?: URL) {
           cookie: res.headers['set-cookie']?.[0].split(';')[0], relay: res.headers['x-gamelobby-relay'] }))
       })
       req.on('error', reject)
-      req.end(invite && JSON.stringify({ invite }))
+      req.end(invite && JSON.stringify({ invite, revision }))
     })
   }
   async function admit(invite: string) {

@@ -2,7 +2,7 @@
  * Keep capabilities and operator credentials out of page state and logs. */
 export interface InternetState {
   state: 'off' | 'connecting' | 'on'
-  error: 'unreachable' | 'refused' | 'version' | 'busy' | null
+  error: 'unreachable' | 'refused' | 'version' | 'busy' | 'expired' | null
   /** Unused invitations, sorted by expiry in epoch milliseconds. */
   links: number[]
   /** End of this sharing lease, in epoch milliseconds. */

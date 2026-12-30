@@ -123,7 +123,7 @@ function publish(setup: Setup, code: string, revision: string, party: Publicatio
       else if (socket.readyState < WebSocket.CLOSING) socket.terminate()
     }
     party.close()
-    ended(error)
+    ended(error ?? (reason === sharingExpired ? 'expired' : null))
   }
 
   function live() {
@@ -175,6 +175,8 @@ function publish(setup: Setup, code: string, revision: string, party: Publicatio
       pipes.delete(pipe)
       if (offer.candidate !== pipe) return
       delete offer.candidate
+      // An expired invitation may finish the join already in progress, never start another.
+      if (!offer.player && !offer.until) return offer.gate.revoke()
       if (offers.has(slot)) send({ type: 'release', slot, pair })
     })
     pipe.once('open', () => {
@@ -218,7 +220,12 @@ function publish(setup: Setup, code: string, revision: string, party: Publicatio
     delete offer.request
     const ms = Math.min(message.ms, until! - Date.now())
     offer.until = Date.now() + ms
-    offer.timer = setTimeout(() => offer.gate.revoke(), ms)
+    offer.timer = setTimeout(() => {
+      if (!offer.candidate) return offer.gate.revoke()
+      // The in-flight pipe still has its original handshake deadline.
+      delete offer.until
+      status()
+    }, ms)
     report({ type: 'internet-link', id, link: setup.origin + '/#guest=' + message.invite })
     status()
   }

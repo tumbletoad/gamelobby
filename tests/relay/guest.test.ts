@@ -2,13 +2,21 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import test, { after, before, beforeEach, mock } from 'node:test'
 import { inspect } from 'node:util'
+import { build } from 'esbuild'
 import { envelopeLimit, paired, parseGuest, parseInvite, type AdmissionReply } from '../../relay/wire'
-import { guestRoute, redeem, type Admission } from '../../web/network/internet'
+import { redeem as unstamped, type Admission } from '../../web/network/internet'
 
 type Answer = (signal: AbortSignal) => Response | Promise<Response>
 
 const origin = 'https://play.example'
 const revision = 'r'.repeat(64)
+// Exercise the same build-time stamp as a staged app without adding a runtime override.
+const bundle = await build({
+  entryPoints: ['web/network/internet.ts'], bundle: true, write: false, format: 'esm', platform: 'browser',
+  define: { __GAMELOBBY_REVISION__: JSON.stringify(revision) }
+})
+const source = Buffer.from(bundle.outputFiles[0].contents).toString('base64')
+const { redeem, guestRoute }: typeof import('../../web/network/internet') = await import('data:text/javascript;base64,' + source)
 const offline = { ok: false, reason: 'offline' }
 const random = () => randomBytes(32).toString('base64url')
 const requests: Request[] = []
@@ -58,7 +66,7 @@ test('an invitation becomes one route with its credentials out of sight', async 
   assert.equal(request.method, 'POST')
   assert.equal(request.url, origin + '/admit')
   assert.deepEqual([...request.headers], [['content-type', 'application/json']])
-  assert.equal(parseInvite(await request.text()), capability)
+  assert.deepEqual(parseInvite(await request.text()), { invite: capability, revision })
   // A followed redirect could carry the capability to another address.
   assert.equal(request.redirect, 'error')
   // The page sends no referrer. Any other mode would then hide the origin that the operator checks.
@@ -92,6 +100,12 @@ test('another build, a copy or a forged handle gets no route', async () => {
   assert.ok(guestRoute(admission, revision))
 })
 
+test('a guest without a release stamp never submits an invitation', async () => {
+  answer = () => Response.json(admitted())
+  assert.deepEqual(await unstamped(random()), offline)
+  assert.equal(requests.length, 0)
+})
+
 test('a documented refusal keeps its reason at any status', async () => {
   for (const [reason, status] of [['used', 410], ['expired', 404], ['offline', 503], ['version', 409], ['busy', 429], ['busy', 200]] as const) {
     answer = () => Response.json({ ok: false, reason }, { status })
@@ -103,6 +117,7 @@ test('any other answer is offline', async () => {
   const grant = admitted()
   const { key: _key, ...partial } = grant
   const answers: Answer[] = [
+    () => Response.json({ ...grant, revision: 's'.repeat(64) }),
     () => Response.json(grant, { status: 201 }),
     () => Response.json(grant, { status: 500 }),
     ...[partial, { ...grant, extra: 1 }, { ...grant, ticket: 'short' }, { ...grant, code: 'abcd2345' },

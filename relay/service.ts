@@ -127,10 +127,11 @@ export async function listenRelay(root: URL, { origin, bind, key, certificate, p
       if (size > envelopeLimit) return void res.destroy()
       chunks.push(chunk)
     }
-    const invite = parseInvite(Buffer.concat(chunks).toString())
-    if (!invite) return deny(res, 400)
+    const request = parseInvite(Buffer.concat(chunks).toString())
+    if (!request) return deny(res, 400)
     if (res.destroyed) return
-    const { reply: answer, pass } = operator.admit(invite)
+    if (request.revision !== catalog.revision) return reply({ ok: false, reason: 'version' })
+    const { reply: answer, pass } = operator.admit(request.invite)
     // The server decides how long it works, also after the desktop renews its sharing.
     if (pass) res.setHeader('Set-Cookie', `__Host-guest-${pass.index}=${pass.cookie}; Path=/; Secure; HttpOnly; SameSite=Strict`)
     reply(answer)

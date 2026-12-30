@@ -1,6 +1,7 @@
 import {
-  envelopeLimit, handshakeMs, httpsOrigin, paired, parseAdmission, secret, type AdmissionReply, type GuestMessage
+  envelopeLimit, handshakeMs, httpsOrigin, paired, parseAdmission, revisionId, secret, type AdmissionReply, type GuestMessage
 } from '../../relay/wire'
+import { shellRevision } from '../release'
 
 declare const admitted: unique symbol
 /** A handle for one admitted guest. Its credentials stay in this module. */
@@ -27,19 +28,19 @@ async function readReply(response: Response) {
 export async function redeem(capability: string): Promise<{ ok: true; code: string; admission: Admission } | Refusal> {
   const { origin } = location
   if (!secret(capability)) return { ok: false, reason: 'expired' }
-  if (!httpsOrigin(origin)) return { ok: false, reason: 'offline' }
+  if (!httpsOrigin(origin) || !revisionId(shellRevision)) return { ok: false, reason: 'offline' }
   try {
     // Keep the default mode. With 'same-origin' the page's no-referrer policy turns the Origin header into null.
     const response = await fetch(origin + '/admit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ invite: capability }),
+      body: JSON.stringify({ invite: capability, revision: shellRevision }),
       redirect: 'error',
       signal: AbortSignal.timeout(handshakeMs)
     })
     const reply = await readReply(response)
     if (reply?.ok === false) return reply
-    if (reply && response.status === 200) {
+    if (reply && response.status === 200 && reply.revision === shellRevision) {
       const { code, revision, ticket, key } = reply
       const admission = Object.freeze({}) as Admission
       grants.set(admission, { origin, revision, ticket, key })

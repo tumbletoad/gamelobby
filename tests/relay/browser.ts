@@ -13,9 +13,16 @@ async function phase(page: Page, expected: Room['phase']) {
   return page.evaluate(() => window.visitor.state.room!)
 }
 
+async function script(revision: string) {
+  const bundle = await build({
+    entryPoints: ['tests/relay/client.ts'], platform: 'browser', bundle: true, write: false,
+    define: { __GAMELOBBY_REVISION__: JSON.stringify(revision) }
+  })
+  return bundle.outputFiles[0].text
+}
+
 test('two invited browser contexts play and recover together over scoped loopback TLS', { timeout: 60_000 }, async t => {
-  const bundle = await build({ entryPoints: ['tests/relay/client.ts'], platform: 'browser', bundle: true, write: false })
-  const root = await release(t, '<!doctype html><script src="/app.js"></script>', bundle.outputFiles[0].text)
+  const root = await release(t, '<!doctype html><script src="/app.js"></script>', await script(revision))
   const { tls, origin, controller, open, enroll, owner, games } = await setup(t, root)
   const pub = controller()
   pub.receive(enroll)
@@ -26,9 +33,10 @@ test('two invited browser contexts play and recover together over scoped loopbac
   })
   t.after(() => browser.close())
   const errors: string[] = []
-  async function visit(capability: string) {
+  async function visit(capability: string, previous?: string) {
     const context = await browser.newContext()
     const page = await context.newPage()
+    if (previous) await page.route('**/app.js', route => route.fulfill({ contentType: 'text/javascript', body: previous }))
     page.on('pageerror', e => errors.push(e.name))
     page.setDefaultTimeout(7500)
     const paths: string[] = []
@@ -40,6 +48,12 @@ test('two invited browser contexts play and recover together over scoped loopbac
     return { page, context, paths }
   }
   const link = await pub.invite()
+  // A tab can outlive a release. Its module must not claim the link or look up the new catalog.
+  const stale = await visit(link, await script('s'.repeat(64)))
+  assert.equal(await stale.page.evaluate(() => window.visitor.join('First')), 'version')
+  assert.deepEqual(stale.paths, ['/', '/app.js', '/admit'])
+  assert.deepEqual(await stale.context.cookies(), [])
+  await stale.context.close()
   const a = await visit(link), b = await visit(await pub.invite())
   assert.equal(await a.page.evaluate(async () => (await fetch('/catalog.json')).status), 403)
 

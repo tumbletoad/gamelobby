@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
-import { parseAdmission, sharingExpired, sharingStopped } from '../../relay/wire.ts'
+import { linkMs, parseAdmission, sharingExpired, sharingStopped } from '../../relay/wire.ts'
 import { play, state, type Client } from '../rooms/support.ts'
 import { fresh, revision, setup } from './support.ts'
 
@@ -135,7 +135,7 @@ test('manual renewal keeps link expiry, guests and gameplay, and stop leaves LAN
   const denied = await http('/catalog.json', undefined, claim.cookie)
   assert.equal(denied.status, 403)
   assert.equal(denied.relay, '1')
-  assert.deepEqual(parseAdmission((await http('/admit', extra)).body), { ok: false, reason: 'offline' })
+  assert.deepEqual(parseAdmission((await http('/admit', extra)).body), { ok: false, reason: 'expired' })
   assert(!pub.output.some(m => m.type === 'internet-state' && m.state.state !== 'off'))
 })
 
@@ -149,6 +149,78 @@ test('a late renewal ends expired sharing and reports why without ending local p
   pub.receive({ type: 'internet-renew' })
   now.mock.restore()
   assert.equal((await closed)[0], sharingExpired)
-  assert.equal((await pub.next('off')).until, null)
+  const stopped = await pub.next('off')
+  assert.equal(stopped.until, null)
+  assert.equal(stopped.error, 'expired')
   assert.equal((await owner.state('playing')).match?.id, match)
+})
+
+test('operator loss interrupts the guest while direct players keep their match', async t => {
+  const { owner, code, connectRemote, pub, connect, relay, open } = await share(t)
+  const lan = await connect(undefined, revision)
+  await join(lan, code, [owner])
+  const guest = await connectRemote()
+  await join(guest, code, [owner, lan])
+  await pub.next('on', state => state.guests.includes(guest.id))
+  const match = await play([owner, lan, guest])
+  const closed = once(guest.socket, 'close')
+  await relay.close()
+  assert.equal((await closed)[0], 1012)
+  assert.equal((await pub.next('off')).error, 'unreachable')
+  let room = await state([owner, lan], 'playing')
+  if (room.disconnected.includes(guest.id)) room = await state([owner, lan], 'playing')
+  assert.equal(room.match?.id, match)
+  assert.deepEqual(room.players.map(p => p.id), [owner.id, lan.id])
+  // Sharing stays off until explicitly requested, even when the owner remains in the room.
+  pub.receive(open)
+  assert.equal((await pub.next('off')).error, 'unreachable')
+})
+
+test('leaving during a pending join revokes the guest before captain handover', async t => {
+  const { owner, code, connectRemote, pub, connect, open, claim, http } = await share(t)
+  const lan = await connect(undefined, revision)
+  await join(lan, code, [owner])
+  const guest = await connectRemote()
+  const closed = once(guest.socket, 'close')
+  owner.send({ type: 'leave' })
+  const room = await lan.state('lobby')
+  assert.equal(room.hostId, lan.id)
+  assert.deepEqual(room.players.map(p => p.id), [lan.id])
+  assert.equal((await closed)[0], sharingStopped)
+  assert.equal((await pub.next('off')).error, null)
+  assert.equal((await http('/catalog.json', undefined, claim.cookie)).status, 403)
+  pub.receive({ ...open, playerId: lan.id })
+  assert.equal((await pub.next('off')).error, 'refused')
+})
+
+test('reopening sharing on the same desktop issues fresh links and never revives old ones', async t => {
+  const { pub, open, invite, http, claim, admit } = await share(t)
+  pub.receive({ type: 'internet-close' })
+  await pub.next('off')
+  assert.equal((await http('/catalog.json', undefined, claim.cookie)).status, 403)
+  pub.receive(open)
+  const reopened = await pub.next('on')
+  assert.deepEqual([reopened.links, reopened.guests], [[], []])
+  assert.deepEqual(parseAdmission((await http('/admit', invite)).body), { ok: false, reason: 'expired' })
+  assert.equal((await http('/catalog.json', undefined, claim.cookie)).status, 403)
+  assert((await admit(await pub.invite())).cookie)
+})
+
+test('a guest already paired at link expiry can finish joining, but cannot reuse the invitation', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { owner, code, controller, open, enroll, http, admit, guest } = await setup(t)
+  const pub = controller()
+  pub.receive(enroll)
+  pub.receive(open)
+  await pub.next('on')
+  const invite = await pub.invite()
+  await pub.next('on', state => state.links.length === 1)
+  t.mock.timers.tick(linkMs - 1)
+  const claim = await admit(invite)
+  const remote = await guest({ type: 'ticket', ticket: claim.ticket })
+  t.mock.timers.tick(1)
+  await pub.next('on', state => !state.links.length && !state.guests.length)
+  await join(remote, code, [owner])
+  await pub.next('on', state => state.guests.includes(remote.id))
+  assert.deepEqual(parseAdmission((await http('/admit', invite)).body), { ok: false, reason: 'used' })
 })

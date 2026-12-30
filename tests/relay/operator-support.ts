@@ -166,7 +166,7 @@ export async function relay(t: TestContext, seats?: number) {
   async function redeem(invite: string) {
     const { status, headers, body } = await http('/admit', {
       method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin' },
-      body: JSON.stringify({ invite })
+      body: JSON.stringify({ invite, revision })
     })
     const reply = parseAdmission(body.toString())
     assert(reply)

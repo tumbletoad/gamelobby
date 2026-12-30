@@ -277,9 +277,9 @@ export function createOperator({ revision, capacity, releaseBytes, revoked }: {
     },
 
     admit(invite: string): { reply: AdmissionReply; pass?: { index: number; cookie: string } } {
-      const refuse = (reason: 'used' | 'expired' | 'offline' | 'busy') => ({ reply: { ok: false as const, reason } })
+      const refuse = (reason: 'used' | 'expired' | 'busy') => ({ reply: { ok: false as const, reason } })
       const mine = live()
-      if (!mine) return refuse('offline')
+      if (!mine) return refuse('expired')
       const slot = find(slot => same(slot.invite, invite))
       if (!slot) return refuse(mine.used.some(old => same(old, invite)) ? 'used' : 'expired')
       if (slot.link !== 'open') return refuse(slot.link === 'used' ? 'used' : 'expired')

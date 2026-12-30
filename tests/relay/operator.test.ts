@@ -395,7 +395,7 @@ test('only an enrolled desktop with this release can publish, one at a time', as
   const { invite, slot } = await twice.offer()
   twice.tell({ type: 'offer', slot })
   assert.equal(await twice.closed(), 1008)
-  assert.equal(reason((await redeem(invite)).reply), 'offline')
+  assert.equal(reason((await redeem(invite)).reply), 'expired')
 })
 
 test('a guest needs the exact origin and release, and speaks only after the desktop is there', async t => {
@@ -425,7 +425,7 @@ test('a guest needs the exact origin and release, and speaks only after the desk
   await host.settled()
 
   const headers = { Origin: origin, 'Content-Type': 'application/json' }
-  const body = JSON.stringify({ invite })
+  const body = JSON.stringify({ invite, revision })
   const admission = (more: Record<string, string>, text = body, method = 'POST') =>
     http('/admit', { method, headers: { ...headers, ...more }, body: text }).then(({ status }) => status)
   assert.equal(await admission({}, undefined, 'GET'), 405)
@@ -438,6 +438,22 @@ test('a guest needs the exact origin and release, and speaks only after the desk
   await assert.rejects(admission({}, ' '.repeat(1025)))
   assert.equal(reason((await redeem(random())).reply), 'expired')
   assert.equal(await admission({}), 200)
+})
+
+test('a stale or unstamped page cannot claim the invitation before a refresh', async t => {
+  const { publish, origin, http, redeem } = await relay(t)
+  const host = await publish()
+  const { invite } = await host.offer()
+  for (const body of [JSON.stringify({ invite }), JSON.stringify({ invite, revision: 's'.repeat(64) })]) {
+    const result = await http('/admit', {
+      method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body
+    })
+    assert.equal(result.status, 409)
+    assert.equal(result.headers['set-cookie'], undefined)
+    assert.deepEqual(JSON.parse(result.body.toString()), { ok: false, reason: 'version' })
+  }
+  const allowed = await redeem(invite)
+  assert(allowed.reply.ok && allowed.reply.revision === revision)
 })
 
 test('renewing keeps every guest and its files, but no unused link', async t => {
@@ -479,7 +495,7 @@ for (const [how, code] of [['stops', sharingStopped], ['disappears', 4002]] as c
     res.resume()
     assert.equal((await cut)[0].code, 'ECONNRESET')
     assert.equal((await http('/catalog.json', { headers: { Cookie: pass.cookie } })).status, 403)
-    assert.equal(reason((await redeem(invite)).reply), 'offline')
+    assert.equal(reason((await redeem(invite)).reply), 'expired')
     // A later lease starts empty.
     await publish()
     assert.equal(reason((await redeem(invite)).reply), 'expired')
