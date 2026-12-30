@@ -19,6 +19,7 @@ export interface Member {
   id: string
   peer?: Peer
   expiry?: NodeJS.Timeout
+  beforeLeave?(): void
   forget(): void
 }
 
@@ -121,6 +122,8 @@ export class Party {
 
   remove(member: Member) {
     const { id, peer } = member
+    // Close dependent seats before choosing the next party host.
+    member.beforeLeave?.()
     if (!this.members.delete(id)) return
     clearTimeout(member.expiry)
     member.peer = undefined

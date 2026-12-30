@@ -8,7 +8,9 @@ import {
 import { parseCommand } from './room/commands'
 import { Host, type AuthoritySource } from './room/host'
 import { badName, choice, error, Party, type Member } from './room/party'
+import { desktopMarker, publish, sameMarker, type GuestSlot, type RoomHost, type Scope } from './room/publication'
 import { allowedOrigin, link } from './room/transport'
+export type { GuestSlot, Publication, RoomHost } from './room/publication'
 
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 
@@ -20,9 +22,18 @@ function invitation(rooms: Map<string, Party>): string {
   return code
 }
 
-interface Seat { party: Party; member: Member; token: string; route: number; previous?: string }
+interface Seat {
+  party: Party
+  member: Member
+  token: string
+  route: number
+  previous?: string
+  marker?: string
+  slot?: GuestSlot
+}
 
-export function attachRooms(server: Server, catalog: Catalog, source: AuthoritySource, extraNames: readonly string[] = []) {
+export function attachRooms(server: Server, catalog: Catalog, source: AuthoritySource,
+    extraNames: readonly string[] = []): RoomHost {
   const host = new Host(source, catalog.games)
   const rooms = new Map<string, Party>()
   const sessions = new Map<string, Seat>()
@@ -42,7 +53,12 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
     verifyClient: ({ req }: { req: IncomingMessage }) => sockets.clients.size < 256 && allowedOrigin(req, extraNames)
   })
   server.on('upgrade', (request, socket, head) => {
-    sockets.handleUpgrade(request, socket, head, ws => connect(ws, request))
+    sockets.handleUpgrade(request, socket, head, ws => {
+      ws.on('error', () => ws.terminate())
+      const revision = new URLSearchParams(request.url?.split('?')[1]).get('revision')
+      if (revision !== catalog.revision) return ws.close(4001, revisionChanged)
+      connect(ws, undefined, desktopMarker(request))
+    })
   })
   const refresh = setInterval(() => {
     for (const party of rooms.values()) party.refreshPing()
@@ -51,6 +67,7 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
   server.once('close', () => {
     closed = true
     clearInterval(refresh)
+    for (const seat of sessions.values()) seat.member.beforeLeave?.()
     for (const party of rooms.values()) party.dispose()
     sessions.clear()
     pending.clear()
@@ -58,10 +75,7 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
     sockets.close()
   })
 
-  function connect(socket: WebSocket, request: IncomingMessage) {
-    socket.on('error', () => socket.terminate())
-    const revision = new URLSearchParams(request.url?.split('?')[1]).get('revision')
-    if (revision !== catalog.revision) return socket.close(4001, revisionChanged)
+  function connect(socket: WebSocket, scope?: Scope, marker?: string) {
     const route = ++nextRoute
     const peer = link(socket)
     // A recovering stream can deliver many seconds of valid input at once.
@@ -96,7 +110,10 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
       }
       const command = parseCommand(raw.toString())
       const problem = command ? receive(command) : error('Invalid request.')
-      if (problem) peer.write(problem)
+      if (problem) {
+        peer.write(problem)
+        if (scope && !seat) socket.close(1008)
+      }
     })
 
     function bind(next: Seat, used?: string) {
@@ -134,12 +151,19 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
         const previous = sessions.get(command.token) ?? pending.get(command.token)
         // A watchdog retry can overtake a delayed resume on the old uplink.
         // Until session-ack both tokens work, but only on a newer connection.
-        if (!previous || route <= previous.route) return error('Your seat expired. Join the party again.')
+        if (!previous || route <= previous.route || previous.slot !== scope?.slot ||
+            scope && !scope.resume || previous.marker && !sameMarker(previous.marker, marker)) {
+          return error('Your seat expired. Join the party again.')
+        }
         bind(previous, command.token)
         previous.party.resume(previous.member, peer)
+        scope?.bound(previous.member)
         return
       }
       if (command.type !== 'create' && command.type !== 'join') return error('Join a room first.')
+      if (scope && (scope.resume || command.type !== 'join' || rooms.get(command.code) !== scope.party)) {
+        return error('This invitation is for another party.')
+      }
       const name = command.name.trim()
       if (!validName(name)) return badName
       if (sessions.size >= 256) return error('The host is busy. Try again shortly.')
@@ -163,10 +187,26 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
           acknowledge(seat!)
           sessions.delete(seat!.token)
           if (!party.room.players.length) rooms.delete(party.room.code)
+          scope?.slot.revoke()
         }
       }
-      bind({ party, member, token: '', route })
+      bind({ party, member, token: '', route, slot: scope?.slot,
+        marker: command.type === 'create' ? marker : undefined })
       party.add(member, name, command.settings)
+      scope?.bound(member)
+    }
+  }
+
+  return {
+    publish(code, playerId, localKey, ended) {
+      const party = rooms.get(code)
+      if (closed || !party || party.room.hostId !== playerId) return
+      for (const seat of sessions.values()) {
+        const { member } = seat
+        if (seat.party !== party || member.id !== playerId || !member.peer || member.beforeLeave ||
+            !sameMarker(seat.marker, localKey)) continue
+        return publish(party, member, capacity, ended, connect)
+      }
     }
   }
 }

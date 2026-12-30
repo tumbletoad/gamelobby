@@ -107,7 +107,7 @@ export async function service(t: TestContext, source?: AuthoritySource, attach =
     }
   }
   const server = createServer()
-  attach(server, catalog, source ?? fixture)
+  const rooms = attach(server, catalog, source ?? fixture)
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   const address = server.address()
@@ -119,14 +119,15 @@ export async function service(t: TestContext, source?: AuthoritySource, attach =
     for (const socket of sockets) socket.terminate()
     await new Promise<void>(resolve => server.close(() => resolve()))
   })
-  async function connect(origin?: string, revision = catalog.revision, target = host) {
-    const socket = new WebSocket(url + '?revision=' + encodeURIComponent(revision), { origin, headers: { Host: target } })
+  async function connect(origin?: string, revision = catalog.revision, target = host, marker?: string) {
+    const headers = { Host: target, ...(marker && { 'X-GameLobby-Owner': marker }) }
+    const socket = new WebSocket(url + '?revision=' + encodeURIComponent(revision), { origin, headers })
     sockets.push(socket)
     const client = new Client(socket)
     await once(socket, 'open')
     return client
   }
-  return { connect, server, host, url, games }
+  return { connect, server, host, url, games, rooms }
 }
 
 export async function state(clients: Client[], phase: Room['phase']) {
