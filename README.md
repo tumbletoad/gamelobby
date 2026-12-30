@@ -10,13 +10,13 @@ Open the invitation in a desktop browser, choose a nickname and select **Join pa
 
 After each match you return to the same party. Every map brings its own rules, teams and objectives. Your controls stay with you when the map changes.
 
-Want to get the larger download out of the way? In a browser open **Settings → Downloads** and choose **Download** next to Arena. This saves the shared game files for this host. Only the map you play downloads when you launch. The desktop app comes with the game and maps.
+While your friends gather, select **Download now** in the browser party to save Arena and the chosen map. The size shows what you still need. To save only the common game files, use **Settings → Downloads**. Browsing maps only loads their descriptions and previews. The desktop app comes with the game and maps.
 
 ## Start a party
 
 1. Open GameLobby. Choose a nickname and select **Create party** on Arena.
 2. To invite friends on the same private network, turn on **Open to your network** in the desktop app and select **Copy link**. Use **Change map** to choose what to play. The party host sets the match rules. Everyone chooses their own team and preferences.
-3. Select **Launch**. The first round fetches the shared core and the selected map. Once everyone is ready, play starts together. For your first solo game keep the default bots.
+3. Select **Launch**. Browsers fetch any missing files for the game and the chosen map. Once everyone is ready, play starts together. For your first solo game keep the default bots.
 4. Click the game to capture the mouse. If your browser refuses, press Enter to use the free mouse controls. Move with WASD, jump with Space, slide with Left Shift, fire with the mouse, use the Ram with E and throw a charge with G. Hold Tab for standings. Press Escape for the lobby bar and **Preferences**. See [Arena's controls](https://github.com/tumbletoad/gamelobby-arena#controls).
 5. After the round, compare scores and choose **Rematch** or **Change map**. **History** keeps your last 50 completed rounds on this device. You can turn it off or clear it. **Settings → Downloads** lets you clear game files.
 

@@ -8,18 +8,31 @@ Record both Git revisions, the catalog revision in `dist/catalog.json`, OS, brow
 
 Run `npm run setup` with the lobby and Arena checkouts side by side. Use `npm run setup:desktop` for the packaged app. Check the browser host and the packaged app separately. A packaged copy contains a fixed release. Rebuilding the browser host alone can leave it on a different revision.
 
+### Check a packaged Windows host
+
+On Windows x64, run this from the GameLobby checkout with a matching Arena build. The example uses the desktop package with the optional high-resolution timer.
+
+```powershell
+node --import tsx tests/network/desktop-timer.mjs --exe "desktop/out/GameLobby-win32-x64/GameLobby.exe" --dist dist --expect-timer
+```
+
+Omit `--expect-timer` for the standard package. Repeat with `--internet` to check a profile configured for a local test operator. It publishes nothing. Check recovery and the change of party host in both runs.
+
 ## Try a game night
 
 | Try this | What to look for |
 | --- | --- |
 | Start a party in the desktop app. Invite a fresh browser on a second device. | The guest can pick a name and join without signing in. The host can tell that the guest arrived. No game package downloads just for looking at the party. |
 | Pick Sluice. Choose opposing teams. Change a rule and rebind a guest control. | Both players see the new rule. The binding stays private. The party layout and keyboard order remain familiar. Together the game and map pictures take at most half the window, including at high zoom. |
-| Launch, click into the game, move and use a pump. | Each player can tell what is loading. The round waits for the party. The first movement works without clicking twice. Both players hear and see the same pump change. |
+| Select **Download now** in the guest browser. Launch halfway through. | Only the core and Sluice transfer. Launch reuses files already arriving. The party never waits for a second copy. |
+| Click into the game, move and use a pump. | Each player can tell what is loading. The round waits for the party. The first movement works without clicking twice. Both players hear and see the same pump change. |
 | Press Escape. Open Preferences, change a control, then play again. | The cursor is usable in the lobby. The game ignores typing while a field has focus. The new control works after resuming. |
 | Interrupt one connection briefly during play. | The guest recovers the same seat. No second avatar appears. The host can keep playing. |
 | Finish the match and choose Rematch. | Players agree on winner, scores and team totals. The lobby keeps the same party. With storage available, the browser fetches no package files on rematch. |
 | Change to Heliostat. Play to the end. | The lobby replaces team choices and pump rules with individual scoring. Only the new map downloads. Watch a contested beam and check that scores change as the rules describe. |
 | Open History. Turn recording off, play again and clear the game files. | Completed rounds appear once. The opt-out sticks. Clearing downloads leaves settings and past results intact. |
+
+In another run, change maps during the download. The old map should stop, leaving verified files intact. The browser should show how much of the new choice is missing and wait for **Download now** or **Launch**. Try the core-only download in Settings too. It should leave only the selected map to fetch.
 
 Repeat with different players hosting. Try solo practice, an odd number of players and a full room. Try keyboard-only lobby navigation, dark appearance, a narrow window and 200% zoom. Ask a first-time player to describe the objective, the team of the nearest player and why the last death happened before explaining any of them.
 
@@ -33,7 +46,7 @@ Leave LAN sharing off. Compare the host and guest results, renew sharing during 
 
 ## Measure the slowest player
 
-Measure from opening the lobby or invitation through the first controllable frame. Record time spent waiting for human decisions separately. Include the countdown. Our target is under 30 seconds. Keep failures in the report. Record a cold launch, a rematch, a different map and a launch after downloading the core in advance. List actual transferred bytes as well as decoded package sizes.
+Measure from opening the lobby or invitation through the first controllable frame. Record time spent waiting for human decisions separately. Include the countdown. Our target is under 30 seconds. Keep failures in the report. Record a cold launch, a rematch, a different map and launches after saving just the core or the whole selection in advance. List actual transferred bytes as well as decoded package sizes.
 
 The browser test starts its clock as the host opens the first page. It includes creating the party and joining the other players. For the first map it records three times at the guest. The script sees **Go**, waits for a live host update and presses forward. It records the outgoing command and then the first later update that acknowledges that command and places the guest at least two centimetres away horizontally. With `--delay`, that update must cross the return delay too. These measurements include the test driver’s response time. They cannot tell you when the player first sees the movement on their display.
 
