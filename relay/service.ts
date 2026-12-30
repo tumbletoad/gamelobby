@@ -73,17 +73,19 @@ export async function listenRelay(root: URL, { origin, bind, key, certificate, p
   const operator = createOperator({
     revision: catalog.revision, capacity, releaseBytes,
     revoked() {
-      for (const [res, { cookies }] of downloads) if (!visitor(cookies)) res.destroy()
+      for (const [res, { cookies }] of downloads) if (!visitors(cookies).length) res.destroy()
     }
   })
   let host = ''
   let closing: Promise<void> | undefined
 
-  function visitor(cookies = '') {
+  function visitors(cookies = '') {
+    const live: Slot[] = []
     for (const [, index, cookie] of cookies.matchAll(/(?<=^|; )__Host-guest-(\d{1,2})=([\w-]{43})(?=;|$)/g)) {
       const slot = operator.visitor(Number(index), cookie)
-      if (slot) return slot
+      if (slot) live.push(slot)
     }
+    return live
   }
 
   function handle(req: IncomingMessage, res: ServerResponse) {
@@ -96,14 +98,16 @@ export async function listenRelay(root: URL, { origin, bind, key, certificate, p
     if (url === '/admit') return void admit(req, res, source).catch(() => res.destroy())
     if (method !== 'GET' && method !== 'HEAD') return deny(res, 405)
     if (headers['transfer-encoding'] !== undefined || Number(headers['content-length'] ?? 0)) return deny(res, 400)
-    const slot = publicPaths.includes(url) ? undefined : visitor(headers.cookie)
-    if (!slot && !publicPaths.includes(url)) return deny(res, 403)
+    const guests = publicPaths.includes(url) ? undefined : visitors(headers.cookie)
+    if (guests?.length === 0) return deny(res, 403)
     if (!Object.hasOwn(routes, url)) return deny(res, 404)
     const cost = method === 'GET' ? routes[url].bytes : 0
-    if (slot) {
-      // Browsers open at most six connections here. More would only hold files open.
-      const busy = [...downloads.values()].filter(download => download.slot === slot).length >= 12
-      if (busy || !slot.assets(cost)) return deny(res, 429)
+    if (guests) {
+      // Tabs share cookies. Charge one live seat that can cover the entire request.
+      const active = new Map<Slot, number>()
+      for (const { slot } of downloads.values()) active.set(slot, (active.get(slot) ?? 0) + 1)
+      const slot = guests.find(guest => (active.get(guest) ?? 0) < 12 && guest.assets(cost))
+      if (!slot) return deny(res, 429)
       downloads.set(res, { cookies: headers.cookie!, slot })
       res.once('close', () => downloads.delete(res))
     } else if (!source.bytes(cost) || !publicBytes(cost)) return deny(res, 429)

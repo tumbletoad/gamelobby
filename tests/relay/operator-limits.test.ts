@@ -206,6 +206,23 @@ test('a guest who keeps coming back cannot flood the desktop that everyone share
   assert.equal(await calm.pipe.text(), 'calm')
 })
 
+test('four guest tabs sharing cookies can each download a cold release', async t => {
+  const { publish, seat, http } = await relay(t, 5)
+  const host = await publish()
+  const guests = []
+  for (let i = 0; i < 4; i++) guests.push(await seat(host))
+  const now = performance.now()
+  t.mock.method(performance, 'now', () => now)
+  const headers = { Cookie: guests.map(({ pass }) => pass.cookie).join('; ') }
+  const results = await Promise.all(guests.map(async () => (await http(large, { headers })).status))
+  assert.deepEqual(results, [200, 200, 200, 200])
+  // Pool only the live allowances. Revoking the others cannot refill the first.
+  for (const { slot } of guests.slice(1)) host.tell({ type: 'revoke', slot })
+  await host.settled()
+  assert.equal((await http(large, { headers })).status, 429)
+  assert.equal((await http('/catalog.json', { headers })).status, 200)
+})
+
 test('guessing links and downloading without end both run into a limit', async t => {
   const { publish, seat, redeem, http } = await relay(t)
   const host = await publish()
