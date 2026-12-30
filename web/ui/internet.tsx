@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Internet } from '../../desktop/bridge'
 import type { Lobby } from '../lobby'
 import { Confirm } from './confirm'
@@ -12,11 +12,12 @@ const troubles: Record<NonNullable<Internet['error']>, (host: string) => string>
   unreachable: host => `No answer from ${host}.`,
   refused: host => `${host} did not accept this party.`,
   version: host => `${host} runs a different version of GameLobby.`,
-  busy: host => `${host} has no room right now. Try again later.`
+  busy: host => `${host} has no room right now. Try again later.`,
+  expired: () => 'The time for sharing ran out. Turn it on again to invite more friends.'
 }
 const answers = {
   '': '', copied: '',
-  busy: 'There are too many unused links. Wait until one is used or expires.',
+  busy: 'There is no room for another link right now. Try again in a moment.',
   unreachable: 'No link was made. Try again.'
 }
 
@@ -38,6 +39,18 @@ export function useEnding(internet: Internet | null): string {
   return until !== null && until - now < soon ? clock.format(until) : ''
 }
 
+/** Leaves once there is time again. A player who was on it stays in the same panel or page. */
+export function Renew({ lobby }: { lobby: Lobby }) {
+  const box = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const own = box.current!
+    return () => {
+      if (own.contains(document.activeElement)) (own.closest<HTMLElement>('.sheet') ?? document.querySelector('h1'))?.focus({ preventScroll: true })
+    }
+  }, [])
+  return <span ref={box}><Button onClick={lobby.renewInternet}>Renew for two hours</Button></span>
+}
+
 /** The host's way to end it, or to add time, while a round runs. */
 export function InternetSharing({ lobby, internet }: { lobby: Lobby; internet: Internet }) {
   const ending = useEnding(internet)
@@ -47,7 +60,7 @@ export function InternetSharing({ lobby, internet }: { lobby: Lobby; internet: I
       <header><h3>Internet sharing</h3></header>
       <p class="note">{until !== null && `Open until ${clock.format(until)}. `}{leaving}</p>
       <div class="row">
-        {ending && <Button onClick={lobby.renewInternet}>Renew for two hours</Button>}
+        {ending && <Renew lobby={lobby} />}
         <Confirm ask={length ? `Disconnect ${length} ${length === 1 ? 'friend' : 'friends'}?` : 'Stop sharing now?'} onConfirm={() => lobby.openInternet(false)}>
           Stop internet sharing
         </Confirm>

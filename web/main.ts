@@ -22,6 +22,8 @@ async function open() {
   if (!link) {
     window.addEventListener('hashchange', take)
     start = await fetchCatalog().finally(() => window.removeEventListener('hashchange', take))
+    // The answer can arrive before the news of a link that is already there.
+    take()
   }
   const { catalog, relay } = start
   let queued = false

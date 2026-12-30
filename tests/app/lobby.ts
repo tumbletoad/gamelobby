@@ -212,6 +212,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     await button(page, 'Leave').click()
     await button(page, 'Leave the party?').click()
     await page.goto(link)
+    await button(page, 'Join party').waitFor()
     await page.reload()
     await button(page, 'Join party').click()
     await page.waitForTimeout(150)
@@ -509,7 +510,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     await page.locator('.status').getByText('Hosting on this computer, open to the internet').waitFor()
     await page.evaluate(() => { (window as unknown as { answer: string }).answer = 'busy' })
     await button(page, 'Copy one-use link').click()
-    await page.getByText('too many unused links').waitFor()
+    await page.getByText('no room for another link').waitFor()
     await page.evaluate(() => { (window as unknown as { answer: string }).answer = 'copied' })
     await button(page, 'Copy one-use link').click()
     await button(page, 'Copied').waitFor()
@@ -524,10 +525,11 @@ const scenarios: Record<string, () => Promise<void>> = {
     await page.getByText(/Internet sharing ends at \d\d:\d\d\./).waitFor()
     assert.equal(await button(page, 'Launch').isEnabled(), true)
     assert.equal((await calls()).length, 1)
-    await renew.click()
+    await renew.press('Enter')
     assert.deepEqual((await calls()).slice(1), ['renew'])
     await tell({ state: 'on', until: Date.now() + two })
     await renew.waitFor({ state: 'detached' })
+    assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'H1', 'the keyboard stays on the page')
     // A desktop app that joined somebody's party has nothing to open.
     const friend = await context.newPage()
     await friend.goto(base)
@@ -550,9 +552,10 @@ const scenarios: Record<string, () => Promise<void>> = {
     const before = (await calls()).length
     await button(page, 'Preferences').click()
     const sharing = page.getByRole('region', { name: 'Internet sharing' })
-    await sharing.getByRole('button', { name: 'Renew for two hours' }).click()
+    await sharing.getByRole('button', { name: 'Renew for two hours' }).press('Enter')
     await tell({ state: 'on', until: Date.now() + two, guests: [self] })
     await sharing.getByRole('button', { name: 'Renew for two hours' }).waitFor({ state: 'detached' })
+    assert.equal(await page.evaluate(() => document.activeElement?.className), 'sheet')
     await sharing.getByRole('button', { name: 'Stop internet sharing' }).click()
     assert.deepEqual((await calls()).slice(before), ['renew'], 'the first press only asks')
     await sharing.getByRole('button', { name: 'Disconnect 1 friend?' }).click()
@@ -567,6 +570,8 @@ const scenarios: Record<string, () => Promise<void>> = {
     assert.equal(await renew.count(), 0)
     await tell({ state: 'off', error: 'unreachable' })
     await page.getByRole('alert').filter({ hasText: 'No answer from relay.example.' }).waitFor()
+    await tell({ state: 'off', error: 'expired' })
+    await page.getByRole('alert').filter({ hasText: 'The time for sharing ran out.' }).waitFor()
     assert.equal(await toggle.isChecked(), false)
     // Leaving ends it, whatever else happens.
     await tell({ state: 'on', until: Date.now() + two })
@@ -597,7 +602,7 @@ const scenarios: Record<string, () => Promise<void>> = {
       const { pathname } = new URL(route.request().url())
       asked.push(pathname)
       if (pathname === '/admit') {
-        assert.deepEqual(route.request().postDataJSON(), { invite: expected })
+        assert.deepEqual(route.request().postDataJSON(), { invite: expected, revision })
         admitted = 'code' in answer
         return route.fulfill({ json: answer })
       }
@@ -671,9 +676,11 @@ const scenarios: Record<string, () => Promise<void>> = {
     await heading(page, 'Ask for a new link').waitFor()
     assert.equal(await button(page, 'Create party').count(), 0)
     const paste = (hash: string) => page.evaluate(hash => { location.hash = hash }, hash)
+    await page.evaluate(() => { document.title = 'Before' })
     await paste('#guest=' + secret('c'))
     await heading(page, 'You are invited').waitFor()
     assert.equal(page.url(), relay + '/')
+    assert.notEqual(await page.title(), 'Before', 'a new link starts with a new page')
     assert.equal(await active(), 'player-name', 'the keyboard follows to the new invitation')
     // Stopping also ends a link that has no seat yet.
     stopped = true
@@ -693,6 +700,40 @@ const scenarios: Record<string, () => Promise<void>> = {
     start()
     await heading(page, 'You are invited').waitFor()
     expected = secret('e')
+    await join.click()
+    await heading(page, "Jip's party").waitFor()
+    // One that arrives together with the operator's first answer counts too.
+    await page.addInitScript(() => {
+      const late = sessionStorage.getItem('late')
+      sessionStorage.removeItem('late')
+      const { fetch } = globalThis
+      if (late) globalThis.fetch = async (...request) => {
+        const response = await fetch(...request)
+        location.hash = late
+        return response
+      }
+    })
+    admitted = false
+    await page.evaluate(late => { sessionStorage.setItem('late', late) }, '#guest=' + secret('g'))
+    await page.reload()
+    await heading(page, 'You are invited').waitFor()
+    assert.equal(page.url(), relay + '/')
+    // The operator updates while a page with an unused link is open. The link survives the new page.
+    expected = secret('f')
+    const renewed = async (action: () => Promise<void>) => {
+      await page.evaluate(() => { document.title = 'Before' })
+      await action()
+      await page.waitForFunction(() => document.title !== 'Before')
+    }
+    // Both pages show the same invitation, so wait for the new one.
+    await renewed(() => paste('#guest=' + expected))
+    await heading(page, 'You are invited').waitFor()
+    const good = answer
+    answer = { ok: false, reason: 'version' }
+    await renewed(() => join.click())
+    answer = good
+    await heading(page, 'You are invited').waitFor()
+    assert.equal(page.url(), relay + '/')
     await join.click()
     await heading(page, "Jip's party").waitFor()
     // The same link pasted into a lobby says what to do with it.
@@ -777,6 +818,16 @@ const scenarios: Record<string, () => Promise<void>> = {
 
   async refusals() {
     const page = await open()
+    // The host updates between the page and its list of games.
+    await page.route('**/catalog.json', async route => {
+      const catalog = await (await route.fetch()).json()
+      await route.fulfill({ json: { ...catalog, revision: 'x'.repeat(64) } })
+    })
+    await page.reload()
+    await page.getByText('The host runs another version.').waitFor()
+    await page.unroute('**/catalog.json')
+    await button(page, 'Try again').click()
+    await heading(page, 'Games').waitFor()
     await button(page, 'Create party').first().click()
     await page.getByText('Friends need a name to recognise you.').waitFor()
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'player-name')

@@ -1,4 +1,5 @@
 import { protocolVersion, type Catalog } from '../sdk/index'
+import { shellRevision } from './release'
 
 /** What a page knows before a relay lets it in. */
 export const noGames: Catalog = { protocolVersion, revision: '', games: [] }
@@ -12,6 +13,7 @@ export async function fetchCatalog(): Promise<{ catalog: Catalog; relay: boolean
     throw new Error(`The host answered ${response.status}.`)
   }
   const catalog: Catalog = await response.json()
-  if (catalog.protocolVersion !== protocolVersion) throw new Error('The host runs another version. Reload to update.')
+  // The host can update between this page and this answer.
+  if (catalog.protocolVersion !== protocolVersion || shellRevision && shellRevision !== catalog.revision) throw new Error('The host runs another version. Reload to update.')
   return { catalog, relay }
 }

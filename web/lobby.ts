@@ -57,7 +57,6 @@ const refusals = {
   used: 'Somebody already used this link.',
   expired: 'This link has expired.',
   offline: 'The party did not answer. Try again in a moment.',
-  version: 'Your friend runs a different version of GameLobby.',
   busy: 'It is busy right now. Try again in a moment.'
 }
 
@@ -90,7 +89,7 @@ export class Lobby {
   private hostOrigin = location.origin
 
   /** A page from a relay passes the secret of its link, or an empty text when it has none. */
-  constructor(catalog: Catalog, private readonly changed: () => void, private link?: string) {
+  constructor(catalog: Catalog, private readonly changed: () => void, private readonly link?: string) {
     const desktop = window.gamelobby ?? null
     const guest = link === undefined ? null : { host: location.host, used: !link }
     // A relay takes one-use links only. Anything else in its address means nothing.
@@ -102,11 +101,10 @@ export class Lobby {
     }
     window.addEventListener('hashchange', () => {
       if (guest) {
-        const link = guestLink(location.hash)
-        if (!link) return location.hash && history.replaceState(null, '', location.pathname)
-        this.leave()
-        this.link = link
-        return this.set({ guest: { ...guest, used: false } })
+        // The operator may have moved to another build since this page opened. Start with the page that is there now.
+        if (guestLink(location.hash)) location.reload()
+        else if (location.hash) history.replaceState(null, '', location.pathname)
+        return
       }
       const code = codeIn(location.hash)
       if (!code || code === this.state.room?.code) return
@@ -317,6 +315,11 @@ export class Lobby {
     const answer = await redeem(this.link ?? '')
     if (attempt !== this.attempt) return
     if (!answer.ok) {
+      // The operator updated since this page opened. The link is still good, so begin again with it.
+      if (answer.reason === 'version') {
+        history.replaceState(null, '', '#guest=' + this.link)
+        return location.reload()
+      }
       const { guest } = this.state
       const over = answer.reason === 'used' || answer.reason === 'expired'
       return this.set({ link: 'offline', problem: refusals[answer.reason], guest: guest && { ...guest, used: over } })

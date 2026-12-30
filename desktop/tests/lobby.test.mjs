@@ -23,6 +23,7 @@ test('recovers from crashes, then explains and restarts on request', async t => 
   t.after(() => app.stop())
   let { page } = await app.attach()
   const home = page.url()
+  const [{ id }] = await app.targets()
   await page.evaluate(() => {
     window.kept = true
     window.socket = new WebSocket('ws://' + location.host + '/ws?revision=fixture-1')
@@ -38,7 +39,7 @@ test('recovers from crashes, then explains and restarts on request', async t => 
   await until('the lobby to return', () => served(page))
   assert.deepEqual(await page.evaluate(() => [window.kept, socket.readyState, location.href]), [true, 3, home])
   for (let i = 0; i < 3; i++) await crash()
-  await until('the status page', async () => (await app.targets()).some(target => target.url.startsWith('data:')))
+  await until('the status page', async () => (await app.targets()).some(target => target.id === id && target.url.startsWith('data:')))
   // Playwright can wait forever for the game's frame that went down with the server. A new connection sees the page as it is.
   await app.browser.close()
   ;({ page } = await app.attach())

@@ -8,7 +8,7 @@ import { Confirm } from './confirm'
 import { Button, DeviceFields, Fields, Notice, Segments, Switch } from './controls'
 import { PartyDownload } from './downloads'
 import { players as playerCount } from './games'
-import { InternetInvite, useEnding } from './internet'
+import { InternetInvite, Renew, useEnding } from './internet'
 import { MapPicker } from './maps'
 import { Name } from './preferences'
 import { Results, sameSetup, verdict } from './results'
@@ -68,7 +68,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
       <footer class="launch">
         {problem ? <Notice text={problem} onClose={lobby.dismiss} /> : <p role="status">{status}</p>}
         {ending && (
-          <p class="ending">Internet sharing ends at {ending}. <button type="button" class="reset" onClick={lobby.renewInternet}>Renew for two hours</button></p>
+          <p class="ending">Internet sharing ends at {ending}. <Renew lobby={lobby} /></p>
         )}
         <div class="row">
           {!state.guest && <Button kind="quiet" icon="party" class="to-invite" onClick={showInvite}>Invite</Button>}
