@@ -40,6 +40,8 @@ export async function stage(lobby, out, { add = copy, timer = null } = {}) {
   await build({ ...shared, entryPoints: [join(root, 'src/preload.ts')], outfile: join(out, 'preload.cjs'), format: 'cjs' })
   await add(lobby, join(out, 'lobby'))
   await cp(join(root, 'icon/icon.png'), join(out, 'icon.png'))
+  // Electron brings the notices for itself and Chromium, beside the program.
+  await cp(join(root, '../LICENSE'), join(out, 'LICENSE'))
   const { name, productName, version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
   await writeFile(join(out, 'package.json'), JSON.stringify({ name, productName, version, type: 'module', main: 'main.mjs' }))
 }
