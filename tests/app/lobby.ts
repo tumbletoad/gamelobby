@@ -735,6 +735,15 @@ const scenarios: Record<string, () => Promise<void>> = {
     catalogue = new Promise(resolve => { start = resolve })
     await page.goto(relay + '/#join=AAAABBBB')
     await page.reload()
+    await paste('#guest=' + secret('d'))
+    await page.waitForFunction(() => !location.hash)
+    await paste('#guest=short')
+    start()
+    await heading(page, 'Ask for a new link').waitFor()
+    assert.equal(await join.count(), 0)
+    catalogue = new Promise(resolve => { start = resolve })
+    await page.goto(relay + '/#join=AAAABBBB')
+    await page.reload()
     for (const letter of ['d', 'e']) {
       await paste('#guest=' + secret(letter))
       await page.waitForFunction(() => !location.hash)
@@ -1014,6 +1023,12 @@ const scenarios: Record<string, () => Promise<void>> = {
     await button(guest, 'Leave').click()
     await guest.locator('.matchbar h1').click()
     await button(guest, 'Leave').waitFor(soon)
+    // The press that withdraws a question still reaches what it was meant for.
+    await button(guest, 'Leave').click()
+    await button(guest, 'Preferences').click()
+    await guest.getByRole('complementary', { name: 'Preferences' }).waitFor(soon)
+    await button(guest, 'Leave').waitFor(soon)
+    await button(guest, 'Close').click()
 
     // The browser asks before a reload ends the round here. After that only the next round is open.
     const asked: string[] = []

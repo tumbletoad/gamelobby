@@ -22,7 +22,8 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
   const map = findMap(catalog, room)
   if (!game || !map) return <Notice text="This party plays something your version does not have. Reload GameLobby." />
 
-  const caution = inputCaution(game)
+  // Whoever finished a round here knows how to play.
+  const caution = room.result?.match.players.some(player => player.id === selfId) ? '' : inputCaution(game)
   const result = view === 'result' ? room.result : null
   const isHost = room.hostId === selfId
   const host = room.players.find(player => player.id === room.hostId)

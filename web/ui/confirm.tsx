@@ -23,12 +23,17 @@ export function Confirm({ ask, onConfirm, children, icon, kind, label, disabled 
       event.stopPropagation()
       forget()
     }
-    const moved = ({ target }: FocusEvent) => { if (!(target as Node).contains(button.current)) forget() }
-    const pressed = ({ target }: PointerEvent) => { if (!button.current?.contains(target as Node)) forget() }
+    // The shorter label moves its neighbours. A press on one of them has to reach it first.
+    let pressed = false
+    const press = ({ target }: PointerEvent) => { pressed = !button.current?.contains(target as Node) }
+    const release = () => { if (pressed) setTimeout(forget) }
+    const moved = ({ target }: FocusEvent) => { if (!pressed && !(target as Node).contains(button.current)) forget() }
     const listeners = new AbortController(), { signal } = listeners
     window.addEventListener('keydown', escape, { capture: true, signal })
     window.addEventListener('focusin', moved, { signal })
-    window.addEventListener('pointerdown', pressed, { capture: true, signal })
+    window.addEventListener('pointerdown', press, { capture: true, signal })
+    window.addEventListener('pointerup', release, { capture: true, signal })
+    window.addEventListener('pointercancel', release, { capture: true, signal })
     window.addEventListener('blur', forget, { signal })
     return () => { clearTimeout(timer); listeners.abort() }
   }, [asking])

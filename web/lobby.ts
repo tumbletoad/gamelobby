@@ -107,9 +107,10 @@ export class Lobby {
   /** A page from a relay passes the secret of its link, or an empty text when it has none. */
   constructor(catalog: Catalog, private readonly changed: () => void, private readonly link?: string, updated = false) {
     const desktop = window.gamelobby ?? null
-    const guest = link === undefined ? null : { host: location.host, used: !link }
+    const broken = isCutOff(location.hash, link !== undefined)
+    // A broken link can arrive while the page starts. It replaces the one before it here too.
+    const guest = link === undefined ? null : { host: location.host, used: !link || broken }
     const invited = guest ? '' : codeIn(location.hash)
-    const broken = isCutOff(location.hash, !!guest)
     // A relay takes one-use links only. Anything else in its address means nothing.
     if (guest && location.hash || broken) history.replaceState(null, '', location.pathname)
     this.state = {
