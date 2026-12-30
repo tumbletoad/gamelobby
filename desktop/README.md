@@ -44,7 +44,7 @@ The tests need no lobby build and no Arena. They use `playwright-core` and `ws` 
 
 | Variable | Use |
 |---|---|
-| `GAMELOBBY_HIDDEN=1` | Never show the window or enter fullscreen |
+| `GAMELOBBY_HIDDEN=1` | Never show the window, enter fullscreen or open a browser |
 | `GAMELOBBY_PORT` | Lobby port. Default 4200, then 4202, 4203 or any free port |
 | `GAMELOBBY_SHARE_PORT`, `GAMELOBBY_SHARE_HOST` | Where sharing listens. Default 4201 on all IPv4 interfaces |
 
@@ -52,7 +52,7 @@ The tests need no lobby build and no Arena. They use `playwright-core` and `ws` 
 
 1. Create a party and turn on **Open to your network**. The first time, Windows may ask whether GameLobby may use the network. Allow it for private networks only.
 2. Send the link from **Copy link**. It holds this computer's address, for example `http://192.168.1.20:4201/#join=ABCDEFGH`.
-3. A friend on the same network opens the link in a browser, with nothing to install. Or they paste the whole link under **Join a friend** in their own app, which needs the same build.
+3. A friend on the same network opens the link in a browser, with nothing to install. Or they paste the whole link under **Join a friend** in their own app, which needs the same build with the same games. If it differs, the app says so and offers **Open in browser**, where the party works with the host's own files.
 
 A browser on such a link has no WebGPU, because plain HTTP is not a [secure context](https://developer.mozilla.org/en-US/docs/Web/API/GPU). Games then use WebGL 2. The desktop app has both.
 
@@ -76,7 +76,7 @@ A party you made then shows **Invite over the internet**. Each **Copy one-use li
 
 - **The window only shows this computer's lobby.** The page and every game come from `http://127.0.0.1`. A friend's host supplies messages, never code. Other navigation, popups and requests are refused.
 - **The server listens on loopback.** Sharing opens a separate listener that forwards TCP to it. Turning it off stops new connections and keeps current ones, so remove a player to end theirs. It is plain HTTP and by default open on every IPv4 network of the computer, so share only when you trust them all.
-- **One friend at a time.** The app reads `/catalog.json` from the host in an invitation without following redirects and compares the revision. Only then may the page open `/ws` on that host. A document's policy cannot change after it loads, so it admits `ws:` and `wss:`, and the main process refuses every address but the friend's. Leaving or reloading ends the permission. The comparison shows that both sides run the same build. It does not prove who answers, so only open invitations from people you trust.
+- **One friend at a time.** The app reads `/catalog.json` from the host in an invitation without following redirects and compares the revision. Only then may the page open `/ws` on that host. A document's policy cannot change after it loads, so it admits `ws:` and `wss:`, and the main process refuses every address but the friend's. Leaving or reloading ends the permission. The comparison shows that both sides run the same build. It does not prove who answers, so only open invitations from people you trust. If the builds differ, the page may ask to open the invitation in the system browser. It cannot name an address: the main process opens only the one it just checked.
 - **A relay sees what passes.** Its operator can read names, IP addresses and match data, and both sides read that before they start. The key stays in the main process and the server. The page never sees the key or a link, and a link goes only to the clipboard. Only the app's own page can open a party to a relay, never a guest on the network.
 - **Games get nothing.** The bridge exists only in the page itself. The main process checks the sender and the arguments of each call. Of all web permissions only pointer lock and fullscreen are granted. The app takes WebRTC away from the page and the game, because a policy cannot forbid it and it opens ports on the network. This prevents accidents, not intent: a game could still reach it through a blank frame of its own, and in a browser it is simply there. Only include games you reviewed.
 - **Packages resist tampering.** The [fuses](https://www.electronjs.org/docs/latest/tutorial/fuses) turn off `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS` and `--inspect`. [ASAR integrity](https://www.electronjs.org/docs/latest/tutorial/asar-integrity) covers the app and the lobby on Windows and macOS. Builds are not signed, and someone who controls your account can still replace the whole folder or attach a debugger to the page.

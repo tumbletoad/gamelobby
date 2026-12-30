@@ -1,7 +1,7 @@
 import { useRef, useState } from 'preact/hooks'
 import type { Game } from '../../sdk/index'
 import { validName } from '../../shared/protocol'
-import type { Lobby, State } from '../lobby'
+import { otherBuild, type Lobby, type State } from '../lobby'
 import { inputCaution, megabytes, playedWith } from '../rules'
 import { Button, Facts, Notice } from './controls'
 import { disclosure } from './internet'
@@ -13,11 +13,12 @@ export function players({ minPlayers: min, maxPlayers: max }: { minPlayers: numb
 }
 
 export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
-  const { catalog: { games }, profile, problem, link, room, invited, guest } = state
+  const { catalog: { games }, profile, problem, link, room, invited, guest, elsewhere } = state
   const [chosen, setChosen] = useState(games[0]?.id)
   const [invitation, setInvitation] = useState('')
   const [nameless, setNameless] = useState(false)
   const nameField = useRef<HTMLInputElement>(null)
+  const invitationField = useRef<HTMLInputElement>(null)
   const mapsTitle = useRef<HTMLHeadingElement>(null)
   const game = games.find(({ id }) => id === chosen) ?? games[0]
   const busy = link === 'connecting' || (!!room && link !== 'online')
@@ -27,6 +28,11 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
     setNameless(missing)
     if (missing) nameField.current?.focus()
     else action()
+  }
+  async function openInvite() {
+    if (await lobby.openInvite()) return
+    invitationField.current?.focus()
+    invitationField.current?.select()
   }
   const create = (gameId: string, mapId: string) => room
     ? (lobby.send({ type: 'select', gameId, mapId }), lobby.show('party'))
@@ -72,15 +78,17 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
   return (
     <div class="scroll"><div class="page">
       <h1 tabIndex={-1}>Games</h1>
-      {problem && <Notice text={problem} onClose={lobby.dismiss} />}
+      {problem && <Notice text={problem} onClose={lobby.dismiss}>
+        {elsewhere && problem === otherBuild(elsewhere) && <Button onClick={() => void openInvite()}>Open in browser</Button>}
+      </Notice>}
       {!room && (
         <div class="entrance">
           {name}
           <form class="entry" onSubmit={event => { event.preventDefault(); named(() => void lobby.join(invitation)) }}>
             <label for="invitation">Join a friend</label>
             <div class="row">
-              <input id="invitation" class="field" autocomplete="off" spellcheck={false} placeholder="Invitation link"
-                value={invitation} onInput={event => setInvitation(event.currentTarget.value)} />
+              <input id="invitation" ref={invitationField} class="field" autocomplete="off" spellcheck={false} placeholder="Invitation link"
+                value={invitation} onInput={event => { setInvitation(event.currentTarget.value); lobby.redraft() }} />
               <Button disabled={busy || !invitation.trim()}>Join</Button>
             </div>
           </form>

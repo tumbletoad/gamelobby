@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { lanNetworks } from '../../shared/addresses.ts'
-import { parseInvite } from '../src/invite.ts'
+import { createHandover, parseInvite } from '../src/invite.ts'
 import { choices, reach } from '../src/networks.ts'
 import { placement } from '../src/placement.ts'
 
@@ -9,6 +9,20 @@ test('reads an invitation', () => {
   assert.deepEqual(parseInvite(' http://192.168.1.20:4200/#join=ABCDEFGH\n'), { origin: 'http://192.168.1.20:4200', code: 'ABCDEFGH' })
   assert.deepEqual(parseInvite('https://play.example/#join=abcd2345'), { origin: 'https://play.example', code: 'ABCD2345' })
   assert.deepEqual(parseInvite('http://[fd00::1]:4200/#join=ABCDEFGH'), { origin: 'http://[fd00::1]:4200', code: 'ABCDEFGH' })
+})
+
+test('hands only the offered invitation to the browser, and says when none opened', async () => {
+  const opened = []
+  let fail = false
+  const browser = createHandover(async link => { opened.push(link); if (fail) throw new Error('No application is associated.') })
+  assert.equal(await browser.open('https://example.com/'), false)
+  browser.offer(parseInvite(' HTTP://Play.Example:80/#join=abcd2345\n'))
+  assert.equal(await browser.open('https://example.com/'), true)
+  fail = true
+  assert.equal(await browser.open(), false)
+  browser.offer(null)
+  assert.equal(await browser.open(), false)
+  assert.deepEqual(opened, ['http://play.example/#join=ABCD2345', 'http://play.example/#join=ABCD2345'])
 })
 
 test('refuses anything else', () => {

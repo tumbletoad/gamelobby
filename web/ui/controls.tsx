@@ -34,7 +34,7 @@ export function Button({ children, icon, kind = 'plain', label, hint, id, disabl
 export const Facts = ({ items }: { items: (string | undefined)[] }) =>
   <p class="facts">{items.map(item => item && <span key={item}>{item}</span>)}</p>
 
-export function Notice({ text, mistake = true, onClose }: { text: string; mistake?: boolean; onClose?: () => void }) {
+export function Notice({ text, mistake = true, children, onClose }: { text: string; mistake?: boolean; children?: ComponentChildren; onClose?: () => void }) {
   const box = useRef<HTMLDivElement>(null)
   const before = useRef<HTMLElement | null>(null)
   // The button leaves with the notice. Go back to where the player came from, or to the start of the panel.
@@ -49,6 +49,7 @@ export function Notice({ text, mistake = true, onClose }: { text: string; mistak
     <div ref={box} class={mistake ? 'notice wrong' : 'notice'} role={mistake ? 'alert' : 'status'}
       onFocusIn={event => { if (event.relatedTarget instanceof HTMLElement) before.current = event.relatedTarget }}>
       <Icon name={mistake ? 'warning' : 'info'} /><p>{text}</p>
+      {children}
       {onClose && <Button kind="quiet" icon="close" label="Dismiss" onClick={close} />}
     </div>
   )

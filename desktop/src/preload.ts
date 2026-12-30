@@ -24,6 +24,8 @@ const bridge: DesktopBridge = {
   } satisfies DesktopBridge['internet'] },
   resolveInvite: text => ipcRenderer.invoke('resolve-invite', text),
   leaveHost: () => ipcRenderer.invoke('leave-host'),
+  // Only right after a press. The page cannot reach this copy of the check.
+  openInvite: async () => navigator.userActivation.isActive && ipcRenderer.invoke('open-invite'),
   copy: text => ipcRenderer.invoke('copy', text),
   setTheme: theme => ipcRenderer.send('set-theme', theme),
   setPlaying: (playing, fullscreen) => ipcRenderer.send('set-playing', playing, fullscreen)

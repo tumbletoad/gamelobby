@@ -91,6 +91,9 @@ function measure() {
       lost.push('a clear row for ' + row.textContent)
     }
   }
+  // Cards beside each other keep every line of one kind level.
+  const cards = [...scope.querySelectorAll('.game')].map(card => [card.offsetTop, [...card.querySelectorAll('.tag, h2, h2 + p, .facts, .row')].map(line => Math.round(line.getBoundingClientRect().top))])
+  if (cards.some(([top, lines]) => cards.some(([other, others]) => top === other && String(lines) !== String(others)))) lost.push('the cards level')
   // The last row of a result comes out from under the launch bar.
   const last = scope.querySelector('.scores tbody:last-child tr:last-child')
   if (last) {
@@ -123,7 +126,7 @@ const sizes = { desktop: [1280, 800], minimum: [720, 540], wide: [2560, 1300], p
 const browser = await launch()
 const faults = []
 try {
-  const names = only ?? ['games', 'games-desktop', 'history', 'history-empty', 'shelf', 'party-shelf', 'newcomer', 'invited', 'settings', 'settings-saving', 'settings-failed', 'party-alone', 'party-networks', 'party-teams', 'guest-link', 'guest-used', 'guest-party', 'internet-off', 'internet-on', 'internet-ending', 'party-uneven', 'party-uneven-guest', 'party-uneven-problem', 'party-uneven-filled', 'party-full', 'party-guest', 'party-one-bot', 'party-no-bots', 'party-saving', 'party-saving-other', 'party-saving-game', 'party-saving-failed', 'party-problem', 'guest-lost', 'games-lost', 'match-four', 'match-names', 'match-bots', 'match-duel', 'party-words', 'results-bot', 'results-names', 'match-practice', 'match-interrupted', 'results-practice',
+  const names = only ?? ['games', 'games-desktop', 'games-other-build', 'history', 'history-empty', 'shelf', 'party-shelf', 'newcomer', 'invited', 'settings', 'settings-saving', 'settings-failed', 'party-alone', 'party-networks', 'party-teams', 'guest-link', 'guest-used', 'guest-party', 'internet-off', 'internet-on', 'internet-ending', 'party-uneven', 'party-uneven-guest', 'party-uneven-problem', 'party-uneven-filled', 'party-full', 'party-guest', 'party-one-bot', 'party-no-bots', 'party-saving', 'party-saving-other', 'party-saving-game', 'party-saving-failed', 'party-problem', 'guest-lost', 'games-lost', 'match-four', 'match-names', 'match-bots', 'match-duel', 'party-words', 'results-bot', 'results-names', 'match-practice', 'match-interrupted', 'results-practice',
     'party-solo', 'party-unable', 'party-lost', 'results-teams', 'results-rotated', 'results-solo', 'loading', 'loading-desktop', 'loading-preparing', 'loading-unmeasured', 'loading-last', 'waiting', 'match', 'match-solo', 'match-unsaved', 'match-internet']
   const runs = Object.entries(sizes).flatMap(([size, box]) => ['light', 'dark'].map(theme => [size, box, theme]))
   // Three pages at a time keep the memory of a whole run modest.

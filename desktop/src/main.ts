@@ -1,10 +1,10 @@
-import { app, clipboard, ipcMain, Menu, session, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { app, clipboard, ipcMain, Menu, session, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
 import type { FromHost } from '../../relay/messages.ts'
 import type { Resolved } from '../bridge.ts'
 import { guardContents, guardSession } from './guard.ts'
 import { createInternet, newLocalKey, readPublisher, readSetup } from './internet.ts'
-import { parseInvite, revision } from './invite.ts'
+import { createHandover, parseInvite, revision } from './invite.ts'
 import { createLobby } from './server.ts'
 import { createSharing } from './sharing.ts'
 import { statusPage } from './status.ts'
@@ -36,6 +36,8 @@ function run() {
   const page = win.webContents
   const ui = () => 'http://127.0.0.1:' + lobby.port()
   let friend: string | null = null
+  // A hidden run opens nothing on the screen.
+  const browser = createHandover(async link => { if (!env.GAMELOBBY_HIDDEN) await shell.openExternal(link) })
   let attempt = 0
 
   const lobby = createLobby(join(import.meta.dirname, 'lobby/server.mjs'), ports, {
@@ -61,6 +63,7 @@ function run() {
   function leave() {
     attempt++
     friend = null
+    browser.offer(null)
   }
 
   guardSession(session.defaultSession, ui, () => friend, localKey)
@@ -102,6 +105,7 @@ function run() {
   }
   handle('resolve-invite', value => resolve(text(value)))
   handle('leave-host', leave)
+  handle('open-invite', browser.open)
   handle('copy', value => clipboard.writeText(text(value)))
   ipcMain.on('set-theme', (event, theme) => {
     if (trusted(event) && window.isTheme(theme)) window.setTheme(theme)
@@ -114,14 +118,18 @@ function run() {
   const outside = session.fromPartition('invites')
   outside.setPermissionRequestHandler((_, __, done) => done(false))
   async function resolve(invitation: string): Promise<Resolved> {
+    const mine = ++attempt
+    browser.offer(null)
     const invite = parseInvite(invitation)
     if (!invite) return { ok: false, reason: 'invalid' }
-    const mine = ++attempt
     const fetch = outside.fetch.bind(outside) as typeof globalThis.fetch
     const [theirs, own] = await Promise.all([revision(invite.origin, fetch), revision(ui(), fetch)])
     // Leaving or pasting another invitation overrules this one.
     if (!theirs || !own || mine !== attempt) return { ok: false, reason: 'unreachable' }
-    if (theirs !== own) return { ok: false, reason: 'version' }
+    if (theirs !== own) {
+      browser.offer(invite)
+      return { ok: false, reason: 'version' }
+    }
     friend = invite.origin
     return { ok: true, socketUrl: invite.origin.replace('http', 'ws') + '/ws', code: invite.code }
   }

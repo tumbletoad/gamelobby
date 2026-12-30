@@ -54,6 +54,8 @@ export interface State {
   created: boolean
   /** This page came from a relay. Its link gives one seat, so afterwards only a new link helps. */
   guest: { host: string; used: boolean } | null
+  /** The host of an invitation that only a browser can join. */
+  elsewhere: string
 }
 
 type Connection = ReturnType<typeof connectRoom>
@@ -71,6 +73,9 @@ const entryProblems: Partial<Record<Extract<Event, { type: 'error' }>['code'], s
   'room-not-found': 'This party is no longer there. Ask the host for a new link.',
   'in-progress': 'A round is still going. Join again when it is over.'
 }
+/** The app cannot join this friend. A browser can, because it plays with the friend's own files. */
+export const otherBuild = (host: string) =>
+  `Your friend has a different GameLobby build or game library. You can join this party in your browser, at ${host}.`
 const cutOff = 'This invitation is incomplete. Ask your friend for the whole link.'
 /** An invitation of the kind this page takes, that lost a part of its secret on the way. */
 const isCutOff = (hash: string, guest: boolean) => guest ? /^#guest\b/.test(hash) && !guestLink(hash) : /^#join\b/.test(hash) && !codeIn(hash)
@@ -97,6 +102,8 @@ export class Lobby {
   private synced = false
   /** Counts entries, so an answer to an abandoned one is ignored. */
   private attempt = 0
+  /** The attempt whose invitation the app is still checking. */
+  private checking = -1
   private leaving = false
   private slow?: ReturnType<typeof setTimeout>
   /** The match this device started playing and has not seen end. */
@@ -123,7 +130,7 @@ export class Lobby {
     if (guest && location.hash || broken) history.replaceState(null, '', location.pathname)
     this.state = {
       catalog, page: 'games', profile: loadProfile(), rounds: loadRounds(), recording: keepsHistory(), unsaved: false, link: 'offline', room: null, selfId: '', invited,
-      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : '', progress: 0, preparation: null, saving: null, cores: [], ready: '', files: 0, interrupted: false, desktop, sharing: null, network: '', internet: null, created: false, guest
+      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : '', progress: 0, preparation: null, saving: null, cores: [], ready: '', files: 0, interrupted: false, desktop, sharing: null, network: '', internet: null, created: false, guest, elsewhere: ''
     }
     window.addEventListener('hashchange', () => {
       const { room } = this.state
@@ -169,8 +176,14 @@ export class Lobby {
     this.changed()
   }
 
-  readonly show = (page: Page) => this.set({ page, problem: '' })
-  readonly dismiss = () => this.set({ problem: '' })
+  readonly show = (page: Page) => {
+    if (this.state.elsewhere) this.withdraw()
+    this.set({ page, problem: '' })
+  }
+  readonly dismiss = () => {
+    if (this.state.elsewhere) this.withdraw()
+    this.set({ problem: '' })
+  }
   readonly forgetInvitation = () => this.leave()
 
   readonly remember = (patch: Partial<Profile>) => {
@@ -347,18 +360,41 @@ export class Lobby {
     if (link && link.origin !== location.origin) {
       // A browser opens the friend's own lobby. The app stays on its own files and only connects there.
       if (!desktop) return location.assign(link)
-      this.set({ link: 'connecting', problem: '' })
+      this.set({ link: 'connecting', problem: '', elsewhere: '' })
+      this.checking = attempt
       const host = await desktop.resolveInvite(text).catch(() => ({ ok: false, reason: 'invalid' } as const))
       if (attempt !== this.attempt) return
-      if (!host.ok) return this.set({ link: 'offline', problem: {
+      this.checking = -1
+      if (!host.ok) return this.set({ link: 'offline', elsewhere: host.reason === 'version' ? link.host : '', problem: {
         invalid: 'That link does not lead to a party.',
         unreachable: `No answer from ${link.host}. Check that you are on the same network and that your friend is still sharing.`,
-        version: 'Your friend runs a different version of GameLobby. Open the link in a browser, or use the same version.'
+        version: otherBuild(link.host)
       }[host.reason] })
       url = host.socketUrl
       this.hostOrigin = link.origin
     }
     this.connect({ type: 'join', name: name.trim(), code }, { url })
+  }
+
+  /** Ends the check of an invitation, and the offer to open it in a browser. A late answer about either counts no more. */
+  private withdraw() {
+    this.attempt++
+    void this.state.desktop?.leaveHost()
+    this.set({ link: 'offline', elsewhere: '', problem: '' })
+  }
+
+  /** The link in the field is another one now. The app neither joins the last one nor talks about it. */
+  readonly redraft = () => {
+    if (this.state.elsewhere || this.checking === this.attempt) this.withdraw()
+  }
+
+  /** Opens the invitation the app could not join. False if no browser came. */
+  readonly openInvite = async () => {
+    const { attempt } = this
+    const opened = await this.state.desktop!.openInvite().catch(() => false)
+    if (opened || attempt !== this.attempt) return true
+    this.set({ problem: 'No browser opened. Copy the link and open it in one yourself.' })
+    return false
   }
 
   /** This page is over and must not act on any link. All it can still do is ask for the next page. */
@@ -408,7 +444,7 @@ export class Lobby {
     this.connection?.close()
     // Ends the search for a friend that this entry replaces.
     if (!url) void this.state.desktop?.leaveHost()
-    this.set({ link: 'connecting', problem: '', hosting: !!this.state.desktop && !url, created: entry.type === 'create' })
+    this.set({ link: 'connecting', problem: '', elsewhere: '', hosting: !!this.state.desktop && !url, created: entry.type === 'create' })
     this.connection = connectRoom(this.state.catalog, {
       onOpen: () => this.confirmed ? this.set({ link: 'online' }) : this.send(entry),
       onReconnecting: () => {

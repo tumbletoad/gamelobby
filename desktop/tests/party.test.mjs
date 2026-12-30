@@ -98,9 +98,36 @@ test('says why a host does not fit', async () => {
       closed
     ])
   }
-  const began = Date.now()
+  // Only a lobby with another build is worth a browser. This run is hidden, so it opens nothing for real.
+  const open = () => page.evaluate(() => gamelobby.openInvite('https://example.com/'))
+  assert.equal(await open(), false)
   for (const host of hosts.version) assert.deepEqual(await resolve(host + code), { ok: false, reason: 'version' })
+  assert.equal(await open(), true)
+  // The driver's calls count as a press. A page that calls long after one gets nothing.
+  assert.deepEqual(await page.evaluate(async () => {
+    while (navigator.userActivation.isActive) await new Promise(done => setTimeout(done, 100))
+    return [await gamelobby.openInvite(), navigator.userActivation.isActive]
+  }), [false, false])
+  assert.equal(await open(), true)
+  // An answer that comes after a later invitation offers nothing.
+  assert.equal((await page.evaluate(async invite => {
+    const pending = gamelobby.resolveInvite(invite)
+    await gamelobby.resolveInvite('nonsense')
+    return pending
+  }, old + code)).ok, false)
+  assert.equal(await open(), false)
+  for (const after of ['nonsense', target + code]) {
+    await resolve(old + code)
+    await resolve(after)
+    assert.equal(await open(), false, after)
+  }
+  await resolve(old + code)
+  await page.evaluate(() => gamelobby.leaveHost())
+  assert.equal(await open(), false)
+  await resolve(old + code)
+  const began = Date.now()
   for (const host of hosts.unreachable) assert.deepEqual(await resolve(host + code), { ok: false, reason: 'unreachable' }, host)
+  assert.equal(await open(), false)
   assert.ok(Date.now() - began < 14_000, 'two silent hosts take five seconds each')
   assert.equal(followed, 0)
   assert.equal(await talk(old.replace('http', 'ws') + '/ws?revision=fixture-0'), 1006)

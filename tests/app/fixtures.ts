@@ -2,7 +2,7 @@ import type { Catalog, Match, Player } from '../../sdk/index'
 import { defaults } from '../../sdk/index'
 import type { Room } from '../../shared/protocol'
 import type { Internet } from '../../desktop/bridge'
-import type { State } from '../../web/lobby'
+import { otherBuild, type State } from '../../web/lobby'
 import { loadAdvice } from '../../web/rules'
 
 // Neutral stand-ins, so the gallery never depends on a game's build.
@@ -79,7 +79,7 @@ const stats = Object.fromEntries(Object.entries(scores).map(([id, n]) => [id, { 
 const alone: State = {
   catalog, page: 'games', link: 'offline', room: null, selfId: '', invited: '', inviteUrl: '', hosting: false, problem: '', progress: 0, preparation: null, saving: null, interrupted: false,
   profile: { name: 'Morgan', theme: 'light', fullscreen: true, games: {} }, rounds: [], recording: true, unsaved: false, cores: [], ready: '', files: 0, desktop: null, sharing: null, network: '',
-  internet: null, created: false, guest: null
+  internet: null, created: false, guest: null, elsewhere: ''
 }
 const inParty = (value: Room, patch: Partial<State> = {}): State => ({
   ...alone, page: 'party', link: 'online', room: value, selfId: 'p0', inviteUrl: `http://192.168.1.20:4200/#join=${value.code}`, ...patch
@@ -100,7 +100,7 @@ const odd = room(7, 'sluice', { gameSettings: { ...defaults(game.settings), bots
 const shelf: Catalog = { ...catalog, games: [game,
   ...[['circuit', 'Circuit', 'Racing', '#c9d6df', '#7a8c99', '#2f3e4a'], ['command', 'Command', 'Strategy', '#d8d3c4', '#8f8a72', '#43412f']].map(
     ([id, name, genre, sky, far, near], index) => ({ ...game, id: id!, name: name!, genre: genre!, image: scene(sky!, far!, near!),
-      description: index ? 'Command a combined force through contested ground.' : 'Close racing where the surface changes under you.',
+      description: index ? 'Command a combined force through contested ground, one ridge at a time. Supplies decide how far you get, and nobody sees the whole map.' : 'Close racing where the surface changes under you.',
       maps: ['Causeway', 'Saltworks', 'Old Harbour', 'Night Freight', 'Quarry'].map((title, n) => ({ ...game.maps[n % 2]!,
         id: `${id}-${n}`, name: title, image: scene(sky!, n % 2 ? far! : near!, n % 2 ? near! : far!), format: n % 2 ? 'Individual' : 'Four teams',
         teams: n % 2 ? [] : ['Amber', 'Teal', 'Violet', 'Stone'].map((team, t) => ({ id: team.toLowerCase(), name: team, color: ['#c98a12', '#13857b', '#7b4fb0', '#6b6f72'][t]! })) })) }))] }
@@ -133,6 +133,7 @@ export const states: Record<string, State> = {
   'history-empty': { ...alone, page: 'history', desktop, recording: false, unsaved: true },
   games: alone,
   'games-desktop': { ...alone, desktop },
+  'games-other-build': { ...alone, desktop, elsewhere: '192.168.1.20:4201', problem: otherBuild('192.168.1.20:4201') },
   shelf: { ...alone, catalog: shelf },
   'party-shelf': inParty(four, { catalog: shelf }),
   newcomer: { ...alone, profile: { ...alone.profile, name: '' }, problem: 'No answer from 192.168.1.20:4200. Check that you are on the same network and that your friend is still sharing.' },

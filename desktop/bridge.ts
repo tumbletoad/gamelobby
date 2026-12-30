@@ -33,6 +33,8 @@ export interface DesktopBridge {
   /** Success also lets the page open WebSockets to that host until leaveHost or a reload. */
   resolveInvite(text: string): Promise<Resolved>
   leaveHost(): Promise<void>
+  /** Opens the last invitation in the system browser, only on a press and only if its host answered with another build. False if nothing opened. */
+  openInvite(): Promise<boolean>
   copy(text: string): Promise<void>
   setTheme(theme: Theme): void
   setPlaying(playing: boolean, fullscreen: boolean): void

@@ -22,14 +22,16 @@ manifest.maps[0].fill = 'bots'
 Object.assign(manifest.maps[1], { minPlayers: 2, teamBalance: { target: 'equal', fill: 'crew' } })
 await writeFile(orbit, JSON.stringify(manifest))
 await stage(join(out, 'dist'), games)
+// A friend with fewer games.
+await stage(join(out, 'other'), games.slice(0, 1))
 let browser: Browser
 const running = new Set<ChildProcess>()
 
 /** Every scenario has a server of its own. A server runs one game less than it has processors, so scenarios that share one
  *  can take each other's place. It sees the same few processors here on every computer. */
-async function serve(processors = 4) {
+async function serve(processors = 4, edition = 'dist') {
   const few = `import os from 'node:os'; import { syncBuiltinESMExports } from 'node:module'; os.availableParallelism = () => ${processors}; syncBuiltinESMExports()`
-  const service = spawn(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(few), join(out, 'dist/server.mjs')], {
+  const service = spawn(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(few), join(out, edition, 'server.mjs')], {
     env: { ...process.env, HOST: '127.0.0.1', PORT: '0' }, stdio: ['ignore', 'pipe', 'inherit']
   })
   running.add(service)
@@ -89,6 +91,115 @@ async function playing(page: Page) {
 
 // Safari on a Mac passes over buttons unless Option is held.
 const tabKey = engine === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab'
+
+/** A friend with other games is out of reach for the app, and one press away in a browser. */
+async function joinOtherBuild(base: string, friend: Host) {
+  const host = await friend.create('Morgan')
+  const theirs = host.url(), at = new URL(theirs).host
+  const context = await browser.newContext()
+  // Stands in for the app's main process. It compares the real builds and never opens a real browser.
+  await context.exposeFunction('revisionAt', (origin: string) =>
+    fetch(origin + '/catalog.json').then(async answer => (await answer.json() as { revision: string }).revision, () => ''))
+  await context.addInitScript('globalThis.__name = value => value')
+  await context.addInitScript(() => {
+    const main = Object.assign(window as unknown as { revisionAt(origin: string): Promise<string> },
+      { opened: [] as string[], fails: false, same: false, hold: null as Promise<void> | null })
+    let offer = '', attempt = 0
+    Object.assign(window, { gamelobby: {
+      platform: 'win32', version: 'test', sharing: async () => ({ on: false, addresses: [], port: null, error: null }),
+      onSharing: () => () => {}, setTheme() {}, setPlaying() {}, copy: async () => {},
+      leaveHost: async () => { attempt++; offer = '' },
+      async resolveInvite(text: string) {
+        const mine = ++attempt
+        offer = ''
+        const [own, other] = await Promise.all([main.revisionAt(location.origin), main.revisionAt(new URL(text).origin)])
+        await main.hold
+        if (main.same) return { ok: true, socketUrl: location.origin.replace('http', 'ws') + '/ws', code: 'ABCDEFGH' }
+        if (!other || own === other) return { ok: false, reason: 'unreachable' }
+        if (mine === attempt) offer = text
+        return { ok: false, reason: 'version' }
+      },
+      async openInvite() {
+        const link = offer
+        await main.hold
+        if (!link || main.fails) return false
+        main.opened.push(link)
+        return true
+      }
+    } })
+  })
+  const app = await context.newPage()
+  app.setDefaultTimeout(8000)
+  app.on('pageerror', error => { failed = true; console.error('FAIL  builds', error.message) })
+  await app.goto(base)
+  const field = app.getByLabel('Join a friend'), offer = button(app, 'Open in browser'), notice = app.getByRole('alert')
+  const opened = () => app.evaluate('opened')
+  const join = async (link: string) => { await field.fill(link); await button(app, 'Join').click() }
+  await app.getByLabel('Your name').fill('Noor')
+  await join(theirs)
+  await notice.filter({ hasText: `Your friend has a different GameLobby build or game library. You can join this party in your browser, at ${at}.` }).waitFor()
+  assert.deepEqual(await opened(), [], 'nothing opens by itself')
+  await offer.focus()
+  await app.keyboard.press('Enter')
+  await app.waitForFunction('opened.length')
+  assert.deepEqual(await opened(), [theirs])
+  assert.equal(await offer.count(), 1, 'the browser may have been closed, so it can be opened again')
+
+  // Another link, even half typed, ends the offer for this one.
+  await field.press('x')
+  await notice.waitFor({ state: 'detached' })
+  await join('http://localhost:1/#join=ABCDEFGH')
+  await notice.filter({ hasText: 'No answer from localhost:1.' }).waitFor()
+  assert.equal(await offer.count(), 0)
+  // Also when the answer is still on its way, whatever it is. The app does not join a link that is no longer there.
+  const hold = () => app.evaluate('hold = new Promise(done => { go = done }); 0')
+  const release = async () => { await app.evaluate('hold = null; go()'); await app.waitForTimeout(300) }
+  for (const [link, same] of [[theirs, false], ['http://localhost:1/#join=ABCDEFGH', false], [theirs, true]] as const) {
+    await app.evaluate(`same = ${same}`)
+    await hold()
+    await join(link)
+    await app.locator('form button:disabled').waitFor()
+    await field.press('x')
+    await app.locator('form button:enabled').waitFor()
+    await release()
+    assert.deepEqual([await notice.count(), await app.locator('h1').innerText()], [0, 'Games'])
+  }
+  await app.evaluate('same = false')
+  // Turning the offer down ends it, and so does another page.
+  for (const refuse of [() => button(app, 'Dismiss').click(), () => button(app, 'Settings').click()]) {
+    await join(theirs)
+    await offer.waitFor()
+    await refuse()
+    await offer.waitFor({ state: 'detached' })
+    assert.equal(await app.evaluate('gamelobby.openInvite()'), false)
+  }
+  await button(app, 'Games').click()
+
+  // No browser comes. The link is selected, ready to copy.
+  await app.evaluate('fails = true')
+  await join(theirs)
+  await offer.waitFor()
+  await hold()
+  await offer.click()
+  await button(app, 'Dismiss').click()
+  await release()
+  assert.equal(await notice.count(), 0, 'a late failure does not bring the notice back')
+  await join(theirs)
+  await offer.click()
+  await notice.filter({ hasText: 'No browser opened. Copy the link and open it in one yourself.' }).waitFor()
+  assert.equal(await offer.count(), 0)
+  assert.equal(await app.evaluate("(({ id, value, selectionStart, selectionEnd }) => id === 'invitation' && value.slice(selectionStart, selectionEnd))(document.activeElement)"), theirs)
+  await field.press('x')
+  await notice.waitFor({ state: 'detached' })
+
+  // An ordinary browser plays with the host's own files.
+  const guest = await visit('Noor', (await opened() as string[])[0]!)
+  await button(guest, 'Join party').click()
+  await heading(guest, "Morgan's party").waitFor()
+  await host.locator('.board .name', { hasText: 'Noor' }).waitFor()
+  await button(host, 'Launch').click()
+  await Promise.all([playing(host), playing(guest)])
+}
 
 const scenarios: Record<string, (host: Host) => Promise<void>> = {
   async party({ create }) {
@@ -795,6 +906,15 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await heading(page, "Morgan's party").waitFor()
     await leads('192.168.7.7')
     assert.equal(await list.count(), 0)
+  },
+
+  async builds({ base }) {
+    const friend = await serve(4, 'other')
+    try {
+      await joinOtherBuild(base, friend)
+    } finally {
+      await friend.close()
+    }
   },
 
   /** The switch for friends elsewhere exists only with a relay, and only for whoever made the party. */
