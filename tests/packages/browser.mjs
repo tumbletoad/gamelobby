@@ -59,6 +59,9 @@ async function play(game, map, action, changeVolume = false) {
   await entered.waitFor()
   const frame = page.frames().find(f => f.url().endsWith('/play/' + game + '/' + map + '/'))
   assert.ok(frame)
+  // A keyboard game should be playable without a preliminary click in the frame.
+  await page.keyboard.press('ArrowRight')
+  await frame.waitForFunction(() => document.body.dataset.key === 'ArrowRight')
   const d = await entered.evaluate(el => ({ ...el.dataset }))
   assert.equal(d.core, game + ' core')
   assert.equal(d.side, map + ' data')
@@ -84,6 +87,8 @@ async function play(game, map, action, changeVolume = false) {
     await page.getByRole('spinbutton', { name: 'Volume' }).press('ArrowUp')
     await frame.waitForFunction(() => JSON.parse(document.body.dataset.local).volume === 0.6)
     await button('Close').click()
+    await page.keyboard.press('Space')
+    await frame.waitForFunction(() => document.body.dataset.key === 'Space')
     if (!pointerAvailable) {
       console.log('SKIP  This WebKit build denied pointer capture even outside the game.')
     } else {
