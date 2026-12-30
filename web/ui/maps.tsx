@@ -46,12 +46,13 @@ export function MapPicker({ catalog, current, party, online, onPick, onClose }:
               </div>
             ))}
           </div>
-          {map && (
-            <div class="detail">
+          {game && map && (
+            // It scrolls in a low window, and the keyboard has to get there too.
+            <div class="detail" role="region" aria-label="Map details" tabIndex={0}>
               <img class="art" src={map.image} alt="" />
-              <p class="tag">{game?.name}</p>
+              <p class="tag">{game.name}</p>
               <h3>{map.name}</h3>
-              <Facts items={[map.format, players(map), megabytes(map.bytes)]} />
+              <Facts items={[map.format, players(map), `${megabytes(map.bytes)} map, plus ${megabytes(game.coreBytes)} once for the game`]} />
               <p>{map.description}</p>
               {map.maxPlayers < party && <p class="mistake">Your party has {party} players. This map holds {map.maxPlayers}.</p>}
             </div>
