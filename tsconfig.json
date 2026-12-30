@@ -16,6 +16,7 @@
   },
   "include": [
     "scripts",
+    "relay",
     "server",
     "web",
     "sdk",

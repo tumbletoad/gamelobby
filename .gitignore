@@ -9,3 +9,7 @@ coverage/
 Thumbs.db
 test-results/
 playwright-report/
+relay/out/
+internet.json
+*.pem
+*.pfx

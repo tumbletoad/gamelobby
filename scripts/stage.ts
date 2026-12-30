@@ -9,22 +9,27 @@ import { packageGame } from './package'
 const shared = { bundle: true, minify: true, legalComments: 'eof', format: 'esm' } as const
 const license = async (dep: string) => '/*\n' + (await readFile(dep + '/LICENSE', 'utf8')) + '\n*/'
 
-/** Each registration is local and reviewed. Nothing a client sends can install a game. */
-export async function stage(out: string, registrations: { id: string; root: string }[]) {
-  const site = new Site(out)
-  await mkdir(out, { recursive: true })
+/** Standalone Node processes use the same runtime and WebSocket library. */
+export async function bundleNode(out: string, entryPoints: Record<string, string>) {
   const server: BuildOptions = {
     ...shared, platform: 'node', target: 'node22',
-    entryPoints: { server: 'server/main.ts', worker: 'server/worker.ts' },
+    entryPoints,
     outdir: out, outExtension: { '.js': '.mjs' },
     define: { 'process.env.WS_NO_BUFFER_UTIL': 'true', 'process.env.WS_NO_UTF_8_VALIDATE': 'true' },
     banner: { js: await license('node_modules/ws') +
       "\nimport { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" }
   }
+  await build(server)
+}
+
+/** Each registration is local and reviewed. Nothing a client sends can install a game. */
+export async function stage(out: string, registrations: { id: string; root: string }[]) {
+  const site = new Site(out)
+  await mkdir(out, { recursive: true })
   const [web] = await Promise.all([
     build({ ...shared, entryPoints: ['web/main.ts'], outfile: join(out, 'app.js'), target: 'es2022',
       write: false, banner: { js: await license('node_modules/preact') } }),
-    build(server)
+    bundleNode(out, { server: 'server/main.ts', worker: 'server/worker.ts' })
   ])
   const html = await readFile('web/index.html')
   await site.write('/', 'text/html', html)
