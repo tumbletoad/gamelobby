@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { copyFile, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { promisify } from 'node:util'
+import { gzipSync } from 'node:zlib'
+import { beginGameBuild } from '../../sdk/build.mjs'
+import { definition, makeFixture } from './fixture'
+
+async function gameFolder(t: TestContext) {
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'friend game-'))
+  t.after(async () => {
+    if (await realpath(root) === root) await rm(root, { recursive: true, force: true })
+  })
+  const check = (...args: string[]) => promisify(execFile)(process.execPath,
+    ['--import', 'tsx', 'scripts/check-game.mjs', root, ...args], { windowsHide: true })
+  return { root, check }
+}
+
+test('a creator can check just a manifest before writing the game', async t => {
+  const { root, check } = await gameFolder(t)
+  const path = join(root, 'game.json')
+  const manifest = definition()
+  await writeFile(path, JSON.stringify(manifest))
+  assert.deepEqual(JSON.parse((await check('--manifest', '--json')).stdout), {
+    id: 'signal', protocolVersion: 2, version: manifest.version, maps: ['relay', 'double']
+  })
+  assert.deepEqual(await readdir(root), ['game.json'])
+  manifest.maps[1].id = manifest.maps[0].id
+  await writeFile(path, JSON.stringify(manifest))
+  await assert.rejects(check('--manifest'), /Duplicate map/)
+})
+
+test('the creator report counts the same bytes across a map change without running the host module', async t => {
+  const { root, check } = await gameFolder(t)
+  const finish = await beginGameBuild()
+  await makeFixture(root)
+  const dist = join(root, 'dist')
+  const relay = join(dist, 'maps/relay')
+  const double = join(dist, 'maps/double')
+  await writeFile(join(dist, 'authority.mjs'), 'throw Error("unexpected import"); export function createAuthority() {}')
+  const shared = 'backdrop'.repeat(8192)
+  await writeFile(join(relay, 'wall.txt'), shared)
+  await copyFile(join(relay, 'wall.txt'), join(double, 'backdrop.txt'))
+  await copyFile(join(dist, 'core/media/fixture.bin'), join(double, 'copy.bin'))
+  await assert.rejects(check('--sdk'), /Rebuild signal/)
+  await finish(dist)
+  const report = JSON.parse((await check('--sdk', '--from', 'relay', '--json')).stdout)
+  const first = report.maps[0], second = report.maps[1]
+  assert.equal(first.id, 'relay')
+  assert.equal(first.additionalBytes, 0)
+  assert.ok(first.documentBytes > 0)
+  assert.equal(second.id, 'double')
+  const mapOnly = (await readFile(join(dist, 'maps/double.js'))).length + 'double data'.length
+  assert.equal(second.mapBytes, mapOnly + shared.length + 'signal core'.length)
+  assert.equal(second.additionalBytes, mapOnly)
+  const script = await readFile(join(dist, 'core.js'))
+  assert.equal(report.coreBytes, script.length + 'signal core'.length + (await readFile(join(dist, 'index.html'))).length)
+  assert.equal(second.firstBytes, gzipSync(script).length + 'signal core'.length + gzipSync(shared).length + mapOnly)
+  assert.equal(report.packageLimit, 100_000_000)
+  await assert.rejects(check('--from', 'unknown'), /Unknown starting map/)
+})

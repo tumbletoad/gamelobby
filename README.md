@@ -69,6 +69,7 @@ Stop the browser host before rebuilding. If Arena or the [SDK](sdk/index.ts) cha
 
 | Run in GameLobby | Coverage |
 | --- | --- |
+| `npm run check:game -- ../gamelobby-arena --sdk` | [Check a game](docs/integration.md#check-a-game-locally) and measure the files a guest downloads |
 | `npm test` | Schema, packaging, parties, simulation and networking |
 | `npm run test:app` | Live lobby flows, settings, invitations, recovery and local history |
 | `npm run test:network` | Browser transport interruption, resumption, host transfer and a background tab |

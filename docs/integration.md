@@ -29,6 +29,21 @@ For a percentage, declare `{ "id": "accuracy", "label": "Accuracy", "format": "p
 
 [Build validation](../scripts/manifest.ts) checks the schema, uniqueness, reserved IDs, defaults, ranges and keys. The service validates incoming changes again. Switching maps resets map settings and assigns teams. Switching games also resets the game and player fields to their defaults.
 
+## Check a game locally
+
+Run these commands from GameLobby after `npm ci`. Substitute your own game folder and starting map ID.
+
+```sh
+npm run check:game -- ../gamelobby-arena --manifest
+npm run check:game -- ../gamelobby-arena --sdk --from sluice
+```
+
+The first command checks `game.json`, including defaults, player counts and duplicate IDs. It works before the game has a build. For the second, build the game first. GameLobby packages the files in a temporary directory, checks the SDK receipt and reports the sizes of the core and each map before compression. For an independent implementation without a receipt, omit `--sdk`.
+
+**First** counts the game files needed with an empty cache. **Additional** counts what remains after saving the core. With `--from`, it assumes the player has also played that map. Both use the server's gzip representation where available and count identical files once. Each launch also needs the document and file index shown separately. Lobby pages, previews, headers and live traffic are outside these numbers.
+
+Use `npm run --silent check:game -- ../gamelobby-arena --sdk --json` for a script. A failed check exits with a nonzero status. Neither check registers a game or executes its host code. You still need to review the code and play a round.
+
 ## Build the files
 
 A game can use any authoring tools that produce this layout. A browser entry is a self-contained, classic UTF-8 script without a byte order mark. Bundle runtime dependencies. The host module is a standalone ES module.
