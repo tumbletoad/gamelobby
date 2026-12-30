@@ -18,7 +18,7 @@ import { disposableTLS } from '../relay/tls.ts'
 import { utilityForTest } from '../relay/utility.ts'
 import { arena } from './arena.mjs'
 import { startOperator } from './operator.mjs'
-import { button, exercise, scoreTable, visit } from './seat.mjs'
+import { button, exercise, scoreTable, visit, changeMap } from './seat.mjs'
 
 const { values } = parseArgs({ options: {
   dist: { type: 'string', default: 'dist' }, fixture: { type: 'boolean' }
@@ -138,7 +138,7 @@ async function rehearse() {
   await host.getByLabel('Your name').fill('Morgan')
   await button(host, 'Create party').first().click()
   if (!values.fixture) {
-    await button(host, 'Change map').click()
+    await changeMap(host).click()
     await host.getByRole('dialog').locator('.choice', { hasText: 'Heliostat' }).click()
     await button(host, 'Use this map').click()
     for (const [field, value] of [['Points to win', '20'], ['Time limit', '4']]) {

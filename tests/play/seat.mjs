@@ -6,6 +6,7 @@ import { inputLimit, loadingLimitMs, matchHeader, readPacket, snapshotLimit } fr
 
 export const button = (page, name) => page.getByRole('button', { name, exact: true })
 export const label = (page, name) => page.getByLabel(name, { exact: true })
+export const changeMap = page => page.getByRole('button', { name: /^Change (game or )?map$/ })
 export const scoreTable = page => page.getByRole('table', { name: 'Scores', exact: true })
 
 /** Inspect the real messages leaving this browser, without adding test hooks to a game. */

@@ -1,4 +1,4 @@
-import { button, label } from './seat.mjs'
+import { button, label, changeMap } from './seat.mjs'
 
 // A separate browser context gives each player a private name, cache and history.
 // Exercise the same party controls that a guest would, leaving Launch to the host.
@@ -15,7 +15,7 @@ export async function openParty(browser, base, mapIndex, count, prepare) {
   }
   const first = await visit(base, 'Player 1', 'Create party')
   if (mapIndex > 0) {
-    await button(first, 'Change map').click()
+    await changeMap(first).click()
     await first.getByRole('dialog').locator('.choice').nth(mapIndex).click()
     await button(first, 'Use this map').click()
   }

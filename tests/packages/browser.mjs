@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { stage } from '../../scripts/stage.ts'
 import { fileURL } from '../../shared/package.ts'
 import { scoreTable } from '../play/seat.mjs'
+import { checkWebKitPointer } from '../play/pointer.ts'
 import { openParty } from '../play/party.mjs'
 import { host } from '../host.mjs'
 import { beginGameBuild } from '../../sdk/build.mjs'
@@ -22,28 +23,6 @@ const visited = []
 const faults = []
 const engine = process.env.BROWSER || 'chromium'
 let pointerAvailable = true
-
-// Some WebKit test builds deny capture even in a focused top-level document.
-// Compare with that case so an error specific to the sandbox still fails the test.
-async function checkWebKitPointer() {
-  const top = await browser.newPage()
-  try {
-    await top.setContent('<button>Test pointer</button>')
-    await top.evaluate(() => {
-      const finish = state => { document.body.dataset.capture = state }
-      document.addEventListener('pointerlockerror', () => finish('denied'), { once: true })
-      document.addEventListener('pointerlockchange', () => finish('locked'), { once: true })
-      document.querySelector('button').onclick = () => {
-        try { document.body.requestPointerLock()?.catch(() => finish('denied')) }
-        catch { finish('denied') }
-      }
-    })
-    await top.bringToFront()
-    await top.getByRole('button').click()
-    await top.waitForFunction(() => !!document.body.dataset.capture)
-    return await top.locator('body').getAttribute('data-capture') === 'locked'
-  } finally { await top.close() }
-}
 
 async function corrupt(file) {
   await page.evaluate(({ digest, bytes }) => new Promise((resolve, reject) => {
@@ -125,7 +104,7 @@ async function play(game, map, action, changeVolume = false) {
 }
 
 async function changeMap(index) {
-  await button('Change map').click()
+  await button('Change game or map').click()
   const picker = page.getByRole('dialog')
   await picker.getByRole('radio').nth(index).check({ force: true })
   await button('Use this map').click()
@@ -590,7 +569,7 @@ try {
   await partyRestart(type, options)
   browser = await type.launch(options)
   console.log(engine, browser.version())
-  if (engine === 'webkit') pointerAvailable = await checkWebKitPointer()
+  if (engine === 'webkit') pointerAvailable = await checkWebKitPointer(browser)
   await preparation(browser, service.base)
   await overlap()
   await delayedStart()

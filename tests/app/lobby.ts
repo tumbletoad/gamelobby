@@ -9,6 +9,7 @@ import type { Browser, Page, WebSocketRoute } from 'playwright-core'
 import { WebSocket } from 'ws'
 import { stage } from '../../scripts/stage'
 import { makeFixture } from '../packages/fixture'
+import { checkWebKitPointer } from '../play/pointer.ts'
 import { engine, launch } from './browser.mjs'
 
 await mkdir('.audit', { recursive: true })
@@ -57,14 +58,12 @@ async function invite(host: Page, name: string) {
   return page
 }
 async function chooseMap(host: Page, name: string, index = 0) {
-  await button(host, 'Change map').click()
+  await button(host, 'Change game or map').click()
   await host.getByRole('dialog').locator('.choice', { hasText: name }).nth(index).click()
   await button(host, 'Use this map').click()
 }
 const playing = (page: Page) => game(page).locator('body[data-started="true"]').waitFor({ timeout: 15_000 })
 
-// Headless WebKit refuses pointer lock even while it reports focus, on Windows and on a Mac.
-const canCapture = engine !== 'webkit'
 // Safari on a Mac passes over buttons unless Option is held.
 const tabKey = engine === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab'
 
@@ -132,6 +131,8 @@ const scenarios: Record<string, () => Promise<void>> = {
   },
 
   async teams() {
+    const canCapture = engine !== 'webkit' || await checkWebKitPointer(browser)
+    if (!canCapture) console.log('SKIP  WebKit denied pointer lock even outside the game.')
     const host = await create('Kit', 'Orbit')
     const guest = await invite(host, 'Ash')
     await chooseMap(host, 'Double', 1)
@@ -1389,20 +1390,19 @@ const scenarios: Record<string, () => Promise<void>> = {
     await reach('Create party')
     await press('Enter')
     await heading(page, 'Your party').waitFor()
-    await reach('Change map')
+    await reach('Change game or map')
     await press('Enter')
     await page.getByRole('dialog').waitFor()
     await press('ArrowDown', 'Enter')
     await page.getByRole('dialog').waitFor({ state: 'detached' })
     await heading(page, 'Double').first().waitFor()
-    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Change map', 'focus returns to the opener')
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Change game or map', 'focus returns to the opener')
     await reach('Launch')
     await press('Enter')
     await playing(page)
   }
 }
 
-if (!canCapture) console.log('SKIP  pointer lock is unverified in headless WebKit')
 const only = process.argv.find(arg => arg.startsWith('--only='))?.slice(7).split(',')
 const chosen = Object.keys(scenarios).filter(name => !only || only.includes(name))
 async function check(name: string) {

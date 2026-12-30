@@ -15,10 +15,10 @@ While your friends gather, select **Download now** in the browser party to save 
 ## Start a party
 
 1. Open GameLobby. Choose a nickname and select **Create party** on Arena.
-2. To invite friends on the same private network, turn on **Open to your network** in the desktop app and select **Copy link**. Use **Change map** to choose what to play. The party host sets the match rules. Everyone chooses their own team and preferences.
+2. To invite friends on the same private network, turn on **Open to your network** in the desktop app and select **Copy link**. The host can choose **Change map**. When the library includes several games, the button reads **Change game or map**. The host sets the match rules. Everyone chooses their own team and preferences.
 3. Select **Launch**. Browsers fetch any missing files for the game and the chosen map. Once everyone is ready, play starts together. For your first solo game keep the default bots.
 4. Click the game to capture the mouse. If your browser refuses, press Enter to use the free mouse controls. Move with WASD, jump with Space, slide with Left Shift, fire with the mouse, use the Ram with E and throw a charge with G. Hold Tab for standings. Press Escape for the lobby bar and **Preferences**. See [Arena's controls](https://github.com/tumbletoad/gamelobby-arena#controls).
-5. After the round, compare scores and choose **Rematch** or **Change map**. **History** keeps your last 50 completed rounds on this device. You can turn it off or clear it. **Settings → Downloads** lets you clear game files.
+5. After the round, compare scores, choose **Rematch** or pick another map. **History** keeps your last 50 completed rounds on this device. You can turn it off or clear it. **Settings → Downloads** lets you clear game files.
 
 Keep the host running. One simulation worker per match handles all players. Party leadership can transfer if a player leaves. If the computer running the service shuts down, its rooms disappear.
 

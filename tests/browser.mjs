@@ -5,7 +5,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { chromium, firefox, webkit } from 'playwright-core'
 import { host } from './host.mjs'
 import { arena, matchBudgetMs, shortMatchRules } from './play/arena.mjs'
-import { visit, button, label, exercise, rebind, scoreTable, waitForGo, checkMovement } from './play/seat.mjs'
+import { visit, button, label, exercise, rebind, scoreTable, waitForGo, checkMovement, changeMap } from './play/seat.mjs'
 import { observeDownload, uploadLimit } from './play/upload.ts'
 import { fileURL } from '../shared/package.ts'
 
@@ -80,7 +80,7 @@ async function endRound(page) {
 }
 
 async function choose(page, map) {
-  await button(page, 'Change map').click()
+  await changeMap(page).click()
   await page.getByRole('dialog').locator('.choice', { hasText: map }).click()
   await button(page, 'Use this map').click()
   await Promise.all(party.map(s => s.page.getByRole('heading', { name: map, level: 2, exact: true }).waitFor()))
