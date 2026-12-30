@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { firstBuild } from './first-build.mjs'
 
@@ -7,10 +7,20 @@ const npm = process.env.npm_execpath
 const withDesktop = process.argv.includes('--desktop')
 const lobby = realpathSync.native(join(import.meta.dirname, '..'))
 const arena = join(lobby, '..', 'gamelobby-arena')
-if (!existsSync(join(arena, 'game.json'))) {
-  console.error('GameLobby needs a folder named gamelobby-arena beside gamelobby.')
-  console.error('Clone https://github.com/tumbletoad/gamelobby-arena or rename the extracted Arena folder.')
-  process.exit(1)
+const guide = 'Get both projects from playtest/second-edition. See Build from source in README.md.'
+
+// Check the files that will actually be built, before npm ci touches either project.
+function checkEdition(app, game) {
+  const expected = JSON.parse(readFileSync(join(app, 'sdk/game.schema.json'), 'utf8')).properties.protocolVersion.const
+  let manifest
+  try {
+    manifest = JSON.parse(readFileSync(join(game, 'game.json'), 'utf8'))
+  } catch {
+    throw new Error('Could not read game.json in gamelobby-arena. ' + guide)
+  }
+  if (manifest?.id !== 'arena' || manifest.protocolVersion !== expected) {
+    throw new Error('GameLobby and Arena are from different editions. ' + guide)
+  }
 }
 
 async function run(cwd, ...args) {
@@ -23,6 +33,7 @@ async function run(cwd, ...args) {
 }
 
 async function build(app, game) {
+  checkEdition(app, game)
   for (const project of [game, app]) {
     await run(project, 'ci', '--no-fund', '--no-audit')
     await run(project, 'test')
@@ -36,6 +47,7 @@ async function build(app, game) {
 }
 
 try {
+  if (!existsSync(arena)) throw new Error('GameLobby needs a folder named gamelobby-arena beside gamelobby. ' + guide)
   if (process.argv.includes('--play')) await firstBuild(lobby, arena, withDesktop, build)
   else await build(lobby, arena)
 } catch (error) {

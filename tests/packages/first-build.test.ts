@@ -1,12 +1,45 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
 const { firstBuild } = await import(new URL('../../scripts/first-build.mjs', import.meta.url).href)
+
+test('setup identifies missing or incompatible Arena sources before installing anything', async t => {
+  const parent = await realpath(await mkdtemp(join(tmpdir(), 'mixed editions ')))
+  t.after(() => rm(parent, { recursive: true, force: true, maxRetries: 3 }))
+  const app = join(parent, 'gamelobby'), arena = join(parent, 'gamelobby-arena')
+  await mkdir(join(app, 'scripts'), { recursive: true })
+  await mkdir(join(app, 'sdk'))
+  for (const file of ['scripts/check.mjs', 'scripts/first-build.mjs', 'sdk/game.schema.json']) {
+    await copyFile(new URL('../../' + file, import.meta.url), join(app, file))
+  }
+  const npm = join(parent, 'fake npm.mjs')
+  await writeFile(npm, "import { writeFileSync } from 'node:fs'; writeFileSync(new URL('./ran', import.meta.url), 'ran')")
+  const check = (args: string[], expected: RegExp) => {
+    const result = spawnSync(process.execPath, ['scripts/check.mjs', ...args], {
+      cwd: app, windowsHide: true, encoding: 'utf8', env: { ...process.env, npm_execpath: npm }
+    })
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, expected)
+    assert.match(result.stderr, /playtest\/second-edition/)
+    assert.equal(existsSync(join(parent, 'ran')), false)
+  }
+  check([], /beside gamelobby/)
+  await mkdir(arena)
+  for (const [source, message] of [
+    ['{"id":"arena","protocolVersion":1}', /different editions/],
+    ['{"id":"unfinished"', /read game.json/]
+  ] as const) {
+    await writeFile(join(arena, 'game.json'), source)
+    check([], message)
+    check(['--desktop', '--play'], message)
+    assert.deepEqual(await readdir(join(app, '.audit')), [])
+  }
+})
 
 test('a first launch builds in isolation and publishes only the requested output', async t => {
   const parent = await realpath(await mkdtemp(join(tmpdir(), 'first build ')))

@@ -2,7 +2,7 @@
 
 Get a group into the same game with one invitation. GameLobby is a desktop app, a browser lobby and an open SDK. One player runs the host. Anyone with the link and a supported browser can join for free, without an account or installation.
 
-The first game is [Arena](https://github.com/tumbletoad/gamelobby-arena), a fast shooter for one to eight players. Everyone starts with the same equipment. Practice alone, fill empty places with bots or invite friends. Play on a computer with a keyboard, mouse and a graphics adapter that supports WebGPU or WebGL 2.
+The first game is [Arena](https://github.com/tumbletoad/gamelobby-arena/tree/playtest/second-edition), a fast shooter for one to eight players. Everyone starts with the same equipment. Practice alone, fill empty places with bots or invite friends. Play on a computer with a keyboard, mouse and a graphics adapter that supports WebGPU or WebGL 2.
 
 ## Join a friend
 
@@ -17,7 +17,7 @@ While your friends gather, select **Download now** in the browser party to save 
 1. Open GameLobby. Choose a nickname and select **Create party** on Arena.
 2. To invite friends on the same private network, turn on **Open to your network** in the desktop app and select **Copy link**. The host can choose **Change map**. When the library includes several games, the button reads **Change game or map**. The host sets the match rules. Everyone chooses their own team and preferences.
 3. Select **Launch**. Browsers fetch any missing files for the game and the chosen map. Once everyone is ready, play starts together. For your first solo game keep the default bots.
-4. Click the game to capture the mouse. If your browser refuses, press Enter to use the free mouse controls. Move with WASD, jump with Space, slide with Left Shift, fire with the mouse, use the Ram with E and throw a charge with G. Hold Tab for standings. Press Escape for the lobby bar and **Preferences**. See [Arena's controls](https://github.com/tumbletoad/gamelobby-arena#controls).
+4. Click the game to capture the mouse. If your browser refuses, press Enter to use the free mouse controls. Move with WASD, jump with Space, slide with Left Shift, fire with the mouse, use the Ram with E and throw a charge with G. Hold Tab for standings. Press Escape for the lobby bar and **Preferences**. See [Arena's controls](https://github.com/tumbletoad/gamelobby-arena/tree/playtest/second-edition#controls).
 5. After the round, compare scores, choose **Rematch** or pick another map. **History** keeps your last 50 completed rounds on this device. You can turn it off or clear it. **Settings → Downloads** lets you clear game files.
 
 Keep the host running. One simulation worker per match handles all players. Party leadership can transfer if a player leaves. If the computer running the service shuts down, its rooms disappear.
@@ -32,17 +32,20 @@ This playtest includes only reviewed, bundled code. There is no public matchmaki
 
 ## Build from source
 
-Install Git, Node.js 22.19 or later and npm. Keep the two checkouts next to one another.
-
-On Windows, you can skip the setup command and double-click **GameLobby.cmd** for the app or **Play on LAN.cmd** for a browser host. Each shortcut builds its first copy in a temporary folder. It uses the checked-out commits and leaves your development dependencies alone. Later launches open the saved build.
-
-If you downloaded ZIP files instead, extract the sources into two folders named `gamelobby` and `gamelobby-arena` under the same parent. The shortcuts build from the files inside those folders.
-
-For development, the setup command reinstalls locked dependencies with `npm ci`, tests both projects, builds Arena and packages the lobby. Close development tools using these dependencies before running setup.
+Install Node.js 22.19 or later and npm. Both projects need the same playtest branch. With Git, run the following commands in an empty folder.
 
 ```sh
-git clone https://github.com/tumbletoad/gamelobby.git
-git clone https://github.com/tumbletoad/gamelobby-arena.git
+git clone --branch playtest/second-edition https://github.com/tumbletoad/gamelobby.git
+git clone --branch playtest/second-edition https://github.com/tumbletoad/gamelobby-arena.git
+```
+
+You can also download the [GameLobby ZIP](https://github.com/tumbletoad/gamelobby/archive/refs/heads/playtest/second-edition.zip) and [Arena ZIP](https://github.com/tumbletoad/gamelobby-arena/archive/refs/heads/playtest/second-edition.zip). Extract both archives. Rename the folders that contain `package.json` to `gamelobby` and `gamelobby-arena` and place them next to each other.
+
+On Windows, open the `gamelobby` folder and double-click **GameLobby.cmd** for the app or **Play on LAN.cmd** for a browser host. Each shortcut builds its first copy in a temporary folder. It uses the checked-out commits or the extracted files and leaves your development dependencies alone. Later launches open the saved build.
+
+For development, close tools using these dependencies before running setup. It reinstalls locked dependencies with `npm ci`, tests both projects, builds Arena and packages the lobby.
+
+```sh
 cd gamelobby
 npm run setup
 ```

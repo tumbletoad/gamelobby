@@ -2,7 +2,7 @@
 
 Protocol 2 is for reviewed games in a private playtest. Expect changes while Arena and the lobby evolve together.
 
-To try the SDK, [play Bell Garden](../examples/bell-garden/README.md) with two players and change what a missed bell costs. Its two maps share the player controls and drawing code. Each map supplies a layout, its own view and a different way to win. [Arena](https://github.com/tumbletoad/gamelobby-arena) shows how a larger game handles real-time movement, physics and audio.
+To try the SDK, [play Bell Garden](../examples/bell-garden/README.md) with two players and change what a missed bell costs. Its two maps share the player controls and drawing code. Each map supplies a layout, its own view and a different way to win. [Arena](https://github.com/tumbletoad/gamelobby-arena/tree/playtest/second-edition) shows how a larger game handles real-time movement, physics and audio.
 
 ## What players choose
 
