@@ -10,10 +10,13 @@ const root = join(import.meta.dirname, '..')
 
 /** Turn a staged app into a runnable folder for this platform. Extra files stay outside the archive. Returns that folder. */
 export async function pack(app, out, extraResource = []) {
-  const electron = JSON.parse(await readFile(join(root, 'node_modules/electron/package.json'), 'utf8'))
+  const installed = async file => JSON.parse(await readFile(join(root, 'node_modules/electron', file), 'utf8'))
+  const electron = await installed('package.json')
+  // The installed package names the right digest of every file, so a copy in the cache needs no network.
+  const checksums = await installed('checksums.json')
   const [folder] = await packager({
     dir: app, out, overwrite: true, quiet: true, prune: false, asar: true, extraResource,
-    electronVersion: electron.version, download: { cacheRoot: join(root, 'build/cache') },
+    electronVersion: electron.version, download: { cacheRoot: join(root, 'build/cache'), checksums },
     icon: join(root, 'icon/icon'), appBundleId: 'io.github.tumbletoad.gamelobby',
     appCategoryType: 'public.app-category.games',
     win32metadata: { CompanyName: 'GameLobby', FileDescription: 'GameLobby' }
