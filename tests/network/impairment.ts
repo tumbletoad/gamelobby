@@ -7,7 +7,8 @@ export interface Conditions {
   loss?: number
   duplicate?: number
   ordered?: boolean
-  stalls?: { startMs: number; durationMs: number; mode: 'drop' | 'hold' }[]
+  /** Omit direction to interrupt both ways. */
+  stalls?: { startMs: number; durationMs: number; mode: 'drop' | 'hold'; direction?: 'uplink' | 'downlink' }[]
   fps?: number
 }
 
@@ -44,13 +45,14 @@ export class Link {
 
   constructor(seed: number, path: Conditions, uplink: boolean) {
     this.seed = seed
-    this.path = path
     const { rttMs, uplinkMs = rttMs / 2, jitterMs = 0, loss = 0, duplicate = 0, stalls = [] } = path
     if (![rttMs, uplinkMs, jitterMs, loss, duplicate].every(n => Number.isFinite(n) && n >= 0) ||
         uplinkMs > rttMs || loss > 1 || duplicate > 1 ||
         stalls.some(s => !Number.isFinite(s.startMs + s.durationMs) || s.startMs < 0 || s.durationMs < 0)) {
       throw new RangeError('Invalid network conditions')
     }
+    const direction = uplink ? 'uplink' : 'downlink'
+    this.path = { ...path, stalls: stalls.filter(s => !s.direction || s.direction === direction) }
     this.base = uplink ? uplinkMs : rttMs - uplinkMs
   }
 

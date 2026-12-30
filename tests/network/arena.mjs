@@ -30,19 +30,24 @@ const stalls = [
   { startMs: 12000, durationMs: 900, mode: 'hold' },
   { startMs: 20000, durationMs: 1200, mode: 'drop' }
 ]
+// A healthy stream of snapshots can hide a one-way loss of control.
+const uplink = [190, 300, 450, 900, 1200, 2000].map((durationMs, index) => ({
+  startMs: 5500 + index * 4000, durationMs, mode: 'hold', direction: 'uplink'
+}))
 const conditions = players.map((_, i) => {
   const clean = { rttMs: 4, fps: 120, ordered: true }
   switch (profile) {
     case 'clean': return clean
     case 'slow': return { ...clean, fps: [144, 120, 90, 75, 60, 45, 30, 20][i] }
     case 'stalls': return i === 1 ? { rttMs: 64, jitterMs: 4, ordered: true, stalls } : clean
+    case 'uplink': return i === 1 ? { rttMs: 64, jitterMs: 4, ordered: true, fps: 60, stalls: uplink } : clean
     case 'loss': return { rttMs: 90, jitterMs: 30, loss: .05, duplicate: .02, fps: 60 }
     case 'mixed': return {
       rttMs: [0, 20, 45, 65, 90, 120, 170, 240][i], fps: [144, 120, 90, 75, 60, 45, 30, 20][i],
       jitterMs: i * 2, ordered: i % 2 === 0, loss: i % 2 === 0 ? 0 : .02 * (i - 1),
       duplicate: i % 2 === 0 ? 0 : .01, stalls: i === 4 ? stalls : []
     }
-    default: throw new Error('Choose clean, slow, stalls, loss, or mixed.')
+    default: throw new Error('Choose clean, slow, stalls, uplink, loss, or mixed.')
   }
 })
 

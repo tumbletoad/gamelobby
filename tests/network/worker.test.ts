@@ -15,7 +15,7 @@ test('a stopped consumer bounds game traffic independently for each seat, direct
   assert.equal(host.claim('input', 'absent'), false)
   assert.equal(worker.claim('snapshot', 'absent'), false)
   assert.equal(host.claim('input'), false)
-  for (let i = 0; i < 32; i++) assert(host.claim('input', 'one'))
+  for (let i = 0; i < 64; i++) assert(host.claim('input', 'one'))
   for (let i = 0; i < 8; i++) assert(worker.claim('snapshot', 'one'))
   for (let i = 0; i < 8; i++) assert(worker.claim('snapshot'))
   assert(!host.claim('input', 'one'))

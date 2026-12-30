@@ -85,6 +85,20 @@ test('an ordered stall holds old data and releases it in order without mutating 
   assert.equal(link.report().stale, 0)
 })
 
+test('a guest can lose control while still seeing the game and vice versa', () => {
+  const { players: [, guest] } = replay({
+    createAuthority: factory, createHeadlessClient: scripted, match, seed: 53, seconds: 5,
+    conditions: [{ rttMs: 4 }, { rttMs: 60, ordered: true, fps: 60, stalls: [
+      { startMs: 500, durationMs: 1200, mode: 'hold', direction: 'uplink' },
+      { startMs: 3000, durationMs: 300, mode: 'drop', direction: 'downlink' }
+    ] }]
+  })
+  assert(guest.inputs.gapMs.max! >= 1200)
+  assert.equal(guest.inputs.dropped, 0)
+  assert(guest.snapshots.gapMs.max! >= 300 && guest.snapshots.gapMs.max! < 350)
+  assert.equal(guest.snapshots.dropped, 18)
+})
+
 test('a permanently stalled guest cannot stop the independent clock or the other player', () => {
   const report = replay({
     createAuthority: factory, createHeadlessClient: scripted, match, seed: 1, seconds: 4,

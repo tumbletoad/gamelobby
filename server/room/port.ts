@@ -2,9 +2,10 @@ import type { Player } from '../../shared/protocol'
 
 type Traffic = 'input' | 'snapshot'
 
-// Each direction can queue at most 512 KiB per player at the wire size limits.
-// Leave space for a short input burst. Broadcasts get a separate snapshot queue.
-const limit = { input: 32, snapshot: 8 }
+// Fit the room's 60-packet burst even if the worker has not begun to read.
+// At the wire limits this holds 1 MiB of input and 512 KiB of snapshots per
+// player. Broadcasts get a separate snapshot queue.
+const limit = { input: 64, snapshot: 8 }
 
 /** MessagePort has no backpressure. Share only counts, never game bytes or session data.
  * Each counter has one producer and one consumer. Control messages always bypass this budget. */
