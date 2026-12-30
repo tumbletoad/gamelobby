@@ -5,6 +5,7 @@ import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { arena, matchBudgetMs, shortMatchRules } from './arena.mjs'
+import { LiveInput } from './live.ts'
 import { host } from '../host.mjs'
 import { connectRoom } from '../../web/network.ts'
 
@@ -17,7 +18,7 @@ const { values } = parseArgs({ options: {
   seconds: { type: 'string', default: '30' }, complete: { type: 'boolean' }
 } })
 const out = resolve(values.dist)
-const { catalog, game, driver: { createHeadlessClient } } = await arena(out)
+const { catalog, game, driver: { createHeadlessClient, unpackInput } } = await arena(out)
 const maps = game.maps.filter(map => !values.map || map.id === values.map)
 assert.ok(maps.length, 'Unknown Arena map')
 const count = Number(values.players), rounds = Number(values.rounds ?? Math.max(2, maps.length)), seconds = Number(values.seconds)
@@ -43,7 +44,7 @@ async function until(description, condition, limit = 15_000) {
   const end = performance.now() + limit
   while (!condition()) {
     if (fault) throw fault
-    if (performance.now() > end) throw new Error(description + ' timed out')
+    if (performance.now() > end) throw new Error((typeof description === 'function' ? description() : description) + ' timed out')
     await delay(15)
   }
   if (fault) throw fault
@@ -169,6 +170,15 @@ async function recover(seat, playing) {
   return Math.round(performance.now() - start)
 }
 
+async function confirmLive(map, number, when) {
+  const pending = () => seats.filter(s => !s.live.confirmedAt)
+  const describe = () => map.id + ' round ' + (number + 1) + ', live input ' + when + ' for ' +
+    pending().map(s => s.name + ' (tick ' + s.net?.serverTick + ', ack ' + s.net?.ack + ')').join(', ')
+  await until(describe, () => !pending().length || !all(s => s.room.phase === 'playing'))
+  if (pending().length) throw new Error('Match ended before ' + describe())
+  for (const seat of seats) seat.confirmedAtTick.push(seat.live.confirmedAt)
+}
+
 async function play(map, number) {
   const host = seats[0]
   assert.equal(host.room.hostId, host.id)
@@ -195,8 +205,16 @@ async function play(map, number) {
     seat.offset = samples(20_000)
     seat.resumeAfter = 0
     seat.lastSnapshot = undefined
+    seat.net = undefined
+    seat.live = new LiveInput()
+    seat.confirmedAtTick = []
     seat.sent = seat.received = seat.frames = 0
     seat.game = createHeadlessClient(match, seat.id, payload => {
+      if (seat.live.awaitingInput) {
+        const batch = unpackInput(payload)
+        assert.ok(batch, seat.name + ' sent invalid input')
+        seat.live.sent(batch)
+      }
       seat.sent++
       seat.socket.send({ type: 'data', matchId: match.id, payload })
     })
@@ -216,6 +234,7 @@ async function play(map, number) {
         const picture = seat.game.frame(now)
         if (!picture) continue
         const { self, net } = picture
+        seat.live.frame(picture)
         assert.ok([self.x, self.y, self.z, net.rttMs, net.jitterMs, net.delayMs, net.maxError].every(Number.isFinite))
         if (net.rttMs > 0) {
           rtt.add(net.rttMs)
@@ -231,7 +250,13 @@ async function play(map, number) {
   }, 16)
   let requestedReturn = false
   try {
-    let next = 2500
+    // The host can exchange hundreds of snapshots during the countdown.
+    // Interrupt actual play. The recovered seat starts input numbering over.
+    await confirmLive(map, number, 'before interruption')
+    recoveryMs.push(await recover(seats[number % count], true))
+    for (const seat of seats) seat.live = new LiveInput(seat.net.serverTick)
+    await confirmLive(map, number, 'after recovery')
+    let next = performance.now() - started + 22_000
     const limit = values.complete ? matchBudgetMs(match.mapSettings) : seconds * 1000
     while (all(s => s.room.phase === 'playing')) {
       if (fault) throw fault
@@ -272,7 +297,7 @@ async function play(map, number) {
     rttMs: { p50: rtt.percentile(.5), p95: rtt.percentile(.95) },
     gapP99Ms: seats.map(s => s.gaps.percentile(.99)),
     links: seats.map(s => ({
-      delayMs: s.link.oneWay, rttP95Ms: s.rtt.percentile(.95), liveFrames: s.offset.count,
+      delayMs: s.link.oneWay, rttP95Ms: s.rtt.percentile(.95), confirmedAtTick: s.confirmedAtTick, liveFrames: s.offset.count,
       offsetP95Mm: s.offset.percentile(.95), offsetP99Mm: s.offset.percentile(.99)
     })),
     recoveryMs, sent: seats.map(s => s.sent), received: seats.map(s => s.received),

@@ -62,4 +62,4 @@ jobs:
         run: npm run setup
       - name: Play a short round on each map and recover a lost connection
         working-directory: gamelobby
-        run: npm run test:soak -- --players=4 --seconds=10
+        run: npm run test:soak -- --players=4 --delay=0,25,55,90 --seconds=10

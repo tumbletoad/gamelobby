@@ -10,7 +10,7 @@ Run `npm run setup` with the lobby and Arena checkouts side by side. Use `npm ru
 
 ### Check a change across repositories
 
-The `party` job in each repository checks out the other project at a fixed commit. Both projects keep this job in [`.github/workflows/test.yml`](../.github/workflows/test.yml). To repeat a job, check out its companion at the listed `ref`, run `npm run setup` in GameLobby and then run `npm run test:soak -- --players=4 --seconds=10`. The Arena job also runs `node tools/shaders.mjs --map all --check` in Arena.
+The `party` job in each repository checks out the other project at a fixed commit. Both projects keep this job in [`.github/workflows/test.yml`](../.github/workflows/test.yml). To repeat a job, check out its companion at the listed `ref`, run `npm run setup` in GameLobby and then run `npm run test:soak -- --players=4 --delay=0,25,55,90 --seconds=10`. The Arena job also runs `node tools/shaders.mjs --map all --check` in Arena.
 
 For a change to both projects, test the pair together first. Make both reviewed commits available and update the companion references to the versions you tested. A green short run checks startup, connection recovery and a change of party host. Play complete rounds on the actual devices before sharing a new build.
 
@@ -90,6 +90,8 @@ For motion, record frame times, input response, snapshot gaps and correction dis
 Use the [soak test](../tests/play/soak.mjs) to repeat real matches with scripted clients. It exercises the host, simulation and connections without rendering. Run browser checks separately for the graphics, audio and input paths. Label every observation as scripted, measured in an instrumented build, or reported by a player. Keep local, tunneled and public network results separate.
 
 Try `npm run test:soak -- --delay=0,25,55,90` for one player on the host machine and three slower links. Each number adds that many milliseconds in each direction. The list follows the players. When the leader leaves, the new guest takes that delay. In each report the first link belongs to the current leader.
+
+The test interrupts one player during loading and another in live play. It waits for every player to send a command during live play and see the host acknowledge it in a later snapshot. It repeats that check after the connection recovers. Each link's `confirmedAtTick` gives the two host ticks. A short run can take longer than `--seconds` to finish these checks. Longer runs interrupt another connection every 22 seconds. Use `--complete` to wait for the results instead of asking the host to end a short run.
 
 In `links`, compare each connection's round-trip time with its 95th and 99th percentile visual offsets. The offset is how many millimetres of a local position adjustment the game still needs to smooth out. A shove can affect it. Count frames when the player is alive in open play, excluding their disconnection and the first second back. A missing sample reads as `null`. The separate `maxCorrection` field includes every correction in the match and reports the largest in metres, before smoothing.
 
