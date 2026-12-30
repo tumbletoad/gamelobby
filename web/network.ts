@@ -76,7 +76,9 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, url?: string) 
     const old = socket
     socket = undefined
     old?.close()
-    if (!token || !identity) return stop(lost)
+    // The host sends the credential just before the first state. A route
+    // can fail between those messages, after the seat has already been made.
+    if (!token) return stop(lost)
     const now = performance.now()
     if (!deadline) {
       deadline = now + reconnectWindow
@@ -121,13 +123,16 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, url?: string) 
       pending = undefined
     }
     if (phase !== 'loading' || room.ready.includes(selfId)) pending = undefined
-    if (deadline) {
+    const resumed = deadline !== 0
+    if (resumed) {
       deadline = 0
       attempts = 0
-      handlers.onOpen()
       if (pending) send(pending)
     }
     handlers.onEvent(event)
+    // A resumed state may be the first one the app has seen. Install the
+    // seat before the open callback decides whether it needs to join.
+    if (resumed && !closed) handlers.onOpen()
   }
 
   function open() {

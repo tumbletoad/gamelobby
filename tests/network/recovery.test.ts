@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
 import type { Duplex } from 'node:stream'
 import { test, type TestContext } from 'node:test'
+import { WebSocket as Wire } from 'ws'
 import type { Room } from '../../shared/protocol.ts'
 import { connectRoom } from '../../web/network.ts'
 import { catalog, lobby } from '../rooms/support.ts'
@@ -53,6 +54,52 @@ async function pair(t: TestContext, holdFirstResume = false) {
   assert.equal((await started).match?.id, matchId)
   return { leader, guest, id, routes, games, matchId, playing, close, errors, counts: () => ({ opens, drops }) }
 }
+
+test('a session received just before a lost first state resumes without joining twice', async t => {
+  const { leader, url, code } = await lobby(t, 1)
+  let first = true
+  const send = Wire.prototype.send
+  t.mock.method(Wire.prototype, 'send', function (this: Wire, data: unknown, ...args: unknown[]) {
+    if (first && typeof data === 'string') {
+      const notice = JSON.parse(data)
+      if (notice.type === 'state' && notice.selfId !== leader.id) {
+        first = false
+        this.close(1011)
+        return
+      }
+    }
+    return Reflect.apply(send, this, [data, ...args])
+  })
+  const seen = new EventEmitter()
+  let joins = 0, drops = 0, id = ''
+  const errors: string[] = []
+  const guest = connectRoom(catalog, {
+    onOpen() {
+      if (!id) {
+        joins++
+        guest.send({ type: 'join', name: 'Interrupted', code })
+      }
+    },
+    onReconnecting() { drops++ },
+    onEvent(event) {
+      if (event.type === 'error') errors.push(event.code)
+      if (event.type === 'state') {
+        id = event.selfId
+        seen.emit('state')
+      }
+    },
+    onClose(message) { errors.push(message) }
+  }, url)
+  try {
+    await once(seen, 'state', { signal: AbortSignal.timeout(5000) })
+    assert.equal((await leader.state('lobby')).players[1].id, id)
+    assert.deepEqual((await leader.state('lobby')).disconnected, [id])
+    assert.deepEqual((await leader.state('lobby')).disconnected, [])
+    assert.equal(drops, 1)
+    assert.equal(joins, 1)
+    assert.deepEqual(errors, [])
+  } finally { guest.close() }
+})
 
 test('a game sending on every 240 Hz frame is paced on the client without losing the seat', async t => {
   const { leader, guest, matchId, errors, close } = await pair(t)
