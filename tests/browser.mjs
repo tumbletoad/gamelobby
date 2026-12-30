@@ -4,7 +4,7 @@ import { parseArgs } from 'node:util'
 import { chromium, firefox, webkit } from 'playwright-core'
 import { host } from './host.mjs'
 import { arena, matchBudgetMs, shortMatchRules } from './play/arena.mjs'
-import { visit, button, label, exercise, rebind } from './play/seat.mjs'
+import { visit, button, label, exercise, rebind, scoreTable } from './play/seat.mjs'
 import { fileURL } from '../shared/package.ts'
 
 const { values } = parseArgs({ options: {
@@ -148,14 +148,25 @@ try {
     await leader.picture(map.id)
     if (complete) {
       const timeout = matchBudgetMs(match.mapSettings)
-      await Promise.all(party.map(s => s.page.getByRole('region', { name: 'Scores' }).waitFor({ timeout })))
+      await Promise.all(party.map(s => scoreTable(s.page).waitFor({ timeout })))
       const { result } = leader.room()
       assert.equal(result?.match.id, match.id)
       assert.ok(result.stats && Object.keys(result.stats).length >= party.length)
+      const columns = [...(game.stats ?? []), ...(map.stats ?? [])]
       for (const s of party) {
         assert.deepEqual(s.room().result, result)
-        for (const { label } of [...(game.stats ?? []), ...(map.stats ?? [])]) {
-          await s.page.getByRole('columnheader', { name: label, exact: true }).waitFor()
+        const table = scoreTable(s.page)
+        assert.deepEqual(await table.getByRole('columnheader').allTextContents(),
+          ['Player', ...columns.map(column => column.label), 'Score'])
+        // Check the numbers players actually see, including a zero accuracy.
+        for (const { id, name } of match.players) {
+          const row = table.getByRole('row').filter({ has: s.page.getByRole('rowheader', { name, exact: true }) })
+          const cells = columns.map(column => {
+            const value = result.stats[id]?.[column.id] ?? 0
+            return column.format === 'percent' ? value + '%' : String(value)
+          })
+          assert.deepEqual(await row.getByRole('cell').allTextContents(),
+            [...cells, String(result.scores[id] ?? 0)], s.name + ' reading ' + name + ' on ' + map.id)
         }
       }
       await leader.picture(map.id + '-result')

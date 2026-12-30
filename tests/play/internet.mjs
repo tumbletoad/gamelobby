@@ -18,7 +18,7 @@ import { disposableTLS } from '../relay/tls.ts'
 import { utilityForTest } from '../relay/utility.ts'
 import { arena } from './arena.mjs'
 import { startOperator } from './operator.mjs'
-import { button, exercise, visit } from './seat.mjs'
+import { button, exercise, scoreTable, visit } from './seat.mjs'
 
 const { values } = parseArgs({ options: {
   dist: { type: 'string', default: 'dist' }, fixture: { type: 'boolean' }
@@ -67,7 +67,7 @@ ${main}`)
 const toggle = page => page.getByRole('switch', { name: 'Invite over the internet', exact: true })
 const internet = page => page.evaluate(() => window.gamelobby.internet.state())
 const playing = page => page.locator('.matchbar .tally').first().waitFor({ state: 'attached', timeout: 100_000 })
-const results = page => page.getByRole('region', { name: 'Scores' }).waitFor({ timeout: 310_000 })
+const results = page => scoreTable(page).waitFor({ timeout: 310_000 })
 
 // A guest has a tab open from a previous build. Load that actual module once,
 // then let the page recover over HTTPS and accept the very same link.

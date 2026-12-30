@@ -5,6 +5,7 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { stage } from '../../scripts/stage.ts'
 import { fileURL } from '../../shared/package.ts'
+import { scoreTable } from '../play/seat.mjs'
 import { host } from '../host.mjs'
 import { makeFixture } from './fixture.ts'
 import { restart } from './restart.mjs'
@@ -114,8 +115,10 @@ async function play(game, map, action, changeVolume = false) {
   await tap.click()
   await button('Rematch').waitFor()
   assert.equal(await page.locator('iframe').count(), 0)
-  assert.equal(await page.getByRole('columnheader', { name: 'Taps' }).count(), 1)
-  assert.equal(await page.getByRole('columnheader', { name: 'Bonus' }).count(), map === 'double' ? 1 : 0)
+  const table = scoreTable(page)
+  await table.waitFor()
+  assert.equal(await table.getByRole('columnheader', { name: 'Taps' }).count(), 1)
+  assert.equal(await table.getByRole('columnheader', { name: 'Bonus' }).count(), map === 'double' ? 1 : 0)
 }
 
 async function changeMap(index) {
