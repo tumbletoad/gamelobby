@@ -123,6 +123,10 @@ export function accepts(field: Setting, value: unknown): value is Value {
     case 'choice': return field.options.some(o => o.value === value)
     case 'number': {
       if (typeof value !== 'number' || !Number.isFinite(value) || value < field.min || value > field.max) return false
+      // A count just below six would otherwise pass and become five when used for a roster.
+      if (Number.isInteger(field.min) && Number.isInteger(field.step)) {
+        return Number.isInteger(value) && (value - field.min) % field.step === 0
+      }
       const steps = (value - field.min) / field.step
       return Math.abs(Math.round(steps) - steps) < 1e-8
     }

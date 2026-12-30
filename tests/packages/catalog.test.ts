@@ -34,7 +34,7 @@ test('individual fill names a single game setting for the total number of player
     assert.throws(() => validateGame(game), /fill/)
   }
   Object.assign(solo, { fill: field.id })
-  for (const change of [{ min: -1 }, { step: 0.5 }, { default: 6.000000001 }]) {
+  for (const change of [{ min: -1 }, { step: 0.5 }]) {
     game.settings = [{ ...field, ...change }]
     assert.throws(() => validateGame(game), /fill/)
   }
@@ -69,13 +69,28 @@ test('teamBalance applies only to maps that want equal teams', () => {
   assert.equal(validateGame(game), game)
   for (const change of [{ min: -2 }, { step: 0.5 }, { default: 6.000000001 }]) {
     game.settings = [{ ...field, ...change }]
-    assert.throws(() => validateGame(game), /teamBalance/)
+    assert.throws(() => validateGame(game), 'default' in change ? /Invalid default/ : /teamBalance/)
   }
   game.settings = [{ ...game.playerSettings[0], id: 'fillTo' }]
   assert.throws(() => validateGame(game), /teamBalance/)
   game.settings = [field]
   map.maxPlayers = 1
   assert.throws(() => validateGame(game), /teamBalance/)
+})
+
+test('whole player counts and integer steps stay exact', () => {
+  const count: Setting = { kind: 'number', label: 'Crew', id: 'crew', min: 0, max: 8, step: 1, default: 6 }
+  for (const n of [0, 1, 6, 8]) assert.ok(accepts(count, n))
+  for (const n of [5.999999999, 6.000000001, Number.MIN_VALUE]) {
+    assert.equal(accepts(count, n), false)
+    const game = definition()
+    game.settings = [{ ...count, default: n }]
+    assert.throws(() => validateGame(game), /Invalid default/)
+    assert.equal(validSettings([count], { crew: n }), false)
+  }
+  const sparse = { ...count, min: -500_000_000, max: 500_000_000, step: 500_000_000, default: 0 }
+  assert.equal(accepts(sparse, 1), false)
+  assert.ok(accepts(sparse, 0))
 })
 
 test('stepped settings accept decimal round-off but never silently round bad input', () => {
