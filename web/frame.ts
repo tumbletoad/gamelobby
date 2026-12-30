@@ -2,11 +2,15 @@ import type { Command, DataEvent, Match, Settings } from '../shared/protocol'
 import { inputLimit, loadingIdleMs, loadingLimitMs } from '../shared/protocol'
 import { handshake, type Assets } from '../sdk/connect'
 import { playURL } from '../shared/package'
-import { download } from './packages'
+import { download, VerificationError } from './packages'
+
+/** A local hint for the player. The party only learns who could not load. */
+export type LoadFailure = 'download' | 'verification' | 'timeout' | 'startup'
 
 interface FrameOptions {
   title?: string
   onProgress?: (fraction: number) => void
+  onLoadFailure?: (reason: LoadFailure) => void
   onInterrupted?: () => void
 }
 
@@ -41,13 +45,14 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
   let started = false
   let failed = false
   let lastReport = performance.now()
-  let idle = setTimeout(fail, loadingIdleMs)
-  const limit = setTimeout(fail, loadingLimitMs)
+  const timeout = () => fail('timeout')
+  let idle = setTimeout(timeout, loadingIdleMs)
+  const limit = setTimeout(timeout, loadingLimitMs)
 
   function progress(fraction: number) {
     if (loading.signal.aborted || ready) return
     clearTimeout(idle)
-    idle = setTimeout(fail, loadingIdleMs)
+    idle = setTimeout(timeout, loadingIdleMs)
     options.onProgress?.(fraction)
     const now = performance.now()
     if (now - lastReport >= 2000 || fraction === 1) {
@@ -72,13 +77,16 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
     frame.remove()
     app.hidden = false
   }
-  function fail() {
+  function fail(reason: LoadFailure = 'startup') {
     if (loading.signal.aborted) return
     failed = true
     dispose()
     // A client losing its GPU after the start must not end the other players' round.
     if (started) options.onInterrupted?.()
-    else send({ type: 'failed', matchId })
+    else {
+      options.onLoadFailure?.(reason)
+      send({ type: 'failed', matchId })
+    }
   }
   function admit() {
     if (ready || !prepared || !verified || loading.signal.aborted) return
@@ -105,7 +113,7 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
     if (event.source !== frame.contentWindow || event.origin !== 'null' || event.ports.length !== 1) return
     if (event.data === 'gamelobby:load:2' && !loader) {
       loader = event.ports[0]
-      loader.onmessage = fail
+      loader.onmessage = () => fail()
       const open = (scripts: string[], files: Assets) => {
         assets = files
         loader?.postMessage(scripts)
@@ -117,7 +125,7 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
         if (!result.extra) open(result.scripts, result.assets)
         else port?.postMessage({ type: 'assets', assets: result.extra })
         admit()
-      }).catch(fail)
+      }, error => fail(error instanceof VerificationError ? 'verification' : 'download')).catch(() => fail())
     } else if (event.data === handshake && assets && !port) {
       port = event.ports[0]
       port.onmessage = receive

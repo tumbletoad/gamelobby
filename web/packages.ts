@@ -4,17 +4,22 @@ import { loadingLimitMs } from '../shared/protocol'
 import { fileURL, playURL, type LaunchFiles, type Resource } from '../shared/package'
 import { clearPackageCache as clearFiles, inventory, remember, removeObsolete, saved } from './storage'
 
+/** The host supplied bytes that cannot be used as described. */
+export class VerificationError extends Error {}
+
 /** One script per package, plus named files. No descriptor can select a host or URL. */
 function validate(files: Resource[]) {
-  if (!Array.isArray(files) || files[0]?.path !== '' || !files[0].bytes) throw new Error('Missing entry script')
+  if (!Array.isArray(files) || files[0]?.path !== '' || !files[0].bytes) throw new VerificationError('Missing entry script')
   let total = 0
   const paths = new Set<string>()
-  for (const { path, bytes, digest } of files) {
+  for (const file of files) {
+    if (!file) throw new VerificationError('Invalid package')
+    const { path, bytes, digest } = file
     if (typeof path !== 'string' || paths.has(path) || !Number.isSafeInteger(bytes) || bytes < 0 ||
-        typeof digest !== 'string' || !/^[a-zA-Z0-9+/]{64}$/.test(digest)) throw new Error('Invalid package')
+        typeof digest !== 'string' || !/^[a-zA-Z0-9+/]{64}$/.test(digest)) throw new VerificationError('Invalid package')
     paths.add(path)
     total += bytes
-    if (total > packageLimit) throw new Error('Package exceeds 100 MB')
+    if (total > packageLimit) throw new VerificationError('Package exceeds 100 MB')
   }
 }
 
@@ -69,7 +74,7 @@ async function verified(file: Resource, signal: AbortSignal, progress: (n: numbe
     progress(file.bytes)
     return cached
   }
-  if (!file.bytes) throw new Error('File did not pass verification')
+  if (!file.bytes) throw new VerificationError('File did not pass verification')
   const buffer = new Uint8Array(file.bytes)
   let reported = 0
   let canResume = false
@@ -85,7 +90,7 @@ async function verified(file: Resource, signal: AbortSignal, progress: (n: numbe
     if (partial && (!offset || !plain ||
         response.headers.get('content-range') !== `bytes ${offset}-${file.bytes - 1}/${file.bytes}`)) {
       void response.body.cancel().catch(() => {})
-      throw new Error('Unexpected file range')
+      throw new VerificationError('Unexpected file range')
     }
     canResume = plain && response.headers.get('accept-ranges') === 'bytes'
     const reader = response.body.getReader()
@@ -95,7 +100,7 @@ async function verified(file: Resource, signal: AbortSignal, progress: (n: numbe
       if (done) break
       if (written + value.byteLength > file.bytes) {
         void reader.cancel().catch(() => {})
-        throw new Error('Oversized file')
+        throw new VerificationError('Oversized file')
       }
       buffer.set(value, written)
       written += value.byteLength
@@ -108,7 +113,7 @@ async function verified(file: Resource, signal: AbortSignal, progress: (n: numbe
     // know how many decoded bytes a complete file must contain.
     if (written !== file.bytes) throw new IncompleteFile('Incomplete file')
   })
-  if (!await matches(buffer.buffer, file)) throw new Error('File did not pass verification')
+  if (!await matches(buffer.buffer, file)) throw new VerificationError('File did not pass verification')
   if (!signal.aborted) await remember(file, buffer.buffer)
   return buffer.buffer
 }
@@ -158,7 +163,7 @@ function sharedRead(file: Resource, signal: AbortSignal, progress: Progress) {
     active = { bytes: file.bytes, read: startRead(file) }
     pending.set(file.digest, active)
   }
-  if (active.bytes !== file.bytes) throw new Error('Conflicting file lengths')
+  if (active.bytes !== file.bytes) throw new VerificationError('Conflicting file lengths')
   return active.read(signal, progress)
 }
 
@@ -173,7 +178,7 @@ function filesToRead(groups: Resource[][]) {
         entry = { file, names: [], later: true }
         unique.set(file.digest, entry)
       }
-      if (entry.file.bytes !== file.bytes) throw new Error('Conflicting file lengths')
+      if (entry.file.bytes !== file.bytes) throw new VerificationError('Conflicting file lengths')
       // One early use takes priority over all later aliases, including in the other package.
       if (!file.path || file.later !== true) entry.later = false
       entry.names.push({ index, path: file.path })
@@ -255,8 +260,13 @@ async function launchFiles({ gameId, mapId }: Selection, signal: AbortSignal) {
   const files: LaunchFiles = await retryDrop(signal, async () => {
     const descriptor = await fetch(route + 'package.json', { ...request, signal, cache: 'no-store' })
     if (!descriptor.ok) throw new Error('Game package not found')
-    return descriptor.json()
+    try { return await descriptor.json() }
+    catch (error) {
+      if (error instanceof SyntaxError) throw new VerificationError('Invalid file list')
+      throw error
+    }
   })
+  if (!files) throw new VerificationError('Invalid file list')
   return [files.core, files.map]
 }
 
@@ -288,8 +298,9 @@ async function prepare(selection: Selection, signal: AbortSignal, onProgress?: (
     let asset: Blob | undefined
     for (const { index, path } of names) {
       if (!path) {
-        scripts[index] = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-        if (!scripts[index]) throw new Error('Empty game script')
+        try { scripts[index] = new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
+        catch { throw new VerificationError('Invalid game script') }
+        if (!scripts[index]) throw new VerificationError('Empty game script')
       } else {
         const pkg = index ? 'map' : 'core'
         asset ??= new Blob([bytes])

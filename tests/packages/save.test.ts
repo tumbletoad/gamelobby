@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { digest } from '../../scripts/site'
 import { fileURL } from '../../shared/package'
-import { clearPackageCache, download, packageStorage, saveCore } from '../../web/packages'
+import { clearPackageCache, download, packageStorage, saveCore, VerificationError } from '../../web/packages'
 
 function gate() {
   let resolve!: () => void
@@ -101,16 +101,21 @@ test('an absent or invalid map descriptor cannot claim that a map is stored', as
   })
   const save = () => saveCore('sample', new AbortController().signal, undefined, 'river')
   await save()
+  reply = () => new Response(null, { status: 404 })
+  assert.equal((await packageStorage(river)).remaining, null)
+  await assert.rejects(save(), error => error instanceof Error && !(error instanceof VerificationError))
   for (reply of [
-    () => new Response(null, { status: 404 }),
+    () => new Response('{'),
+    () => Response.json(null),
     () => Response.json({ core }),
+    () => Response.json({ core, map: [resource('', 'map'), null] }),
     () => Response.json({ core, map: [] }),
     () => Response.json({ core, map: [resource('', '')] }),
     () => Response.json({ core, map: [{ ...core[0], bytes: 8 }] }),
     () => Response.json({ core, map: [{ ...core[0], bytes: 100_000_001 }] })
   ]) {
     assert.equal((await packageStorage(river)).remaining, null)
-    await assert.rejects(save())
+    await assert.rejects(save(), VerificationError)
   }
   assert.deepEqual((await packageStorage()).cores, ['sample'])
 })
@@ -261,7 +266,7 @@ test('cancellation and another game each stop a pending save, and errors can be 
       control.abort()
       await cancelled
       mode = 'fail'
-      await assert.rejects(saveCore('sample', new AbortController().signal), /verification/)
+      await assert.rejects(saveCore('sample', new AbortController().signal), VerificationError)
       assert.equal((await packageStorage()).bytes, 0)
       mode = 'wait'
     } else {
@@ -485,7 +490,7 @@ test('a repeated asset has one transfer, independent names and one verified leng
   assert.equal(await assets.map.get('helmet')?.text(), 'art')
   assert.equal(assets.core.get('hat'), assets.map.get('helmet'), 'immutable bytes are shared')
   map[1].bytes++
-  await assert.rejects(play(), /length/)
+  await assert.rejects(play(), error => error instanceof VerificationError && /length/.test(error.message))
   assert.equal(requests, 3)
 })
 
