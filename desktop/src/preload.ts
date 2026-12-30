@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { DesktopBridge, Sharing } from '../bridge.ts'
+import type { DesktopBridge, Internet, Sharing } from '../bridge.ts'
 
 const bridge: DesktopBridge = {
   platform: process.platform as DesktopBridge['platform'],
@@ -10,6 +10,14 @@ const bridge: DesktopBridge = {
     const relay = (_: unknown, sharing: Sharing) => listener(sharing)
     ipcRenderer.on('sharing', relay)
     return () => { ipcRenderer.off('sharing', relay) }
+  },
+  internet: () => ipcRenderer.invoke('internet'),
+  setInternet: party => ipcRenderer.invoke('set-internet', party),
+  copyInternetLink: () => ipcRenderer.invoke('copy-internet-link'),
+  onInternet(listener) {
+    const relay = (_: unknown, state: Internet) => listener(state)
+    ipcRenderer.on('internet', relay)
+    return () => { ipcRenderer.off('internet', relay) }
   },
   resolveInvite: text => ipcRenderer.invoke('resolve-invite', text),
   leaveHost: () => ipcRenderer.invoke('leave-host'),

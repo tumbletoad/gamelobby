@@ -15,12 +15,25 @@ const worker = new Worker(new URL('./worker.mjs', import.meta.url))
 const answer = new Promise((resolve, reject) => worker.once('message', resolve).once('error', reject))
 const type = path => path.endsWith('.js') ? 'text/javascript' : 'text/html'
 
+// Stands in for the relay side of the real server. It connects to nothing and never gives a link,
+// because a copied one would replace what is on the clipboard of whoever runs this test.
+const heard = []
+const tell = (state, rest) => process.parentPort.postMessage({ type: 'internet-state',
+  state: { state, error: null, links: [], until: null, guests: [], ...rest } })
+process.parentPort?.on('message', ({ data }) => {
+  heard.push(data)
+  if (data.type === 'internet-open') data.code.startsWith('X') ? tell('off', { error: 'refused' }) : tell('on', { until: Date.now() + 7_200_000 })
+  if (data.type === 'internet-close') tell('off')
+  if (data.type === 'internet-link') process.parentPort.postMessage({ type: 'internet-link', id: data.id, link: null, error: 'busy' })
+})
+
 const server = createServer(async (req, res) => {
   const path = req.url.split('?')[0]
   if (path === '/catalog.json') {
     return res.writeHead(200, { 'Content-Type': 'application/json' })
       .end(JSON.stringify({ protocolVersion: 2, revision: REVISION, games: [] }))
   }
+  if (path === '/internet') return res.end(JSON.stringify(heard))
   if (path === '/worker') return res.end(await answer.catch(String))
   if (!files[path]) return res.writeHead(404).end()
   const policy = path.startsWith('/play/')
@@ -36,7 +49,7 @@ server.on('upgrade', (req, socket, head) => {
   }
   sockets.handleUpgrade(req, socket, head, ws => {
     if (url.searchParams.get('revision') !== REVISION) return ws.close(4001, 'Different version')
-    ws.on('message', data => ws.send(REVISION + ' echoes ' + data))
+    ws.on('message', data => ws.send(String(data) === 'owner' ? req.headers['x-gamelobby-owner'] ?? 'no mark' : REVISION + ' echoes ' + data))
   })
 })
 server.on('error', error => {

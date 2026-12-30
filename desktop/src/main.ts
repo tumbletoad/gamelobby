@@ -1,7 +1,9 @@
 import { app, clipboard, ipcMain, Menu, session, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
+import type { FromHost } from '../../relay/messages.ts'
 import type { Resolved } from '../bridge.ts'
 import { guardContents, guardSession } from './guard.ts'
+import { createInternet, readPublisher, readSetup } from './internet.ts'
 import { parseInvite, revision } from './invite.ts'
 import { createLobby } from './server.ts'
 import { createSharing } from './sharing.ts'
@@ -34,10 +36,18 @@ function run() {
 
   const lobby = createLobby(join(import.meta.dirname, 'lobby/server.mjs'), ports, {
     // An open page reconnects by itself after a restart. It may be in a friend's party.
+    started: () => internet?.started(),
     ready: () => { if (URL.parse(page.getURL())?.origin !== ui()) void load(ui() + '/') },
-    failed: detail => void load(statusPage(detail))
+    failed: detail => void load(statusPage(detail)),
+    message(message) {
+      if (message.type === 'internet-state' || message.type === 'internet-link') internet?.received(message as FromHost)
+    }
   })
   const sharing = createSharing(shareHost, sharePort, lobby.port, state => page.send('sharing', state))
+  const setup = readSetup(join(app.getPath('userData'), 'internet.json'))
+  const internet = setup && createInternet(setup, {
+    post: lobby.post, changed: state => page.send('internet', state), write: text => clipboard.writeText(text)
+  })
   const load = (url: string) => win.loadURL(url).catch(error => console.error('Could not load the page.', error))
 
   function leave() {
@@ -45,12 +55,13 @@ function run() {
     friend = null
   }
 
-  guardSession(session.defaultSession, ui, () => friend)
+  guardSession(session.defaultSession, ui, () => friend, internet?.localKey)
   guardContents(page, ui)
   page.on('will-frame-navigate', () => { if (page.getURL().startsWith('data:')) lobby.start() })
   // Only a page that really loads starts over. A denied navigation keeps the party.
   page.on('did-navigate', () => {
     leave()
+    internet?.set(null)
     window.setPlaying(false, false)
   })
   page.on('render-process-gone', (_, { reason }) => {
@@ -75,6 +86,9 @@ function run() {
     if (typeof on !== 'boolean') throw new TypeError('Expected true or false.')
     return sharing.set(on)
   })
+  handle('internet', () => internet?.state() ?? null)
+  handle('set-internet', party => internet?.set(readPublisher(party)) ?? null)
+  handle('copy-internet-link', () => internet?.copy() ?? 'unreachable')
   handle('resolve-invite', value => resolve(text(value)))
   handle('leave-host', leave)
   handle('copy', value => clipboard.writeText(text(value)))

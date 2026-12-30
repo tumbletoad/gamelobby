@@ -4,6 +4,8 @@ import { shell } from 'electron'
 /** Exact https links that may open in the system browser. */
 const external = new Set<string>()
 
+const mark = 'X-GameLobby-Owner'
+
 const httpOrigin = (url: URL) => url.protocol.replace('ws', 'http') + '//' + url.host
 
 /**
@@ -11,7 +13,7 @@ const httpOrigin = (url: URL) => url.protocol.replace('ws', 'http') + '//' + url
  * A document's Content-Security-Policy cannot change after it loads, so the policy admits
  * the WebSocket schemes and this request filter names the one host. It also binds the frame.
  */
-export function guardSession(session: Session, ui: () => string, friend: () => string | null) {
+export function guardSession(session: Session, ui: () => string, friend: () => string | null, localKey?: string) {
   const { webRequest } = session
   webRequest.onBeforeRequest(({ url: text, resourceType, initiatorOrigin }, done) => {
     const url = new URL(text)
@@ -21,10 +23,13 @@ export function guardSession(session: Session, ui: () => string, friend: () => s
       : origin === ui() || ['data:', 'blob:', 'devtools:'].includes(url.protocol)
     done({ cancel: !allowed })
   })
-  // The friend's server only accepts pages of its own origin.
+  // The friend's server only accepts pages of its own origin. The own server learns which connection is this page's.
   webRequest.onBeforeSendHeaders({ urls: ['ws://*/*', 'wss://*/*'] }, ({ url, requestHeaders }, done) => {
-    const origin = httpOrigin(new URL(url))
+    const target = new URL(url)
+    const origin = httpOrigin(target)
+    delete requestHeaders[mark]
     if (origin === friend()) requestHeaders.Origin = origin
+    else if (localKey && origin === ui() && target.pathname === '/ws') requestHeaders[mark] = localKey
     done({ requestHeaders })
   })
   webRequest.onHeadersReceived({ urls: ['http://127.0.0.1/*'], types: ['mainFrame'] }, ({ responseHeaders = {} }, done) => {

@@ -16,7 +16,13 @@ async function pick(ports: number[]): Promise<number> {
 }
 
 /** Keeps the lobby server alive. A restart reuses the port so an open page can reconnect. */
-export function createLobby(entry: string, ports: number[], on: { ready(port: number): void; failed(detail: string): void }) {
+export function createLobby(entry: string, ports: number[], on: {
+  /** A new server answers. It knows nothing of the one before. */
+  started(): void
+  ready(port: number): void
+  failed(detail: string): void
+  message(message: { type?: unknown }): void
+}) {
   let port = 0
   let exits: number[] = []
   let child: UtilityProcess | undefined
@@ -39,7 +45,9 @@ export function createLobby(entry: string, ports: number[], on: { ready(port: nu
       if (settled) return
       settled = true
       clearTimeout(timer)
-      on.ready(port = bound)
+      port = bound
+      on.started()
+      on.ready(port)
     }
     function give(detail: string) {
       settled = true
@@ -52,7 +60,8 @@ export function createLobby(entry: string, ports: number[], on: { ready(port: nu
     }
 
     server.on('message', message => {
-      if (message?.type === 'listening' && Number.isInteger(message.port)) listening(message.port)
+      if (message?.type !== 'listening') return void (message && on.message(message))
+      if (Number.isInteger(message.port)) listening(message.port)
     })
     server.stdout?.on('data', chunk => {
       if (!app.isPackaged) process.stdout.write(chunk)
@@ -83,6 +92,7 @@ export function createLobby(entry: string, ports: number[], on: { ready(port: nu
       child?.removeAllListeners('exit')
       child?.kill()
     },
+    post: (message: unknown) => child?.postMessage(message),
     port: () => port
   }
 }
