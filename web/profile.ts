@@ -1,0 +1,45 @@
+import { accepts, defaults, type Setting, type Settings } from '../sdk/index'
+
+export type Theme = 'system' | 'light' | 'dark'
+
+/** Everything this device remembers. Nothing here identifies an account. */
+export interface Profile {
+  name: string
+  theme: Theme
+  fullscreen: boolean
+  games: Record<string, { player?: Settings; local?: Settings }>
+}
+
+const key = 'gamelobby.profile'
+const blank: Profile = { name: '', theme: 'system', fullscreen: true, games: {} }
+
+// Storage can be blocked or hold an older shape. The profile is a convenience, so start fresh.
+export function loadProfile(): Profile {
+  try {
+    const { name, theme, fullscreen, games } = JSON.parse(localStorage.getItem(key) ?? '{}')
+    return {
+      name: typeof name === 'string' ? name.slice(0, 24) : '',
+      theme: theme === 'light' || theme === 'dark' ? theme : 'system',
+      fullscreen: fullscreen !== false,
+      games: games && typeof games === 'object' ? games : {}
+    }
+  } catch {
+    return blank
+  }
+}
+
+export function saveProfile(profile: Profile) {
+  try {
+    localStorage.setItem(key, JSON.stringify(profile))
+  } catch {}
+}
+
+/** Keep stored values the current schema still accepts, and default the rest. */
+export function fitSettings(fields: Setting[], stored: Settings | undefined): Settings {
+  const values = defaults(fields)
+  for (const field of fields) {
+    const value = stored?.[field.id]
+    if (accepts(field, value)) values[field.id] = value
+  }
+  return values
+}

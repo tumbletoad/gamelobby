@@ -1,0 +1,85 @@
+import { useLayoutEffect, useState } from 'preact/hooks'
+import { acceptsKey, type Setting, type Settings } from '../../sdk/index'
+
+const names: Record<string, string> = {
+  Mouse0: 'Left mouse', Mouse1: 'Middle mouse', Mouse2: 'Right mouse', Mouse3: 'Mouse 4', Mouse4: 'Mouse 5',
+  WheelUp: 'Wheel up', WheelDown: 'Wheel down', ArrowUp: 'Up arrow', ArrowDown: 'Down arrow', ArrowLeft: 'Left arrow', ArrowRight: 'Right arrow',
+  ShiftLeft: 'Left Shift', ShiftRight: 'Right Shift', ControlLeft: 'Left Ctrl', ControlRight: 'Right Ctrl', AltLeft: 'Left Alt', AltRight: 'Right Alt',
+  CapsLock: 'Caps Lock', Backquote: '`', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\',
+  Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/'
+}
+
+// Codes name a position. Where the browser tells, show what this keyboard prints there.
+let layout: ReadonlyMap<string, string> | undefined
+const keyboard = (navigator as { keyboard?: { getLayoutMap?: () => Promise<ReadonlyMap<string, string>> } }).keyboard
+void keyboard?.getLayoutMap?.().then(map => { layout = map }).catch(() => {})
+
+export function keyName(code: string): string {
+  const printed = layout?.get(code)
+  if (printed && !names[code]?.includes(' ')) return printed.toUpperCase()
+  return names[code] ?? code.replace(/^(Key|Digit)/, '').replace(/^Numpad/, 'Numpad ')
+}
+
+/** The other actions on the same key, by label. */
+export function sharedWith(fields: Setting[], values: Settings, field: Setting): string[] {
+  const own = values[field.id] ?? field.default
+  return fields.filter(other => other.kind === 'key' && other.id !== field.id && (values[other.id] ?? other.default) === own)
+    .map(other => other.label)
+}
+
+export function KeyInput({ id, value, label, describedBy, onChange }:
+  { id: string; value: string; label: string; describedBy?: string; onChange: (code: string) => void }) {
+  const [waiting, setWaiting] = useState(false)
+  const [refused, setRefused] = useState(false)
+
+  useLayoutEffect(() => {
+    if (!waiting) return
+    const listeners = new AbortController()
+    function take(event: Event, code: string) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      if (code !== 'Escape' && !acceptsKey(code)) return setRefused(true)
+      setRefused(false)
+      setWaiting(false)
+      if (code !== 'Escape' && code !== value) onChange(code)
+    }
+    const options = { capture: true, passive: false, signal: listeners.signal }
+    window.addEventListener('keydown', event => take(event, event.code), options)
+    window.addEventListener('mousedown', event => { swallowClick(); take(event, `Mouse${event.button}`) }, options)
+    window.addEventListener('wheel', event => take(event, event.deltaY < 0 ? 'WheelUp' : 'WheelDown'), options)
+    window.addEventListener('blur', () => setWaiting(false), options)
+    return () => listeners.abort()
+  }, [waiting])
+
+  return (
+    <span class="binding">
+      {refused && waiting && <small class="mistake" role="alert">That key is reserved</small>}
+      <button id={id} type="button" class={waiting ? 'button key waiting' : 'button key'} aria-describedby={describedBy}
+        aria-label={`${label}: ${waiting ? 'press a key' : keyName(value)}`} onClick={() => { setRefused(false); setWaiting(true) }}>
+        {waiting ? 'Press a key' : keyName(value)}
+      </button>
+    </span>
+  )
+}
+
+/** The press that chose a mouse button still ends in a click, a menu or a history step. */
+function swallowClick() {
+  const press = new AbortController()
+  const swallow = (event: Event) => { event.preventDefault(); event.stopImmediatePropagation() }
+  window.addEventListener('mousedown', () => press.abort(), { capture: true, once: true, signal: press.signal })
+  window.addEventListener('mouseup', () => setTimeout(() => press.abort(), 50), { capture: true, once: true })
+  for (const type of ['mouseup', 'click', 'auxclick', 'contextmenu']) {
+    window.addEventListener(type, swallow, { capture: true, signal: press.signal })
+  }
+}
+
+/** Every action and its key, for someone about to play for the first time. */
+export function KeyList({ fields, values }: { fields: Setting[]; values: Settings }) {
+  const keys = fields.filter(field => field.kind === 'key')
+  if (!keys.length) return null
+  return (
+    <dl class="keys" aria-label="Controls">
+      {keys.map(field => <div key={field.id}><dt>{field.label}</dt><dd><kbd>{keyName(String(values[field.id] ?? field.default))}</kbd></dd></div>)}
+    </dl>
+  )
+}

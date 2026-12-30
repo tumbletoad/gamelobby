@@ -1,0 +1,117 @@
+import type { Catalog, Match, Player } from '../../sdk/index'
+import { defaults } from '../../sdk/index'
+import type { Room } from '../../shared/protocol'
+import type { State } from '../../web/lobby'
+
+// Neutral stand-ins, so the gallery never depends on a game's build.
+function scene(sky: string, far: string, near: string): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice"><rect width="1920" height="1080" fill="${sky}"/><circle cx="1180" cy="420" r="170" fill="#fff" opacity=".5"/><path d="M0 760 420 430l300 240 280-300 420 370 500-190v530H0z" fill="${far}"/><path d="M0 900h620V560h90v340h500V640h70v260h640v180H0z" fill="${near}"/></svg>`
+  return 'data:image/svg+xml,' + encodeURIComponent(svg)
+}
+
+export const catalog: Catalog = {
+  protocolVersion: 2,
+  revision: '4f2c9a71d0',
+  games: [{
+    protocolVersion: 2, id: 'arena', name: 'Arena', version: '2.0.0', genre: 'First-person shooter', coreBytes: 38_400_000,
+    description: 'Fast first-person rounds with equal starts, open movement and power you take from the map.',
+    image: scene('#a9c4cc', '#5d7f86', '#27434a'),
+    settings: [
+      { id: 'bots', label: 'Fill empty places with bots', kind: 'toggle', default: true },
+      { id: 'botSkill', label: 'Bot skill', kind: 'choice', default: 'regular', options: [
+        { value: 'gentle', label: 'Gentle' }, { value: 'regular', label: 'Regular' }, { value: 'fierce', label: 'Fierce' }] }
+    ],
+    playerSettings: [{ id: 'suit', label: 'Suit pattern', kind: 'choice', default: 'plain', options: [
+      { value: 'plain', label: 'Plain' }, { value: 'banded', label: 'Banded' }] }],
+    localSettings: [
+      { id: 'sensitivity', label: 'Mouse sensitivity', kind: 'number', default: 2, min: 0.1, max: 10, step: 0.1 },
+      { id: 'fov', label: 'Field of view', kind: 'number', default: 100, min: 70, max: 130, step: 1, unit: '°' },
+      { id: 'volume', label: 'Volume', kind: 'number', default: 80, min: 0, max: 100, step: 5, unit: '%' },
+      { id: 'quality', label: 'Picture quality', description: 'Automatic follows your frame rate.', kind: 'choice', default: 'auto', options: [
+        { value: 'auto', label: 'Automatic' }, { value: 'high', label: 'High' }, { value: 'low', label: 'Low' }] },
+      ...([['forward', 'Move forward', 'KeyW'], ['back', 'Move back', 'KeyS'], ['left', 'Move left', 'KeyA'], ['right', 'Move right', 'KeyD'],
+        ['jump', 'Jump', 'Space'], ['dash', 'Dash', 'ShiftLeft'], ['fire', 'Fire', 'Mouse0'], ['alternate', 'Alternate fire', 'Mouse2'],
+        ['next', 'Next weapon', 'WheelDown']] as const).map(([id, label, key]) => ({ id, label, kind: 'key' as const, default: key }))
+    ],
+    stats: [{ id: 'kills', label: 'Kills' }, { id: 'deaths', label: 'Deaths' }, { id: 'accuracy', label: 'Hit %' }],
+    maps: [
+      { id: 'sluice', name: 'Sluice', format: 'Two teams', minPlayers: 1, maxPlayers: 8, bytes: 21_300_000,
+        description: 'Work the gates of a tidal lock. Your water level is your score.', image: scene('#b9d3d2', '#4f8a8b', '#1f4a50'),
+        teams: [{ id: 'ebb', name: 'Ebb', color: '#d9772b' }, { id: 'flood', name: 'Flood', color: '#2b7fc4' }],
+        settings: [
+          { id: 'minutes', label: 'Time limit', kind: 'number', default: 10, min: 5, max: 20, step: 1, unit: 'min' },
+          { id: 'tide', label: 'Turning tide', description: 'The lock changes direction halfway.', kind: 'toggle', default: true }] },
+      { id: 'heliostat', name: 'Heliostat', format: 'Free for all', minPlayers: 1, maxPlayers: 8, bytes: 24_900_000,
+        description: 'A shaft of sunlight sweeps a solar furnace. Hold the light and keep out of the focus.', image: scene('#ead7ae', '#bf8f55', '#5b3b27'),
+        teams: [], settings: [{ id: 'limit', label: 'Score limit', kind: 'number', default: 25, min: 10, max: 50, step: 5 }] }
+    ]
+  }]
+}
+
+const game = catalog.games[0]!
+const names = ['Morgan', 'River', 'Kit', 'Ash', 'Wilhelmina Oosterhuis-V.', 'Sol', 'Noor', 'Jules']
+const people = (count: number, teams = true): Player[] => names.slice(0, count).map((name, index) => ({
+  id: `p${index}`, name, team: teams ? (index % 2 ? 'flood' : 'ebb') : null, settings: defaults(game.playerSettings)
+}))
+
+function room(count: number, mapId = 'sluice', patch: Partial<Room> = {}): Room {
+  const map = game.maps.find(({ id }) => id === mapId)!
+  const players = people(count, map.teams.length > 0)
+  return {
+    code: 'QK7MX2RD', hostId: 'p0', players, gameId: 'arena', mapId, gameSettings: defaults(game.settings), mapSettings: defaults(map.settings),
+    phase: 'lobby', match: null, ready: [], disconnected: [], ping: Object.fromEntries(players.map((player, i) => [player.id, i * 9 + 1])),
+    scores: {}, teamScores: {}, startedAt: null, result: null, note: '', ...patch
+  }
+}
+const matchOf = ({ players, hostId, gameId, mapId, gameSettings, mapSettings }: Room): Match =>
+  ({ id: '6d1f3f0c-0b51-4c39-8a0e-000000000001', hostId, players, gameId, mapId, gameSettings, mapSettings })
+
+const scores = { p0: 14, p1: 19, p2: 7, p3: 11 }
+const stats = Object.fromEntries(Object.entries(scores).map(([id, n]) => [id, { kills: n, deaths: 20 - n, accuracy: 20 + n }]))
+
+const alone: State = {
+  catalog, page: 'games', link: 'offline', room: null, selfId: '', invited: '', inviteUrl: '', hosting: false, problem: '', progress: 0,
+  profile: { name: 'Morgan', theme: 'light', fullscreen: true, games: {} }, desktop: null, sharing: null
+}
+const inParty = (value: Room, patch: Partial<State> = {}): State => ({
+  ...alone, page: 'party', link: 'online', room: value, selfId: 'p0', inviteUrl: `http://192.168.1.20:4200/#join=${value.code}`, ...patch
+})
+const desktop = {} as State['desktop']
+const team = room(4)
+const solo = room(4, 'heliostat')
+
+// A fuller shelf: other genres, more maps and four teams, through the same screens.
+const shelf: Catalog = { ...catalog, games: [game,
+  ...[['circuit', 'Circuit', 'Racing', '#c9d6df', '#7a8c99', '#2f3e4a'], ['command', 'Command', 'Strategy', '#d8d3c4', '#8f8a72', '#43412f']].map(
+    ([id, name, genre, sky, far, near], index) => ({ ...game, id: id!, name: name!, genre: genre!, image: scene(sky!, far!, near!),
+      description: index ? 'Command a combined force through contested ground.' : 'Close racing where the surface changes under you.',
+      maps: ['Causeway', 'Saltworks', 'Old Harbour', 'Night Freight', 'Quarry'].map((title, n) => ({ ...game.maps[n % 2]!,
+        id: `${id}-${n}`, name: title, image: scene(sky!, n % 2 ? far! : near!, n % 2 ? near! : far!), format: n % 2 ? 'Individual' : 'Four teams',
+        teams: n % 2 ? [] : ['Amber', 'Teal', 'Violet', 'Stone'].map((team, t) => ({ id: team.toLowerCase(), name: team, color: ['#c98a12', '#13857b', '#7b4fb0', '#6b6f72'][t]! })) })) }))] }
+const four: Room = { ...room(7), gameId: 'command', mapId: 'command-0',
+  players: people(7).map((player, n) => ({ ...player, team: ['amber', 'teal', 'violet', 'stone'][n % 4]! })) }
+
+export const states: Record<string, State> = {
+  games: alone,
+  shelf: { ...alone, catalog: shelf },
+  'party-shelf': inParty(four, { catalog: shelf }),
+  newcomer: { ...alone, profile: { ...alone.profile, name: '' }, problem: 'No answer from 192.168.1.20:4200. Check that you are on the same network and that your friend is still sharing.' },
+  invited: { ...alone, invited: 'QK7MX2RD', profile: { ...alone.profile, name: '' } },
+  settings: { ...alone, page: 'settings', desktop, sharing: { on: false, addresses: [], port: null, error: null } },
+  'party-alone': inParty(room(1), { desktop, hosting: true, inviteUrl: '', sharing: { on: false, addresses: [], port: null, error: null } }),
+  'party-teams': inParty(team, { desktop, hosting: true, sharing: { on: true, addresses: ['192.168.1.20'], port: 4200, error: null } }),
+  'party-full': inParty(room(8, 'sluice', { disconnected: ['p4'], note: 'Kit left. The round was interrupted.' })),
+  'party-guest': inParty(team, { selfId: 'p1' }),
+  'party-problem': inParty(team, { problem: 'That map is not available any more. Choose another one.' }),
+  'guest-lost': inParty(team, { selfId: 'p1', link: 'reconnecting' }),
+  'games-lost': inParty(solo, { page: 'games', link: 'reconnecting' }),
+  'party-solo': inParty(solo),
+  'party-lost': inParty(solo, { link: 'reconnecting' }),
+  'results-teams': inParty({ ...team, result: { match: matchOf(team), scores, teamScores: { ebb: 61, flood: 100 }, winner: 'flood', stats } }),
+  'results-solo': inParty({ ...solo, result: { match: matchOf(solo), scores, teamScores: {}, winner: 'p1' } }, { selfId: 'p1' }),
+  loading: inParty({ ...team, phase: 'loading', match: matchOf(team), ready: ['p1'] }, { progress: 0.42 }),
+  waiting: inParty({ ...team, phase: 'loading', match: matchOf(team), ready: ['p0', 'p1'] }, { progress: 1 }),
+  'match-four': inParty({ ...four, phase: 'playing', match: matchOf(four), teamScores: { amber: 34, teal: 52, violet: 8, stone: 100 }, startedAt: 0 }, { catalog: shelf }),
+  match: inParty({ ...team, phase: 'playing', match: matchOf(team), ready: [], teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }),
+  'match-solo': inParty({ ...solo, phase: 'playing', match: matchOf(solo), scores, startedAt: 0 }, { selfId: 'p2' })
+}

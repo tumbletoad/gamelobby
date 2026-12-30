@@ -1,0 +1,105 @@
+// Renders every state of the interface at several window sizes and checks what a screenshot cannot prove.
+import assert from 'node:assert/strict'
+import { mkdir, readFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { build } from 'esbuild'
+import { engine, launch } from './browser.mjs'
+
+const root = new URL('../../', import.meta.url)
+const shots = new URL(engine === 'chromium' ? '.audit/app/' : `.audit/app-${engine}/`, root)
+const only = process.argv.find(arg => arg.startsWith('--only='))?.slice(7).split(',')
+await mkdir(shots, { recursive: true })
+const { outputFiles } = await build({
+  entryPoints: [new URL('tests/app/gallery.ts', root).pathname.replace(/^\/(\w:)/, '$1')],
+  bundle: true, write: false, outdir: 'out', format: 'esm', target: 'es2022'
+})
+const text = kind => outputFiles.find(file => file.path.endsWith(kind)).text
+const axe = await readFile(new URL('node_modules/axe-core/axe.min.js', root), 'utf8')
+const html = (await readFile(new URL('web/index.html', root), 'utf8'))
+const files = { '/': ['text/html', html], '/app.js': ['text/javascript', text('.js')], '/app.css': ['text/css', text('.css')] }
+const server = createServer((request, response) => {
+  const file = files[new URL(request.url, 'http://x').pathname]
+  response.writeHead(file ? 200 : 404, { 'content-type': file?.[0] ?? 'text/plain' }).end(file?.[1])
+})
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+const base = `http://127.0.0.1:${server.address().port}/`
+
+/** Scrolls through the page the way a player would and keeps the worst of what it sees. */
+function measure() {
+  const dialog = document.querySelector('dialog[open]')
+  const scope = dialog ?? document.body
+  const scrollers = [...scope.querySelectorAll('*')].filter(node =>
+    node.scrollHeight > node.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(node).overflowY))
+  const shown = node => {
+    let box = node.getBoundingClientRect()
+    let [left, top, right, bottom] = [Math.max(0, box.left), Math.max(0, box.top), Math.min(innerWidth, box.right), Math.min(innerHeight, box.bottom)]
+    // An open dialog sits above the page, so nothing outside it cuts it off.
+    for (let parent = node.parentElement; parent && node !== dialog; parent = parent === dialog ? null : parent.parentElement) {
+      if (getComputedStyle(parent).overflow === 'visible') continue
+      box = parent.getBoundingClientRect()
+      ;[left, top, right, bottom] = [Math.max(left, box.left), Math.max(top, box.top), Math.min(right, box.right), Math.min(bottom, box.bottom)]
+    }
+    return Math.max(0, right - left) * Math.max(0, bottom - top)
+  }
+  const images = [...scope.querySelectorAll('img')]
+  const covered = () => images.reduce((sum, image) => sum + shown(image), 0) / (innerWidth * innerHeight)
+  let art = covered()
+  for (const scroller of scrollers) {
+    const from = scroller.scrollTop
+    for (let y = 0; y <= scroller.scrollHeight - scroller.clientHeight; y += 40) {
+      scroller.scrollTop = y
+      art = Math.max(art, covered())
+    }
+    scroller.scrollTop = from
+  }
+  const lost = [...scope.querySelectorAll('button, input:not([aria-hidden]), select, h1, h2, h3, progress, li')].filter(node => {
+    if (!node.getClientRects().length || node.closest('.report')) return false
+    node.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const box = node.getBoundingClientRect()
+    return box.top < -1 || box.left < -1 || box.right > innerWidth + 1 || box.bottom > innerHeight + 1 || !shown(node)
+  }).map(node => node.getAttribute('aria-label') || node.textContent || node.id || node.closest('label')?.textContent || node.outerHTML)
+  for (const scroller of scrollers) scroller.scrollTop = 0
+  const content = document.querySelector('.scroll, .loading') ?? document.documentElement
+  return { art, lost, wide: content.scrollWidth - content.clientWidth }
+}
+
+const sizes = { desktop: [1280, 800], minimum: [720, 540], wide: [2560, 1300], phone: [390, 844],
+  // 1280 by 720 at 200% zoom
+  zoomed: [640, 360] }
+const browser = await launch()
+const faults = []
+try {
+  const names = only ?? ['games', 'shelf', 'party-shelf', 'newcomer', 'invited', 'settings', 'party-alone', 'party-teams', 'party-full', 'party-guest', 'party-problem', 'guest-lost', 'games-lost', 'match-four',
+    'party-solo', 'party-lost', 'results-teams', 'results-solo', 'loading', 'waiting', 'match', 'match-solo']
+  const runs = Object.entries(sizes).flatMap(([size, box]) => ['light', 'dark'].map(theme => [size, box, theme]))
+  await Promise.all(runs.map(async ([size, [width, height], theme]) => {
+    const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme })
+    page.on('pageerror', error => faults.push(`${size}: ${error.message}`))
+    for (const name of names) {
+      for (const picker of ['party-teams', 'party-shelf'].includes(name) ? [false, true] : [false]) {
+        const label = `${name}${picker ? '-picker' : ''}-${size}${theme === 'dark' ? '-dark' : ''}`
+        await page.goto(`${base}?state=${name}&theme=${theme}`)
+        if (picker) await page.getByRole('button', { name: 'Change map' }).click().then(() => page.getByRole('dialog').waitFor())
+        await page.evaluate(() => Promise.all([...document.images].map(image => {
+          image.loading = 'eager' // WebKit never settles decode() for a lazy image out of view.
+          return image.decode().catch(() => {})
+        })))
+        await page.screenshot({ path: new URL(`${label}.png`, shots).pathname.replace(/^\/(\w:)/, '$1') })
+        const { art, wide, lost } = await page.evaluate(measure)
+        if (art >= 0.5) faults.push(`${label}: artwork covers ${Math.round(art * 100)}% of the window`)
+        if (wide > 0) faults.push(`${label}: scrolls sideways by ${wide}px`)
+        for (const name of lost) faults.push(`${label}: cannot reach ${name}`)
+        await page.evaluate(axe)
+        const { violations } = await page.evaluate(() => globalThis.axe.run({ runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] }))
+        for (const { id, nodes } of violations) faults.push(`${label}: ${id}: ${nodes.map(node => node.target.join(' ')).slice(0, 3).join(', ')}`)
+      }
+    }
+    await page.close()
+  }))
+} finally {
+  await browser.close()
+  server.close()
+}
+if (faults.length) console.error([...new Set(faults)].join('\n'))
+assert.equal(faults.length, 0, 'the gallery has faults')
+console.log('PASS  Every state fits, reads and keeps artwork under half the window')

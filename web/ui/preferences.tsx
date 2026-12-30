@@ -1,0 +1,71 @@
+import type { Lobby, State } from '../lobby'
+import { fitSettings, type Theme } from '../profile'
+import { DeviceFields, Fields, Segments, Switch } from './controls'
+import { Downloads } from './downloads'
+
+const themes: readonly { value: Theme; label: string }[] = [
+  { value: 'system', label: 'System' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }
+]
+
+export function Name({ lobby, name }: { lobby: Lobby; name: string }) {
+  return (
+    <div class="setting">
+      <div><label for="own-name">Your name</label></div>
+      <input id="own-name" class="field" maxLength={24} autocomplete="nickname" spellcheck={false} defaultValue={name}
+        onKeyDown={event => event.key === 'Enter' && event.currentTarget.blur()}
+        onBlur={event => {
+          const next = event.currentTarget.value.trim()
+          if (next && next !== name) lobby.rename(next)
+          else event.currentTarget.value = name
+        }} />
+    </div>
+  )
+}
+
+export function Preferences({ lobby, state }: { lobby: Lobby; state: State }) {
+  const { profile, catalog, desktop, sharing } = state
+  return (
+    <div class="scroll"><div class="page narrow">
+      <h1 tabIndex={-1}>Settings</h1>
+      <p class="lead">Saved on this device. You need no account.</p>
+      <section class="fields" aria-label="General">
+        <header><h3>General</h3></header>
+        <Name lobby={lobby} name={profile.name} />
+        <div class="setting">
+          <div>Theme</div>
+          <Segments name="theme" legend="Theme" value={profile.theme} options={themes} onChange={theme => lobby.remember({ theme })} />
+        </div>
+        {desktop && (
+          <div class="setting">
+            <div><label for="fullscreen">Full screen while playing</label><p>F11 switches at any time.</p></div>
+            <Switch id="fullscreen" checked={profile.fullscreen} onChange={fullscreen => lobby.remember({ fullscreen })} />
+          </div>
+        )}
+        {desktop && (
+          <div class="setting">
+            <div>
+              <label for="sharing">Open to your network</label>
+              <p>Friends on the same network can join your party with a link.</p>
+              {sharing?.error && <p class="mistake">{sharing.error}</p>}
+            </div>
+            <Switch id="sharing" checked={!!sharing?.on} onChange={on => void lobby.share(on)} />
+          </div>
+        )}
+      </section>
+      {catalog.games.map(game => (
+        <div key={game.id}>
+          <Fields scope={`${game.id}-player`} title={`${game.name}: what others see`} fields={game.playerSettings}
+            values={fitSettings(game.playerSettings, profile.games[game.id]?.player)}
+            onChange={(id, value) => lobby.personalize(game.id, 'player', id, value)} />
+          <DeviceFields scope={`${game.id}-local`} title={`${game.name}: this device`} fields={game.localSettings}
+            values={lobby.localSettings(game.id)}
+            onChange={(id, value) => lobby.personalize(game.id, 'local', id, value)} />
+        </div>
+      ))}
+      <Downloads />
+      <p class="note build">
+        {desktop ? `GameLobby ${desktop.version}, build` : 'Build'} {catalog.revision.slice(0, 7)}. Both sides of a party need the same build.
+      </p>
+    </div></div>
+  )
+}

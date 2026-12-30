@@ -1,0 +1,99 @@
+import { useLayoutEffect, useRef, useState } from 'preact/hooks'
+import type { Match, Player, Setting, Settings } from '../../sdk/index'
+import type { Room } from '../../shared/protocol'
+import type { Lobby, State } from '../lobby'
+import { findGame, findMap } from '../rules'
+import { Button, DeviceFields } from './controls'
+import { Confirm } from './confirm'
+import { Icon } from './icons'
+import { KeyList } from './keys'
+import { Mark } from './shell'
+
+/** The only thing the lobby shows during a match. The game covers it while it holds the mouse. */
+export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: State; room: Room; match: Match }) {
+  const [open, setOpen] = useState(false)
+  const { catalog, link, selfId } = state
+  const fields = findGame(catalog, match.gameId)?.localSettings ?? []
+  const isHost = room.hostId === selfId
+  return (
+    <>
+      <header class="matchbar">
+        <Mark />
+        <h1 tabIndex={-1}>{findMap(catalog, match)?.name}</h1>
+        <div class="report">
+          {link === 'reconnecting' ? <span class="mistake" role="alert">Connection lost. Trying again</span>
+            : room.phase === 'playing' && <Scoreline state={state} room={room} match={match} />}
+        </div>
+        {fields.length > 0 && (
+          <Button id="open-preferences" kind="quiet" icon="settings" expanded={open} onClick={() => setOpen(!open)}>Preferences</Button>
+        )}
+        {isHost && <Confirm kind="quiet" icon="stop" ask="End for everyone?" onConfirm={() => lobby.send({ type: 'return' })}>End match</Confirm>}
+        <Confirm kind="quiet" icon="leave" ask="Leave the party?" onConfirm={lobby.leave}>Leave</Confirm>
+      </header>
+      {room.phase === 'loading' && <Loading room={room} match={match} state={state} values={lobby.localSettings(match.gameId)} />}
+      {open && <Sheet lobby={lobby} gameId={match.gameId} fields={fields} onClose={() => {
+        setOpen(false)
+        document.getElementById('open-preferences')?.focus()
+      }} />}
+    </>
+  )
+}
+
+function Sheet({ lobby, gameId, fields, onClose }: { lobby: Lobby; gameId: string; fields: Setting[]; onClose: () => void }) {
+  const sheet = useRef<HTMLElement>(null)
+  useLayoutEffect(() => sheet.current?.focus(), [])
+  return (
+    <aside ref={sheet} class="sheet" aria-label="Preferences" tabIndex={-1} onKeyDown={event => event.key === 'Escape' && onClose()}>
+      <DeviceFields scope="match" title="Preferences" fields={fields} values={lobby.localSettings(gameId)}
+        onChange={(id, value) => lobby.personalize(gameId, 'local', id, value)} />
+      <Button onClick={onClose}>Close</Button>
+    </aside>
+  )
+}
+
+/** Covers the game until everyone is ready, so no game needs a loading screen of its own. */
+function Loading({ room, match, state: { catalog, progress, selfId }, values }:
+  { room: Room; match: Match; state: State; values: Settings }) {
+  const map = findMap(catalog, match)
+  const percent = Math.round(progress * 100)
+  const ready = (player: Player) => room.ready.includes(player.id)
+  const self = match.players.find(player => player.id === selfId)
+  const step = self && ready(self) ? 'Ready. Waiting for the others.' : percent < 100 ? `Downloading, ${percent}%` : 'Preparing the map'
+  return (
+    <main class="loading" tabIndex={0}>
+      <section class="stage">
+        <img class="art" src={map?.image} alt="" />
+        <div>
+          <p class="tag">{findGame(catalog, match.gameId)?.name}</p>
+          <h2>{map?.name}</h2>
+          <p class="facts">{map?.format}</p>
+          <p>{map?.description}</p>
+        </div>
+      </section>
+      <progress max={100} value={percent} aria-label="Download" />
+      <p class="step" role="status">{step}</p>
+      <ul>
+        {match.players.map(player => (
+          <li key={player.id} class={ready(player) ? 'ready' : ''}>
+            {ready(player) ? <Icon name="check" /> : <i />}
+            <span>{player.name}</span><small>{ready(player) ? 'Ready' : room.disconnected.includes(player.id) ? 'Reconnecting' : 'Loading'}</small>
+          </li>
+        ))}
+      </ul>
+      <KeyList fields={findGame(catalog, match.gameId)?.localSettings ?? []} values={values} />
+    </main>
+  )
+}
+
+function Scoreline({ state, room, match }: { state: State; room: Room; match: Match }) {
+  const teams = findMap(state.catalog, match)?.teams ?? []
+  if (teams.length) return <>{teams.map(team => (
+    <span key={team.id} class="tally"><i class="swatch" style={{ background: team.color }} />
+      <span class="full">{team.name}</span><span class="initial" aria-hidden="true">{[...team.name][0]}</span><b>{room.teamScores[team.id] ?? 0}</b></span>
+  ))}</>
+  const ranked = [...match.players].sort((a, b) => (room.scores[b.id] ?? 0) - (room.scores[a.id] ?? 0))
+  const shown = ranked.filter((player, rank) => rank < 3 || player.id === state.selfId)
+  return <>{shown.map(player => (
+    <span key={player.id} class={player.id === state.selfId ? 'tally self' : 'tally'}><span>{player.name}</span><b>{room.scores[player.id] ?? 0}</b></span>
+  ))}</>
+}

@@ -1,0 +1,233 @@
+import { useEffect, useRef, useState } from 'preact/hooks'
+import type { Player, Team } from '../../sdk/index'
+import type { Room } from '../../shared/protocol'
+import type { Lobby, State } from '../lobby'
+import { fitSettings } from '../profile'
+import { findGame, findMap, launchBlocker, type GameMap } from '../rules'
+import { Confirm } from './confirm'
+import { Button, DeviceFields, Fields, Notice, Segments, Switch } from './controls'
+import { players as playerCount } from './games'
+import { MapPicker } from './maps'
+import { Name } from './preferences'
+import { Results, sameSetup, verdict } from './results'
+
+export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room: Room }) {
+  const [picking, setPicking] = useState(false)
+  const [view, setView] = useState<'result' | 'players'>('result')
+  const { catalog, selfId, link, problem } = state
+  const game = findGame(catalog, room.gameId)
+  const map = findMap(catalog, room)
+  if (!game || !map) return <Notice text="This party plays something your version does not have. Reload GameLobby." />
+
+  const result = view === 'result' ? room.result : null
+  const isHost = room.hostId === selfId
+  const host = room.players.find(player => player.id === room.hostId)
+  const online = link === 'online'
+  const blocker = online ? launchBlocker(room, map) : 'Connection lost. Your place is kept for a moment.'
+  const status = blocker && (isHost || !online) ? blocker : isHost ? 'Ready to launch.' : `Waiting for ${host?.name} to launch.`
+  return (
+    <>
+    <div class="scroll"><div class="page">
+      <h1 tabIndex={-1}>{isHost ? 'Your party' : `${host?.name}'s party`}</h1>
+      {room.note && <Notice text={room.note} mistake={false} />}
+      <div class="columns">
+        <div class="main">
+          <section class="stage" aria-label="Map">
+            <img class="art" src={map.image} alt="" />
+            <div>
+              <p class="tag">{game.name}</p>
+              <h2>{map.name}</h2>
+              <p class="facts">{map.format}<i />{playerCount(map)}</p>
+              <p>{map.description}</p>
+              {isHost && <Button icon="swap" disabled={!online} onClick={() => setPicking(true)}>Change map</Button>}
+            </div>
+          </section>
+          <section class="board" aria-label={result ? 'Last round' : 'Players'}>
+            <header>
+              <h2>{result ? verdict(state, result) : 'Players'}</h2>
+              <span>{result ? findMap(catalog, result.match)?.name : `${room.players.length} of ${map.maxPlayers}`}</span>
+              {room.result && <Segments name="view" legend="Show" value={view} onChange={setView}
+                options={[{ value: 'result', label: 'Last round' }, { value: 'players', label: 'Players' }]} />}
+            </header>
+            {result ? <Results state={state} result={result} />
+              : <Roster lobby={lobby} room={room} map={map} selfId={selfId} online={online} />}
+          </section>
+        </div>
+        <div class="side">
+          <Invite lobby={lobby} state={state} />
+          <Setup lobby={lobby} state={state} room={room} map={map} isHost={isHost} online={online} />
+        </div>
+      </div>
+    </div></div>
+      <footer class="launch">
+        {problem ? <Notice text={problem} onClose={lobby.dismiss} /> : <p role="status">{status}</p>}
+        <div class="row">
+          <Button kind="quiet" icon="party" class="to-invite" onClick={showInvite}>Invite</Button>
+          <Confirm kind="quiet" icon="leave" ask="Leave the party?" onConfirm={lobby.leave}>Leave</Confirm>
+          {isHost && (
+            <Button kind="primary" icon="play" disabled={!!blocker} onClick={() => lobby.send({ type: 'launch' })}>
+              {sameSetup(room) ? 'Rematch' : 'Launch'}
+            </Button>
+          )}
+        </div>
+      </footer>
+      {picking && isHost && <MapPicker catalog={catalog} current={room} party={room.players.length} online={online} onClose={() => setPicking(false)}
+        onPick={(gameId, mapId) => lobby.send({ type: 'select', gameId, mapId })} />}
+    </>
+  )
+}
+
+/** In a narrow window the invitation sits below the players. */
+function showInvite() {
+  const invite = document.querySelector('.invite')
+  const control = invite?.querySelector<HTMLElement>('.copy') ?? invite?.querySelector<HTMLElement>('.switch')
+  control?.focus({ preventScroll: true })
+  invite?.scrollIntoView({ block: 'start' })
+}
+
+type RosterProps = { lobby: Lobby; room: Room; map: GameMap; selfId: string; online: boolean }
+
+/** How many rows each team shows. Open places go to the smallest team first and never exceed the map. */
+function rows(seated: number[], open: number): number[] {
+  const counts = [...seated]
+  while (open-- > 0) counts[counts.indexOf(Math.min(...counts))]!++
+  return counts
+}
+
+function Roster({ lobby, room, map, selfId, online }: RosterProps) {
+  const own = room.players.find(player => player.id === selfId)?.team
+  // Open seats keep their rows, so a friend who joins never moves a control. Large maps show eight.
+  const seats = Math.max(room.players.length, Math.min(map.maxPlayers, 8))
+  const row = (player: Player | undefined, index: number) =>
+    <Seat key={player?.id ?? index} player={player} lobby={lobby} room={room} selfId={selfId} online={online} />
+  const fill = (seated: Player[], length: number) =>
+    Array.from({ length }, (_, index) => row(seated[index], index))
+  if (!map.teams.length) return <ul class="sides">{fill(room.players, seats)}</ul>
+
+  const sides = map.teams.map(team => room.players.filter(player => player.team === team.id))
+  const lengths = rows(sides.map(side => side.length), seats - room.players.length)
+  return (
+    <div class="sides">
+      {map.teams.map((team: Team, index) => (
+        <div key={team.id}>
+          <h3>
+            <i class="swatch" style={{ background: team.color }} /><span>{team.name}</span>
+            {own !== team.id && online && (
+              <button type="button" class="reset" aria-label={`Join ${team.name}`}
+                onClick={() => lobby.send({ type: 'team', team: team.id })}>Join</button>
+            )}
+          </h3>
+          <ul>{fill(sides[index]!, lengths[index]!)}</ul>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function Seat({ player, lobby, room, selfId, online }: Omit<RosterProps, 'map'> & { player?: Player }) {
+  if (!player) return <li class="open" aria-hidden="true">Open</li>
+  const away = room.disconnected.includes(player.id)
+  const ping = room.ping[player.id]
+  const tags = [player.id === selfId && 'you', player.id === room.hostId && 'host'].filter(Boolean).join(', ')
+  return (
+    <li class={player.id === selfId ? 'self' : ''}>
+      <span class="name">{player.name}</span>{tags && <span class="tags">{tags}</span>}
+      <span class={away ? 'ping mistake' : 'ping'}>{away ? 'Reconnecting' : ping == null ? '' : `${Math.round(ping)} ms`}</span>
+      {room.hostId === selfId && player.id !== selfId && online && (
+        <Confirm kind="quiet" icon="close" label={`Remove ${player.name}`} ask={`Remove ${player.name}?`}
+          onConfirm={() => lobby.send({ type: 'remove', playerId: player.id })} />
+      )}
+    </li>
+  )
+}
+
+const copyKeys = /Mac|iPhone|iPad/.test(navigator.platform) ? 'Cmd+C' : 'Ctrl+C'
+
+function Invite({ lobby, state: { inviteUrl, hosting, sharing } }: { lobby: Lobby; state: State }) {
+  const [copied, setCopied] = useState(false)
+  const [refused, setRefused] = useState(false)
+  const field = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), 2500)
+    return () => clearTimeout(timer)
+  }, [copied])
+  const onlyHere = /^http:\/\/(localhost|127\.|\[::1\])/.test(inviteUrl)
+  return (
+    <section class="invite" aria-label="Invite">
+      <header><h2>Invite friends</h2></header>
+      {hosting && (
+        <div class="setting">
+          <div>
+            <label for="invite-sharing">Open to your network</label>
+            {!sharing?.on && <p>Turn this on to get a link.</p>}
+            {sharing?.error && <p class="mistake">{sharing.error}</p>}
+          </div>
+          <Switch id="invite-sharing" checked={!!sharing?.on} onChange={on => void lobby.share(on)} />
+        </div>
+      )}
+      {inviteUrl && (
+        <div class="row">
+          <input ref={field} class="field" readOnly value={inviteUrl} aria-label="Invite link"
+            onFocus={event => event.currentTarget.select()} />
+          <Button icon={copied ? 'check' : 'copy'} class="copy" onClick={async () => {
+            const done = await copy(field.current!)
+            setCopied(done)
+            setRefused(!done)
+          }}>
+            {copied ? 'Copied' : 'Copy link'}
+          </Button>
+        </div>
+      )}
+      <p class="note" role="status">{refused && `Link selected. Press ${copyKeys} to copy.`}</p>
+      {onlyHere && <p class="note">This link works on this computer only.</p>}
+    </section>
+  )
+}
+
+/** Plain HTTP on a LAN has no clipboard API, so fall back to copying the selected field. */
+async function copy(field: HTMLInputElement): Promise<boolean> {
+  try {
+    await (window.gamelobby ? window.gamelobby.copy(field.value) : navigator.clipboard.writeText(field.value))
+    return true
+  } catch {
+    field.focus()
+    field.select()
+    return document.execCommand('copy')
+  }
+}
+
+const tabs = [{ value: 'match', label: 'Match' }, { value: 'you', label: 'You' }] as const
+
+function Setup({ lobby, state, room, map, isHost, online }:
+  { lobby: Lobby; state: State; room: Room; map: GameMap; isHost: boolean; online: boolean }) {
+  const [tab, setTab] = useState<(typeof tabs)[number]['value']>('match')
+  const game = findGame(state.catalog, room.gameId)!
+  const { profile, selfId } = state
+  const editable = isHost && online
+  // What the others see is what the room holds, not what this device would like.
+  const own = room.players.find(player => player.id === selfId)?.settings
+  return (
+    <section class="setup" aria-label="Setup">
+      <Segments name="setup" legend="Setup" value={tab} options={tabs} onChange={setTab} />
+      {tab === 'match' ? (
+        <>
+          <Fields scope="map" title={map.name} fields={map.settings} values={room.mapSettings}
+            onChange={editable ? (id, value) => lobby.configure('map', id, value) : undefined} />
+          <Fields scope="game" title="Every map" fields={game.settings} values={room.gameSettings}
+            onChange={editable ? (id, value) => lobby.configure('game', id, value) : undefined} />
+          {!map.settings.length && !game.settings.length && <p class="note">This map has no options.</p>}
+        </>
+      ) : (
+        <>
+          <section class="fields" aria-label="Name"><Name lobby={lobby} name={profile.name} /></section>
+          <Fields scope="player" title="What others see" fields={game.playerSettings}
+            values={fitSettings(game.playerSettings, own)}
+            onChange={online ? (id, value) => lobby.personalize(game.id, 'player', id, value) : undefined} />
+          <DeviceFields scope="local" title="This device" fields={game.localSettings} values={lobby.localSettings(game.id)}
+            onChange={(id, value) => lobby.personalize(game.id, 'local', id, value)} />
+        </>
+      )}
+    </section>
+  )
+}

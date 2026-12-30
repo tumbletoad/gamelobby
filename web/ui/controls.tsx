@@ -1,0 +1,176 @@
+import type { ComponentChildren } from 'preact'
+import { useState } from 'preact/hooks'
+import type { Setting, Settings, Value } from '../../sdk/index'
+import { Icon, type IconName } from './icons'
+import { keyName, KeyInput, sharedWith } from './keys'
+
+type ButtonProps = {
+  children?: ComponentChildren
+  icon?: IconName
+  kind?: 'primary' | 'plain' | 'quiet'
+  label?: string
+  id?: string
+  disabled?: boolean
+  expanded?: boolean
+  class?: string
+  onClick?: () => void
+}
+
+/** Without onClick it submits its form. `label` names a button that shows only an icon. */
+export function Button({ children, icon, kind = 'plain', label, id, disabled, expanded, class: extra = '', onClick }: ButtonProps) {
+  return (
+    <button id={id} type={onClick ? 'button' : 'submit'} class={`button ${kind} ${extra}`} disabled={disabled}
+      aria-label={label} title={label} aria-expanded={expanded} onClick={onClick}>
+      {icon && <Icon name={icon} />}{children && <span>{children}</span>}
+    </button>
+  )
+}
+
+export function Notice({ text, mistake = true, onClose }: { text: string; mistake?: boolean; onClose?: () => void }) {
+  return (
+    <div class={mistake ? 'notice wrong' : 'notice'} role={mistake ? 'alert' : 'status'}>
+      <Icon name={mistake ? 'warning' : 'info'} /><p>{text}</p>
+      {onClose && <Button kind="quiet" icon="close" label="Dismiss" onClick={onClose} />}
+    </div>
+  )
+}
+
+export function Switch({ id, checked, describedBy, onChange }:
+  { id: string; checked: boolean; describedBy?: string; onChange: (on: boolean) => void }) {
+  return <input id={id} type="checkbox" role="switch" class="switch" checked={checked} aria-describedby={describedBy}
+    onChange={event => onChange(event.currentTarget.checked)} />
+}
+
+export function Segments<T extends string>({ name, legend, value, options, onChange }:
+  { name: string; legend: string; value: T; options: readonly { value: T; label: string }[]; onChange: (value: T) => void }) {
+  return (
+    <div class="segments" role="radiogroup" aria-label={legend}>
+      {options.map(option => (
+        <label key={option.value}>
+          <input type="radio" name={name} value={option.value} checked={option.value === value}
+            onChange={() => onChange(option.value)} />
+          <span>{option.label}</span>
+        </label>
+      ))}
+    </div>
+  )
+}
+
+type NumberField = Extract<Setting, { kind: 'number' }>
+
+function snap({ min, max, step }: NumberField, value: number): number {
+  const decimals = Math.max(...[min, step].map(n => (String(n).split('.')[1] ?? '').length))
+  const steps = Math.min(Math.round((value - min) / step), Math.floor((max - min) / step + 1e-9))
+  return Number((min + Math.max(0, steps) * step).toFixed(decimals))
+}
+
+function NumberInput({ field, value, id, describedBy, onChange }:
+  { field: NumberField; value: number; id: string; describedBy?: string; onChange: (value: number) => void }) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const shown = draft ?? String(value)
+  /** Settle on what was typed, moved by some steps. */
+  function commit(steps = 0) {
+    setDraft(null)
+    const typed = shown.trim() ? Number(shown.replace(',', '.')) : NaN
+    const next = snap(field, (Number.isFinite(typed) ? typed : value) + steps * field.step)
+    if (next !== value) onChange(next)
+  }
+  return (
+    <span class="number">
+      <input type="range" tabIndex={-1} aria-hidden="true" min={field.min} max={field.max} step={field.step} value={shown}
+        onInput={event => setDraft(event.currentTarget.value)} onChange={() => commit()} />
+      <input id={id} type="text" inputMode="decimal" role="spinbutton" class="field" autocomplete="off" aria-describedby={describedBy}
+        aria-valuemin={field.min} aria-valuemax={field.max} aria-valuenow={value} value={shown}
+        onInput={event => setDraft(event.currentTarget.value)} onBlur={() => commit()}
+        onFocus={event => event.currentTarget.select()}
+        onKeyDown={event => {
+          const direction = event.key === 'ArrowUp' ? 1 : event.key === 'ArrowDown' ? -1 : 0
+          if (event.key === 'Enter') commit()
+          else if (event.key === 'Escape' && draft !== null) {
+            event.stopPropagation()
+            setDraft(null)
+          } else if (direction) {
+            event.preventDefault()
+            commit(direction)
+          }
+        }} />
+      <span class="unit">{field.unit}</span>
+    </span>
+  )
+}
+
+function display(field: Setting, value: Value): string {
+  switch (field.kind) {
+    case 'toggle': return value ? 'On' : 'Off'
+    case 'choice': return field.options.find(option => option.value === value)?.label ?? String(value)
+    case 'key': return keyName(String(value))
+    case 'number': return field.unit ? `${value} ${field.unit}` : String(value)
+  }
+}
+
+function Control({ field, value, id, describedBy, onChange }:
+  { field: Setting; value: Value; id: string; describedBy?: string; onChange: (value: Value) => void }) {
+  switch (field.kind) {
+    case 'toggle': return <Switch id={id} checked={value === true} describedBy={describedBy} onChange={onChange} />
+    case 'number': return <NumberInput field={field} value={Number(value)} id={id} describedBy={describedBy} onChange={onChange} />
+    case 'key': return <KeyInput id={id} value={String(value)} label={field.label} describedBy={describedBy} onChange={onChange} />
+    case 'choice': return (
+      <select id={id} class="field" value={String(value)} aria-describedby={describedBy}
+        onChange={event => onChange(event.currentTarget.value)}>
+        {field.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </select>
+    )
+  }
+}
+
+/** One look for every setting of every game. Without onChange it reads as plain values. */
+export function Fields({ scope, title, fields, values, onChange }: {
+  scope: string; title: string; fields: Setting[]; values: Settings
+  onChange?: (id: string, value: Value) => void
+}) {
+  if (!fields.length) return null
+  const altered = fields.filter(field => values[field.id] !== field.default)
+  return (
+    <section class="fields" aria-label={title}>
+      <header>
+        <h3>{title}</h3>
+        {onChange && altered.length > 0 && (
+          <button type="button" class="reset" onClick={() => altered.forEach(field => onChange(field.id, field.default))}>
+            Restore defaults
+          </button>
+        )}
+      </header>
+      {fields.map(field => {
+        const id = `${scope}-${field.id}`
+        const about = field.description ? `${id}-about` : undefined
+        const value = values[field.id] ?? field.default
+        const clash = field.kind === 'key' ? sharedWith(fields, values, field) : []
+        return (
+          <div class="setting" key={field.id}>
+            <div>
+              {onChange ? <label for={id}>{field.label}</label> : <span>{field.label}</span>}
+              {about && <p id={about}>{field.description}</p>}
+              {clash.length > 0 && <p class="mistake">Same key as {clash.join(' and ')}</p>}
+            </div>
+            {onChange
+              ? <Control field={field} value={value} id={id} describedBy={about} onChange={next => onChange(field.id, next)} />
+              : <span class="value">{display(field, value)}</span>}
+          </div>
+        )
+      })}
+    </section>
+  )
+}
+
+/** What a game keeps on this device: how it feels, then its keys. */
+export function DeviceFields({ scope, title, fields, values, onChange }: {
+  scope: string; title: string; fields: Setting[]; values: Settings; onChange: (id: string, value: Value) => void
+}) {
+  const keys = fields.filter(field => field.kind === 'key')
+  return (
+    <>
+      <Fields scope={scope} title={title} fields={fields.filter(field => field.kind !== 'key')} values={values} onChange={onChange} />
+      <Fields scope={scope} title="Controls" fields={keys} values={values} onChange={onChange} />
+    </>
+  )
+}
