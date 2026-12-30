@@ -1,5 +1,8 @@
 // Optional integration with a reviewed sibling Arena checkout.
 // node --import tsx tests/network/arena.mjs [map] [profile] [seconds] [seed] [players] [fill] [teams]
+// Compare 'ordered' with 'mixed' at the same seed. Both sweep latency, jitter and frame rate.
+// Only 'mixed' adds application-level loss, duplicates, reordering and interruptions.
+// An ordered link models delivery order. It does not simulate TCP congestion control.
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { defaults } from '../../sdk/catalog.ts'
@@ -42,12 +45,16 @@ const conditions = players.map((_, i) => {
     case 'stalls': return i === 1 ? { rttMs: 64, jitterMs: 4, ordered: true, stalls } : clean
     case 'uplink': return i === 1 ? { rttMs: 64, jitterMs: 4, ordered: true, fps: 60, stalls: uplink } : clean
     case 'loss': return { rttMs: 90, jitterMs: 30, loss: .05, duplicate: .02, fps: 60 }
-    case 'mixed': return {
-      rttMs: [0, 20, 45, 65, 90, 120, 170, 240][i], fps: [144, 120, 90, 75, 60, 45, 30, 20][i],
-      jitterMs: i * 2, ordered: i % 2 === 0, loss: i % 2 === 0 ? 0 : .02 * (i - 1),
-      duplicate: i % 2 === 0 ? 0 : .01, stalls: i === 4 ? stalls : []
+    case 'ordered':
+    case 'mixed': {
+      const ordered = profile === 'ordered' || i % 2 === 0
+      return {
+        rttMs: [0, 20, 45, 65, 90, 120, 170, 240][i], fps: [144, 120, 90, 75, 60, 45, 30, 20][i],
+        jitterMs: i * 2, ordered, loss: ordered ? 0 : .02 * (i - 1),
+        duplicate: ordered ? 0 : .01, stalls: profile === 'mixed' && i === 4 ? stalls : []
+      }
     }
-    default: throw new Error('Choose clean, slow, stalls, uplink, loss, or mixed.')
+    default: throw new Error('Choose clean, slow, stalls, uplink, loss, ordered, or mixed.')
   }
 })
 
@@ -94,6 +101,8 @@ const report = replay({
     }
     if (frame.phase === 'live') {
       s.liveFrames++
+      // The remaining offset in the rendered position can include a confirmed push from a hit.
+      // This differs from net.maxError, the largest single correction before smoothing.
       s.error.push(net.error)
       s.age.push(now - net.serverTick * 1000 / 120)
       if (s.prior && self.alive && !frame.spawn) {
