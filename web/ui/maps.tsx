@@ -16,6 +16,7 @@ export function MapPicker({ catalog, current, party, online, onPick, onClose }:
   }, [])
   const map = findMap(catalog, choice)
   const game = findGame(catalog, choice.gameId)
+  const several = catalog.games.length > 1
 
   function pick() {
     if (!online) return
@@ -26,13 +27,13 @@ export function MapPicker({ catalog, current, party, online, onPick, onClose }:
     <dialog ref={dialog} class="picker" aria-labelledby="picker-title" onClose={onClose}
       onClick={event => event.target === dialog.current && dialog.current?.close()}>
       <form onSubmit={event => { event.preventDefault(); pick() }}>
-        <h2 id="picker-title">Choose a map</h2>
+        <h2 id="picker-title">{several ? 'Choose a game and map' : 'Choose a map'}</h2>
         <div class="choices">
           <div class="list" role="radiogroup" aria-label="Maps">
             {catalog.games.map(({ id: gameId, name, maps }) => (
-              <div key={gameId} role={catalog.games.length > 1 ? 'group' : undefined}
-                aria-labelledby={catalog.games.length > 1 ? `picker-${gameId}` : undefined}>
-                {catalog.games.length > 1 && <h3 id={`picker-${gameId}`}>{name}</h3>}
+              <div key={gameId} role={several ? 'group' : undefined}
+                aria-labelledby={several ? `picker-${gameId}` : undefined}>
+                {several && <h3 id={`picker-${gameId}`}>{name}</h3>}
                 {maps.map(item => (
                   <label key={item.id} class="choice" onDblClick={pick}>
                     <input type="radio" name="map" checked={choice.gameId === gameId && choice.mapId === item.id}
