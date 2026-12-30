@@ -1,0 +1,100 @@
+import { build } from 'esbuild'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { GameDefinition, MapDefinition } from '../../sdk/catalog'
+
+const map: MapDefinition = {
+  id: 'relay', name: 'Relay', description: 'Score one point per tap.', format: 'Individual',
+  image: 'relay.png', minPlayers: 1, maxPlayers: 8, teams: [],
+  settings: [{ id: 'goal', label: 'Target', kind: 'number', default: 3, min: 1, max: 8, step: 1 }]
+}
+
+export function definition(id = 'signal'): GameDefinition {
+  return {
+    protocolVersion: 2, id, name: id === 'signal' ? 'Signal' : 'Orbit',
+    version: '1.0.0', genre: 'Test', description: 'A two-map test fixture.', image: 'cover.png',
+    settings: [{ id: 'practice', label: 'Practice', kind: 'toggle', default: false }],
+    playerSettings: [{ id: 'badge', label: 'Badge', kind: 'choice', default: 'sky', options: [
+      { value: 'sky', label: 'Sky' }, { value: 'mint', label: 'Mint' }
+    ] }],
+    localSettings: [
+      { id: 'tap', label: 'Tap', kind: 'key', default: 'Space' },
+      { id: 'volume', label: 'Volume', kind: 'number', min: 0, max: 1, step: 0.1, default: 0.5 }
+    ],
+    stats: [{ id: 'taps', label: 'Taps' }],
+    maps: [structuredClone(map), { ...structuredClone(map), id: 'double', name: 'Double', image: 'double.png',
+      description: 'Score two points per tap.', format: 'Pairs',
+      teams: [{ id: 'sun', name: 'Sun', color: '#b41c14' }, { id: 'moon', name: 'Moon', color: '#215898' }] }]
+  }
+}
+
+// The fixture is built with the same SDK as a real game. It exposes observable
+// state in its own document so tests need no special entry point into the lobby.
+const core = `
+import { connect } from './sdk/index.ts'
+globalThis.enter = async map => {
+  const session = await connect()
+  const { localSettings, match } = session
+  const root = document.body.dataset
+  root.game = match.gameId
+  root.map = map.id
+  root.local = JSON.stringify(localSettings)
+  root.rules = JSON.stringify(match.mapSettings)
+  root.player = JSON.stringify(match.players.find(p => p.id === session.selfId).settings)
+  root.core = new TextDecoder().decode(await session.asset('core', 'media/fixture.bin'))
+  root.side = new TextDecoder().decode(await session.asset('map', 'fixture.bin'))
+  try { await session.asset('map', '../fixture.bin') } catch { root.denied = 'true' }
+  session.onLocalSettings(settings => root.local = JSON.stringify(settings))
+  session.onMessage((sender, bytes) => { root.sender = sender; root.score = bytes[0] })
+  session.onStart(() => { root.started = 'true' })
+  document.querySelector('#tap').onclick = () => session.send(Uint8Array.of(map.points))
+  document.querySelector('#capture').onclick = () => document.body.requestPointerLock()
+  session.ready()
+}`
+
+const authority = `
+export function createAuthority(match, out) {
+  const scores = Object.fromEntries(match.players.map(p => [p.id, 0]))
+  const teamScores = {}
+  return {
+    tickRate: 60,
+    tick() {},
+    input(id, bytes) {
+      if (bytes.length !== 1) return
+      const team = match.players.find(p => p.id === id).team
+      scores[id] += match.mapId === 'double' ? 2 : 1
+      if (team) teamScores[team] = scores[id]
+      out.send(Uint8Array.of(scores[id]))
+      if (scores[id] >= match.mapSettings.goal) {
+        out.finish(scores, teamScores, team || id, { [id]: { taps: scores[id] } })
+      } else out.update(scores, teamScores)
+    }
+  }
+}`
+
+export async function makeFixture(root: string, id = 'signal') {
+  const manifest = definition(id)
+  const dist = join(root, 'dist')
+  const art = join(dist, 'art')
+  await mkdir(join(dist, 'core/media'), { recursive: true })
+  await mkdir(art, { recursive: true })
+  await writeFile(join(root, 'game.json'), JSON.stringify(manifest))
+  await writeFile(join(dist, 'index.html'), '<!DOCTYPE html><body><button id="tap">Tap</button>' +
+    '<button id="capture">Capture</button><!--gamelobby--></body>')
+  await build({
+    stdin: { contents: core, resolveDir: process.cwd() }, outfile: join(dist, 'core.js'),
+    format: 'iife', bundle: true, minify: true
+  })
+  await writeFile(join(dist, 'core/media/fixture.bin'), id + ' core')
+  await writeFile(join(dist, 'authority.mjs'), authority)
+  const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+X1VrXwAAAABJRU5ErkJggg==', 'base64')
+  await writeFile(join(art, manifest.image), pixel)
+  for (const { id, image } of manifest.maps) {
+    await writeFile(join(art, image), pixel)
+    await mkdir(join(dist, 'maps', id), { recursive: true })
+    await writeFile(join(dist, 'maps', id + '.js'),
+      'enter(' + JSON.stringify({ id, points: id === 'relay' ? 1 : 2 }) + ')')
+    await writeFile(join(dist, 'maps', id, 'fixture.bin'), id + ' data')
+  }
+  return { id, root }
+}

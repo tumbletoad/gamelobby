@@ -1,0 +1,106 @@
+import assert from 'node:assert/strict'
+import { test, type TestContext } from 'node:test'
+import { mkdtemp, readFile, realpath, rm, stat, truncate, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join, sep } from 'node:path'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import { pathToFileURL } from 'node:url'
+import { packageLimit } from '../../sdk/catalog'
+import { serveSite } from '../../server/assets'
+import { digest, Site } from '../../scripts/site'
+import { packageGame } from '../../scripts/package'
+import { fileURL, playURL, type LaunchFiles } from '../../shared/package'
+import { makeFixture } from './fixture'
+
+async function setup(t: TestContext) {
+  const parent = await realpath(tmpdir())
+  const temp = await mkdtemp(join(parent, 'lobby-packaging-'))
+  t.after(async () => {
+    if (dirname(await realpath(temp)) === parent) await rm(temp, { recursive: true, force: true })
+  })
+  const { root, id } = await makeFixture(join(temp, 'fixture'))
+  const packageIt = async () => {
+    const site = new Site(join(temp, 'site'))
+    const result = await packageGame(site, root, id)
+    await site.finish()
+    return { ...result, site }
+  }
+  return { dist: join(root, 'dist'), packageIt }
+}
+
+test('count the core and maps independently, including template and nested assets', async t => {
+  const { dist, packageIt } = await setup(t)
+  const size = async (path: string) => (await stat(join(dist, path))).size
+  const { game } = await packageIt()
+  assert.equal(game.coreBytes, await size('index.html') + await size('core.js') + await size('core/media/fixture.bin'))
+  for (const map of game.maps) {
+    assert.equal(map.bytes, await size('maps/' + map.id + '.js') + await size('maps/' + map.id + '/fixture.bin'))
+  }
+  // Reject before reading a large file. Each file alone fits under the cap, the package does not.
+  for (const path of ['core/media/fixture.bin', 'maps/relay/fixture.bin']) {
+    const bytes = await readFile(join(dist, path))
+    await truncate(join(dist, path), packageLimit)
+    await assert.rejects(packageIt(), /exceeds 100 MB/)
+    await writeFile(join(dist, path), bytes)
+  }
+})
+
+test('revisions include sidecars and private authority code, and repeat builds agree', async t => {
+  const { dist, packageIt } = await setup(t)
+  const first = await packageIt()
+  assert.equal((await packageIt()).revision, first.revision)
+  await writeFile(join(dist, 'maps/double/fixture.bin'), 'other data')
+  const second = await packageIt()
+  assert.notEqual(second.revision, first.revision)
+  await writeFile(join(dist, 'authority.mjs'), 'export function createAuthority() {}')
+  assert.notEqual((await packageIt()).revision, second.revision)
+})
+
+test('the game document can run only the loader, core and selected map', async t => {
+  const { dist, packageIt } = await setup(t)
+  await writeFile(join(dist, 'index.html'), '<script src="/other.js"></script><!--gamelobby-->')
+  await assert.rejects(packageIt(), /template/)
+  await writeFile(join(dist, 'index.html'), '<!--gamelobby--><!--gamelobby-->')
+  await assert.rejects(packageIt(), /template/)
+})
+
+test('the HTTP host serves only registered files and preserves their bytes under compression', async t => {
+  const { packageIt } = await setup(t)
+  const { site } = await packageIt()
+  const server = createServer(await serveSite(pathToFileURL(site.out + sep)))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => { server.close() })
+  const address = server.address()
+  assert.ok(address && typeof address === 'object')
+  const base = 'http://127.0.0.1:' + address.port
+  for (const path of ['/authority.mjs', '/game-0.mjs', '/worker.mjs', '/server.mjs', '/routes.json',
+    '/.env', '/play/signal/other/', '/play/signal/relay/authority.mjs']) {
+    assert.equal((await fetch(base + path)).status, 404, path)
+  }
+  const route = base + playURL('signal', 'relay')
+  const shell = await fetch(route)
+  const policy = shell.headers.get('content-security-policy')!
+  assert.match(policy, /sandbox allow-scripts allow-pointer-lock/)
+  assert.doesNotMatch(policy, /allow-same-origin|script-src[^;]*'unsafe-inline'/)
+  assert.equal(shell.headers.get('cache-control'), 'no-store')
+  const files: LaunchFiles = await (await fetch(route + 'package.json')).json()
+  for (const entry of [files.core[0], files.map[0]]) {
+    assert.ok(policy.includes("'sha384-" + entry.digest + "'"))
+  }
+  const asset = base + fileURL(files.core[0].digest)
+  for (const accept of ['gzip', 'gzip;q=0', 'identity']) {
+    const response = await fetch(asset, { headers: { 'accept-encoding': accept } })
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('content-encoding'), accept === 'gzip' ? 'gzip' : null)
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff')
+    assert.match(response.headers.get('cache-control')!, /immutable/)
+    assert.equal(digest(new Uint8Array(await response.arrayBuffer())), files.core[0].digest)
+  }
+  assert.equal((await fetch(asset, { method: 'PUT' })).status, 404)
+  const head = await fetch(asset, { method: 'HEAD', headers: { 'accept-encoding': 'identity' } })
+  assert.equal(head.status, 200)
+  assert.equal(Number(head.headers.get('content-length')), files.core[0].bytes)
+  assert.equal((await head.arrayBuffer()).byteLength, 0)
+})

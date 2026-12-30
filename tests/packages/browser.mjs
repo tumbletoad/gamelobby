@@ -1,0 +1,190 @@
+import assert from 'node:assert/strict'
+import { chromium, firefox, webkit } from 'playwright-core'
+import { join, dirname } from 'node:path'
+import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { stage } from '../../scripts/stage.ts'
+import { fileURL } from '../../shared/package.ts'
+import { host } from '../host.mjs'
+import { makeFixture } from './fixture.ts'
+
+const scratch = await realpath(tmpdir())
+const temp = await mkdtemp(join(scratch, 'gamelobby-test-'))
+const out = join(temp, 'dist')
+let browser, service, page
+const button = name => page.getByRole('button', { name, exact: true })
+const visited = []
+const faults = []
+const engine = process.env.BROWSER || 'chromium'
+
+async function corrupt(file) {
+  await page.evaluate(({ digest, bytes }) => new Promise((resolve, reject) => {
+    const request = indexedDB.open('gamelobby-packages-v2')
+    request.onerror = () => reject(request.error)
+    request.onsuccess = () => {
+      const tx = request.result.transaction('files', 'readwrite')
+      tx.objectStore('files').put(new ArrayBuffer(bytes), [digest, bytes])
+      tx.oncomplete = () => { request.result.close(); resolve() }
+      tx.onabort = () => reject(tx.error)
+    }
+  }), file)
+}
+
+async function play(game, map, action, changeVolume = false) {
+  await button(action).click()
+  const entered = page.frameLocator('iframe').locator('body[data-started=true]')
+  await entered.waitFor()
+  const frame = page.frames().find(f => f.url().endsWith('/play/' + game + '/' + map + '/'))
+  assert.ok(frame)
+  const d = await entered.evaluate(el => ({ ...el.dataset }))
+  assert.equal(d.core, game + ' core')
+  assert.equal(d.side, map + ' data')
+  assert.equal(d.map, map)
+  assert.equal(d.denied, 'true')
+  assert.equal(d.game, game)
+  assert.equal(JSON.parse(d.player).badge, 'sky')
+  assert.equal(JSON.parse(d.rules).goal, 3)
+  assert.equal(JSON.parse(d.local).tap, 'Space')
+  assert.equal(await frame.evaluate(() => self.origin), 'null')
+  assert.equal(await frame.evaluate(() => document.referrer), '')
+  assert.equal(await frame.evaluate(() => {
+    try { return parent.document.title } catch (e) { return e.name }
+  }), 'SecurityError')
+  assert.equal(await frame.evaluate(() => {
+    try { return localStorage.length } catch (e) { return e.name }
+  }), 'SecurityError')
+
+  const expectedVolume = changeVolume || game !== 'signal' ? 0.5 : 0.6
+  assert.equal(JSON.parse(d.local).volume, expectedVolume)
+  if (changeVolume) {
+    await button('Preferences').click()
+    await page.getByRole('spinbutton', { name: 'Volume' }).press('ArrowUp')
+    await frame.waitForFunction(() => JSON.parse(document.body.dataset.local).volume === 0.6)
+    await button('Close').click()
+    if (engine === 'webkit' && process.platform === 'win32') {
+      // Even a top-level focused document fails with WrongDocumentError on this port.
+      console.log('SKIP  Windows headless WebKit cannot lock the pointer.')
+    } else {
+      await page.bringToFront()
+      await frame.getByRole('button', { name: 'Capture' }).click()
+      await frame.waitForFunction(() => !!document.pointerLockElement)
+      await page.locator('#app[hidden]').waitFor({ state: 'attached' })
+      await frame.evaluate(() => document.exitPointerLock())
+      await button('Preferences').waitFor()
+      console.log('PASS  Pointer capture and release.')
+    }
+  }
+  const tap = frame.getByRole('button', { name: 'Tap' })
+  await tap.click()
+  await frame.waitForFunction(wanted => document.body.dataset.score === wanted, map === 'relay' ? '1' : '2')
+  assert.equal(await entered.getAttribute('data-sender'), 'server')
+  if (map === 'relay') await tap.click()
+  await tap.click()
+  await button('Rematch').waitFor()
+  assert.equal(await page.locator('iframe').count(), 0)
+  assert.equal(await page.getByRole('columnheader', { name: 'Taps' }).count(), 1)
+}
+
+async function changeMap(index) {
+  await button('Change map').click()
+  const picker = page.getByRole('dialog')
+  await picker.getByRole('radio').nth(index).check({ force: true })
+  await button('Use this map').click()
+  await button('Launch').waitFor()
+}
+
+async function exercise(url, secure) {
+  visited.length = 0
+  page = await browser.newPage({ viewport: { width: 1320, height: 900 } })
+  page.on('pageerror', e => faults.push(e.message))
+  let verifyingFailure = false
+  page.on('console', m => {
+    if (m.type() !== 'error') return
+    if (verifyingFailure && /integrity|digest|blob:|SRI/i.test(m.text())) return
+    faults.push(m.text())
+  })
+  page.setDefaultTimeout(10_000)
+  const launch = async map => (await fetch(service.base + 'play/signal/' + map + '/package.json')).json()
+  const relay = await launch('relay')
+  const doubled = await launch('double')
+  const paths = files => files.map(f => fileURL(f.digest)).sort()
+  await page.goto(url)
+  assert.equal(await page.evaluate(() => isSecureContext), secure)
+  await page.getByLabel('Your name').fill('Piper')
+  await button('Create party').first().click()
+  const invite = await page.getByLabel('Invite link').inputValue()
+  assert.deepEqual(visited.splice(0), [], 'Browsing and choosing a map must not fetch game code')
+  await play('signal', 'relay', 'Launch', true)
+  assert.deepEqual(visited.sort(), paths([...relay.core, ...relay.map]), 'Only the chosen map and core should arrive')
+  visited.length = 0
+  await changeMap(1)
+  await play('signal', 'double', 'Launch')
+  assert.deepEqual(visited.sort(), paths(doubled.map), 'The core should stay warm')
+  visited.length = 0
+  await play('signal', 'double', 'Rematch')
+  assert.deepEqual(visited, [], 'Both packages should stay warm on rematch')
+  await changeMap(2)
+  await play('orbit', 'relay', 'Launch')
+  visited.length = 0
+  assert.equal(await page.getByLabel('Invite link').inputValue(), invite)
+  assert.deepEqual(faults, [])
+  console.log('PASS  Isolated games, map change, cache, live preferences, binary input, scores and game change.', secure ? 'Secure' : 'HTTP')
+
+  verifyingFailure = true
+  await corrupt(relay.map[0])
+  await play('orbit', 'relay', 'Rematch')
+  assert.deepEqual(visited.splice(0), [fileURL(relay.map[0].digest)], 'Refresh only the damaged entry')
+
+  // An altered script must end loading before any game code runs. Damage
+  // both the stored copy and the repair response, preserving the byte count.
+  await corrupt(relay.map[0])
+  await page.route('**' + fileURL(relay.map[0].digest), async route => {
+    await route.fulfill({ status: 200, body: 'x'.repeat(relay.map[0].bytes) })
+  })
+  await button('Rematch').click()
+  await page.getByText(/could not load/).waitFor()
+  assert.equal(await page.locator('iframe').count(), 0)
+  assert.equal(await page.getByLabel('Invite link').inputValue(), invite)
+  console.log('PASS  Integrity failure returned the player to the same party.')
+  await page.unrouteAll({ behavior: 'wait' })
+  await button('Leave').click()
+  await button('Leave the party?').click()
+  await button('Create party').first().waitFor()
+  await page.reload()
+  assert.equal(await page.getByLabel('Your name').inputValue(), 'Piper')
+  await button('Create party').first().click()
+  await play('signal', 'relay', 'Launch')
+  assert.deepEqual(visited.splice(0), [fileURL(relay.map[0].digest)], 'Recover the bad file after reload')
+  verifyingFailure = false
+
+  await button('Settings').click()
+  await button('Clear game files').click()
+  await button('Clear all?').click()
+  await page.getByRole('region', { name: 'Downloads' }).getByText('None').waitFor()
+  await page.getByRole('button', { name: /^Party/ }).click()
+  await play('signal', 'relay', 'Rematch')
+  assert.deepEqual(visited.sort(), paths([...relay.core, ...relay.map]), 'Clearing releases all the files')
+  assert.deepEqual(faults, [])
+  console.log('PASS  Reuse across reloads, repair and clearing downloaded files.')
+  await page.close()
+}
+
+try {
+  await stage(out, await Promise.all(['signal', 'orbit'].map(id => makeFixture(join(temp, id), id))))
+  service = await host(out, '127.0.0.1', path => visited.push(path))
+  browser = await { chromium, firefox, webkit }[engine].launch(engine === 'chromium' ? {
+    channel: process.env.BROWSER_CHANNEL || 'chrome',
+    args: ['--host-resolver-rules=MAP local-fixture.test 127.0.0.1', '--no-proxy-server']
+  } : {})
+  console.log(engine, browser.version())
+  await exercise(service.base, true)
+  if (engine === 'chromium') await exercise(service.base.replace('127.0.0.1', 'local-fixture.test'), false)
+} catch (error) {
+  if (page && !page.isClosed()) console.error((await page.locator('body').innerText()).slice(0, 1000))
+  console.error(faults)
+  throw error
+} finally {
+  await browser?.close()
+  await service?.close()
+  if (dirname(await realpath(temp)) === scratch) await rm(temp, { recursive: true, force: true })
+}
