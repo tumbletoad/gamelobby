@@ -711,6 +711,7 @@ img {
 .main,
 .side {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   min-width: 0;
 }
@@ -882,14 +883,18 @@ img {
   white-space: nowrap;
 }
 
-/* Names stay in view while the numbers scroll under them. */
-.scores th:first-child {
+/* Names and scores stay in view while the other numbers scroll under them. */
+.scores :is(th, td):is(:first-child, :last-child) {
   position: sticky;
+  right: 0;
   left: 0;
+  background: var(--card);
+}
+
+.scores th:first-child {
   width: 50%;
   min-width: 132px;
   max-width: 132px;
-  background: var(--card);
   overflow: hidden;
   text-align: left;
   text-overflow: ellipsis;

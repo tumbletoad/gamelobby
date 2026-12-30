@@ -27,7 +27,7 @@ async function during(name: 'getItem' | 'setItem' | 'removeItem', act: () => voi
 const players = [['a', 'ebb'], ['b', 'flood']].map(([id, team]) => ({ id: id!, name: 'Friend ' + id, team: team!, settings: {} }))
 const result = (patch: Partial<Result>): Result => ({
   match: { id: 'match-id', hostId: 'a', players, gameId: 'arena', mapId: 'sluice', gameSettings: {}, mapSettings: {} },
-  scores: { a: 7, b: 3 }, teamScores: {}, winner: null, stats: { a: { kills: 7, deaths: 2 } }, ...patch
+  scores: { a: 7, b: 3 }, teamScores: {}, winner: null, stats: { a: { kills: 7, deaths: 2, turns: 4 } }, ...patch
 })
 const seen = (patch: Partial<Result>, self = 'a') => roundOf(catalog, result(patch), self, 1000)
 
@@ -43,7 +43,8 @@ test('tells the outcome from the player\'s side', () => {
 
 test('keeps only the agreed fields', () => {
   assert.deepEqual(seen({ winner: 'ebb' }), { at: 1000, game: 'Arena', map: 'Sluice', outcome: 'won', score: 7,
-    stats: [{ label: 'Kills', value: 7 }, { label: 'Deaths', value: 2 }, { label: 'Hit %', value: 0 }] })
+    stats: [{ label: 'Kills', value: 7 }, { label: 'Deaths', value: 2 }, { label: 'Hit %', value: 0 },
+      { label: 'Gate turns', value: 4 }, { label: 'Time held', value: 0 }] })
 })
 
 test('holds fifty rounds, newest first, and clears', () => {

@@ -39,6 +39,7 @@ export const catalog: Catalog = {
     maps: [
       { id: 'sluice', name: 'Sluice', format: 'Two teams', minPlayers: 1, maxPlayers: 8, bytes: 21_300_000,
         description: 'Work the gates of a tidal lock. Your water level is your score.', image: scene('#b9d3d2', '#4f8a8b', '#1f4a50'),
+        stats: [{ id: 'turns', label: 'Gate turns' }, { id: 'held', label: 'Time held' }],
         teams: [{ id: 'ebb', name: 'Ebb', color: '#d9772b' }, { id: 'flood', name: 'Flood', color: '#2b7fc4' }],
         settings: [
           { id: 'minutes', label: 'Time limit', kind: 'number', default: 10, min: 5, max: 20, step: 1, unit: 'min' },
@@ -69,7 +70,7 @@ const matchOf = ({ players, hostId, gameId, mapId, gameSettings, mapSettings }: 
   ({ id: '6d1f3f0c-0b51-4c39-8a0e-000000000001', hostId, players, gameId, mapId, gameSettings, mapSettings })
 
 const scores = { p0: 14, p1: 19, p2: 7, p3: 11 }
-const stats = Object.fromEntries(Object.entries(scores).map(([id, n]) => [id, { kills: n, deaths: 20 - n, accuracy: 20 + n }]))
+const stats = Object.fromEntries(Object.entries(scores).map(([id, n]) => [id, { kills: n, deaths: 20 - n, accuracy: 20 + n, turns: n % 5, held: n * 9 }]))
 
 const alone: State = {
   catalog, page: 'games', link: 'offline', room: null, selfId: '', invited: '', inviteUrl: '', hosting: false, problem: '', progress: 0, saving: null, interrupted: false,
@@ -101,7 +102,8 @@ const four: Room = { ...room(7), gameId: 'command', mapId: 'command-0',
 
 const rounds = (['won', 'lost', 'practice', 'draw', 'won', 'lost'] as const).map((outcome, n) => ({
   at: Date.UTC(2026, 11, 29 - n, 20, 15), game: n > 3 ? 'Circuit' : 'Arena', map: ['Sluice', 'Heliostat', 'Heliostat', 'Sluice', 'Old Harbour', 'Causeway'][n]!,
-  outcome, score: 25 - n * 3, stats: n > 3 ? [] : [{ label: 'Kills', value: 25 - n }, { label: 'Deaths', value: 9 + n }, { label: 'Hit %', value: 31 }] }))
+  outcome, score: 25 - n * 3, stats: n > 3 ? [] : [{ label: 'Kills', value: 25 - n }, { label: 'Deaths', value: 9 + n }, { label: 'Hit %', value: 31 },
+    ...n % 3 ? [] : [{ label: 'Gate turns', value: 3 }, { label: 'Time held', value: 128 }]] }))
 
 // Long words, as other languages have them.
 const words: Catalog = { ...catalog, games: [{ ...game, settings: [
@@ -149,6 +151,8 @@ export const states: Record<string, State> = {
   'party-solo': inParty(solo),
   'party-lost': inParty(solo, { link: 'reconnecting' }),
   'results-teams': inParty({ ...team, result: { match: matchOf(team), scores, teamScores: { ebb: 61, flood: 100 }, winner: 'flood', stats } }),
+  // The host already chose the next map. The columns belong to the one just played.
+  'results-rotated': inParty({ ...solo, result: { match: matchOf(team), scores, teamScores: { ebb: 61, flood: 100 }, winner: 'flood', stats } }),
   'results-solo': inParty({ ...solo, result: { match: matchOf(solo), scores, teamScores: {}, winner: 'p1' } }, { selfId: 'p1' }),
   loading: inParty({ ...team, phase: 'loading', match: matchOf(team), ready: ['p1'] }, { progress: 0.42 }),
   waiting: inParty({ ...team, phase: 'loading', match: matchOf(team), ready: ['p0', 'p1'] }, { progress: 1 }),
