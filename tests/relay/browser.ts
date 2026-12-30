@@ -111,10 +111,31 @@ test('two invited browser contexts play and recover together over scoped loopbac
   games[0].output.send(Uint8Array.of(71))
   for (const page of pages) await page.waitForFunction(() => window.visitor.state.received.includes(71))
   await owner.next()
-  games[0].output.finish({ [first]: 3 }, {}, first)
+  // A winner who missed the final point must recover the full result on rejoin.
+  await a.context.setOffline(true)
+  let final: Room
+  try {
+    await a.page.evaluate(() => window.visitor.interrupt())
+    assert.deepEqual((await owner.state('playing')).disconnected, [first])
+    games[0].output.finish({ [first]: 3 }, {}, first, { [first]: { jumps: 34 } })
+    final = await owner.state('lobby')
+    assert.deepEqual(final.disconnected, [first])
+    assert.equal(final.result?.winner, first)
+    assert.equal(final.result?.match.id, loading.match!.id)
+    assert.equal(final.result?.stats?.[first].jumps, 34)
+    assert.deepEqual(await phase(b.page, 'lobby'), final)
+  } finally {
+    await a.context.setOffline(false)
+  }
+  await a.page.waitForFunction(() => window.visitor.state.opens === 3)
+  assert.equal(await a.page.evaluate(() => window.visitor.state.id), first)
   const result = await owner.state('lobby')
-  assert.equal(result.result?.winner, first)
-  for (const page of pages) assert.deepEqual(await phase(page, 'lobby'), result)
+  assert.deepEqual(result.disconnected, [])
+  assert.deepEqual(result.result, final.result)
+  for (const page of pages) {
+    await page.waitForFunction(() => window.visitor.state.room?.disconnected.length === 0)
+    assert.deepEqual(await phase(page, 'lobby'), result)
+  }
   owner.send({ type: 'launch' })
   await owner.state('loading')
   for (const page of pages) await phase(page, 'loading')
