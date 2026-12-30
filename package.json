@@ -1,6 +1,6 @@
 {
   "name": "gamelobby",
-  "version": "0.0.1",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -8,11 +8,15 @@
   },
   "scripts": {
     "setup": "node scripts/check.mjs",
-    "build": "tsc --noEmit && node --import tsx scripts/build.mjs",
+    "check": "tsc --noEmit",
+    "build": "npm run check && node --import tsx scripts/build.mjs",
     "start": "node dist/server.mjs",
     "test": "node --import tsx --test \"tests/**/*.test.ts\"",
-    "test:browser": "node tests/browser.mjs",
-    "test:packages": "node --import tsx tests/packages/browser.mjs"
+    "test:app": "node --import tsx tests/app/lobby.ts",
+    "test:network": "node --import tsx tests/network/browser.ts",
+    "test:browser": "node --import tsx tests/browser.mjs",
+    "test:packages": "node --import tsx tests/packages/browser.mjs",
+    "test:soak": "node --import tsx tests/play/soak.mjs"
   },
   "dependencies": {
     "ws": "8.23.4"
