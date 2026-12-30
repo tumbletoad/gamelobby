@@ -95,8 +95,8 @@ function measure() {
   // Every number of a result is on the page, with its whole heading.
   for (const cell of scope.querySelectorAll('.scores :is(th, td)')) {
     const box = cell.getBoundingClientRect(), frame = cell.closest('.scores').getBoundingClientRect()
-    if (cell.closest('.stacked thead') || !cell.textContent) continue
-    if (!cell.checkVisibility({ visibilityProperty: true }) || box.width < 2 || (box.right > frame.right + 1 || box.left < frame.left - 1 ||
+    if (cell.closest('.stacked thead') || cell.matches('.team td:empty')) continue
+    if (!cell.textContent || !cell.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || box.width < 2 || box.height < 2 || (box.right > frame.right + 1 || box.left < frame.left - 1 ||
       (!cell.matches('[scope^=row]') && cell.scrollWidth > cell.clientWidth + 1))) lost.push('the result ' + cell.textContent)
   }
   const ends = [...scope.querySelectorAll('.scores tbody td:last-child')].map(cell => cell.getBoundingClientRect().right)
