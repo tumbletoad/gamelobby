@@ -159,6 +159,30 @@ test('a socket interruption releases input and a single-use token resumes the sa
   assert.equal(games[0].inputs.at(-1)?.id, leader.id)
 })
 
+test('a late resume on an abandoned connection cannot evict its successful retry before acknowledgement', async t => {
+  const { clients: [host, guest], connect, server, games } = await lobby(t)
+  const matchId = await play([host, guest])
+  const token = guest.token
+  guest.socket.terminate()
+  await host.state('playing')
+  const old = await connect()
+  // Hold the newer connection's session reply until the older uplink catches up.
+  const upgraded = once(server, 'upgrade')
+  const newer = await connect()
+  const [, route] = await upgraded
+  route.cork()
+  try {
+    newer.send({ type: 'resume', token })
+    assert.deepEqual((await host.state('playing')).disconnected, [])
+    await old.rejected({ type: 'resume', token })
+  } finally { route.uncork() }
+  assert.equal((await newer.state('playing')).match?.id, matchId)
+  newer.data(matchId, 17)
+  await newer.drain()
+  assert.equal(games[0].inputs.at(-1)?.id, guest.id)
+  assert.deepEqual(games[0].events, ['lost ' + guest.id, 'back ' + guest.id])
+})
+
 test('a browser going away hands over the host immediately, without a ghost seat on reload', async t => {
   const { clients: [host, guest], connect } = await lobby(t)
   host.socket.close(1001)

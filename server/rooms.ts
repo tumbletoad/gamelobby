@@ -20,7 +20,7 @@ function invitation(rooms: Map<string, Party>): string {
   return code
 }
 
-interface Seat { party: Party; member: Member; token: string; previous?: string }
+interface Seat { party: Party; member: Member; token: string; route: number; previous?: string }
 
 export function attachRooms(server: Server, catalog: Catalog, source: AuthoritySource, extraNames: readonly string[] = []) {
   const host = new Host(source, catalog.games)
@@ -34,6 +34,7 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
     delete seat.previous
   }
   const capacity = partyLimit(catalog)
+  let nextRoute = 0
   let closed = false
   const sockets = new WebSocketServer({
     noServer: true, path: '/ws', maxPayload: inputLimit + 16,
@@ -61,6 +62,7 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
     socket.on('error', () => socket.terminate())
     const revision = new URLSearchParams(request.url?.split('?')[1]).get('revision')
     if (revision !== catalog.revision) return socket.close(4001, revisionChanged)
+    const route = ++nextRoute
     const peer = link(socket)
     // A recovering stream can deliver many seconds of valid input at once.
     // Limit game work separately from policing sustained connection floods.
@@ -99,6 +101,7 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
 
     function bind(next: Seat, used?: string) {
       seat = next
+      seat.route = route
       clearTimeout(idle)
       acknowledge(seat)
       sessions.delete(seat.token)
@@ -129,7 +132,9 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
       }
       if (command.type === 'resume') {
         const previous = sessions.get(command.token) ?? pending.get(command.token)
-        if (!previous) return error('Your seat expired. Join the party again.')
+        // A watchdog retry can overtake a delayed resume on the old uplink.
+        // Until session-ack both tokens work, but only on a newer connection.
+        if (!previous || route <= previous.route) return error('Your seat expired. Join the party again.')
         bind(previous, command.token)
         previous.party.resume(previous.member, peer)
         return
@@ -160,7 +165,7 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
           if (!party.room.players.length) rooms.delete(party.room.code)
         }
       }
-      bind({ party, member, token: '' })
+      bind({ party, member, token: '', route })
       party.add(member, name, command.settings)
     }
   }

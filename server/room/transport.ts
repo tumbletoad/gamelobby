@@ -30,6 +30,25 @@ export function allowedOrigin({ headers: { origin, host } }: IncomingMessage, ex
     (!url.port && url.host + ':' + defaultPort === host?.toLowerCase())
 }
 
+/** Confirm a large increase with another probe before granting a larger
+ * latency estimate to the game. A single stall should not bias later shots. */
+export function roundTripEstimator() {
+  let average: number | undefined
+  let spike: number | undefined
+  return (ms: number) => {
+    if (average === undefined || average > 2 * ms + 50) average = ms
+    else if (ms > 2 * average + 50) {
+      if (spike === undefined) {
+        spike = ms
+        return average
+      }
+      average = Math.min(spike, ms)
+    } else average += 0.25 * (ms - average)
+    spike = undefined
+    return average
+  }
+}
+
 export function link(socket: WebSocket): Peer {
   let lastWrite = performance.now()
   const peer: Peer = {
@@ -52,6 +71,7 @@ export function link(socket: WebSocket): Peer {
   }
 
   let probe: Buffer | undefined
+  const estimate = roundTripEstimator()
   let sentAt = 0
   function heartbeat() {
     if (socket.readyState !== WebSocket.OPEN) return
@@ -69,7 +89,7 @@ export function link(socket: WebSocket): Peer {
     if (!probe?.equals(nonce)) return
     probe = undefined
     const sample = Math.max(0, performance.now() - sentAt)
-    peer.rtt = peer.rtt === null ? sample : peer.rtt + 0.25 * (sample - peer.rtt)
+    peer.rtt = estimate(sample)
   })
   heartbeat()
   const timer = setInterval(heartbeat, 2000)

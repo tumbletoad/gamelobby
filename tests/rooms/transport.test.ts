@@ -2,10 +2,24 @@ import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
 import { test } from 'node:test'
 import { WebSocket } from 'ws'
-import { allowedHost, link } from '../../server/room/transport.ts'
+import { allowedHost, link, roundTripEstimator } from '../../server/room/transport.ts'
 import { attachRooms } from '../../server/rooms.ts'
 import { controlLimit, inputLimit, matchHeader, packet, revisionChanged } from '../../shared/protocol.ts'
 import { lobby, play, service } from './support.ts'
+
+test('an isolated stall cannot inflate later shot latency, but a sustained path change is reflected', () => {
+  const sample = roundTripEstimator()
+  assert.equal(sample(24), 24)
+  assert.equal(sample(32), 26)
+  assert.equal(sample(2700), 26)
+  assert.equal(sample(22), 25)
+  assert.equal(sample(175), 25)
+  assert.equal(sample(180), 175)
+  assert.equal(sample(24), 24)
+  const lateFirstProbe = roundTripEstimator()
+  assert.equal(lateFirstProbe(1800), 1800)
+  assert.equal(lateFirstProbe(0), 0)
+})
 
 test('the socket accepts same-host HTTP and HTTPS and rejects foreign and opaque origins', async t => {
   const { connect, host } = await service(t)

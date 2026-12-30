@@ -27,11 +27,12 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, url?: string) 
   let attempts = 0
   let retry: ReturnType<typeof setTimeout> | undefined
   let lastMessage = performance.now()
-  const allowInput = allowance(inputRate, 6)
+  // Absorb a short render hitch without forwarding unbounded high-refresh input.
+  const allowInput = allowance(inputRate, 30)
 
   function pageHidden(event: PageTransitionEvent) {
     // A real reload discards the in-memory token. Release the seat while the
-    // socket is still usable. A cached page can instead return to its party.
+    // socket is still usable. A cached page may keep its socket, depending on the browser.
     if (!event.persisted) stop()
   }
 

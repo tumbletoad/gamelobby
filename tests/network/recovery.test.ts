@@ -65,9 +65,22 @@ test('a game sending on every 240 Hz frame is paced on the client without losing
       guest.send({ type: 'data', matchId, payload: Uint8Array.of(frame) })
     }
     const count = sent.mock.calls.filter(call => call.arguments[0] instanceof Uint8Array).length
-    assert(count >= 535 && count <= 546, String(count))
+    assert(count >= 562 && count <= 570, String(count))
     guest.send({ type: 'leave' })
     assert.equal((await leader.state('lobby')).players.length, 1)
+    assert.deepEqual(errors, [])
+  } finally { close() }
+})
+
+test('a 60 Hz game can send the twelve inputs accumulated during a 200 ms hitch', async t => {
+  const { leader, guest, games, matchId, errors, close } = await pair(t)
+  try {
+    for (let frame = 0; frame < 12; frame++) {
+      guest.send({ type: 'data', matchId, payload: Uint8Array.of(frame) })
+    }
+    guest.send({ type: 'leave' })
+    await leader.state('lobby')
+    assert.deepEqual(games[0].inputs.map(i => i.payload[0]), Array.from({ length: 12 }, (_, i) => i))
     assert.deepEqual(errors, [])
   } finally { close() }
 })
