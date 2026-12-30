@@ -30,11 +30,14 @@ static int run(HANDLE timer, HANDLE input, HANDLE output) {
         DWORD available = 0, sent = 0;
         if (!PeekNamedPipe(input, NULL, 0, NULL, &available, NULL) || available) return 0;
         if (!WriteFile(output, &pulse, 1, &sent, NULL) || sent != 1) return 0;
-        next += period;
-        carry += fraction;
-        if (carry >= HZ) { next++; carry -= HZ; }
-        // Never replay a queue of ticks after suspension.
-        if (next <= now.QuadPart) next = now.QuadPart + period;
+        // One pulse however late, then the next deadline of the same grid. The worker has set its
+        // own clock between these deadlines. A whole second is HZ of them, so the loop stays short.
+        next += (now.QuadPart - next) / freq.QuadPart * freq.QuadPart;
+        do {
+            next += period;
+            carry += fraction;
+            if (carry >= HZ) { next++; carry -= HZ; }
+        } while (next <= now.QuadPart);
     }
 }
 
