@@ -67,11 +67,24 @@ async function verified(file: Resource, signal: AbortSignal, progress: (n: numbe
   }
   const buffer = new Uint8Array(file.bytes)
   let reported = 0
+  let canResume = false
   await retryDrop(signal, async () => {
-    const response = await fetch(fileURL(file.digest), { ...request, signal, cache: 'no-store' })
-    if (response.status !== 200 || !response.body) throw new Error('Download failed')
+    const offset = canResume && reported < file.bytes ? reported : 0
+    const headers = offset ? { Range: 'bytes=' + offset + '-' } : undefined
+    const response = await fetch(fileURL(file.digest), { ...request, signal, cache: 'no-store', headers })
+    const partial = response.status === 206
+    if (!response.body || (!partial && response.status !== 200)) throw new Error('Download failed')
+    // A server can ignore Range and send the full file. Replace the old
+    // prefix in that case, without counting its progress twice.
+    const plain = !response.headers.has('content-encoding')
+    if (partial && (!offset || !plain ||
+        response.headers.get('content-range') !== `bytes ${offset}-${file.bytes - 1}/${file.bytes}`)) {
+      void response.body.cancel().catch(() => {})
+      throw new Error('Unexpected file range')
+    }
+    canResume = plain && response.headers.get('accept-ranges') === 'bytes'
     const reader = response.body.getReader()
-    let written = 0
+    let written = partial ? offset : 0
     for (;;) {
       const { done, value } = await reader.read()
       if (done) break

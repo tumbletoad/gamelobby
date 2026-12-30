@@ -96,6 +96,52 @@ test('a stream drop reloads just that asset and counts its progress once', async
   assert.deepEqual(progress.slice(-2), [0.75, 1])
 })
 
+test('resume an interrupted file, accept a full fallback and reject misplaced or corrupt bytes', async t => {
+  const core = resource('', 'core')
+  const map = resource('', 'game')
+  const cases = ['resume', 'fallback', 'offset', 'corrupt', 'compressed']
+  const visits = new Map<string, number>()
+  const progress: number[] = []
+  let mode = ''
+  t.after(clearPackageCache)
+  t.mock.method(globalThis, 'fetch', async (path: string, options: RequestInit) => {
+    if (path === '/play/sample/river/package.json') return Response.json({ core: [core], map: [map] })
+    if (path === fileURL(core.digest)) return new Response('core')
+    assert.equal(path, fileURL(map.digest))
+    const count = (visits.get(mode) ?? 0) + 1
+    visits.set(mode, count)
+    const range = new Headers(options.headers).get('range')
+    if (count === 1) {
+      assert.equal(range, null)
+      const headers = new Headers({ 'accept-ranges': 'bytes' })
+      if (mode === 'compressed') headers.set('content-encoding', 'gzip')
+      return new Response(new ReadableStream({
+        start(controller) { controller.enqueue(new TextEncoder().encode('ga')) },
+        pull(controller) { controller.error(new TypeError('Connection dropped')) }
+      }), { headers })
+    }
+    assert.equal(range, mode === 'compressed' ? null : 'bytes=2-')
+    if (mode === 'fallback' || mode === 'compressed') return new Response('game')
+    return new Response(mode === 'corrupt' ? 'xx' : 'me', {
+      status: 206, headers: { 'content-range': mode === 'offset' ? 'bytes 1-2/4' : 'bytes 2-3/4' }
+    })
+  })
+  for (mode of cases) {
+    await clearPackageCache()
+    progress.length = 0
+    const done = download(river, new AbortController().signal, value => progress.push(value))
+    if (mode === 'offset' || mode === 'corrupt') {
+      await assert.rejects(done, mode === 'offset' ? /range/i : /verification/)
+      assert.equal((await packageStorage()).bytes, 4)
+      assert.ok(!progress.includes(1))
+    } else {
+      assert.deepEqual((await done).scripts, ['core', 'game'])
+      assert.deepEqual(progress.slice(-2), [0.75, 1])
+    }
+    assert.equal(visits.get(mode), 2)
+  }
+})
+
 test('a dropped request gets only one retry and cancelling the party aborts the wait', async t => {
   let requests = 0
   t.mock.method(globalThis, 'fetch', async () => {

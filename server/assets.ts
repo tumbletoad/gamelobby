@@ -36,6 +36,18 @@ function acceptsGzip(value = '') {
   return value.split(',').some(entry => /^gzip\s*(?:;\s*q\s*=\s*(?:1(?:\.0*)?|0?\.\d*[1-9]\d*))?$/i.test(entry.trim()))
 }
 
+// A retry asks for the rest of a file. Support a single byte range, ignore
+// unknown or multipart requests, and distinguish an unsatisfiable range (null).
+function singleRange(range: string, size: number) {
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(range)
+  if (!match || !(match[1] || match[2])) return
+  const start = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]))
+  const last = match[1] && match[2] ? Number(match[2]) : Infinity
+  if (last < start) return
+  if (start >= size) return null
+  return { start, end: Math.min(last, size - 1) }
+}
+
 export async function serveSite(root: URL, names: readonly string[] = []) {
   const routes: Record<string, Route> = JSON.parse(await readFile(new URL('routes.json', root), 'utf8'))
   return function serve(req: IncomingMessage, res: ServerResponse) {
@@ -51,9 +63,19 @@ export async function serveSite(root: URL, names: readonly string[] = []) {
     }
     const asset = routes[path]
     const gzip = asset.gzip && acceptsGzip(req.headers['accept-encoding'])
-    res.writeHead(200, {
+    // Fetch counts decoded bytes. Offsets into a gzip stream are different.
+    const seekable = path.startsWith('/files/') && !asset.gzip
+    const range = seekable && req.method === 'GET' && req.headers.range && !req.headers['if-range']
+      ? singleRange(req.headers.range, asset.bytes) : undefined
+    if (range === null) {
+      res.writeHead(416, { 'Content-Range': 'bytes */' + asset.bytes, 'Cache-Control': 'no-store' }).end()
+      return
+    }
+    res.writeHead(range ? 206 : 200, {
       'Content-Type': asset.type.startsWith('text/') ? asset.type + '; charset=utf-8' : asset.type,
-      'Content-Length': gzip ? asset.stored : asset.bytes,
+      'Content-Length': range ? range.end - range.start + 1 : gzip ? asset.stored : asset.bytes,
+      ...(seekable && { 'Accept-Ranges': 'bytes' }),
+      ...(range && { 'Content-Range': `bytes ${range.start}-${range.end}/${asset.bytes}` }),
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': policy(asset.hashes),
       'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
@@ -63,7 +85,7 @@ export async function serveSite(root: URL, names: readonly string[] = []) {
       ...(gzip && { 'Content-Encoding': 'gzip' })
     })
     if (req.method === 'HEAD') return res.end()
-    const file = createReadStream(new URL(asset.file, root))
+    const file = createReadStream(new URL(asset.file, root), range)
     const result = asset.gzip && !gzip ? pipeline(file, createGunzip(), res) : pipeline(file, res)
     void result.catch(() => res.destroy())
   }

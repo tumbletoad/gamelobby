@@ -122,4 +122,37 @@ test('the HTTP host serves only registered files and preserves their bytes under
   assert.equal(head.status, 200)
   assert.equal(Number(head.headers.get('content-length')), files.core[0].bytes)
   assert.equal((await head.arrayBuffer()).byteLength, 0)
+
+  // Only game files stored in their original representation can resume at
+  // an offset counted by the browser after content decoding.
+  const media = base + fileURL(files.core[1].digest)
+  const getRange = (range: string, extra = {}) => fetch(media, { headers: { range, ...extra } })
+  const full = await fetch(media)
+  assert.equal(full.headers.get('accept-ranges'), 'bytes')
+  assert.equal(await full.text(), 'signal core')
+  for (const [range, slice, expected] of [
+    ['bytes=7-', '7-10', 'core'], ['bytes=0-5', '0-5', 'signal'],
+    ['bytes=-3', '8-10', 'ore'], ['bytes=10-33', '10-10', 'e']
+  ]) {
+    const partial = await getRange(range)
+    assert.equal(partial.status, 206)
+    assert.equal(partial.headers.get('content-range'), 'bytes ' + slice + '/11')
+    assert.equal(Number(partial.headers.get('content-length')), expected.length)
+    assert.equal(await partial.text(), expected)
+  }
+  const outside = await getRange('bytes=11-')
+  assert.equal(outside.status, 416)
+  assert.equal(outside.headers.get('content-range'), 'bytes */11')
+  assert.equal(await outside.text(), '')
+  for (const fallback of [
+    await getRange('bytes=1-2,4-6'), await getRange('bytes=1-', { 'if-range': '"old"' }),
+    await getRange('bytes=8-5'), await getRange('other=1-')
+  ]) {
+    assert.equal(fallback.status, 200)
+    assert.equal(await fallback.text(), 'signal core')
+  }
+  const compressed = await fetch(asset, { headers: { range: 'bytes=1-' } })
+  assert.equal(compressed.status, 200)
+  assert.equal(compressed.headers.get('accept-ranges'), null)
+  assert.equal(digest(new Uint8Array(await compressed.arrayBuffer())), files.core[0].digest)
 })
