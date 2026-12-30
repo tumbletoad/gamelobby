@@ -84,6 +84,7 @@ Stop the browser host before rebuilding. If Arena or the [SDK](sdk/index.ts) cha
 | `npm run test:soak` | Four scripted Arena clients on real sockets, every map, lost connections and a change of leader |
 | `npm run test:soak -- --players=8 --rounds=6 --complete` | Play each match to its conclusion. Check the same results reach all eight players |
 | `npm run test:soak -- --players=8 --delay=45` | Add 45 ms both ways on every connection and measure the resulting latency, snapshot gaps and recovery |
+| `npm run test:soak -- --delay=0,25,55,90` | Put four players with different link delays in the same match and rotate the leader |
 
 The browser checks use an installed desktop Chrome. They start temporary loopback hosts. Both `test:internet` commands need dependencies installed in `desktop/`. On Windows they also need PowerShell 7 (`pwsh`). Their temporary certificates apply only to the test processes. They leave the system trust store and clipboard alone. Four game windows can put considerable load on one PC. Test with friends on separate devices before drawing conclusions about play over a real network.
 

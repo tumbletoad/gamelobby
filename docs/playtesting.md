@@ -39,6 +39,10 @@ For motion, record frame times, input response, snapshot gaps and correction dis
 
 Use the [soak test](../tests/play/soak.mjs) to repeat real matches with scripted clients. It exercises the host, simulation and connections without rendering. Run browser checks separately for the graphics, audio and input paths. Label every observation as scripted, measured in an instrumented build, or reported by a player. Keep local, tunneled and public network results separate.
 
+Try `npm run test:soak -- --delay=0,25,55,90` for one player on the host machine and three slower links. Each number adds that many milliseconds in each direction. The list follows the players. When the leader leaves, the new guest takes that delay. In each report the first link belongs to the current leader.
+
+In `links`, compare each connection's round-trip time with its 95th and 99th percentile visual offsets. The offset is how many millimetres of a local position adjustment the game still needs to smooth out. A shove can affect it. Count frames when the player is alive in open play, excluding their disconnection and the first second back. A missing sample reads as `null`. The separate `maxCorrection` field includes every correction in the match and reports the largest in metres, before smoothing.
+
 ## Review and retest
 
 Have someone outside the change repeat the failing action on the same release. For game changes include someone who has not read the intended solution. For package or protocol changes include a second game and verify that the documented SDK works from a separate checkout.

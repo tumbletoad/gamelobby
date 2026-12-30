@@ -21,11 +21,12 @@ const { catalog, game, driver: { createHeadlessClient } } = await arena(out)
 const maps = game.maps.filter(map => !values.map || map.id === values.map)
 assert.ok(maps.length, 'Unknown Arena map')
 const count = Number(values.players), rounds = Number(values.rounds ?? Math.max(2, maps.length)), seconds = Number(values.seconds)
-const oneWay = Number(values.delay)
+const delays = values.delay.split(',').map(d => /^\d+$/.test(d) ? Number(d) : NaN)
 assert.ok(Number.isInteger(count) && count >= 2 && count <= 8)
 assert.ok(Number.isInteger(rounds) && rounds >= 1)
 assert.ok(Number.isInteger(seconds) && seconds >= 6)
-assert.ok(Number.isInteger(oneWay) && oneWay >= 0 && oneWay <= 250)
+assert.ok(delays.length === 1 || delays.length === count, 'Give one delay for everyone or one per player')
+assert.ok(delays.every(d => d >= 0 && d <= 250), 'Each one-way delay must be 0 to 250 ms')
 
 let peakBytes = 0, busyMs = 0, elapsedMs = 0
 const service = await host(out, '127.0.0.1', ({ bytes, workMs, elapsedMs: span }) => {
@@ -50,7 +51,7 @@ async function until(description, condition, limit = 15_000) {
 
 // Cut one player's active TCP connection without closing their app or issuing
 // 'leave'. A fresh connection must use the real, in-memory recovery credential.
-async function route() {
+async function route(oneWay) {
   const port = Number(new URL(service.base).port)
   const open = new Set()
   const bytes = { up: 0, down: 0 }
@@ -88,6 +89,7 @@ async function route() {
   await once(server, 'listening')
   return {
     url: 'ws://127.0.0.1:' + server.address().port + '/ws',
+    oneWay,
     bytes,
     cut() {
       assert.equal(open.size, 1)
@@ -100,17 +102,19 @@ async function route() {
   }
 }
 
-// Millisecond bins keep the sample space bounded, even for an overnight run.
-function samples() {
-  const bins = new Uint32Array(2001)
+// Millisecond or millimetre bins bound the memory needed for an overnight run.
+function samples(limit = 2000) {
+  const bins = new Uint32Array(limit + 1)
   let count = 0
   return {
-    add(ms) {
-      assert.ok(Number.isFinite(ms) && ms >= 0)
-      bins[Math.min(2000, Math.round(ms))]++
+    get count() { return count },
+    add(value) {
+      assert.ok(Number.isFinite(value) && value >= 0)
+      bins[Math.min(limit, Math.round(value))]++
       count++
     },
     percentile(p) {
+      if (!count) return null
       let n = Math.ceil(count * p)
       return bins.findIndex(tally => (n -= tally) <= 0)
     }
@@ -120,7 +124,8 @@ function samples() {
 async function joinParty(number) {
   const name = 'Pilot ' + number
   const code = seats[0]?.room.code
-  const link = await route()
+  // The replacement guest inherits the departing player's link conditions.
+  const link = await route(delays[(number - 1) % delays.length])
   const seat = { name, link, recoveries: 0 }
   seats.push(seat)
   seat.socket = connectRoom(catalog, {
@@ -152,11 +157,13 @@ async function joinParty(number) {
 
 async function recover(seat, playing) {
   const before = seat.recoveries, start = performance.now()
+  if (playing) seat.resumeAfter = Infinity
   seat.link.cut()
   await until('Disconnected seat', () => seats.some(s => s.room.disconnected.includes(seat.id)))
   await until('Rejoining', () => seat.recoveries === before + 1 && all(s => !s.room.disconnected.length))
   const prior = seat.received
   if (playing) await until('Resumed snapshots', () => seat.received > prior || seat.room.phase === 'lobby')
+  if (playing) seat.resumeAfter = performance.now() + 1000
   return Math.round(performance.now() - start)
 }
 
@@ -182,6 +189,9 @@ async function play(map, number) {
     assert.deepEqual(seat.room.match, match)
     seat.match = match.id
     seat.gaps = samples()
+    seat.rtt = samples()
+    seat.offset = samples(20_000)
+    seat.resumeAfter = 0
     seat.lastSnapshot = undefined
     seat.sent = seat.received = seat.frames = 0
     seat.game = createHeadlessClient(match, seat.id, payload => {
@@ -200,11 +210,18 @@ async function play(map, number) {
     for (const seat of seats) {
       if (seat.room.phase !== 'playing') continue
       try {
-        const picture = seat.game.frame(performance.now())
+        const now = performance.now()
+        const picture = seat.game.frame(now)
         if (!picture) continue
         const { self, net } = picture
         assert.ok([self.x, self.y, self.z, net.rttMs, net.jitterMs, net.delayMs, net.maxError].every(Number.isFinite))
-        if (net.rttMs > 0) rtt.add(net.rttMs)
+        if (net.rttMs > 0) {
+          rtt.add(net.rttMs)
+          seat.rtt.add(net.rttMs)
+        }
+        // The outstanding camera smoothing offset includes real impacts. It is
+        // distinct from a single correction or the distance to the live host.
+        if (picture.phase === 'live' && self.alive && now >= seat.resumeAfter) seat.offset.add(1000 * net.error)
         seat.frames++
         seat.net = net
       } catch (error) { failed(error) }
@@ -244,11 +261,16 @@ async function play(map, number) {
   }
   console.log(JSON.stringify({
     round: number + 1, map: map.id, players: seats.length, completed: !!result,
-    readyMs: Math.round(started - start), playMs, oneWay,
+    readyMs: Math.round(started - start), playMs,
+    oneWay: delays.length === 1 ? delays[0] : seats.map(s => s.link.oneWay),
     host: { peakMiB: Math.ceil(peakBytes / 2 ** 20), corePercent: Math.round(100 * busyMs / elapsedMs),
       inKbps: kbps('up'), outKbps: kbps('down') },
     rttMs: { p50: rtt.percentile(.5), p95: rtt.percentile(.95) },
     gapP99Ms: seats.map(s => s.gaps.percentile(.99)),
+    links: seats.map(s => ({
+      delayMs: s.link.oneWay, rttP95Ms: s.rtt.percentile(.95), liveFrames: s.offset.count,
+      offsetP95Mm: s.offset.percentile(.95), offsetP99Mm: s.offset.percentile(.99)
+    })),
     recoveryMs, sent: seats.map(s => s.sent), received: seats.map(s => s.received),
     ack: seats.map(s => s.net.ack), maxCorrection: seats.map(s => +s.net.maxError.toFixed(2))
   }))
