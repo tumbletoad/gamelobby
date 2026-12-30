@@ -658,6 +658,24 @@ img {
 
 .games:not(:has(> :only-child)) {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  row-gap: 0;
+  margin-top: 8px;
+}
+
+/* Cards in a row share their lines, so the facts and buttons stay level when one description is longer. */
+.game:not(:only-child),
+.game:not(:only-child) > div {
+  display: grid;
+  grid-template-rows: subgrid;
+}
+
+.game:not(:only-child) {
+  grid-row: span 6;
+  margin-top: 16px;
+}
+
+.game:not(:only-child) > div {
+  grid-row: span 5;
 }
 
 .page h2#maps-title {
