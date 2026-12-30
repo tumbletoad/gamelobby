@@ -1,11 +1,13 @@
-import type { GameSession, Match } from './index'
+import type { GameSession, Match, Settings } from './index'
 
-export const handshake = 'gamelobby:connect:1'
+export const handshake = 'gamelobby:connect:2'
+export type Assets = Record<'core' | 'map', Map<string, Blob>>
 
 type Delivery =
-  | { type: 'init'; selfId: string; match: Match }
+  | { type: 'init'; selfId: string; match: Match; localSettings: Settings; assets: Assets }
+  | { type: 'settings'; settings: Settings }
   | { type: 'start' }
-  | { type: 'data'; sender: string; payload: unknown }
+  | { type: 'data'; sender: 'server'; payload: Uint8Array }
 
 /** Request a private channel from the embedding lobby. A session lasts one round. */
 export function connect(): Promise<GameSession> {
@@ -15,30 +17,41 @@ export function connect(): Promise<GameSession> {
     const timeout = setTimeout(() => {
       port.close()
       reject(new Error('GameLobby did not respond.'))
-    }, 10000)
-    let initialized = false
+    }, 10_000)
+    let session: GameSession | undefined
     let start: Parameters<GameSession['onStart']>[0] | undefined
     let message: Parameters<GameSession['onMessage']>[0] | undefined
+    let change: Parameters<GameSession['onLocalSettings']>[0] | undefined
     port.onmessage = ({ data }: MessageEvent<Delivery>) => {
-      if (data.type === 'init' && !initialized) {
+      if (data.type === 'init' && !session) {
         clearTimeout(timeout)
-        initialized = true
         document.addEventListener('pointerlockchange', () => {
           port.postMessage({ type: 'capture', active: !!document.pointerLockElement })
         })
-        resolve({
-          selfId: data.selfId, match: data.match,
+        session = {
+          selfId: data.selfId, match: data.match, localSettings: data.localSettings,
+          onLocalSettings: fn => { change = fn },
+          async asset(pkg, path) {
+            const blob = data.assets[pkg]?.get(path)
+            if (!blob) throw new Error(`Unknown ${pkg} asset: ${path}`)
+            // A decoder may transfer the buffer to a worker. Blobs survive repeated reads.
+            return blob.arrayBuffer()
+          },
           ready: () => port.postMessage({ type: 'ready' }),
+          failed: () => port.postMessage({ type: 'failed' }),
           onStart: fn => { start = fn },
           send: payload => port.postMessage({ type: 'data', payload }),
           onMessage: fn => { message = fn },
-          update: scores => port.postMessage({ type: 'update', scores }),
-          finish: scores => port.postMessage({ type: 'finish', scores }),
-        })
+        }
+        resolve(session)
       } else if (data.type === 'start') start?.()
       else if (data.type === 'data') message?.(data.sender, data.payload)
+      else if (data.type === 'settings' && session) {
+        session.localSettings = data.settings
+        change?.(data.settings)
+      }
     }
-    // The opaque game frame knows no parent origin. This carries no identity or credentials.
+    // This outward request contains no credentials, player identity or game data.
     parent.postMessage(handshake, '*', [port2])
   })
 }

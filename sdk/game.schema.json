@@ -1,0 +1,206 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GameLobby game manifest v2",
+  "description": "A game exposes settings and self-contained playable maps to GameLobby.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [ "protocolVersion", "id", "name", "description", "image", "version", "genre", "settings", "playerSettings", "localSettings", "maps" ],
+  "properties": {
+    "$schema": { "type": "string" },
+    "protocolVersion": { "const": 2 },
+    "id": { "$ref": "#/$defs/token" },
+    "name": { "$ref": "#/$defs/label" },
+    "description": { "$ref": "#/$defs/description" },
+    "image": { "$ref": "#/$defs/image" },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$",
+      "maxLength": 64
+    },
+    "genre": { "$ref": "#/$defs/label" },
+    "settings": { "$ref": "#/$defs/settings" },
+    "playerSettings": { "$ref": "#/$defs/settings" },
+    "localSettings": {
+      "type": "array",
+      "maxItems": 96,
+      "items": {
+        "oneOf": [
+          { "$ref": "#/$defs/settings/items" },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "id", "label", "kind", "default" ],
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "label": { "$ref": "#/$defs/label" },
+              "description": { "$ref": "#/$defs/description" },
+              "kind": { "const": "key" },
+              "default": { "$ref": "#/$defs/choice" }
+            }
+          }
+        ]
+      }
+    },
+    "stats": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [ "id", "label" ],
+        "properties": {
+          "id": { "$ref": "#/$defs/id" },
+          "label": { "$ref": "#/$defs/label" }
+        }
+      },
+      "minItems": 0,
+      "maxItems": 32
+    },
+    "maps": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/map" },
+      "minItems": 1,
+      "maxItems": 256
+    }
+  },
+  "$defs": {
+    "token": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,47}$"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-zA-Z0-9-]{0,47}$"
+    },
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]+$"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 600,
+      "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]+$"
+    },
+    "image": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\\.(?:webp|jpg|png)$"
+    },
+    "playerCount": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 64
+    },
+    "map": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [ "id", "name", "description", "image", "format", "minPlayers", "maxPlayers", "teams", "settings" ],
+      "properties": {
+        "id": { "$ref": "#/$defs/token" },
+        "name": { "$ref": "#/$defs/label" },
+        "description": { "$ref": "#/$defs/description" },
+        "image": { "$ref": "#/$defs/image" },
+        "format": { "$ref": "#/$defs/label" },
+        "minPlayers": { "$ref": "#/$defs/playerCount" },
+        "maxPlayers": { "$ref": "#/$defs/playerCount" },
+        "teams": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "id", "name", "color" ],
+            "properties": {
+              "id": { "$ref": "#/$defs/token" },
+              "name": { "$ref": "#/$defs/label" },
+              "color": {
+                "type": "string",
+                "pattern": "^#[0-9A-Fa-f]{6}$"
+              }
+            }
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "settings": { "$ref": "#/$defs/settings" }
+      }
+    },
+    "settings": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "id", "label", "kind", "default" ],
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "label": { "$ref": "#/$defs/label" },
+              "description": { "$ref": "#/$defs/description" },
+              "kind": { "const": "toggle" },
+              "default": { "type": "boolean" }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "id", "label", "kind", "default", "options" ],
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "label": { "$ref": "#/$defs/label" },
+              "description": { "$ref": "#/$defs/description" },
+              "kind": { "const": "choice" },
+              "default": { "$ref": "#/$defs/choice" },
+              "options": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [ "value", "label" ],
+                  "properties": {
+                    "value": { "$ref": "#/$defs/choice" },
+                    "label": { "$ref": "#/$defs/label" }
+                  }
+                },
+                "minItems": 2,
+                "maxItems": 128
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "id", "label", "kind", "default", "min", "max", "step" ],
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "label": { "$ref": "#/$defs/label" },
+              "description": { "$ref": "#/$defs/description" },
+              "kind": { "const": "number" },
+              "default": { "$ref": "#/$defs/number" },
+              "min": { "$ref": "#/$defs/number" },
+              "max": { "$ref": "#/$defs/number" },
+              "step": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "unit": { "$ref": "#/$defs/label" }
+            }
+          }
+        ]
+      },
+      "minItems": 0,
+      "maxItems": 32
+    },
+    "number": {
+      "type": "number",
+      "minimum": -1000000000,
+      "maximum": 1000000000
+    },
+    "choice": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029\\u202a-\\u202e\\u2066-\\u2069]+$"
+    }
+  }
+}

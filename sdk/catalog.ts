@@ -1,0 +1,112 @@
+/** A map is a complete playable ruleset. There is no independent mode selector. */
+export const protocolVersion = 2 as const
+export const packageLimit = 100_000_000
+
+export type Value = string | number | boolean
+export type Settings = Record<string, Value>
+export interface Choice { value: string; label: string }
+export type Setting = { id: string; label: string; description?: string } & (
+  | { kind: 'toggle'; default: boolean }
+  | { kind: 'choice'; default: string; options: Choice[] }
+  | { kind: 'number'; default: number; min: number; max: number; step: number; unit?: string }
+  | { kind: 'key'; default: string }
+)
+
+export interface Team { id: string; name: string; color: string }
+
+export interface MapDefinition {
+  id: string
+  name: string
+  description: string
+  /** Display label, e.g. "Free for all". Map identity alone selects the rules. */
+  format: string
+  image: string
+  minPlayers: number
+  maxPlayers: number
+  /** Empty for individual play. */
+  teams: Team[]
+  settings: Setting[]
+}
+
+export interface GameDefinition {
+  protocolVersion: typeof protocolVersion
+  id: string
+  name: string
+  version: string
+  description: string
+  genre: string
+  image: string
+  stats?: { id: string; label: string }[]
+  settings: Setting[]
+  playerSettings: Setting[]
+  /** Device preferences stay on the player's machine. */
+  localSettings: Setting[]
+  maps: MapDefinition[]
+}
+
+/** The lobby resolves image names and counts bytes when packaging a reviewed build. */
+export interface Game extends GameDefinition {
+  coreBytes: number
+  maps: (MapDefinition & { bytes: number })[]
+}
+
+export interface Catalog {
+  protocolVersion: typeof protocolVersion
+  revision: string
+  games: Game[]
+}
+
+export interface Selection {
+  gameId: string
+  mapId: string
+  gameSettings: Settings
+  mapSettings: Settings
+}
+
+export interface Player {
+  id: string
+  name: string
+  team: string | null
+  settings: Settings
+}
+
+export interface Match extends Selection {
+  id: string
+  hostId: string
+  players: Player[]
+}
+
+export type Scores = Record<string, number>
+
+export function defaults(fields: Setting[]): Settings {
+  return Object.fromEntries(fields.map(field => [field.id, field.default]))
+}
+
+/** Physical key codes keep layouts independent. Escape always belongs to the browser. */
+export function acceptsKey(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  return /^(Key[A-Z]|Digit[0-9]|Mouse[0-4]|Wheel(Up|Down)|Arrow(Up|Down|Left|Right)|Shift(Left|Right))$/.test(value)
+    || /^Numpad([0-9]|Enter|Add|Subtract|Multiply|Divide|Decimal)$/.test(value)
+    || ['Space', 'Tab', 'Enter', 'Backspace', 'Minus', 'Equal', 'BracketLeft', 'BracketRight',
+        'Backslash', 'Semicolon', 'Quote', 'Backquote', 'Comma', 'Period', 'Slash',
+        'Home', 'End', 'PageUp', 'PageDown', 'Insert', 'Delete', 'IntlBackslash'].includes(value)
+}
+
+export function accepts(field: Setting, value: unknown): value is Value {
+  switch (field.kind) {
+    case 'key': return acceptsKey(value)
+    case 'toggle': return typeof value === 'boolean'
+    case 'choice': return field.options.some(o => o.value === value)
+    case 'number': {
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < field.min || value > field.max) return false
+      const steps = (value - field.min) / field.step
+      return Math.abs(Math.round(steps) - steps) < 1e-8
+    }
+  }
+}
+
+export function validSettings(fields: Setting[], values: unknown): values is Settings {
+  if (!values || typeof values !== 'object' || Array.isArray(values)) return false
+  return Object.keys(values).length === fields.length && fields.every(f =>
+    Object.hasOwn(values, f.id) && accepts(f, (values as Settings)[f.id]))
+}
