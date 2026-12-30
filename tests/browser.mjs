@@ -4,7 +4,7 @@ import { parseArgs } from 'node:util'
 import { chromium, firefox, webkit } from 'playwright-core'
 import { host } from './host.mjs'
 import { arena, matchBudgetMs, shortMatchRules } from './play/arena.mjs'
-import { visit, button, label, exercise } from './play/seat.mjs'
+import { visit, button, label, exercise, rebind } from './play/seat.mjs'
 import { fileURL } from '../shared/package.ts'
 
 const { values } = parseArgs({ options: {
@@ -130,6 +130,7 @@ try {
         const first = party[pilot].matches.at(-1).firstMovement
         assert.ok(first > startVisit)
         console.log('First page to guest movement sent after countdown:', Math.round(first - startVisit), 'ms')
+        await rebind(party[pilot], current[pilot], leader)
       }
     }
     await leader.picture(map.id)

@@ -116,10 +116,7 @@ export async function visit(browser, url, name, { driver, lag, captures, viewpor
   return { page, name, entered, picture, files, matches, errors, room: () => state, driver }
 }
 
-/** Real keyboard, pointer lock and mouse events on the invited player's page. */
-export async function exercise(seat, round) {
-  const { page, picture, matches } = seat
-  const { frame, canvas } = round
+async function takeControl(page, { frame, canvas }) {
   await page.bringToFront()
   await canvas.click()
   const webkit = page.context().browser().browserType().name() === 'webkit'
@@ -131,6 +128,23 @@ export async function exercise(seat, round) {
     await page.keyboard.press('Enter')
     await frame.waitForFunction(() => document.querySelector('#world').style.cursor === 'none')
   } else await page.locator('#app[hidden]').waitFor({ state: 'attached' })
+  return locked
+}
+
+async function release(page, frame, locked) {
+  if (locked) await frame.evaluate(() => document.exitPointerLock())
+  else {
+    await page.keyboard.press('Escape')
+    await frame.waitForFunction(() => document.querySelector('#world').style.cursor !== 'none')
+  }
+  await button(page, 'Preferences').waitFor()
+}
+
+/** Real keyboard, pointer lock and mouse events on the invited player's page. */
+export async function exercise(seat, round) {
+  const { page, picture, matches } = seat
+  const { frame } = round
+  const locked = await takeControl(page, round)
   await page.keyboard.down('Tab')
   await frame.getByRole('cell', { name: seat.name, exact: true }).waitFor()
   await picture('standings')
@@ -158,11 +172,33 @@ export async function exercise(seat, round) {
   for (const action of ['jump', 'slide', 'fire', 'ram', 'charge']) {
     assert.ok((m.buttons & seat.driver.Button[action]) !== 0, action + ' reached the wire')
   }
-  if (locked) await frame.evaluate(() => document.exitPointerLock())
-  else {
-    await page.keyboard.press('Escape')
-    await frame.waitForFunction(() => document.querySelector('#world').style.cursor !== 'none')
-  }
-  await button(page, 'Preferences').waitFor()
+  await release(page, frame, locked)
   console.log('PASS', locked ? 'Pointer lock' : 'Free mouse', 'movement, jump, slide, fire, ram, charge, scores and release')
+}
+
+/** Change an unused action from the lobby in the middle of a real match. */
+export async function rebind(guest, round, host) {
+  const { page } = guest
+  const match = guest.matches.at(-1)
+  const alt = guest.driver.Button.alt
+  const binding = p => p.getByRole('button', { name: /^Second function:/ })
+  await button(page, 'Preferences').click()
+  const original = await binding(page).innerText()
+  await binding(page).click()
+  await page.keyboard.press('KeyJ')
+  assert.notEqual(await binding(page).innerText(), original)
+  await button(page, 'Close').click()
+  const locked = await takeControl(page, round)
+  await page.mouse.click(545, 310, { button: 'right', delay: 150 })
+  await delay(350)
+  assert.equal(match.buttons & alt, 0, 'Neither rebinding nor pressing the old button should fire')
+  await page.keyboard.press('KeyJ', { delay: 150 })
+  await delay(350)
+  assert.equal(match.buttons & alt, alt, 'The replacement key works in this round')
+  await release(page, round.frame, locked)
+  await host.page.bringToFront()
+  await button(host.page, 'Preferences').click()
+  assert.equal(await binding(host.page).innerText(), original)
+  await button(host.page, 'Close').click()
+  console.log('PASS  A guest changed a control mid-match without changing the host’s binding')
 }
