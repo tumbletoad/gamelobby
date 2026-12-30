@@ -86,6 +86,20 @@ test('a link that is refused, foreign or already revoked never reaches the clipb
   assert.deepEqual(written, [])
 })
 
+test('renewing never opens anything', () => {
+  const { internet, posted } = start()
+  internet.renew()
+  internet.set(publisher)
+  internet.renew()
+  assert.deepEqual(posted.map(message => message.type), ['internet-open'])
+  internet.received({ type: 'internet-state', state: open })
+  internet.renew()
+  assert.deepEqual(posted.splice(0).map(message => message.type), ['internet-open', 'internet-renew'])
+  internet.set(null)
+  internet.renew()
+  assert.deepEqual(posted, [{ type: 'internet-close' }])
+})
+
 test('stopping always works and a new server starts closed', async () => {
   const { internet, posted } = start()
   internet.set(null)

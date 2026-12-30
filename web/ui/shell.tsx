@@ -56,12 +56,13 @@ export function Unsaved({ lobby }: { lobby: Lobby }) {
   )
 }
 
-function Status({ state: { link, room, selfId, hosting, sharing } }: { state: State }) {
+function Status({ state: { link, room, selfId, hosting, sharing, internet } }: { state: State }) {
+  const open = [sharing?.on && 'your network', internet?.state === 'on' && 'the internet'].filter(Boolean).join(' and ')
   const connection = {
     offline: 'Not in a party',
     connecting: 'Connecting',
     reconnecting: 'Connection lost. Trying again',
-    online: !hosting ? 'Connected' : sharing?.on ? 'Hosting on this computer, open to your network' : 'Hosting on this computer'
+    online: !hosting ? 'Connected' : open ? `Hosting on this computer, open to ${open}` : 'Hosting on this computer'
   }[link]
   const ping = room?.ping[selfId]
   return (

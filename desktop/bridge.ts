@@ -18,8 +18,10 @@ export interface DesktopBridge {
   onSharing(listener: (s: Sharing) => void): () => void
   /** Null when this player has no relay. Then nothing about it shows. */
   internet(): Promise<Internet | null>
-  /** Opens this party, or keeps it open for longer. Null ends it for the friends who came that way, not for the network at home. */
+  /** Opens this party. Null ends it for the friends who came that way, not for the network at home. */
   setInternet(party: Publisher | null): Promise<Internet | null>
+  /** More time for a party that is open. Without one it does nothing. */
+  renewInternet(): Promise<void>
   /** Puts a new link for one friend on the clipboard. The page never sees it. */
   copyInternetLink(): Promise<'copied' | 'busy' | 'unreachable'>
   onInternet(listener: (state: Internet) => void): () => void

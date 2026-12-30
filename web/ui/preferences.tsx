@@ -63,9 +63,9 @@ export function Preferences({ lobby, state }: { lobby: Lobby; state: State }) {
         </div>
       ))}
       <Downloads lobby={lobby} state={state} />
-      <p class="note build">
+      {catalog.revision && <p class="note build">
         {desktop ? `GameLobby ${desktop.version}, build` : 'Build'} {catalog.revision.slice(0, 7)}. Both sides of a party need the same build.
-      </p>
+      </p>}
     </div></div>
   )
 }

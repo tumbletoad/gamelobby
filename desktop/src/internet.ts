@@ -64,11 +64,12 @@ export function createInternet({ origin, key }: Setup, on: {
       else waiting.get(message.id)?.(message)
     },
     set(publisher: Publisher | null): Internet {
-      if (publisher) on.post({ type: 'internet-open', ...publisher })
-      else if (state.state !== 'off') on.post({ type: 'internet-close' })
-      if (publisher ? state.state === 'on' : state.state === 'off') return state
+      if (publisher ? state.state !== 'off' : state.state === 'off') return state
+      on.post(publisher ? { type: 'internet-open', ...publisher } : { type: 'internet-close' })
       return update(publisher ? { ...off, state: 'connecting' } : off)
     },
+    /** More time only. A party that has stopped in the meantime stays closed. */
+    renew() { if (state.state === 'on') on.post({ type: 'internet-renew' }) },
     async copy(): Promise<'copied' | 'busy' | 'unreachable'> {
       if (state.state !== 'on') return 'unreachable'
       const id = ++last

@@ -34,11 +34,22 @@ A browser on such a link has no WebGPU, because plain HTTP is not a [secure cont
 
 A computer can have several addresses, for example through a VPN. The app offers the likeliest one. If a friend gets no answer, check that both are on the same network and not on a guest network that keeps devices apart. The link does not work across the internet.
 
+### Over the internet
+
+This is an experiment, and off for everyone without a relay: a small service that you or somebody you trust runs. Its operator gives you an address and a key. Put them in `internet.json` in the app's data folder and start the app again. On Windows that is `%APPDATA%\\GameLobby`.
+
+```json
+{ "origin": "https://games.example", "key": "43 characters from the operator" }
+```
+
+A party you made then shows **Invite over the internet**. Each **Copy one-use link** lets one friend in through a browser, within ten minutes. Sharing ends after two hours, unless you renew it. Friends who came this way leave when it ends. Nobody else notices.
+
 ## Trust model
 
 - **The window only shows this computer's lobby.** The page and every game come from `http://127.0.0.1`. A friend's host supplies messages, never code. Other navigation, popups and requests are refused.
 - **The server listens on loopback.** Sharing opens a separate listener that forwards TCP to it. Turning it off stops new connections and keeps current ones, so remove a player to end theirs. It is plain HTTP, so share on a network you trust.
 - **One friend at a time.** The app reads `/catalog.json` from the host in an invitation without following redirects and compares the revision. Only then may the page open `/ws` on that host. A document's policy cannot change after it loads, so it admits `ws:` and `wss:`, and the main process refuses every address but the friend's. Leaving or reloading ends the permission. The comparison shows that both sides run the same build. It does not prove who answers, so only open invitations from people you trust.
+- **A relay sees what passes.** Its operator can read names, IP addresses and match data, and both sides read that before they start. The key stays in the main process and the server. The page never sees the key or a link, and a link goes only to the clipboard. Only the app's own page can open a party to a relay, never a guest on the network.
 - **Games get nothing.** The bridge exists only in the page itself. The main process checks the sender and the arguments of each call. Of all web permissions only pointer lock and fullscreen are granted. The app takes WebRTC away from the page and the game, because a policy cannot forbid it and it opens ports on the network. This prevents accidents, not intent: a game could still reach it through a blank frame of its own, and in a browser it is simply there. Only include games you reviewed.
 - **Packages resist tampering.** The [fuses](https://www.electronjs.org/docs/latest/tutorial/fuses) turn off `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS` and `--inspect`. [ASAR integrity](https://www.electronjs.org/docs/latest/tutorial/asar-integrity) covers the app and the lobby on Windows and macOS. Builds are not signed, and someone who controls your account can still replace the whole folder or attach a debugger to the page.
 

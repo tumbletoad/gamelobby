@@ -99,7 +99,7 @@ const sizes = { desktop: [1280, 800], minimum: [720, 540], wide: [2560, 1300], p
 const browser = await launch()
 const faults = []
 try {
-  const names = only ?? ['games', 'history', 'history-empty', 'shelf', 'party-shelf', 'newcomer', 'invited', 'settings', 'settings-saving', 'settings-failed', 'party-alone', 'party-teams', 'party-full', 'party-guest', 'party-problem', 'guest-lost', 'games-lost', 'match-four', 'match-names', 'match-bots', 'match-duel', 'party-words', 'results-bot', 'results-names', 'match-practice', 'match-interrupted', 'results-practice',
+  const names = only ?? ['games', 'history', 'history-empty', 'shelf', 'party-shelf', 'newcomer', 'invited', 'settings', 'settings-saving', 'settings-failed', 'party-alone', 'party-teams', 'guest-link', 'guest-used', 'guest-party', 'internet-off', 'internet-on', 'internet-ending', 'party-full', 'party-guest', 'party-problem', 'guest-lost', 'games-lost', 'match-four', 'match-names', 'match-bots', 'match-duel', 'party-words', 'results-bot', 'results-names', 'match-practice', 'match-interrupted', 'results-practice',
     'party-solo', 'party-lost', 'results-teams', 'results-solo', 'loading', 'waiting', 'match', 'match-solo', 'match-unsaved']
   const runs = Object.entries(sizes).flatMap(([size, box]) => ['light', 'dark'].map(theme => [size, box, theme]))
   await Promise.all(runs.map(async ([size, [width, height], theme]) => {

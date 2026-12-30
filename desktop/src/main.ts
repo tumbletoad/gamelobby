@@ -88,6 +88,7 @@ function run() {
   })
   handle('internet', () => internet?.state() ?? null)
   handle('set-internet', party => internet?.set(readPublisher(party)) ?? null)
+  handle('renew-internet', () => internet?.renew())
   handle('copy-internet-link', () => internet?.copy() ?? 'unreachable')
   handle('resolve-invite', value => resolve(text(value)))
   handle('leave-host', leave)

@@ -1,12 +1,14 @@
 import type { Catalog, Setting, Settings, Value } from '../sdk/index'
 import { validName, type Command, type Event, type Room } from '../shared/protocol'
-import type { DesktopBridge, Sharing } from '../desktop/bridge'
+import type { DesktopBridge, Internet, Sharing } from '../desktop/bridge'
+import { fetchCatalog } from './catalog'
 import { connectRoom } from './network'
+import { redeem } from './network/internet'
 import { clearPackageCache, saveCore } from './packages'
 import { mountGame } from './frame'
 import { fitSettings, loadProfile, saveProfile, type Profile } from './profile'
 import { addRound, clearRounds, isHistory, keepHistory, keepsHistory, loadRounds, roundOf, type Round } from './rounds'
-import { codeIn, findGame, findMap, readInvitation } from './rules'
+import { codeIn, findGame, findMap, guestLink, readInvitation } from './rules'
 
 export type Page = 'games' | 'party' | 'history' | 'settings'
 
@@ -40,10 +42,24 @@ export interface State {
   interrupted: boolean
   desktop: DesktopBridge | null
   sharing: Sharing | null
+  /** This player's way to friends elsewhere. Null when there is none. */
+  internet: Internet | null
+  /** This page made the party. It leads it until it leaves, and only it may open the party to the internet. */
+  created: boolean
+  /** This page came from a relay. Its link gives one seat, so afterwards only a new link helps. */
+  guest: { host: string; used: boolean } | null
 }
 
 type Connection = ReturnType<typeof connectRoom>
 type Edit = { scope: 'game' | 'map' | 'player'; id: string; value: Value; until: number }
+
+const refusals = {
+  used: 'Somebody already used this link.',
+  expired: 'This link has expired.',
+  offline: 'The party did not answer. Try again in a moment.',
+  version: 'Your friend runs a different version of GameLobby.',
+  busy: 'It is busy right now. Try again in a moment.'
+}
 
 /** Long enough for the host to answer. After that its word counts. */
 const editWindow = 2000
@@ -73,14 +89,22 @@ export class Lobby {
   /** Where friends reach the host this page is connected to. */
   private hostOrigin = location.origin
 
-  constructor(catalog: Catalog, private readonly changed: () => void) {
+  /** A page from a relay passes the secret of its link, or an empty text when it has none. */
+  constructor(catalog: Catalog, private readonly changed: () => void, private link?: string) {
     const desktop = window.gamelobby ?? null
     const invited = codeIn(location.hash)
+    const guest = link === undefined ? null : { host: location.host, used: !link }
     this.state = {
       catalog, page: 'games', profile: loadProfile(), rounds: loadRounds(), recording: keepsHistory(), unsaved: false, link: 'offline', room: null, selfId: '', invited,
-      inviteUrl: '', hosting: false, problem: '', progress: 0, saving: null, cores: [], files: 0, interrupted: false, desktop, sharing: null
+      inviteUrl: '', hosting: false, problem: '', progress: 0, saving: null, cores: [], files: 0, interrupted: false, desktop, sharing: null, internet: null, created: false, guest
     }
     window.addEventListener('hashchange', () => {
+      const link = guestLink(location.hash)
+      if (guest && link) {
+        this.leave()
+        this.link = link
+        return this.set({ guest: { ...guest, used: false } })
+      }
       const code = codeIn(location.hash)
       if (!code || code === this.state.room?.code) return
       this.leave()
@@ -95,6 +119,8 @@ export class Lobby {
     if (desktop) {
       desktop.onSharing(sharing => this.setSharingState(sharing))
       void desktop.sharing().then(sharing => this.setSharingState(sharing))
+      desktop.onInternet(internet => this.set({ internet }))
+      void desktop.internet().then(internet => this.set({ internet }))
       desktop.setTheme(this.state.profile.theme)
     }
   }
@@ -254,6 +280,7 @@ export class Lobby {
 
   readonly join = async (text: string) => {
     const { profile: { name }, desktop } = this.state
+    if (guestLink(URL.parse(text.trim())?.hash ?? '')) return this.set({ problem: 'Open this link in your browser. It works once.' })
     const invitation = readInvitation(text)
     if (!invitation) return this.set({ problem: 'That is not an invitation. Paste the whole link.' })
     const { code, link } = invitation
@@ -276,15 +303,35 @@ export class Lobby {
       url = host.socketUrl
       this.hostOrigin = link.origin
     }
-    this.connect({ type: 'join', name: name.trim(), code }, url)
+    this.connect({ type: 'join', name: name.trim(), code }, { url })
   }
 
-  private connect(entry: Command, url?: string) {
+  /** Joins with a one-use link. The relay shows its games only after it accepts the link, which stays good until there is a seat. */
+  readonly enter = async () => {
+    const attempt = ++this.attempt
+    this.connection?.close()
+    this.set({ link: 'connecting', problem: '' })
+    const answer = await redeem(this.link ?? '')
+    if (attempt !== this.attempt) return
+    if (!answer.ok) {
+      const { guest } = this.state
+      const over = answer.reason === 'used' || answer.reason === 'expired'
+      return this.set({ link: 'offline', problem: refusals[answer.reason], guest: guest && { ...guest, used: over } })
+    }
+    const found = await fetchCatalog().catch(() => null)
+    if (attempt !== this.attempt) return
+    if (!found?.catalog.revision) return this.set({ link: 'offline', problem: refusals.offline })
+    this.set({ catalog: found.catalog })
+    this.connect({ type: 'join', name: this.state.profile.name.trim(), code: answer.code }, { admission: answer.admission })
+  }
+
+  private connect(entry: Command, route: Exclude<Parameters<typeof connectRoom>[2], string> = {}) {
+    const { url } = route
     this.attempt++
     this.connection?.close()
     // Ends the search for a friend that this entry replaces.
     if (!url) void this.state.desktop?.leaveHost()
-    this.set({ link: 'connecting', problem: '', hosting: !!this.state.desktop && !url })
+    this.set({ link: 'connecting', problem: '', hosting: !!this.state.desktop && !url, created: entry.type === 'create' })
     this.connection = connectRoom(this.state.catalog, {
       onOpen: () => this.confirmed ? this.set({ link: 'online' }) : this.send(entry),
       onReconnecting: () => {
@@ -294,8 +341,9 @@ export class Lobby {
         this.set({ link: 'reconnecting' })
       },
       onEvent: event => this.receive(event),
-      onClose: reason => this.end(reason)
-    }, url)
+      // A used link leads nowhere, so do not advise to open it again.
+      onClose: (reason, cause) => this.end(this.state.guest?.used && !cause ? 'The connection to the party was lost.' : reason)
+    }, route)
   }
 
   private receive(event: Event) {
@@ -311,13 +359,14 @@ export class Lobby {
     this.confirmed = room
     if (before?.gameId !== room.gameId || before.mapId !== room.mapId || room.phase !== 'lobby') this.edits.clear()
     if (before?.gameId !== room.gameId || room.phase !== 'lobby') this.synced = false
-    if (location.hash !== `#join=${room.code}` && this.hostOrigin === location.origin) {
+    const { guest } = this.state
+    if (!guest && location.hash !== `#join=${room.code}` && this.hostOrigin === location.origin) {
       history.replaceState(null, '', `#join=${room.code}`)
     }
     const playing = room.phase !== 'lobby'
     this.set({ selfId })
     this.set({
-      room: this.edited(room), link: 'online', invited: '', inviteUrl: this.inviteUrl(room.code),
+      room: this.edited(room), link: 'online', invited: '', guest: guest && { ...guest, used: true }, inviteUrl: this.inviteUrl(room.code),
       problem: entered || before.phase !== room.phase ? '' : this.state.problem,
       ...(entered || (playing && before.phase === 'lobby') ? { page: 'party' as const } : {})
     })
@@ -395,6 +444,7 @@ export class Lobby {
     this.edits.clear()
     this.closeGame()
     if (this.hostOrigin !== location.origin || this.state.link === 'connecting') void this.state.desktop?.leaveHost()
+    if (this.state.internet && this.state.internet.state !== 'off') this.openInternet(false)
     // Keep a failed invitation in view so the player can try it again.
     const code = problem ? codeIn(location.hash) : ''
     if (!code) history.replaceState(null, '', location.pathname)
@@ -411,9 +461,19 @@ export class Lobby {
     if (desktop) this.setSharingState(await desktop.setSharing(on))
   }
 
+  /** The answer arrives as a change of state. */
+  readonly openInternet = (on: boolean) => {
+    const { desktop, room, selfId } = this.state
+    void desktop?.setInternet(on && room ? { code: room.code, playerId: selfId } : null)
+  }
+  /** More time for a party that is still open. It never opens one again. */
+  readonly renewInternet = () => void this.state.desktop?.renewInternet()
+  readonly copyInternetLink = async () => await this.state.desktop?.copyInternetLink() ?? 'unreachable'
+
   /** Empty when no other computer can use a link yet. */
   private inviteUrl(code: string): string {
-    const { desktop, sharing } = this.state
+    const { desktop, sharing, guest } = this.state
+    if (guest) return ''
     let origin = this.hostOrigin
     if (desktop && origin === location.origin) {
       if (!sharing?.on || !sharing.port || !sharing.addresses[0]) return ''

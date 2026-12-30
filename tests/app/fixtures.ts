@@ -1,6 +1,7 @@
 import type { Catalog, Match, Player } from '../../sdk/index'
 import { defaults } from '../../sdk/index'
 import type { Room } from '../../shared/protocol'
+import type { Internet } from '../../desktop/bridge'
 import type { State } from '../../web/lobby'
 
 // Neutral stand-ins, so the gallery never depends on a game's build.
@@ -72,13 +73,17 @@ const stats = Object.fromEntries(Object.entries(scores).map(([id, n]) => [id, { 
 
 const alone: State = {
   catalog, page: 'games', link: 'offline', room: null, selfId: '', invited: '', inviteUrl: '', hosting: false, problem: '', progress: 0, saving: null, interrupted: false,
-  profile: { name: 'Morgan', theme: 'light', fullscreen: true, games: {} }, rounds: [], recording: true, unsaved: false, cores: [], files: 0, desktop: null, sharing: null
+  profile: { name: 'Morgan', theme: 'light', fullscreen: true, games: {} }, rounds: [], recording: true, unsaved: false, cores: [], files: 0, desktop: null, sharing: null,
+  internet: null, created: false, guest: null
 }
 const inParty = (value: Room, patch: Partial<State> = {}): State => ({
   ...alone, page: 'party', link: 'online', room: value, selfId: 'p0', inviteUrl: `http://192.168.1.20:4200/#join=${value.code}`, ...patch
 })
 const desktop = {} as State['desktop']
 const team = room(4)
+const minutes = (n: number) => Date.now() + n * 60_000
+const internet: Internet = { operator: 'games.friends-of-the-harbour.example', state: 'off', error: null, links: [], until: null, guests: [] }
+const hosting: Partial<State> = { desktop, hosting: true, created: true, sharing: { on: true, addresses: ['192.168.1.20'], port: 4200, error: null } }
 const solo = room(4, 'heliostat')
 
 // A fuller shelf: other genres, more maps and four teams, through the same screens.
@@ -125,6 +130,12 @@ export const states: Record<string, State> = {
   'settings-failed': { ...alone, cores: ['arena'], page: 'settings', catalog: shelf, saving: { gameId: 'circuit', progress: 0, state: 'failed' } },
   'party-alone': inParty(room(1), { desktop, hosting: true, inviteUrl: '', sharing: { on: false, addresses: [], port: null, error: null } }),
   'party-teams': inParty(team, { desktop, hosting: true, sharing: { on: true, addresses: ['192.168.1.20'], port: 4200, error: null } }),
+  'guest-link': { ...alone, catalog: { ...catalog, revision: '', games: [] }, guest: { host: internet.operator, used: false }, problem: 'The party did not answer. Try again in a moment.' },
+  'guest-used': { ...alone, guest: { host: internet.operator, used: true }, problem: 'The host stopped Internet sharing.' },
+  'guest-party': inParty(team, { selfId: 'p1', inviteUrl: '', guest: { host: internet.operator, used: true } }),
+  'internet-off': inParty(team, { ...hosting, internet: { ...internet, error: 'unreachable' } }),
+  'internet-on': inParty(team, { ...hosting, internet: { ...internet, state: 'on', links: [minutes(9)], until: minutes(110), guests: ['p1'] } }),
+  'internet-ending': inParty(team, { ...hosting, internet: { ...internet, state: 'on', links: [minutes(4), minutes(9)], until: minutes(12), guests: ['p1', 'p2'] } }),
   'party-full': inParty(room(8, 'sluice', { disconnected: ['p4'], note: 'Kit left. The round was interrupted.' })),
   'party-guest': inParty(team, { selfId: 'p1' }),
   'party-problem': inParty(team, { problem: 'That map is not available any more. Choose another one.' }),

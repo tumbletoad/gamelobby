@@ -13,6 +13,7 @@ const bridge: DesktopBridge = {
   },
   internet: () => ipcRenderer.invoke('internet'),
   setInternet: party => ipcRenderer.invoke('set-internet', party),
+  renewInternet: () => ipcRenderer.invoke('renew-internet'),
   copyInternetLink: () => ipcRenderer.invoke('copy-internet-link'),
   onInternet(listener) {
     const relay = (_: unknown, state: Internet) => listener(state)

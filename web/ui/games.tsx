@@ -4,6 +4,7 @@ import { validName } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
 import { megabytes } from '../rules'
 import { Button, Notice } from './controls'
+import { disclosure } from './internet'
 
 const count = (n: number, one: string) => `${n} ${n === 1 ? one : one + 's'}`
 
@@ -12,7 +13,7 @@ export function players({ minPlayers: min, maxPlayers: max }: { minPlayers: numb
 }
 
 export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
-  const { catalog: { games }, profile, problem, link, room, invited } = state
+  const { catalog: { games }, profile, problem, link, room, invited, guest } = state
   const [chosen, setChosen] = useState(games[0]?.id)
   const [invitation, setInvitation] = useState('')
   const [nameless, setNameless] = useState(false)
@@ -35,22 +36,32 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
   const name = (
     <div class="entry">
       <label for="player-name">Your name</label>
-      <input id="player-name" ref={nameField} class="field" maxLength={24} data-start={invited || !profile.name ? true : undefined} autocomplete="nickname" spellcheck={false}
+      <input id="player-name" ref={nameField} class="field" maxLength={24} data-start={invited || guest || !profile.name ? true : undefined} autocomplete="nickname" spellcheck={false}
         value={profile.name} aria-invalid={nameless} aria-describedby={nameless ? 'name-missing' : undefined}
         onInput={event => { setNameless(false); lobby.remember({ name: event.currentTarget.value }) }} />
       {nameless && <p id="name-missing" class="mistake">Friends need a name to recognise you.</p>}
     </div>
   )
 
-  if (invited && !room) return (
-    <div class="scroll"><form class="page invited" onSubmit={event => { event.preventDefault(); named(() => void lobby.join(invited)) }}>
+  if (guest?.used && !room) return (
+    <div class="scroll"><div class="page invited">
+      <h1 tabIndex={-1}>Ask for a new link</h1>
+      {problem && <Notice text={problem} />}
+      <p class="lead">A link over the internet works for one visit. Your friend can make another one.</p>
+    </div></div>
+  )
+  if ((invited || guest) && !room) return (
+    <div class="scroll"><form class="page invited" onSubmit={event => {
+      event.preventDefault()
+      named(() => void (guest ? lobby.enter() : lobby.join(invited)))
+    }}>
       <h1 tabIndex={-1}>You are invited</h1>
-      <p class="lead">A friend asked you to join their party.</p>
+      <p class="lead">A friend asked you to join their party.{guest && ' ' + disclosure(guest.host)}</p>
       {problem && <Notice text={problem} />}
       {name}
       <div class="row">
         <Button kind="primary" disabled={busy}>{busy ? 'Joining' : 'Join party'}</Button>
-        <Button kind="quiet" onClick={lobby.forgetInvitation}>Not now</Button>
+        {!guest && <Button kind="quiet" onClick={lobby.forgetInvitation}>Not now</Button>}
       </div>
     </form></div>
   )

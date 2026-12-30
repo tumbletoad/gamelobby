@@ -7,6 +7,7 @@ import { findGame, findMap, launchBlocker, type GameMap } from '../rules'
 import { Confirm } from './confirm'
 import { Button, DeviceFields, Fields, Notice, Segments, Switch } from './controls'
 import { players as playerCount } from './games'
+import { InternetInvite, useEnding } from './internet'
 import { MapPicker } from './maps'
 import { Name } from './preferences'
 import { Results, sameSetup, verdict } from './results'
@@ -15,6 +16,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
   const [picking, setPicking] = useState(false)
   const [view, setView] = useState<'result' | 'players'>('result')
   const { catalog, selfId, link, problem } = state
+  const ending = useEnding(state.internet)
   const game = findGame(catalog, room.gameId)
   const map = findMap(catalog, room)
   if (!game || !map) return <Notice text="This party plays something your version does not have. Reload GameLobby." />
@@ -50,19 +52,22 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
                 options={[{ value: 'result', label: 'Last round' }, { value: 'players', label: 'Players' }]} />}
             </header>
             {result ? <Results state={state} result={result} />
-              : <Roster lobby={lobby} room={room} map={map} selfId={selfId} online={online} />}
+              : <Roster lobby={lobby} room={room} map={map} selfId={selfId} online={online} remote={state.internet?.guests} />}
           </section>
         </div>
         <div class="side">
-          <Invite lobby={lobby} state={state} />
+          {!state.guest && <Invite lobby={lobby} state={state} />}
           <Setup lobby={lobby} state={state} room={room} map={map} isHost={isHost} online={online} />
         </div>
       </div>
     </div></div>
       <footer class="launch">
         {problem ? <Notice text={problem} onClose={lobby.dismiss} /> : <p role="status">{status}</p>}
+        {ending && (
+          <p class="ending">Internet sharing ends at {ending}. <button type="button" class="reset" onClick={lobby.renewInternet}>Renew for two hours</button></p>
+        )}
         <div class="row">
-          <Button kind="quiet" icon="party" class="to-invite" onClick={showInvite}>Invite</Button>
+          {!state.guest && <Button kind="quiet" icon="party" class="to-invite" onClick={showInvite}>Invite</Button>}
           <Confirm kind="quiet" icon="leave" ask="Leave the party?" onConfirm={lobby.leave}>Leave</Confirm>
           {isHost && (
             <Button kind="primary" icon="play" disabled={!!blocker} onClick={() => lobby.send({ type: 'launch' })}>
@@ -85,7 +90,8 @@ function showInvite() {
   invite?.scrollIntoView({ block: 'start' })
 }
 
-type RosterProps = { lobby: Lobby; room: Room; map: GameMap; selfId: string; online: boolean }
+/** Remote names the friends who came over the internet, as far as this device lets them in. */
+type RosterProps = { lobby: Lobby; room: Room; map: GameMap; selfId: string; online: boolean; remote?: string[] }
 
 /** How many rows each team shows. Open places go to the smallest team first and never exceed the map. */
 function rows(seated: number[], open: number): number[] {
@@ -94,12 +100,12 @@ function rows(seated: number[], open: number): number[] {
   return counts
 }
 
-function Roster({ lobby, room, map, selfId, online }: RosterProps) {
+function Roster({ lobby, room, map, selfId, online, remote }: RosterProps) {
   const own = room.players.find(player => player.id === selfId)?.team
   // Open seats keep their rows, so a friend who joins never moves a control. Large maps show eight.
   const seats = Math.max(room.players.length, Math.min(map.maxPlayers, 8))
   const row = (player: Player | undefined, index: number) =>
-    <Seat key={player?.id ?? index} player={player} lobby={lobby} room={room} selfId={selfId} online={online} />
+    <Seat key={player?.id ?? index} player={player} lobby={lobby} room={room} selfId={selfId} online={online} remote={remote} />
   const fill = (seated: Player[], length: number) =>
     Array.from({ length }, (_, index) => row(seated[index], index))
   if (!map.teams.length) return <ul class="sides">{fill(room.players, seats)}</ul>
@@ -124,11 +130,12 @@ function Roster({ lobby, room, map, selfId, online }: RosterProps) {
   )
 }
 
-function Seat({ player, lobby, room, selfId, online }: Omit<RosterProps, 'map'> & { player?: Player }) {
+function Seat({ player, lobby, room, selfId, online, remote }: Omit<RosterProps, 'map'> & { player?: Player }) {
   if (!player) return <li class="open" aria-hidden="true">Open</li>
   const away = room.disconnected.includes(player.id)
   const ping = room.ping[player.id]
-  const tags = [player.id === selfId && 'you', player.id === room.hostId && 'host'].filter(Boolean).join(', ')
+  const tags = [player.id === selfId && 'you', player.id === room.hostId && 'host',
+    remote?.includes(player.id) && 'internet'].filter(Boolean).join(', ')
   return (
     <li class={player.id === selfId ? 'self' : ''}>
       <span class="name">{player.name}</span>{tags && <span class="tags">{tags}</span>}
@@ -143,7 +150,7 @@ function Seat({ player, lobby, room, selfId, online }: Omit<RosterProps, 'map'> 
 
 const copyKeys = /Mac|iPhone|iPad/.test(navigator.platform) ? 'Cmd+C' : 'Ctrl+C'
 
-function Invite({ lobby, state: { inviteUrl, hosting, sharing } }: { lobby: Lobby; state: State }) {
+function Invite({ lobby, state: { inviteUrl, hosting, sharing, internet, created } }: { lobby: Lobby; state: State }) {
   const [copied, setCopied] = useState(false)
   const [refused, setRefused] = useState(false)
   const field = useRef<HTMLInputElement>(null)
@@ -181,6 +188,7 @@ function Invite({ lobby, state: { inviteUrl, hosting, sharing } }: { lobby: Lobb
       )}
       <p class="note" role="status">{refused && `Link selected. Press ${copyKeys} to copy.`}</p>
       {onlyHere && <p class="note">This link works on this computer only.</p>}
+      {internet && created && <InternetInvite lobby={lobby} internet={internet} />}
     </section>
   )
 }

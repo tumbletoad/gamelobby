@@ -34,6 +34,9 @@ export function readInvitation(text: string): Invitation | null {
   return codeShape.test(code) ? { code, link: null } : null
 }
 
+/** The secret in a one-use link over the internet, or nothing. */
+export const guestLink = (hash: string) => /^#guest=([\w-]{43})$/.exec(hash)?.[1] ?? ''
+
 export function codeIn(hash: string): string {
   const code = new URLSearchParams(hash.slice(1)).get('join')?.trim().toUpperCase() ?? ''
   return codeShape.test(code) ? code : ''
