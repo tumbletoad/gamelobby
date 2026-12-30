@@ -12,6 +12,7 @@ if (await realpath(audit) !== audit) throw new Error('Expected a local staging d
 const temp = await mkdtemp(join(audit, 'build-'))
 const next = join(temp, 'next')
 const previous = join(temp, 'previous')
+let preserveBackup = false
 try {
   const catalog = await stage(next, games)
   // Keep the last working build until validation and packaging both succeed.
@@ -23,7 +24,14 @@ try {
   try {
     await rename(next, dist)
   } catch (error) {
-    if (current) await rename(previous, dist)
+    if (current) {
+      try {
+        await rename(previous, dist)
+      } catch (restore) {
+        preserveBackup = true
+        throw new AggregateError([error, restore], 'Could not restore dist. Previous build saved at ' + previous)
+      }
+    }
     throw error
   }
   for (const game of catalog.games) {
@@ -31,5 +39,5 @@ try {
     for (const map of game.maps) console.log(`  ${map.name}: ${map.bytes} bytes`)
   }
 } finally {
-  if (dirname(await realpath(temp)) === audit) await rm(temp, { recursive: true, force: true })
+  if (!preserveBackup && dirname(await realpath(temp)) === audit) await rm(temp, { recursive: true, force: true })
 }

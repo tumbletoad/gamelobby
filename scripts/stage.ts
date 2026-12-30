@@ -25,7 +25,8 @@ export async function stage(out: string, registrations: { id: string; root: stri
       write: false, banner: { js: await license('node_modules/preact') } }),
     build(server)
   ])
-  await site.write('/', 'text/html', await readFile('web/index.html'))
+  const html = await readFile('web/index.html')
+  await site.write('/', 'text/html', html)
   for (const asset of web.outputFiles) {
     if (asset.path.endsWith('.js')) await site.write('/app.js', 'text/javascript', asset.contents)
     else if (asset.path.endsWith('.css')) await site.write('/app.css', 'text/css', asset.contents)
@@ -33,25 +34,19 @@ export async function stage(out: string, registrations: { id: string; root: stri
   }
 
   const games: Game[] = []
-  const revisions: string[] = []
-  const imports: string[] = []
-  const factories: string[] = []
+  const revisions = [
+    digest(html), ...web.outputFiles.map(asset => digest(asset.contents)),
+    digest(await readFile(join(out, 'server.mjs'))),
+    digest(await readFile(join(out, 'worker.mjs')))
+  ]
+  if (!registrations.length) throw new Error('Register at least one game')
   for (const { id, root } of registrations) {
+    if (games.some(game => game.id === id)) throw new Error('Duplicate game ID: ' + id)
     const { game, authority, revision } = await packageGame(site, root, id)
-    const index = games.length
-    const file = 'game-' + index + '.mjs'
-    await writeFile(join(out, file), authority)
-    imports.push(`import {createAuthority as game${index}} from './${file}'`)
-    factories.push(`[${JSON.stringify(id)},game${index}]`)
+    await writeFile(join(out, 'game-' + games.length + '.mjs'), authority)
     games.push(game)
     revisions.push(revision)
   }
-  const registry = [
-    ...imports,
-    `const games = new Map([${factories.join(',')}])`,
-    'export function createAuthority(match, output) { return games.get(match.gameId)(match, output) }'
-  ]
-  await writeFile(join(out, 'authority.mjs'), registry.join('\n') + '\n')
   const revision = digest(JSON.stringify([protocolVersion, revisions])).replaceAll('+', '-').replaceAll('/', '_')
   const catalog: Catalog = { protocolVersion, revision, games }
   const bytes = JSON.stringify(catalog)

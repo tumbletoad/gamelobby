@@ -150,12 +150,32 @@ async function exercise(url, secure) {
   await button('Leave').click()
   await button('Leave the party?').click()
   await button('Create party').first().waitFor()
+  const stale = 'x'.repeat(64)
+  await corrupt({ digest: stale, bytes: 42 })
   await page.reload()
   assert.equal(await page.getByLabel('Your name').inputValue(), 'Piper')
   await button('Create party').first().click()
   await play('signal', 'relay', 'Launch')
   assert.deepEqual(visited.splice(0), [fileURL(relay.map[0].digest)], 'Recover the bad file after reload')
   verifyingFailure = false
+  await page.waitForFunction(old => new Promise((resolve, reject) => {
+    const request = indexedDB.open('gamelobby-packages-v2')
+    request.onerror = () => reject(request.error)
+    request.onsuccess = () => {
+      const read = request.result.transaction('files').objectStore('files').getAllKeys()
+      read.onsuccess = () => {
+        request.result.close()
+        resolve(!read.result.some(([digest]) => digest === old))
+      }
+      read.onerror = () => reject(read.error)
+    }
+  }), stale)
+  await changeMap(1)
+  await play('signal', 'double', 'Launch')
+  assert.deepEqual(visited, [], 'Pruning stale versions keeps every current map')
+  await changeMap(0)
+  await play('signal', 'relay', 'Launch')
+  assert.deepEqual(visited, [], 'Current map is still cached')
 
   await button('Settings').click()
   await button('Clear game files').click()
@@ -165,7 +185,7 @@ async function exercise(url, secure) {
   await play('signal', 'relay', 'Rematch')
   assert.deepEqual(visited.sort(), paths([...relay.core, ...relay.map]), 'Clearing releases all the files')
   assert.deepEqual(faults, [])
-  console.log('PASS  Reuse across reloads, repair and clearing downloaded files.')
+  console.log('PASS  Reuse across reloads, repair, pruning and clearing downloaded files.')
   await page.close()
 }
 

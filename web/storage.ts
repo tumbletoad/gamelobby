@@ -1,5 +1,5 @@
 import { packageLimit } from '../sdk/catalog'
-import type { Resource } from '../shared/package'
+import { fileURL, type Resource } from '../shared/package'
 
 const name = 'gamelobby-packages-v2'
 const store = 'files'
@@ -10,9 +10,11 @@ function open(): Promise<IDBDatabase | null> {
     const request = indexedDB.open(name, 1)
     request.onupgradeneeded = () => request.result.createObjectStore(store)
     request.onerror = () => reject(request.error)
-    request.onblocked = () => resolve(null)
+    let blocked = false
+    request.onblocked = () => { blocked = true; resolve(null) }
     request.onsuccess = () => {
       const db = request.result
+      if (blocked) return db.close()
       db.onversionchange = () => { db.close(); opening = undefined }
       db.onclose = () => { opening = undefined }
       resolve(db)
@@ -38,6 +40,31 @@ const key = ({ digest, bytes }: Resource) => [digest, bytes]
 // memory. A failed cache write must never prevent a match.
 const memory = new Map<string, ArrayBuffer>()
 let used = 0
+
+// Keep every still-playable map, including the ones not chosen this round.
+// No file needs to be read and a failed inventory request leaves the cache intact.
+export async function removeObsolete() {
+  const db = await open()
+  if (!db) return
+  const keys = await run(db, 'readonly', files => files.getAllKeys())
+  if (!keys.length) return
+  const response = await fetch('/files.json', {
+    mode: 'same-origin', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(10_000)
+  })
+  if (!response.ok) return
+  const inventory: unknown = await response.json()
+  if (!Array.isArray(inventory) || !inventory.length ||
+    !inventory.every(path => typeof path === 'string' && /^\/files\/[a-zA-Z0-9_-]{64}$/.test(path))) return
+  const active = new Set(inventory)
+  const obsolete = keys.filter(pair => Array.isArray(pair) && typeof pair[0] === 'string' &&
+    !active.has(fileURL(pair[0])))
+  if (obsolete.length) await run(db, 'readwrite', files => {
+    // Requests issued in a single transaction commit together.
+    const first = files.delete(obsolete[0])
+    for (let i = 1; i < obsolete.length; i++) files.delete(obsolete[i])
+    return first
+  })
+}
 
 export async function saved(file: Resource): Promise<ArrayBuffer | undefined> {
   const bytes = memory.get(file.digest)

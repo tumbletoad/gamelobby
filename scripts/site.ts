@@ -31,6 +31,9 @@ export class Site {
   }
 
   async finish() {
+    // Let the cache discard obsolete versions without downloading other maps.
+    const files = Array.from(this.routes.keys()).filter(path => path.startsWith('/files/'))
+    await this.write('/files.json', 'application/json', JSON.stringify(files))
     await writeFile(join(this.out, 'routes.json'), JSON.stringify(Object.fromEntries(this.routes)))
   }
 }

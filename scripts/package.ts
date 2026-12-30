@@ -1,3 +1,4 @@
+import { build } from 'esbuild'
 import { lstat, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { packageLimit, type Game } from '../sdk/catalog'
@@ -9,13 +10,26 @@ const text = new TextDecoder('utf-8', { fatal: true })
 const marker = '<!--gamelobby-->'
 const imageTypes = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' } as const
 
-async function file(path: string, available = packageLimit): Promise<Buffer> {
+async function file(path: string, available = packageLimit, error = 'Package exceeds 100 MB'): Promise<Buffer> {
   const stat = await lstat(path)
   if (!stat.isFile()) throw new Error('Expected a regular file: ' + path)
-  if (stat.size > available) throw new Error('Package exceeds 100 MB at ' + path)
+  if (stat.size > available) throw new Error(error + ' at ' + path)
   const data = await readFile(path)
   if (data.length !== stat.size) throw new Error('File changed during packaging: ' + path)
   return data
+}
+
+// Check the actual bytes that will ship without running any game logic. Omitting
+// resolveDir prevents an unbundled local dependency working only on the build PC.
+async function validateAuthority(authority: Buffer, game: string) {
+  const { metafile } = await build({
+    stdin: { contents: authority, sourcefile: game + '/authority.mjs' },
+    platform: 'node', target: 'node22', format: 'esm', bundle: true,
+    logLevel: 'silent', write: false, metafile: true
+  })
+  if (!Object.values(metafile.outputs)[0].exports.includes('createAuthority')) {
+    throw new Error(game + '/authority.mjs must export createAuthority')
+  }
 }
 
 async function* paths(folder: string, prefix = ''): AsyncGenerator<string> {
@@ -66,7 +80,7 @@ export async function packageGame(site: Site, root: string, expectedId: string) 
   const bootstrap = (await readFile(new URL('bootstrap.js', import.meta.url), 'utf8')).replaceAll('\r\n', '\n')
   const shell = markup.replace(marker, () => '<script>' + bootstrap + '</script>')
   async function artwork(name: string) {
-    const image = await file(join(dir, 'art', name))
+    const image = await file(join(dir, 'art', name), 2_000_000, 'Lobby artwork exceeds 2 MB')
     const format = name.split('.').at(-1) as keyof typeof imageTypes
     const url = '/art/' + fileURL(digest(image)).slice('/files/'.length) + '.' + format
     await site.write(url, imageTypes[format], image)
@@ -85,6 +99,7 @@ export async function packageGame(site: Site, root: string, expectedId: string) 
   }
   // The host imports only this explicitly registered module. No manifest field selects executable code.
   const authority = await file(join(dir, 'authority.mjs'), Infinity)
+  await validateAuthority(authority, game.id)
   revision.push(digest(authority))
   return { game, authority, revision: digest(JSON.stringify([game, revision])) }
 }

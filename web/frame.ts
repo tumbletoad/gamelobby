@@ -1,5 +1,5 @@
 import type { Command, DataEvent, Match, Settings } from '../shared/protocol'
-import { inputLimit } from '../shared/protocol'
+import { inputLimit, loadingIdleMs, loadingLimitMs } from '../shared/protocol'
 import { handshake, type Assets } from '../sdk/connect'
 import { playURL } from '../shared/package'
 import { download } from './packages'
@@ -33,12 +33,31 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
   let assets: Assets | undefined
   let ready = false
   let started = false
-  const timeout = setTimeout(fail, 120_000)
+  let lastReport = performance.now()
+  let idle = setTimeout(fail, loadingIdleMs)
+  const limit = setTimeout(fail, loadingLimitMs)
+
+  function progress(fraction: number) {
+    if (loading.signal.aborted || ready) return
+    clearTimeout(idle)
+    idle = setTimeout(fail, loadingIdleMs)
+    options.onProgress?.(fraction)
+    const now = performance.now()
+    if (now - lastReport >= 2000 || fraction === 1) {
+      lastReport = now
+      send({ type: 'progress', matchId, percent: Math.round(fraction * 100) })
+    }
+  }
+
+  function stopTimers() {
+    clearTimeout(idle)
+    clearTimeout(limit)
+  }
 
   function dispose() {
     if (loading.signal.aborted) return
     loading.abort()
-    clearTimeout(timeout)
+    stopTimers()
     window.removeEventListener('message', accept)
     loader?.close()
     port?.close()
@@ -57,7 +76,7 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
     else if (data.type === 'failed') fail()
     else if (data.type === 'ready' && !ready) {
       ready = true
-      clearTimeout(timeout)
+      stopTimers()
       loader?.close()
       send({ type: 'ready', matchId })
     } else if (started && data.type === 'data' && data.payload instanceof Uint8Array &&
@@ -73,7 +92,7 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
     if (event.data === 'gamelobby:load:2' && !loader) {
       loader = event.ports[0]
       loader.onmessage = fail
-      void download(route, loading.signal, options.onProgress).then(result => {
+      void download(route, loading.signal, progress).then(result => {
         if (loading.signal.aborted) return
         assets = result.assets
         loader?.postMessage(result.scripts)

@@ -1,7 +1,7 @@
 import type { Assets } from '../sdk/connect'
 import { packageLimit } from '../sdk/catalog'
 import { fileURL, type LaunchFiles, type Resource } from '../shared/package'
-import { remember, saved } from './storage'
+import { remember, removeObsolete, saved } from './storage'
 export { packageStorage, clearPackageCache } from './storage'
 
 /** One script per package, plus named files. No descriptor can select a host or URL. */
@@ -20,6 +20,7 @@ function size(files: Resource[]) {
 }
 
 const request = { mode: 'same-origin', redirect: 'error' } as const
+let pruned = false
 
 async function matches(bytes: ArrayBuffer, file: Resource) {
   if (bytes.byteLength !== file.bytes) return false
@@ -41,7 +42,9 @@ async function matches(bytes: ArrayBuffer, file: Resource) {
 }
 
 async function verified(file: Resource, signal: AbortSignal, progress: (n: number) => void) {
+  signal.throwIfAborted()
   const cached = await saved(file)
+  signal.throwIfAborted()
   if (cached && await matches(cached, file).catch(() => false)) {
     progress(file.bytes)
     return cached
@@ -67,6 +70,10 @@ async function verified(file: Resource, signal: AbortSignal, progress: (n: numbe
 
 /** Download in the lobby's cache partition. A sandbox gets a new opaque origin every round. */
 export async function download(route: string, signal: AbortSignal, onProgress?: (fraction: number) => void) {
+  if (!pruned) {
+    pruned = true
+    void removeObsolete().catch(() => { /* Storage is optional. */ })
+  }
   const descriptor = await fetch(route + 'package.json', { ...request, signal, cache: 'no-store' })
   if (!descriptor.ok) throw new Error('Game package not found')
   const files: LaunchFiles = await descriptor.json()
@@ -89,8 +96,10 @@ export async function download(route: string, signal: AbortSignal, onProgress?: 
   let cursor = 0
   async function load() {
     while (cursor < queue.length) {
+      signal.throwIfAborted()
       const { pkg, index, file } = queue[cursor++]
       const bytes = await verified(file, signal, progress)
+      signal.throwIfAborted()
       if (file.path) assets[pkg].set(file.path, new Blob([bytes]))
       else scripts[index] = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
     }

@@ -40,7 +40,12 @@ export function connect(): Promise<GameSession> {
           ready: () => port.postMessage({ type: 'ready' }),
           failed: () => port.postMessage({ type: 'failed' }),
           onStart: fn => { start = fn },
-          send: payload => port.postMessage({ type: 'data', payload }),
+          send(value) {
+            // Games often reuse a large scratch buffer. Only copy the visible
+            // bytes and keep the game's view attached for the next input.
+            const payload = new Uint8Array(value)
+            port.postMessage({ type: 'data', payload }, [payload.buffer])
+          },
           onMessage: fn => { message = fn },
         }
         resolve(session)

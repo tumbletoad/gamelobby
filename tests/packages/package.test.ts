@@ -57,6 +57,19 @@ test('revisions include sidecars and private authority code, and repeat builds a
   assert.notEqual((await packageIt()).revision, second.revision)
 })
 
+test('validate standalone host modules without executing them, and keep preview images small', async t => {
+  const { dist, packageIt } = await setup(t)
+  const module = join(dist, 'authority.mjs')
+  await writeFile(module, 'export const other = 1')
+  await assert.rejects(packageIt(), /must export createAuthority/)
+  await writeFile(module, "export { createAuthority } from './missing.js'")
+  await assert.rejects(packageIt(), /Could not resolve/)
+  await writeFile(module, "throw new Error('executed'); export function createAuthority() {}")
+  await packageIt()
+  await truncate(join(dist, 'art/cover.png'), 2_000_001)
+  await assert.rejects(packageIt(), /artwork exceeds/)
+})
+
 test('the game document can run only the loader, core and selected map', async t => {
   const { dist, packageIt } = await setup(t)
   await writeFile(join(dist, 'index.html'), '<script src="/other.js"></script><!--gamelobby-->')
