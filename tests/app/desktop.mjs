@@ -1,6 +1,6 @@
 // Two copies of the desktop app play a match through the real lobby, server and sandbox.
 // Nothing appears on screen and everything listens on 127.0.0.1.
-// node --import tsx tests/app/desktop.mjs [--dist=folder]
+// node --import tsx tests/app/desktop.mjs [--dist=folder], where the folder holds a staged build with real games
 import assert from 'node:assert/strict'
 import { copyFile, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -25,7 +25,8 @@ const heading = (page, name) => page.getByRole('heading', { name, exact: true })
 const shot = (page, name) => page.screenshot({ path: `.audit/desktop/${name}.png` })
 /** A hidden fullscreen window paints no frames for the debugger, so ask Windows for the picture. */
 const photo = async (app, name) => await app.photo(name + '.png') && copyFile(photoPath(name + '.png'), `.audit/desktop/${name}.png`)
-const playing = page => page.frameLocator('iframe').locator('body[data-started="true"]').waitFor({ timeout: 20_000 })
+// The sample game tells when it starts. For any other the lobby's own bar does.
+const playing = page => given ? page.locator('.matchbar .tally').first().waitFor({ state: 'attached', timeout: 60_000 }) : page.frameLocator('iframe').locator('body[data-started="true"]').waitFor({ timeout: 20_000 })
 const faults = []
 
 const apps = await Promise.all([launch(), launch()])
@@ -57,23 +58,21 @@ try {
   await shot(host, 'party')
   await shot(guest, 'party-guest')
 
-  if (!given) {
-    if (process.platform === 'win32') await apps[0].reveal()
-    await button(host, 'Launch').click()
-    await Promise.all([playing(host), playing(guest)])
-    await photo(apps[0], 'match')
-    if (process.platform === 'win32') {
-      const gap = () => host.evaluate(() => innerWidth - document.querySelector('.matchbar .button:last-of-type').getBoundingClientRect().right)
-      assert.equal(await gap(), 8, 'fullscreen has no window buttons to avoid')
-      await apps[0].press(0x7a)
-      await host.locator('html:not([data-fullscreen])').waitFor({ state: 'attached' })
-      assert.ok(await gap() > 100, 'the match bar stays clear of the window buttons')
-      await photo(apps[0], 'match-window')
-    }
-    await button(host, 'End match').click()
-    await button(host, 'End for everyone?').click()
-    await Promise.all([heading(host, 'Your party').waitFor(), heading(guest, "Morgan's party").waitFor()])
+  if (process.platform === 'win32') await apps[0].reveal()
+  await button(host, 'Launch').click()
+  await Promise.all([playing(host), playing(guest)])
+  await photo(apps[0], 'match')
+  if (process.platform === 'win32') {
+    const gap = () => host.evaluate(() => innerWidth - document.querySelector('.matchbar .button:last-of-type').getBoundingClientRect().right)
+    assert.equal(await gap(), 8, 'fullscreen has no window buttons to avoid')
+    await apps[0].press(0x7a)
+    await host.locator('html:not([data-fullscreen])').waitFor({ state: 'attached' })
+    assert.ok(await gap() > 100, 'the match bar stays clear of the window buttons')
+    await photo(apps[0], 'match-window')
   }
+  await button(host, 'End match').click()
+  await button(host, 'End for everyone?').click()
+  await Promise.all([heading(host, 'Your party').waitFor(), heading(guest, "Morgan's party").waitFor()])
   await button(host, 'Settings').click()
   await host.getByRole('radio', { name: 'Dark' }).check()
   await heading(host, 'Settings').waitFor()
