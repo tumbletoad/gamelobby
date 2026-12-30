@@ -51,13 +51,22 @@ async function* paths(folder: string, prefix = ''): AsyncGenerator<string> {
 }
 
 /** A package contains one entry point and any binary sidecars. Count decoded bytes once. */
-async function pack(site: Site, base: string, bytes = 0) {
+async function pack(site: Site, base: string, loadLast: Map<string, boolean>, bytes = 0) {
   const files: Resource[] = []
   async function add(path: string, data: Buffer) {
     bytes += data.length
     const hash = digest(data)
     await site.write(fileURL(hash), 'application/octet-stream', data)
-    files.push({ path, bytes: data.length, digest: hash })
+    const item: Resource = { path, bytes: data.length, digest: hash }
+    const slash = path.indexOf('/')
+    if (slash > 0) {
+      const folder = path.slice(0, slash)
+      if (loadLast.has(folder)) {
+        loadLast.set(folder, true)
+        item.later = true
+      }
+    }
+    files.push(item)
   }
   const script = await file(base + '.js', packageLimit - bytes)
   const source = text.decode(script)
@@ -109,12 +118,13 @@ export async function packageGame(site: Site, root: string, expectedId: string, 
     await site.write(url, imageTypes[format], image)
     return url
   }
-  const core = await pack(site, join(dir, 'core'), template.length)
+  const loadLast = new Map(source.loadLast?.map(folder => [folder, false]))
+  const core = await pack(site, join(dir, 'core'), loadLast, template.length)
   const scripts: Record<string, string> = { 'core.js': core.files[0].digest }
   const game: Game = { ...source, image: await artwork(source.image), coreBytes: core.bytes, maps: [] }
   const revision = [digest(template), digest(bootstrap), digest(JSON.stringify(core.files))]
   for (const map of source.maps) {
-    const active = await pack(site, join(dir, 'maps', map.id))
+    const active = await pack(site, join(dir, 'maps', map.id), loadLast)
     scripts['maps/' + map.id + '.js'] = active.files[0].digest
     const route = playURL(game.id, map.id)
     await site.write(route, 'text/html', shell, [digest(bootstrap), core.files[0].digest, active.files[0].digest])
@@ -122,11 +132,14 @@ export async function packageGame(site: Site, root: string, expectedId: string, 
     game.maps.push({ ...map, image: await artwork(map.image), bytes: active.bytes })
     revision.push(digest(JSON.stringify(active.files)))
   }
+  for (const [folder, used] of loadLast) {
+    if (!used) throw new Error('game.json/loadLast names a folder with no files in the core or maps: ' + folder)
+  }
   // The host imports only this explicitly registered module. No manifest field selects executable code.
   const authority = await file(join(dir, 'authority.mjs'), Infinity)
   await validateAuthority(authority, game.id)
   scripts['authority.mjs'] = digest(authority)
-  await verifyReceipt(dir, expectedId, sdk, scripts)
+  await verifyReceipt(dir, expectedId, sdk || !!source.loadLast, scripts)
   revision.push(scripts['authority.mjs'])
   return { game, authority, core: core.files, revision: digest(JSON.stringify([game, revision])) }
 }

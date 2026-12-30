@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { appendFile, cp, mkdtemp, readFile, realpath, rm, stat, truncate, writeFile } from 'node:fs/promises'
+import { appendFile, cp, mkdir, mkdtemp, readFile, realpath, rm, stat, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 import { once } from 'node:events'
@@ -45,6 +45,43 @@ test('count the core and maps independently, including template and nested asset
     await assert.rejects(packageIt(), /exceeds 100 MB/)
     await writeFile(join(dist, path), bytes)
   }
+})
+
+test('loading a folder last requires the current SDK and changes the release, never its size', async t => {
+  const { dist, packageIt } = await setup(t)
+  const path = join(dirname(dist), 'game.json')
+  const manifest = JSON.parse(await readFile(path, 'utf8'))
+  const declare = (loadLast: unknown) => writeFile(path, JSON.stringify({ ...manifest, loadLast }))
+  const original = await packageIt()
+  for (const invalid of ['media', [], ['media', 'media'], ['../media'], ['media/files'],
+    [''], Array.from({ length: 17 }, (_, i) => 'part-' + i)]) {
+    await declare(invalid)
+    await assert.rejects(packageIt(), /game\.json\/loadLast/)
+  }
+  await declare(['media'])
+  await assert.rejects(packageIt(), /Rebuild signal/)
+  const finish = await beginGameBuild()
+  await finish(dist)
+  const prepared = await packageIt()
+  assert.notEqual(prepared.revision, original.revision)
+  assert.equal(prepared.game.coreBytes, original.game.coreBytes)
+  assert.deepEqual(prepared.game.maps, original.game.maps)
+  assert.deepEqual(prepared.core, [original.core[0], { ...original.core[1], later: true }])
+
+  // Only a complete top-level folder matches. A script is never deferred.
+  for (const folders of [['med'], ['core'], ['maps'], ['media', 'typo']]) {
+    await declare(folders)
+    await assert.rejects(packageIt(), /loadLast.*no files/)
+  }
+
+  // A map can be the only package with assets in a listed folder.
+  await mkdir(join(dist, 'maps/relay/sound'))
+  await writeFile(join(dist, 'maps/relay/sound/test.bin'), 'tone')
+  await declare(['sound'])
+  const mapOnly = await packageIt()
+  assert.deepEqual(mapOnly.core, original.core)
+  assert.equal(mapOnly.game.maps[0].bytes, original.game.maps[0].bytes + 4)
+  assert.deepEqual(mapOnly.game.maps[1], original.game.maps[1])
 })
 
 test('browser entries must parse as classic scripts without executing either one', async t => {

@@ -35,6 +35,8 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
   let loader: MessagePort | undefined
   let port: MessagePort | undefined
   let assets: Assets | undefined
+  let prepared = false
+  let verified = false
   let ready = false
   let started = false
   let failed = false
@@ -78,15 +80,19 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
     if (started) options.onInterrupted?.()
     else send({ type: 'failed', matchId })
   }
+  function admit() {
+    if (ready || !prepared || !verified || loading.signal.aborted) return
+    ready = true
+    stopTimers()
+    send({ type: 'ready', matchId })
+  }
   function receive({ data }: MessageEvent) {
     if (loading.signal.aborted || !data || typeof data !== 'object') return
-    if (data.type === 'capture') capture(data.active === true)
+    if (started && data.type === 'capture') capture(data.active === true)
     else if (data.type === 'failed') fail()
     else if (data.type === 'ready' && !ready) {
-      ready = true
-      stopTimers()
-      // The bootstrap still reports an uncaught runtime error or a lost document.
-      send({ type: 'ready', matchId })
+      prepared = true
+      admit()
     } else if (started && data.type === 'data' && data.payload instanceof Uint8Array &&
         data.payload.byteLength > 0 && data.payload.byteLength <= inputLimit) {
       send({ type: 'data', matchId, payload: data.payload })
@@ -100,15 +106,22 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
     if (event.data === 'gamelobby:load:2' && !loader) {
       loader = event.ports[0]
       loader.onmessage = fail
-      void download(match, loading.signal, progress).then(result => {
+      const open = (scripts: string[], files: Assets) => {
+        assets = files
+        loader?.postMessage(scripts)
+      }
+      void download(match, loading.signal, progress, open).then(result => {
         if (loading.signal.aborted) return
-        assets = result.assets
-        loader?.postMessage(result.scripts)
+        verified = true
+        // Before the SDK connects, the original maps still receive every verified file.
+        if (!result.extra) open(result.scripts, result.assets)
+        else port?.postMessage({ type: 'assets', assets: result.extra })
+        admit()
       }).catch(fail)
     } else if (event.data === handshake && assets && !port) {
       port = event.ports[0]
       port.onmessage = receive
-      port.postMessage({ type: 'init', match, selfId, localSettings, assets })
+      port.postMessage({ type: 'init', match, selfId, localSettings, assets, ...(!verified && { preparing: true }) })
       assets = undefined
       window.removeEventListener('message', accept)
     }

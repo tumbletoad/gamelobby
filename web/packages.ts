@@ -164,16 +164,18 @@ function sharedRead(file: Resource, signal: AbortSignal, progress: Progress) {
 
 // Use the very same file list to measure space, report progress and prepare a launch.
 function filesToRead(groups: Resource[][]) {
-  const unique = new Map<string, { file: Resource; names: Name[] }>()
+  const unique = new Map<string, { file: Resource; names: Name[]; later: boolean }>()
   for (const [index, group] of groups.entries()) {
     validate(group) // Enforce each package limit before counting repeated files once on the wire.
     for (const file of group) {
       let entry = unique.get(file.digest)
       if (!entry) {
-        entry = { file, names: [] }
+        entry = { file, names: [], later: true }
         unique.set(file.digest, entry)
       }
       if (entry.file.bytes !== file.bytes) throw new Error('Conflicting file lengths')
+      // One early use takes priority over all later aliases, including in the other package.
+      if (!file.path || file.later !== true) entry.later = false
       entry.names.push({ index, path: file.path })
     }
   }
@@ -182,8 +184,13 @@ function filesToRead(groups: Resource[][]) {
 
 /** Download in the lobby's cache partition. A sandbox gets a new opaque origin every round. */
 async function transfer(groups: Resource[][], cancel: AbortSignal, onProgress?: (fraction: number) => void,
-    collect?: (names: Name[], bytes: ArrayBuffer) => void) {
+    collect?: (names: Name[], bytes: ArrayBuffer) => void, prepare?: () => void) {
   const queue = filesToRead(groups)
+  let needed = queue.filter(entry => !entry.later).length
+  if (needed < queue.length) {
+    // Start the large transfers first so all six connections keep working.
+    queue.sort((a, b) => Number(a.later) - Number(b.later) || b.file.bytes - a.file.bytes)
+  } else prepare = undefined
   const total = queue.reduce((bytes, { file }) => bytes + file.bytes, 0)
   if (!pruned) {
     pruned = true
@@ -205,10 +212,11 @@ async function transfer(groups: Resource[][], cancel: AbortSignal, onProgress?: 
   let cursor = 0
   async function load() {
     while (cursor < queue.length) {
-      const { names, file } = queue[cursor++]
+      const { names, file, later } = queue[cursor++]
       const bytes = await sharedRead(file, signal, progress)
       signal.throwIfAborted()
       collect?.(names, bytes)
+      if (!later && --needed === 0) prepare?.()
     }
   }
   try {
@@ -252,32 +260,48 @@ async function launchFiles({ gameId, mapId }: Selection, signal: AbortSignal) {
   return [files.core, files.map]
 }
 
-export async function download(selection: Selection, signal: AbortSignal, onProgress?: (fraction: number) => void) {
+type Preparation = (scripts: string[], assets: Assets) => void
+
+export async function download(selection: Selection, signal: AbortSignal, onProgress?: (fraction: number) => void,
+    open?: Preparation) {
   // A core save can serve any map in this game. A party save serves exactly one.
   signal.throwIfAborted()
   const replace = saving && (saving.gameId !== selection.gameId ||
     (saving.mapId !== undefined && saving.mapId !== selection.mapId))
   const previous = replace && replaceSave(selection.gameId, signal)
   try {
-    return await prepare(selection, signal, onProgress)
+    return await prepare(selection, signal, onProgress, open)
   } finally {
     if (previous) previous.release()
   }
 }
 
-async function prepare(selection: Selection, signal: AbortSignal, onProgress?: (fraction: number) => void) {
+async function prepare(selection: Selection, signal: AbortSignal, onProgress?: (fraction: number) => void,
+    open?: Preparation) {
   const groups = await launchFiles(selection, signal)
   const assets: Assets = { core: new Map(), map: new Map() }
   const scripts: string[] = []
+  // A slow frame gets the complete set on its first message. For an early
+  // handshake, also keep the new handles that can arrive after it opens.
+  let extra: Assets | undefined
   await transfer(groups, signal, onProgress, (names, bytes) => {
     let asset: Blob | undefined
     for (const { index, path } of names) {
-      if (path) assets[index ? 'map' : 'core'].set(path, asset ??= new Blob([bytes]))
-      else scripts[index] = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+      if (!path) {
+        scripts[index] = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+        if (!scripts[index]) throw new Error('Empty game script')
+      } else {
+        const pkg = index ? 'map' : 'core'
+        asset ??= new Blob([bytes])
+        assets[pkg].set(path, asset)
+        extra?.[pkg].set(path, asset)
+      }
     }
-  })
-  if (!scripts[0] || !scripts[1]) throw new Error('Empty game script')
-  return { scripts, assets }
+  }, open && (() => {
+    extra = { core: new Map(), map: new Map() }
+    open(scripts, assets)
+  }))
+  return { scripts, assets, extra }
 }
 
 // The settings page needs a small inventory of current cores, never a map choice or any game code.

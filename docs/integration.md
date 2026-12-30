@@ -29,6 +29,20 @@ For a percentage, declare `{ "id": "accuracy", "label": "Accuracy", "format": "p
 
 [Build validation](../scripts/manifest.ts) checks the schema, uniqueness, reserved IDs, defaults, ranges and keys. The service validates incoming changes again. Switching maps resets map settings and assigns teams. Switching games also resets the game and player fields to their defaults.
 
+### Warn about unequal teams
+
+If a map plays best with equal sides, add `"teamBalance": { "target": "equal" }` to that map. The lobby can warn the party before launch. The warning itself leaves the host free to start. Leave out this field for individual or intentionally asymmetric play.
+
+The usual launch rules still apply. `minPlayers` counts humans. When the minimum is at least the number of teams, every team needs a human before launch. Bots can fill places only after those checks pass. Set a lower minimum if your map supports empty human sides or solo practice.
+
+If the game can fill short teams with bots, name the game setting that controls this. For example, `"teamBalance": { "target": "equal", "fill": "crew" }` refers to the game's `crew` setting. The ID has no special meaning outside this map.
+
+- A toggle enables or disables filling. A nonnegative whole number requests a minimum total number of players, including humans. Zero turns filling off.
+- When filling is on, allow at least one place per team and enough places to match the largest team. Round the requested total up to fit equal sides and cap it at `maxPlayers`.
+- Add each bot to a smallest team. On a tie, choose the team listed first in the map. Keep the humans where they chose to play. The game creates the bots in the host simulation.
+
+For example, on an eight-player map with four people on one side and two on the other, setting `crew` to six produces a four against four match. With five on one side and one on the other, only two bots fit. The lobby can show the resulting five against three split before the host starts.
+
 ## Check a game locally
 
 Run these commands from GameLobby after `npm ci`. Substitute your own game folder and starting map ID.
@@ -38,7 +52,7 @@ npm run check:game -- ../gamelobby-arena --manifest
 npm run check:game -- ../gamelobby-arena --sdk --from sluice
 ```
 
-The first command checks `game.json`, including defaults, player counts and duplicate IDs. It works before the game has a build. For the second, build the game first. GameLobby packages the files in a temporary directory, checks the SDK receipt and reports the sizes of the core and each map before compression. For an independent implementation without a receipt, omit `--sdk`.
+The first command checks `game.json`, including defaults, player counts and duplicate IDs. It works before the game has a build. For the second, build the game first. GameLobby packages the files in a temporary directory, checks the SDK receipt and reports the sizes of the core and each map before compression. An independent implementation without `loadLast` or a receipt can omit `--sdk`.
 
 **First** counts the game files needed with an empty cache. **Additional** counts what remains after saving the core. With `--from`, it assumes the player has also played that map. Both use the server's gzip representation where available and count identical files once. Each launch also needs the document and file index shown separately. Lobby pages, previews, headers and live traffic are outside these numbers.
 
@@ -80,6 +94,23 @@ Group files that change together. For example, put the sounds for a new weapon i
 
 For a reviewed local game, add its ID and source directory to the registration list in [the build script](../scripts/build.mjs). No registration comes from a link, a player or the game manifest. Read [the trust requirements](../SECURITY.md) before registering a game. Stop a running host before replacing its build.
 
+### Let the game prepare while files arrive
+
+By default, the lobby verifies all files before it runs the two entry scripts. If an SDK game can prepare the scene while it waits for sound, put the audio files under `core/sound/` and `maps/<id>/sound/`. Add `"loadLast": ["sound"]` to `game.json`. This applies to the matching top-level folders in both packages. Use up to 16 different folder names, each starting with a lowercase letter and containing up to 48 lowercase letters, digits or hyphens. Each name must match at least one file in the core or in any map. The lobby checks this during packaging. This option requires the current SDK build receipt.
+
+The lobby gives the other files priority. Once it has checked those files and both scripts, the game can start preparing. If two paths share identical bytes, the earlier use wins. A call to `session.asset` waits for any outstanding file it needs. Keep independent work in parallel, and handle failures from either part.
+
+```ts
+try {
+  await Promise.all([prepareScene(), prepareSound()])
+  session.ready()
+} catch {
+  session.failed()
+}
+```
+
+All files remain required. Play waits for verification and readiness across the party. A failed transfer still stops the launch. Compare a first visit, a rematch and a change of map on a slow connection before turning this on. Smaller files help on every new device.
+
 ## Run one round
 
 Use `"gamelobby-sdk": "file:../gamelobby/sdk"` in a sibling project's dependencies. Bundle the imports from [the SDK](../sdk/index.ts). Games own the interface between their core and maps. Arena's core publishes one function and the selected map calls it with its implementation.
@@ -94,11 +125,11 @@ await buildGame() // Write the core, maps, assets and host module into dist.
 await finish('dist')
 ```
 
-The helper writes `dist/gamelobby.json`. GameLobby checks that the SDK and the actual scripts still match that build. Rebuild the game first and GameLobby second after changing the SDK. The receipt only catches build mistakes. You still need to review the code. A different engine that implements the protocol independently can omit the receipt and `sdk` flag.
+The helper writes `dist/gamelobby.json`. GameLobby checks that the SDK and the actual scripts still match that build. Rebuild the game first and GameLobby second after changing the SDK. The receipt only catches build mistakes. You still need to review the code. An independent implementation can omit the receipt and `sdk` flag when it leaves out `loadLast`.
 
 The package provides TypeScript source. Use a bundler that resolves [package imports](https://www.typescriptlang.org/docs/handbook/modules/reference.html#packagejson-imports-and-self-name-imports), such as esbuild. For the browser, TypeScript's `module: "ESNext"`, `moduleResolution: "Bundler"`, `target: "ES2022"` and the `ES2022` and `DOM` libraries work with strict checking. The simulation can use `import type { AuthorityFactory, Match, Scores } from 'gamelobby-sdk/authority'` without a DOM library. A [compilation test](../tests/packages/sdk.test.ts) exercises both imports in an independent project.
 
-1. GameLobby freezes a new `Match` with a fresh ID, the game and map IDs, their settings, the party host and the human roster. The lobby starts a fresh sandbox. It fetches and verifies only the selected browser packages. The core runs first, then the map.
+1. GameLobby freezes a new `Match` with a fresh ID, the game and map IDs, their settings, the party host and the human roster. The lobby starts a fresh sandbox. It fetches only the core and the selected map. Once both entry scripts and their initial assets pass verification, the core runs first, then the map. With `loadLast`, the game can prepare while the last files arrive. The lobby waits for those files to pass verification before it accepts readiness.
 2. Call `await connect()` once from the game. Use `session.match`, `session.selfId` and `session.localSettings`. Read binary assets with `await session.asset('map', 'mesh.glb')` or `await session.asset('core', 'sound/jump.ogg')`. Each call returns its own buffer. The path is relative to that package.
 3. Register `onMessage`, `onStart` and `onLocalSettings`. Apply live preferences without restarting the game. If preferences changed after the connection opened and before you registered the listener, it runs immediately with the latest settings. Warm up graphics and initialize controls. Call `session.ready()` when play can start, or `session.failed()` on a loading error. The party waits for every connected player. The loading timeout is two minutes without progress, ten minutes total.
 4. The service creates a worker for this match and loads the game's host module. The lobby signals `onStart` when the simulation is ready. Begin accepting input then. Request pointer lock and resume audio on a user gesture. Releasing the pointer makes the common match controls available again.

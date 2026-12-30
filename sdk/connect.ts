@@ -4,7 +4,8 @@ export const handshake = 'gamelobby:connect:2'
 export type Assets = Record<'core' | 'map', Map<string, Blob>>
 
 type Delivery =
-  | { type: 'init'; selfId: string; match: Match; localSettings: Settings; assets: Assets }
+  | { type: 'init'; selfId: string; match: Match; localSettings: Settings; assets: Assets; preparing?: true }
+  | { type: 'assets'; assets: Assets }
   | { type: 'settings'; settings: Settings }
   | { type: 'start' }
   | { type: 'data'; sender: 'server'; payload: Uint8Array }
@@ -22,10 +23,12 @@ export function connect(): Promise<GameSession> {
     let start: Parameters<GameSession['onStart']>[0] | undefined
     let message: Parameters<GameSession['onMessage']>[0] | undefined
     let change: Parameters<GameSession['onLocalSettings']>[0] | undefined
+    let supply: ((files: Assets) => void) | undefined
     let pendingSettings: Settings | undefined
     port.onmessage = ({ data }: MessageEvent<Delivery>) => {
       if (data.type === 'init' && !session) {
         clearTimeout(timeout)
+        const rest = data.preparing ? new Promise<Assets>(resolve => { supply = resolve }) : undefined
         document.addEventListener('pointerlockchange', () => {
           port.postMessage({ type: 'capture', active: !!document.pointerLockElement })
         })
@@ -41,7 +44,7 @@ export function connect(): Promise<GameSession> {
             }
           },
           async asset(pkg, path) {
-            const blob = data.assets[pkg]?.get(path)
+            const blob = data.assets[pkg]?.get(path) ?? (await rest)?.[pkg]?.get(path)
             if (!blob) throw new Error(`Unknown ${pkg} asset: ${path}`)
             // A decoder may transfer the buffer to a worker. Blobs survive repeated reads.
             return blob.arrayBuffer()
@@ -58,7 +61,8 @@ export function connect(): Promise<GameSession> {
           onMessage: fn => { message = fn },
         }
         resolve(session)
-      } else if (data.type === 'start') start?.()
+      } else if (data.type === 'assets') supply?.(data.assets)
+      else if (data.type === 'start') start?.()
       else if (data.type === 'data') message?.(data.sender, data.payload)
       else if (data.type === 'settings' && session) {
         session.localSettings = data.settings

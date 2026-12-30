@@ -7,6 +7,8 @@ import { stage } from '../../scripts/stage.ts'
 import { fileURL } from '../../shared/package.ts'
 import { scoreTable } from '../play/seat.mjs'
 import { host } from '../host.mjs'
+import { beginGameBuild } from '../../sdk/build.mjs'
+import { preparation } from './preparation.mjs'
 import { makeFixture } from './fixture.ts'
 import { restart } from './restart.mjs'
 
@@ -475,7 +477,10 @@ async function exercise(url, secure) {
 }
 
 try {
-  await stage(out, await Promise.all(['signal', 'orbit'].map(id => makeFixture(join(temp, id), id))))
+  const finish = await beginGameBuild()
+  const signal = await makeFixture(join(temp, 'signal'), 'signal', ['media'])
+  await finish(join(signal.root, 'dist'))
+  await stage(out, [{ ...signal, sdk: true }, await makeFixture(join(temp, 'orbit'), 'orbit')])
   service = await host(out, '127.0.0.1', path => visited.push(path))
   const type = { chromium, firefox, webkit }[engine]
   const options = engine === 'chromium' ? {
@@ -487,6 +492,7 @@ try {
   browser = await type.launch(options)
   console.log(engine, browser.version())
   if (engine === 'webkit') pointerAvailable = await checkWebKitPointer()
+  await preparation(browser, service.base)
   await overlap()
   await delayedStart()
   await preferencesDuringLoad()

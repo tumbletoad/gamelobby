@@ -18,6 +18,11 @@
       "maxLength": 64
     },
     "genre": { "$ref": "#/$defs/label" },
+    "loadLast": {
+      "description": "Top-level asset folders shared by the core and maps. Requires the SDK.",
+      "type": "array", "items": { "$ref": "#/$defs/token" }, "uniqueItems": true,
+      "minItems": 1, "maxItems": 16
+    },
     "inputs": {
       "description": "Complete ways to play, in display order. Omit when unspecified.",
       "type": "array",
@@ -117,6 +122,16 @@
         "stats": { "$ref": "#/properties/stats" },
         "minPlayers": { "$ref": "#/$defs/playerCount" },
         "maxPlayers": { "$ref": "#/$defs/playerCount" },
+        "teamBalance": {
+          "description": "Warn about unequal sides. If specified, fill names a game setting that adds bots to smaller teams.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [ "target" ],
+          "properties": {
+            "target": { "const": "equal" },
+            "fill": { "$ref": "#/$defs/id" }
+          }
+        },
         "teams": {
           "type": "array",
           "items": {

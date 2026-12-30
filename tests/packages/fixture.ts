@@ -37,13 +37,18 @@ globalThis.enter = async map => {
   const session = await connect()
   const { localSettings, match } = session
   const root = document.body.dataset
+  session.onStart(() => { root.started = 'true' })
+  document.querySelector('#early').onclick = () => session.ready()
   root.game = match.gameId
   root.map = map.id
   root.local = JSON.stringify(localSettings)
   root.rules = JSON.stringify(match.mapSettings)
   root.player = JSON.stringify(match.players.find(p => p.id === session.selfId).settings)
   root.core = new TextDecoder().decode(await session.asset('core', 'media/fixture.bin'))
-  root.side = new TextDecoder().decode(await session.asset('map', 'fixture.bin'))
+  const [one, two] = await Promise.all([session.asset('map', 'fixture.bin'), session.asset('map', 'fixture.bin')])
+  if (one === two) throw Error('Each caller needs its own buffer')
+  new Uint8Array(one).fill(0)
+  root.side = new TextDecoder().decode(two)
   try { await session.asset('map', '../fixture.bin') } catch { root.denied = 'true' }
   await globalThis.beforeSettings?.(session)
   session.onLocalSettings(settings => {
@@ -55,7 +60,6 @@ globalThis.enter = async map => {
     root.sender = sender
     root.score = bytes[0]
   })
-  session.onStart(() => { root.started = 'true' })
   document.querySelector('#tap').onclick = () => session.send(Uint8Array.of(map.points))
   document.querySelector('#capture').onmousedown = event => {
     event.preventDefault()
@@ -90,8 +94,9 @@ export function createAuthority(match, out) {
   }
 }`
 
-export async function makeFixture(root: string, id = 'signal') {
+export async function makeFixture(root: string, id = 'signal', loadLast?: string[]) {
   const manifest = definition(id)
+  if (loadLast) manifest.loadLast = loadLast
   const dist = join(root, 'dist')
   const art = join(dist, 'art')
   await mkdir(join(dist, 'core/media'), { recursive: true })
@@ -99,7 +104,7 @@ export async function makeFixture(root: string, id = 'signal') {
   await writeFile(join(root, 'game.json'), JSON.stringify(manifest))
   await writeFile(join(dist, 'index.html'), '<!DOCTYPE html><body><button id="tap">Tap</button>' +
     '<button id="capture">Capture</button><button id="interrupt">Interrupt</button>' +
-    '<button id="crash">Crash</button><!--gamelobby--></body>')
+    '<button id="early">Report ready</button><button id="crash">Crash</button><!--gamelobby--></body>')
   await build({
     stdin: { contents: core, resolveDir: process.cwd() }, outfile: join(dist, 'core.js'),
     format: 'iife', bundle: true, minify: true

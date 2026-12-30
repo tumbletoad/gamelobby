@@ -33,6 +33,8 @@ export interface MapDefinition {
   maxPlayers: number
   /** Empty for individual play. */
   teams: Team[]
+  /** Warn about unequal sides before launch. The optional fill names a game setting for bots. */
+  teamBalance?: { target: 'equal'; fill?: string }
   /** Extra result columns specific to this map and its rules. */
   stats?: Stat[]
   settings: Setting[]
@@ -47,6 +49,8 @@ export interface GameDefinition {
   genre: string
   /** Each option is sufficient for a full round. Omit when unspecified. */
   inputs?: InputMethod[]
+  /** Top-level asset directories that can load while the game prepares the other files. */
+  loadLast?: string[]
   image: string
   /** Result columns shared by every map. */
   stats?: Stat[]

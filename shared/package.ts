@@ -3,6 +3,7 @@ export interface Resource {
   path: string
   bytes: number
   digest: string
+  later?: true
 }
 
 export interface LaunchFiles {

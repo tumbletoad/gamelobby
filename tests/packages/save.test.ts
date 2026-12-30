@@ -4,6 +4,12 @@ import { digest } from '../../scripts/site'
 import { fileURL } from '../../shared/package'
 import { clearPackageCache, download, packageStorage, saveCore } from '../../web/packages'
 
+function gate() {
+  let resolve!: () => void
+  const promise = new Promise<void>(done => { resolve = done })
+  return { promise, resolve }
+}
+
 const river = { gameId: 'sample', mapId: 'river' }
 
 function resource(path: string, value: string) {
@@ -481,4 +487,96 @@ test('a repeated asset has one transfer, independent names and one verified leng
   map[1].bytes++
   await assert.rejects(play(), /length/)
   assert.equal(requests, 3)
+})
+
+test('the first use of a shared file wins across packages and both scripts must be ready', async t => {
+  const shared = resource('helmet', 'art')
+  const core = [resource('', 'body'), { ...shared, path: 'music/art', later: true },
+    { ...resource('music/theme', 'audio'), later: true }]
+  const map = [resource('', 'rules'), shared, { ...resource('music/other', 'audio'), later: true }]
+  const reads: string[] = []
+  const requested = gate()
+  const art = gate()
+  const audio = gate()
+  t.after(clearPackageCache)
+  t.mock.method(globalThis, 'fetch', async (path: string) => {
+    if (path === '/play/sample/river/package.json') return Response.json({ core, map })
+    const value = ['body', 'rules', 'art', 'audio'].find(text => fileURL(digest(text)) === path)
+    assert.ok(value)
+    reads.push(value)
+    if (reads.length === 4) requested.resolve()
+    if (value === 'audio') await audio.promise
+    if (value === 'art') await art.promise
+    return new Response(value)
+  })
+  let starts = 0
+  const preparing = gate()
+  const complete = download(river, new AbortController().signal, undefined, (scripts, files) => {
+    starts++
+    assert.deepEqual(scripts, ['body', 'rules'])
+    assert.ok(files.map.has('helmet'))
+    assert.equal(files.map.get('helmet'), files.core.get('music/art'))
+    assert.ok(!files.map.has('music/other'))
+    assert.ok(!files.core.has('music/theme'))
+    preparing.resolve()
+  })
+  await Promise.race([requested.promise, complete])
+  assert.equal(starts, 0)
+  assert.deepEqual([...reads].sort(), ['art', 'audio', 'body', 'rules'])
+  art.resolve()
+  await Promise.race([preparing.promise, complete])
+  audio.resolve()
+  const { assets, extra } = await complete
+  assert.equal(starts, 1)
+  assert.ok(extra)
+  assert.deepEqual([...extra.core.keys()], ['music/theme'])
+  assert.deepEqual([...extra.map.keys()], ['music/other'])
+  assert.equal(extra.core.get('music/theme'), assets.map.get('music/other'))
+  assert.equal(await assets.map.get('music/other')?.text(), 'audio')
+  assert.equal(await assets.core.get('music/art')?.text(), 'art')
+  assert.equal(reads.length, 4)
+})
+
+test('an unfinished party download can supply the last file to a launch even after cancellation', async t => {
+  const clip = { ...resource('sound/click', 'click'), later: true }
+  const core = [resource('', 'body'), clip]
+  const map = [resource('', 'play'), { ...clip, path: 'sound/echo' }]
+  const pending = gate()
+  const started = gate()
+  const opened = gate()
+  const stop = new AbortController()
+  let reads = 0
+  t.after(clearPackageCache)
+  t.mock.method(globalThis, 'fetch', async (path: string, init: RequestInit) => {
+    if (path === '/play/sample/river/package.json') return Response.json({ core, map })
+    if (path === fileURL(digest('body'))) return new Response('body')
+    if (path === fileURL(digest('play'))) return new Response('play')
+    assert.equal(path, fileURL(clip.digest))
+    reads++
+    started.resolve()
+    await pending.promise
+    init.signal!.throwIfAborted()
+    return new Response('click')
+  })
+  const saving = saveCore('sample', stop.signal, undefined, 'river')
+  await Promise.race([started.promise, saving])
+  const progress: number[] = []
+  const loaded = download(river, new AbortController().signal, p => progress.push(p), (scripts, files) => {
+    assert.deepEqual(scripts, ['body', 'play'])
+    assert.equal(files.core.size + files.map.size, 0)
+    opened.resolve()
+  })
+  try {
+    await Promise.race([opened.promise, loaded])
+    assert.ok(!progress.includes(1))
+    const cancelled = assert.rejects(saving, { name: 'AbortError' })
+    stop.abort()
+    await cancelled
+  } finally { pending.resolve() }
+  const { extra } = await loaded
+  assert.ok(extra)
+  assert.equal(await extra.core.get(clip.path)?.text(), 'click')
+  assert.equal(extra.map.get('sound/echo'), extra.core.get(clip.path))
+  assert.equal(reads, 1)
+  assert.deepEqual(progress.filter(value => value === 1), [1])
 })

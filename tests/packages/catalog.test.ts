@@ -22,6 +22,39 @@ test('a map selects rules while the game, player and local fields stay distinct'
   assert.ok(!validSettings([], null))
 })
 
+test('only maps that want equal teams describe how to fill open seats', () => {
+  const game = definition()
+  const map = game.maps[0]
+  const balance = (value: unknown) => Object.assign(map, { teamBalance: value })
+  balance({ target: 'equal' })
+  assert.throws(() => validateGame(game), /teamBalance/)
+  map.teams = [
+    { id: 'sun', name: 'Sun', color: '#990000' },
+    { id: 'moon', name: 'Moon', color: '#003399' }
+  ]
+  assert.equal(validateGame(game), game)
+  balance({ target: 'equal', fill: 'practice' })
+  assert.equal(validateGame(game), game)
+  for (const invalid of [{}, true, { target: 'equal', extra: 1 }, { target: 'forced' },
+    { target: 'equal', fill: '' }, { target: 'equal', fill: 'goal' }, { target: 'equal', fill: 'missing' }]) {
+    balance(invalid)
+    assert.throws(() => validateGame(game), /teamBalance/)
+  }
+  balance({ target: 'equal', fill: 'fillTo' })
+  const field = { id: 'fillTo', label: 'Fill', kind: 'number' as const, min: 0, max: 8, step: 2, default: 6 }
+  game.settings = [field]
+  assert.equal(validateGame(game), game)
+  for (const change of [{ min: -2 }, { step: 0.5 }, { default: 6.000000001 }]) {
+    game.settings = [{ ...field, ...change }]
+    assert.throws(() => validateGame(game), /teamBalance/)
+  }
+  game.settings = [{ ...game.playerSettings[0], id: 'fillTo' }]
+  assert.throws(() => validateGame(game), /teamBalance/)
+  game.settings = [field]
+  map.maxPlayers = 1
+  assert.throws(() => validateGame(game), /teamBalance/)
+})
+
 test('stepped settings accept decimal round-off but never silently round bad input', () => {
   const field: Setting = { kind: 'number', label: 'Gain', id: 'gain', min: -1, max: 1, step: 0.1, default: 0 }
   for (const v of [-1, -0.5, 0.1 + 0.2, 1]) assert.equal(accepts(field, v), true)

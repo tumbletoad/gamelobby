@@ -46,6 +46,20 @@ export function validateGame(source: unknown): GameDefinition {
     if (stats.length > statLimit) throw new Error(`Game and map share a limit of ${statLimit} stats for ${map.id}`)
     distinct('stat', stats)
     distinct('team', map.teams)
+    if (map.teamBalance) {
+      if (map.teams.length < 2 || map.teams.length > map.maxPlayers) {
+        throw new Error(`teamBalance needs at least two teams and a place for each on ${map.id}`)
+      }
+      const { fill } = map.teamBalance
+      if (fill) {
+        const field = source.settings.find(setting => setting.id === fill)
+        const count = field?.kind === 'number' && field.min >= 0 &&
+          [field.min, field.max, field.step, field.default].every(Number.isInteger)
+        if (!count && field?.kind !== 'toggle') {
+          throw new Error(`teamBalance.fill on ${map.id} must name a toggle or nonnegative integer game setting: ${fill}`)
+        }
+      }
+    }
     settings(map.settings)
   }
   return source
