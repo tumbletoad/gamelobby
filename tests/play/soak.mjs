@@ -138,6 +138,8 @@ async function joinParty(number) {
       if (event.type === 'state') {
         seat.id ??= event.selfId
         seat.room = event.room
+        // A later return request can clear the host's failure note.
+        if (seat.room.note) failed(new Error(name + ' ' + seat.room.note))
         if (seat.id !== event.selfId || (code && event.room.code !== code)) failed(new Error('Seat changed'))
       } else {
         try {
@@ -227,6 +229,7 @@ async function play(map, number) {
       } catch (error) { failed(error) }
     }
   }, 16)
+  let requestedReturn = false
   try {
     let next = 2500
     const limit = values.complete ? matchBudgetMs(match.mapSettings) : seconds * 1000
@@ -235,6 +238,7 @@ async function play(map, number) {
       const elapsed = performance.now() - started
       if (elapsed >= limit) {
         assert.ok(!values.complete, map.id + ' timed out at tick ' + host.net?.serverTick)
+        requestedReturn = true
         host.socket.send({ type: 'return' })
         break
       }
@@ -250,10 +254,10 @@ async function play(map, number) {
     for (const seat of seats) seat.game.dispose()
   }
   const result = host.room.result
+  if (!requestedReturn || result) assert.equal(result?.match.id, match.id, 'Unexpected return from ' + map.id)
   const playMs = Math.round(performance.now() - started)
   assert.ok(elapsedMs && peakBytes, 'Missing host resource samples')
   const kbps = key => Math.round(seats.reduce((total, s) => total + s.link.bytes[key], 0) * 8 / playMs)
-  if (values.complete) assert.equal(result?.match.id, match.id, host.room.note)
   for (const seat of seats) {
     assert.equal(seat.room.match, null)
     assert.deepEqual(seat.room.result, result)
