@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'preact/hooks'
 import { statColumns, type Settings } from '../../sdk/catalog'
 import type { Result, Room } from '../../shared/protocol'
 import type { State } from '../lobby'
@@ -29,27 +30,43 @@ export function Results({ state, result: { match, scores, teamScores, stats, com
   const teams = map?.teams ?? []
   const columns = stats && game && map ? statColumns(game, map) : []
   const ranked = contenders(match.players, computerPlayers).sort((a, b) => (scores[b.id] ?? 0) - (scores[a.id] ?? 0))
+  // Only the page knows whether these columns fit. If not, each player's numbers move below the name.
+  const box = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const node = box.current!
+    const fit = () => {
+      node.classList.remove('stacked')
+      node.classList.toggle('stacked', node.scrollWidth > node.clientWidth)
+    }
+    fit()
+    const watch = new ResizeObserver(fit)
+    watch.observe(node)
+    return () => watch.disconnect()
+  }, [match.id])
+  // A changed layout costs a table its meaning in some browsers, so the roles are written out.
   const row = (player: Contender) => (
-    <tr key={player.id} class={player.id === state.selfId ? 'self' : ''}>
-      <th scope="row" title={player.name}><div><span>{player.name}</span>{player.bot && <small> bot</small>}</div></th>
-      {columns.map(column => <td key={column.id}>{stats?.[player.id]?.[column.id] ?? 0}</td>)}
-      <td><b>{scores[player.id] ?? 0}</b></td>
+    <tr role="row" key={player.id} class={player.id === state.selfId ? 'self' : ''}>
+      <th role="rowheader" scope="row" title={player.name}><div><span>{player.name}</span>{player.bot && <small> bot</small>}</div></th>
+      {columns.map(column => <td role="cell" key={column.id} data-label={column.label}>{stats?.[player.id]?.[column.id] ?? 0}</td>)}
+      <td role="cell"><b>{scores[player.id] ?? 0}</b></td>
     </tr>
   )
   return (
-    <div class="scores" role="region" aria-label="Scores" tabIndex={0}>
-      <table>
-        <thead><tr><th scope="col">Player</th>{columns.map(column => <th scope="col" key={column.id}>{column.label}</th>)}<th scope="col">Score</th></tr></thead>
+    <div class="scores" ref={box}>
+      <table role="table" aria-label="Scores">
+        <thead role="rowgroup"><tr role="row">
+          {[{ id: ' player', label: 'Player' }, ...columns, { id: ' score', label: 'Score' }].map(({ id, label }) => <th role="columnheader" scope="col" key={id}>{label}</th>)}
+        </tr></thead>
         {teams.length ? teams.map(team => (
-          <tbody key={team.id}>
-            <tr class="team">
-              <th scope="rowgroup" title={team.name}><i class="swatch" style={{ background: team.color }} />{team.name}</th>
-              {columns.map(column => <td key={column.id} />)}
-              <td><b>{teamScores[team.id] ?? 0}</b></td>
+          <tbody role="rowgroup" key={team.id}>
+            <tr role="row" class="team">
+              <th role="rowheader" scope="rowgroup" title={team.name}><i class="swatch" style={{ background: team.color }} />{team.name}</th>
+              {columns.map(column => <td role="cell" key={column.id} />)}
+              <td role="cell"><b>{teamScores[team.id] ?? 0}</b></td>
             </tr>
             {ranked.filter(player => player.team === team.id).map(row)}
           </tbody>
-        )) : <tbody>{ranked.map(row)}</tbody>}
+        )) : <tbody role="rowgroup">{ranked.map(row)}</tbody>}
       </table>
     </div>
   )

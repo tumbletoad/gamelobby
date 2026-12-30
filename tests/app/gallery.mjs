@@ -92,8 +92,16 @@ function measure() {
     }
   }
   for (const scroller of scrollers) scroller.scrollTop = 0
+  // Every number of a result is on the page, with its whole heading.
+  for (const cell of scope.querySelectorAll('.scores :is(th, td)')) {
+    const box = cell.getBoundingClientRect(), frame = cell.closest('.scores').getBoundingClientRect()
+    if (cell.checkVisibility() && !cell.closest('.stacked thead') && (box.right > frame.right + 1 || box.left < frame.left - 1 ||
+      (!cell.matches('[scope^=row]') && cell.scrollWidth > cell.clientWidth + 1))) lost.push('the result ' + cell.textContent)
+  }
+  const ends = [...scope.querySelectorAll('.scores tbody td:last-child')].map(cell => cell.getBoundingClientRect().right)
+  if (ends.length && Math.max(...ends) < scope.querySelector('.scores').getBoundingClientRect().right - 12) lost.push('the scores at the edge')
   // Whoever returns from a round sees that there is a result without scrolling.
-  const table = document.querySelector('.scores thead'), footer = document.querySelector('.launch')
+  const table = document.querySelector('.stacked tbody tr, .scores:not(.stacked) thead'), footer = document.querySelector('.launch')
   if (table && footer && table.getBoundingClientRect().bottom > footer.getBoundingClientRect().top + 1) lost.push('the result without scrolling')
   const content = document.querySelector('.scroll, .loading') ?? document.documentElement
   return { art, lost, wide: content.scrollWidth - content.clientWidth }
@@ -101,7 +109,9 @@ function measure() {
 
 const sizes = { desktop: [1280, 800], minimum: [720, 540], wide: [2560, 1300], phone: [390, 844],
   // 1280 by 720 at 200% zoom
-  zoomed: [640, 360] }
+  zoomed: [640, 360],
+  // Two columns with little room, only for tables.
+  laptop: [960, 640] }
 const browser = await launch()
 const faults = []
 try {
@@ -114,6 +124,7 @@ try {
     const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme })
     page.on('pageerror', error => faults.push(`${size}: ${error.message}`))
     for (const name of names) {
+      if (size === 'laptop' && !name.startsWith('results')) continue
       // Some states have a second view behind a button.
       const second = { 'party-teams': 'Change map', 'party-shelf': 'Change map', 'match-names': 'Leave', 'match-four': 'Leave', 'match-bots': 'End match', 'match-duel': 'End match', 'match-unsaved': 'Preferences', 'match-internet': 'Preferences' }[name]
       for (const press of second ? ['', second] : ['']) {

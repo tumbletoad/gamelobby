@@ -36,16 +36,17 @@ export const catalog: Catalog = {
         ['ram', 'Ram', 'KeyE'], ['next', 'Next weapon', 'WheelDown'], ['previous', 'Previous weapon', 'WheelUp'], ['board', 'Show scores', 'Tab']] as const).map(([id, label, key]) => ({ id, label, kind: 'key' as const, default: key }))
     ],
     inputs: ['keyboard-mouse'],
-    stats: [{ id: 'kills', label: 'Kills' }, { id: 'deaths', label: 'Deaths' }, { id: 'accuracy', label: 'Hit %' }],
+    stats: [{ id: 'kills', label: 'Kills' }, { id: 'deaths', label: 'Deaths' }, { id: 'damage', label: 'Damage' }, { id: 'accuracy', label: 'Accuracy %' }],
     maps: [
       { id: 'sluice', name: 'Sluice', format: 'Two teams', minPlayers: 1, maxPlayers: 8, bytes: 21_300_000,
         description: 'Work the gates of a tidal lock. Your water level is your score.', image: scene('#b9d3d2', '#4f8a8b', '#1f4a50'),
-        stats: [{ id: 'turns', label: 'Gate turns' }, { id: 'held', label: 'Time held' }],
+        stats: [{ id: 'turns', label: 'Winch turns' }],
         teams: [{ id: 'ebb', name: 'Ebb', color: '#d9772b' }, { id: 'flood', name: 'Flood', color: '#2b7fc4' }],
         settings: [
           { id: 'minutes', label: 'Time limit', kind: 'number', default: 10, min: 5, max: 20, step: 1, unit: 'min' },
           { id: 'tide', label: 'Turning tide', description: 'The lock changes direction halfway.', kind: 'toggle', default: true }] },
       { id: 'heliostat', name: 'Heliostat', format: 'Free for all', minPlayers: 1, maxPlayers: 8, bytes: 24_900_000,
+        stats: [{ id: 'held', label: 'Light seconds' }],
         description: 'A shaft of sunlight sweeps a solar furnace. Hold the light and keep out of the focus.', image: scene('#ead7ae', '#bf8f55', '#5b3b27'),
         teams: [], settings: [{ id: 'limit', label: 'Score limit', kind: 'number', default: 25, min: 10, max: 50, step: 5 }] }
     ]
@@ -71,7 +72,7 @@ const matchOf = ({ players, hostId, gameId, mapId, gameSettings, mapSettings }: 
   ({ id: '6d1f3f0c-0b51-4c39-8a0e-000000000001', hostId, players, gameId, mapId, gameSettings, mapSettings })
 
 const scores = { p0: 14, p1: 19, p2: 7, p3: 11 }
-const stats = Object.fromEntries(Object.entries(scores).map(([id, n]) => [id, { kills: n, deaths: 20 - n, accuracy: 20 + n, turns: n % 5, held: n * 9 }]))
+const stats = Object.fromEntries(Object.entries(scores).map(([id, n]) => [id, { kills: n, deaths: 20 - n, damage: n * 137, accuracy: 20 + n, turns: n % 5, held: n * 9 }]))
 
 const alone: State = {
   catalog, page: 'games', link: 'offline', room: null, selfId: '', invited: '', inviteUrl: '', hosting: false, problem: '', progress: 0, saving: null, interrupted: false,
