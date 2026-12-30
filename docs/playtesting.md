@@ -8,6 +8,12 @@ Record both Git revisions, the catalog revision in `dist/catalog.json`, OS, brow
 
 Run `npm run setup` with the lobby and Arena checkouts side by side. Use `npm run setup:desktop` for the packaged app. Check the browser host and the packaged app separately. A packaged copy contains a fixed release. Rebuilding the browser host alone can leave it on a different revision.
 
+### Check a change across repositories
+
+The `party` job in each repository checks out the other project at a fixed commit. Both projects keep this job in [`.github/workflows/test.yml`](../.github/workflows/test.yml). To repeat a job, check out its companion at the listed `ref`, run `npm run setup` in GameLobby and then run `npm run test:soak -- --players=4 --seconds=10`. The Arena job also runs `node tools/shaders.mjs --map all --check` in Arena.
+
+For a change to both projects, test the pair together first. Make both reviewed commits available and update the companion references to the versions you tested. A green short run checks startup, connection recovery and a change of party host. Play complete rounds on the actual devices before sharing a new build.
+
 ### Check a packaged Windows host
 
 On Windows x64, run this from the GameLobby checkout with a matching Arena build. The example uses the desktop package with the optional high-resolution timer.

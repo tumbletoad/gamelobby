@@ -3,7 +3,7 @@ name: Test GameLobby
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, 'playtest/**']
 
 permissions:
   contents: read
@@ -38,3 +38,28 @@ jobs:
         run: |
           npm ci --ignore-scripts
           node node_modules/typescript/bin/tsc --noEmit
+
+  party:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: gamelobby
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tumbletoad/gamelobby-arena
+          ref: 836efd6767fc6161e6462d33a301ff6f21c2d78d
+          path: gamelobby-arena
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Build and test Arena with GameLobby
+        working-directory: gamelobby
+        run: npm run setup
+      - name: Play a short round on each map and recover a lost connection
+        working-directory: gamelobby
+        run: npm run test:soak -- --players=4 --seconds=10
