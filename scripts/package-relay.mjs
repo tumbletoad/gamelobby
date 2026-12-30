@@ -11,11 +11,10 @@ await mkdir(folder, { recursive: true })
 if (await realpath(folder) !== folder) throw new Error('Expected a local output directory')
 const temp = await mkdtemp(join(folder, '.building-'))
 try {
-  const { revision } = await stageRelay(temp, resolve(values.dist))
+  const { revision } = await stageRelay(temp, resolve(values.dist), console.log)
   const release = join(folder, revision.slice(0, 12) + '-' + temp.slice(-6))
   await rename(temp, release)
   console.log('Relay bundle:', release)
-  console.log('Catalog revision:', revision)
 } catch (error) {
   if (dirname(await realpath(temp)) === folder) await rm(temp, { recursive: true, force: true })
   throw error

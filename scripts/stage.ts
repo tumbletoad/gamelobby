@@ -34,6 +34,22 @@ export function processDigests({ server, worker, relay }: Awaited<ReturnType<typ
 
 export const releaseId = (manifest: string | Buffer) => digest(manifest).replaceAll('+', '-').replaceAll('/', '_')
 
+/** Inputs that can change the game package without changing any lobby executable.
+ * Paths and line endings are the same in a Windows checkout and a Unix archive.
+ */
+export async function packagingDigest() {
+  const inputs = [
+    'scripts/bootstrap.js', 'scripts/build.mjs', 'scripts/manifest.ts', 'scripts/package.ts',
+    'scripts/site.ts', 'scripts/stage.ts', 'shared/package.ts', 'sdk/authority.ts',
+    'sdk/catalog.ts', 'sdk/connect.ts', 'sdk/game.schema.json', 'sdk/index.ts', 'sdk/package.json'
+  ]
+  const parts = await Promise.all(inputs.map(async path => {
+    const text = await readFile(join(root, path), 'utf8')
+    return [path, digest(text.replaceAll('\r\n', '\n'))]
+  }))
+  return digest(JSON.stringify(parts))
+}
+
 export async function bundleWeb() {
   const web = await build({ ...shared, entryPoints: ['web/main.ts'], outfile: 'dist/app.js', target: 'es2022',
     write: false, banner: { js: await license('preact') } })
@@ -51,7 +67,8 @@ export async function bundleWeb() {
 export async function stage(out: string, registrations: { id: string; root: string }[]) {
   const site = new Site(out)
   await mkdir(out, { recursive: true })
-  const [{ html, application, styles }, processes] = await Promise.all([bundleWeb(), bundleNode()])
+  const [{ html, application, styles }, processes, packaging] =
+    await Promise.all([bundleWeb(), bundleNode(), packagingDigest()])
   await writeFile(join(out, 'server.mjs'), processes.server)
   await writeFile(join(out, 'worker.mjs'), processes.worker)
   await site.write('/', 'text/html', html)
@@ -70,9 +87,10 @@ export async function stage(out: string, registrations: { id: string; root: stri
     packages.push({ revision, authority: digest(authority) })
   }
   await site.write('/cores.json', 'application/json', JSON.stringify(cores))
+  if (packaging !== await packagingDigest()) throw new Error('Packaging sources changed. Run the build again.')
   // Both desktop and operator exports must come from the same complete release.
   const release = JSON.stringify({
-    protocolVersion, application: digest(application('')), processes: processDigests(processes),
+    protocolVersion, packaging, application: digest(application('')), processes: processDigests(processes),
     games: digest(JSON.stringify(games)), routes: site.revision(), packages
   })
   const revision = releaseId(release)

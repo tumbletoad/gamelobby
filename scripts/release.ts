@@ -5,18 +5,34 @@ import { protocolVersion, packageLimit, type Catalog } from '../sdk/catalog'
 import type { Route } from '../server/assets'
 import { claimBuild } from '../shared/build'
 import { digest, fileIndex, routeDigest } from './site'
-import { bundleNode, bundleWeb, processDigests, releaseId } from './stage'
+import { bundleNode, bundleWeb, packagingDigest, processDigests, releaseId } from './stage'
 
 type Target = 'desktop' | 'relay'
+type Report = (line: string) => void
 
-function rebuild() {
-  return new Error('Rebuild GameLobby with npm run build in the repository root before packaging.')
+function rebuild(detail = '', cause?: unknown) {
+  const action = 'Rebuild GameLobby with npm run build in the repository root before packaging.'
+  return new Error(detail ? detail + '. ' + action : action, { cause })
 }
 
 async function read(path: string, limit = packageLimit) {
-  const stat = await lstat(path)
-  if (!stat.isFile() || stat.size > limit) throw new Error('Invalid release file: ' + path)
-  return readFile(path)
+  try {
+    const stat = await lstat(path)
+    if (!stat.isFile() || stat.size > limit) throw new Error('Invalid release file')
+    return await readFile(path)
+  } catch (error) {
+    throw rebuild('Could not read ' + path, error)
+  }
+}
+
+function metadata(bytes: Buffer) {
+  try {
+    const value = JSON.parse(bytes.toString('utf8'))
+    if (value && typeof value === 'object' && !Array.isArray(value)) return value
+  } catch (error) {
+    throw rebuild('Incomplete release metadata', error)
+  }
+  throw rebuild('Invalid release metadata')
 }
 
 async function put(out: string, file: string, bytes: Uint8Array) {
@@ -27,23 +43,28 @@ async function put(out: string, file: string, bytes: Uint8Array) {
 
 /** Recompile from this checkout so a new host, preload or operator cannot ship with an old lobby. */
 async function checkModules(target: Target, out: string, dist: string, catalog: Catalog) {
-  const manifest = await read(join(dist, 'release.json')).catch(() => { throw rebuild() })
+  const manifest = await read(join(dist, 'release.json'))
   if (releaseId(manifest) !== catalog.revision) throw rebuild()
-  const release = JSON.parse(manifest.toString('utf8'))
+  const release = metadata(manifest)
   if (release.protocolVersion !== protocolVersion || !release.routes || !release.games ||
       !release.processes || !Array.isArray(release.packages) || release.packages.length !== catalog.games.length) throw rebuild()
   if (release.games !== digest(JSON.stringify(catalog.games))) throw new Error('Different catalogs in release')
-  const [compiled, web] = await Promise.all([bundleNode(), bundleWeb()])
+  const [compiled, web, packaging] = await Promise.all([bundleNode(), bundleWeb(), packagingDigest()])
+  if (release.packaging !== packaging) {
+    throw new Error('The game packager, loader or SDK changed. Rebuild GameLobby and its games with npm run setup in the repository root.')
+  }
   if (release.application !== digest(web.application(''))) throw rebuild()
   const current = processDigests(compiled)
   for (const name of ['server', 'worker', 'relay'] as const) {
     if (release.processes[name] !== current[name]) throw rebuild()
     if (name !== 'relay' && digest(await read(join(dist, name + '.mjs'))) !== current[name]) throw rebuild()
   }
+  const authorities: string[] = []
   for (const [i, game] of release.packages.entries()) {
     const file = 'game-' + i + '.mjs'
     const content = await read(join(dist, file), Infinity)
-    if (digest(content) !== game.authority) throw rebuild()
+    if (digest(content) !== game?.authority) throw rebuild()
+    authorities.push(game.authority)
     if (target === 'desktop') await put(out, file, content)
   }
   if (target === 'desktop') {
@@ -53,37 +74,44 @@ async function checkModules(target: Target, out: string, dist: string, catalog: 
   } else {
     await put(out, 'relay.mjs', compiled.relay)
   }
-  return { web, routes: release.routes }
+  return { web, routes: release.routes, authorities }
 }
 
-async function copyRelease(target: Target, out: string, dist: string) {
+async function copyRelease(target: Target, out: string, dist: string, log?: Report) {
   const unlock = claimBuild(dist, 'host')
   try {
     await mkdir(out, { recursive: true })
     if (!(await lstat(out)).isDirectory() || (await readdir(out)).length) {
       throw new Error('A release needs a new, empty directory')
     }
-    const manifest = await read(join(dist, 'catalog.json')).catch(() => { throw rebuild() })
-    const catalog: Catalog = JSON.parse(manifest.toString('utf8'))
-    if (catalog.protocolVersion !== protocolVersion || !/^[\w-]{64}$/.test(catalog.revision)) throw rebuild()
-    const { web, routes: expected } = await checkModules(target, out, dist, catalog)
+    const manifest = await read(join(dist, 'catalog.json'))
+    const catalog: Catalog = metadata(manifest)
+    if (catalog.protocolVersion !== protocolVersion || !/^[\w-]{64}$/.test(catalog.revision) ||
+        !Array.isArray(catalog.games) || !catalog.games.length) throw rebuild()
+    const { web, routes: expected, authorities } = await checkModules(target, out, dist, catalog)
     const table = await read(join(dist, 'routes.json'))
-    const routes: Record<string, Route> = JSON.parse(table.toString('utf8'))
-    if (!(await lstat(join(dist, 'site'))).isDirectory()) throw new Error('Expected a local site directory')
+    const routes: Record<string, Route> = metadata(table)
+    const site = await lstat(join(dist, 'site')).catch(() => null)
+    if (!site?.isDirectory()) throw rebuild('Expected a local site directory')
     for (const path of ['/', '/app.js', '/app.css', '/catalog.json', '/cores.json', '/files.json']) {
-      if (!Object.hasOwn(routes, path)) throw new Error('Incomplete release: ' + path)
+      if (!Object.hasOwn(routes, path)) throw rebuild('Incomplete release: ' + path)
     }
     await mkdir(join(out, 'site'))
     const written = new Set<string>()
     for (const [path, route] of Object.entries(routes)) {
-      if (!/^site\/[\w-]{64}(?:\.gz)?$/.test(route.file) ||
+      if (!route || !/^site\/[\w-]{64}(?:\.gz)?$/.test(route.file) ||
           !Number.isSafeInteger(route.bytes) || route.bytes < 0 || route.bytes > packageLimit) {
-        throw new Error('Invalid release route: ' + path)
+        throw rebuild('Invalid release route: ' + path)
       }
       const raw = await read(join(dist, route.file))
-      const bytes = route.gzip ? gunzipSync(raw, { maxOutputLength: Math.max(1, route.bytes) }) : raw
+      let bytes: Buffer
+      try {
+        bytes = route.gzip ? gunzipSync(raw, { maxOutputLength: Math.max(1, route.bytes) }) : raw
+      } catch (error) {
+        throw rebuild('Damaged release file: ' + path, error)
+      }
       if (raw.length !== route.stored || bytes.length !== route.bytes ||
-          route.file !== 'site/' + releaseId(bytes) + (route.gzip ? '.gz' : '')) throw new Error('Damaged release file: ' + path)
+          route.file !== 'site/' + releaseId(bytes) + (route.gzip ? '.gz' : '')) throw rebuild('Damaged release file: ' + path)
       if (path === '/' && !bytes.equals(web.html)) throw rebuild()
       if (path === '/app.css' && !bytes.equals(web.styles)) throw rebuild()
       if (path === '/app.js' && !bytes.equals(Buffer.from(web.application(catalog.revision)))) {
@@ -98,6 +126,10 @@ async function copyRelease(target: Target, out: string, dist: string) {
     if (routeDigest(Object.entries(routes)) !== expected) throw rebuild()
     await put(out, 'catalog.json', manifest)
     await put(out, 'routes.json', table)
+    log?.('Catalog revision: ' + catalog.revision)
+    for (const [i, game] of catalog.games.entries()) {
+      log?.(`${game.id} ${game.version}   authority SHA-384 ${authorities[i]}`)
+    }
     return catalog
   } finally {
     unlock?.()
@@ -105,11 +137,11 @@ async function copyRelease(target: Target, out: string, dist: string) {
 }
 
 /** A desktop runs the host, worker and reviewed simulations locally. */
-export function stageDesktop(out: string, dist: string) {
-  return copyRelease('desktop', out, dist)
+export function stageDesktop(out: string, dist: string, log?: Report) {
+  return copyRelease('desktop', out, dist, log)
 }
 
 /** An operator gets the public routes and its own process only. */
-export function stageRelay(out: string, dist: string) {
-  return copyRelease('relay', out, dist)
+export function stageRelay(out: string, dist: string, log?: Report) {
+  return copyRelease('relay', out, dist, log)
 }

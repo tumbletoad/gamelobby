@@ -19,7 +19,11 @@ test('operator packaging requires the same relay, host, worker and game modules'
   const path = join(dist, 'release.json')
   const manifest = await readFile(path, 'utf8')
   assert.equal(releaseId(manifest), catalog.revision)
-  assert.deepEqual(await stageRelay(out, dist), catalog)
+  const report: string[] = []
+  assert.deepEqual(await stageRelay(out, dist, line => report.push(line)), catalog)
+  assert.ok(report.some(line => line.includes(catalog.revision)))
+  assert.ok(report.some(line => line.includes(catalog.games[0].version) &&
+    line.includes(JSON.parse(manifest).packages[0].authority)))
   assert.deepEqual((await readdir(out)).sort(), ['catalog.json', 'relay.mjs', 'routes.json', 'site'])
   const relay = await readFile(join(out, 'relay.mjs'))
   assert.equal(digest(relay), JSON.parse(manifest).processes.relay)
@@ -38,6 +42,36 @@ test('operator packaging requires the same relay, host, worker and game modules'
   const revision = releaseId(JSON.stringify(previous))
   await writeFile(join(dist, 'catalog.json'), JSON.stringify({ ...catalog, revision }))
   await assert.rejects(stageRelay(join(root, 'old-relay'), dist), /Rebuild GameLobby/)
+})
+
+test('both exporters explain how to recover from incomplete releases and an old loader', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'gamelobby-incomplete-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const dist = join(root, 'dist')
+  const catalog = await stage(dist, [await makeFixture(join(root, 'game'))])
+  const routes = JSON.parse(await readFile(join(dist, 'routes.json'), 'utf8'))
+  let count = 0
+  for (const file of ['worker.mjs', 'game-0.mjs', 'catalog.json', 'routes.json', routes['/app.js'].file]) {
+    const path = join(dist, file)
+    const original = await readFile(path)
+    for (const pack of [stageRelay, stageDesktop]) {
+      await rm(path)
+      await assert.rejects(pack(join(root, String(++count)), dist), /Rebuild GameLobby/)
+      await writeFile(path, original.subarray(0, 3))
+      await assert.rejects(pack(join(root, String(++count)), dist), /Rebuild GameLobby/)
+      await writeFile(path, original)
+    }
+  }
+  const path = join(dist, 'release.json')
+  const release = JSON.parse(await readFile(path, 'utf8'))
+  assert.match(release.packaging, /^[a-zA-Z0-9+/]{64}$/)
+  release.packaging = digest('older packaging inputs')
+  const revision = releaseId(JSON.stringify(release))
+  await writeFile(path, JSON.stringify(release))
+  await writeFile(join(dist, 'catalog.json'), JSON.stringify({ ...catalog, revision }))
+  for (const pack of [stageRelay, stageDesktop]) {
+    await assert.rejects(pack(join(root, String(++count)), dist), /loader or SDK/)
+  }
 })
 
 test('a desktop export from the desktop folder gets a complete host with only registered files', async t => {
