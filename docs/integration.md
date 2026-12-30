@@ -157,6 +157,14 @@ The package provides TypeScript source. Use a bundler that resolves [package imp
 5. Send commands with `session.send(bytes)`. Only the host simulation can publish game state. Incoming `onMessage(sender, bytes)` identifies it as `'server'`. The lobby owns the network connection, including short interruptions.
 6. The simulation publishes the result. GameLobby removes the frame, stops the worker and shows the scores in the same party. Rematching creates another match ID. After the start, `session.failed()` or an uncaught script error closes the affected frame. That player can still see the result and everyone else can finish. Ending the whole round early returns the party without inventing a winner.
 
+### Report preparation
+
+If you can count the work left before the first frame, call `session.progress(completed / total)` as you finish each batch. Use a finite fraction from 0 to 1. Skip the call if there is no useful measure. Give the browser time to draw between batches of heavy work. GameLobby already measures downloads. It waits until the files pass verification to show the latest preparation report, even when preparation starts early.
+
+The SDK rounds down to whole percentages and ignores repeats, steps backwards and values outside the range. Only 1 reports 100%. The lobby sends the party at most one preparation report per second from your device. Once the files are verified, new milestones refresh the idle timeout. They never extend the ten-minute limit. At 100% the lobby shows **Almost ready** until you call `session.ready()`. Progress cannot start a match.
+
+### During play
+
 The game receives keyboard focus at the start and when the player closes Preferences during play. A shooter still needs an explicit click to capture the mouse. Catch errors when an optional feature is unavailable and provide a fallback. Report a fatal error with `session.failed()`. Avoid putting player names or secrets into exceptions.
 
 The loader verifies SHA-384 digests even when reusing local files. Files are stored by content in IndexedDB when possible. A later launch can remove files absent from the host's current inventory. Browsers can [evict site data](https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria). Blocked or full storage falls back to memory.

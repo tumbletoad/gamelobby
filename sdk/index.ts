@@ -11,6 +11,8 @@ export interface GameSession {
   onLocalSettings(callback: (settings: Settings) => void): void
   /** Read an asset relative to this game's core or the selected map. */
   asset(pkg: 'core' | 'map', path: string): Promise<ArrayBuffer>
+  /** Optional. Report a fraction of real preparation work from 0 to 1. Only ready() admits the player. */
+  progress(fraction: number): void
   ready(): void
   /** Abort loading for the party, or report a local interruption once play has started. */
   failed(): void

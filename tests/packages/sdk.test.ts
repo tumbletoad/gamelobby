@@ -19,6 +19,7 @@ test('strict games can import the SDK without the lobby compiler settings or a D
       const session: GameSession = await connect()
       document.title = session.match.gameId + protocolVersion
       session.onStart(() => session.send(Uint8Array.of(1)))
+      session.progress(0.5)
       session.ready()
     }
     void play()
@@ -48,4 +49,38 @@ test('strict games can import the SDK without the lobby compiler settings or a D
   const result = await build({ entryPoints: [client], platform: 'browser', format: 'iife', bundle: true, write: false })
   new Script(result.outputFiles[0].text)
   assert.match(result.outputFiles[0].text, /gamelobby:connect:2/)
+})
+
+test('measured preparation sends only increasing percentages and stops after ready or failure', async t => {
+  const bundle = await build({ entryPoints: ['sdk/index.ts'], platform: 'browser', format: 'iife',
+    globalName: 'sdk', bundle: true, write: false })
+  const code = new Script(bundle.outputFiles[0].text + '\nsdk.connect()')
+  for (const end of ['ready', 'failed', 'complete'] as const) {
+    const reports: number[] = []
+    let finished!: () => void
+    const done = new Promise<void>(resolve => { finished = resolve })
+    const parent = {
+      postMessage(_hello: string, _origin: string, [port]: MessagePort[]) {
+        t.after(() => port.close())
+        port.onmessage = ({ data }) => {
+          if (data.type === 'preparing') reports.push(data.percent)
+          if (data.type === 'data') { port.close(); finished() }
+        }
+        port.postMessage({ type: 'init', selfId: 'player', match: {}, localSettings: {}, assets: {} })
+      }
+    }
+    const session = await code.runInNewContext({
+      window: {}, parent, document: new EventTarget(), MessageChannel, setTimeout, clearTimeout
+    })
+    for (const fraction of [null, '0', NaN, -1, 0, 0, 0.29, 0.2999, 0.3, 0.2, 0.3, 1.1, Infinity, 0.99999]) {
+      session.progress(fraction)
+    }
+    if (end === 'complete') session.progress(1)
+    session[end === 'failed' ? 'failed' : 'ready']()
+    session.progress(1)
+    // Wait for the port to deliver every earlier message in order.
+    session.send(Uint8Array.of(1))
+    await done
+    assert.deepEqual(reports, end === 'complete' ? [0, 29, 30, 99, 100] : [0, 29, 30, 99])
+  }
 })

@@ -10,6 +10,7 @@ export type LoadFailure = 'download' | 'verification' | 'timeout' | 'startup'
 interface FrameOptions {
   title?: string
   onProgress?: (fraction: number) => void
+  onPreparation?: (fraction: number) => void
   onLoadFailure?: (reason: LoadFailure) => void
   onInterrupted?: () => void
 }
@@ -45,14 +46,21 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
   let started = false
   let failed = false
   let lastReport = performance.now()
+  let preparation = -1
+  let nextPreparation = 0
+  let pending: ReturnType<typeof setTimeout> | undefined
   const timeout = () => fail('timeout')
   let idle = setTimeout(timeout, loadingIdleMs)
   const limit = setTimeout(timeout, loadingLimitMs)
 
-  function progress(fraction: number) {
-    if (loading.signal.aborted || ready) return
+  function advanced() {
     clearTimeout(idle)
     idle = setTimeout(timeout, loadingIdleMs)
+  }
+
+  function progress(fraction: number) {
+    if (loading.signal.aborted || ready) return
+    advanced()
     options.onProgress?.(fraction)
     const now = performance.now()
     if (now - lastReport >= 2000 || fraction === 1) {
@@ -61,7 +69,27 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
     }
   }
 
+  function publish() {
+    pending = undefined
+    if (prepared || loading.signal.aborted) return
+    nextPreparation = performance.now() + 1000
+    send({ type: 'preparing', matchId, percent: preparation })
+  }
+
+  // With loadLast a scene may be half built while files are still arriving.
+  // Show the latest local measurement only once everything has been verified.
+  function showPreparation() {
+    if (!verified || prepared || preparation < 0 || loading.signal.aborted) return
+    advanced()
+    options.onPreparation?.(preparation / 100)
+    if (pending !== undefined) return
+    const wait = nextPreparation - performance.now()
+    if (wait <= 0) publish()
+    else pending = setTimeout(publish, wait)
+  }
+
   function stopTimers() {
+    clearTimeout(pending)
     clearTimeout(idle)
     clearTimeout(limit)
   }
@@ -98,7 +126,12 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
     if (loading.signal.aborted || !data || typeof data !== 'object') return
     if (started && data.type === 'capture') capture(data.active === true)
     else if (data.type === 'failed') fail()
-    else if (data.type === 'ready' && !ready) {
+    else if (data.type === 'preparing' && !prepared) {
+      const percent = data.percent
+      if (!Number.isInteger(percent) || percent <= preparation || percent > 100) return
+      preparation = percent
+      showPreparation()
+    } else if (data.type === 'ready' && !ready) {
       prepared = true
       admit()
     } else if (started && data.type === 'data' && data.payload instanceof Uint8Array &&
@@ -121,6 +154,7 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
       void download(match, loading.signal, progress, open).then(result => {
         if (loading.signal.aborted) return
         verified = true
+        showPreparation()
         // Before the SDK connects, the original maps still receive every verified file.
         if (!result.extra) open(result.scripts, result.assets)
         else port?.postMessage({ type: 'assets', assets: result.extra })

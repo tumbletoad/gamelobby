@@ -28,6 +28,7 @@ export function connect(): Promise<GameSession> {
     port.onmessage = ({ data }: MessageEvent<Delivery>) => {
       if (data.type === 'init' && !session) {
         clearTimeout(timeout)
+        let preparation = -1
         const rest = data.preparing ? new Promise<Assets>(resolve => { supply = resolve }) : undefined
         document.addEventListener('pointerlockchange', () => {
           port.postMessage({ type: 'capture', active: !!document.pointerLockElement })
@@ -49,8 +50,16 @@ export function connect(): Promise<GameSession> {
             // A decoder may transfer the buffer to a worker. Blobs survive repeated reads.
             return blob.arrayBuffer()
           },
-          ready: () => port.postMessage({ type: 'ready' }),
-          failed: () => port.postMessage({ type: 'failed' }),
+          progress(fraction) {
+            if (!Number.isFinite(fraction) || fraction < 0 || fraction > 1) return
+            // A game may tick once per texture or shader. Send each percentage at most once.
+            const percent = fraction === 1 ? 100 : Math.min(99, Math.floor((fraction + Number.EPSILON) * 100))
+            if (percent <= preparation) return
+            preparation = percent
+            port.postMessage({ type: 'preparing', percent })
+          },
+          ready() { preparation = 100; port.postMessage({ type: 'ready' }) },
+          failed() { preparation = 100; port.postMessage({ type: 'failed' }) },
           onStart: fn => { start = fn },
           send(value) {
             // Games often reuse a large scratch buffer. Only copy the visible
