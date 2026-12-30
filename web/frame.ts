@@ -83,7 +83,7 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
     else if (data.type === 'ready' && !ready) {
       ready = true
       stopTimers()
-      loader?.close()
+      // The bootstrap still reports an uncaught runtime error or a lost document.
       send({ type: 'ready', matchId })
     } else if (started && data.type === 'data' && data.payload instanceof Uint8Array &&
         data.payload.byteLength > 0 && data.payload.byteLength <= inputLimit) {

@@ -87,6 +87,8 @@ async function play(game, map, action, changeVolume = false) {
     await page.getByRole('spinbutton', { name: 'Volume' }).press('ArrowUp')
     await frame.waitForFunction(() => JSON.parse(document.body.dataset.local).volume === 0.6)
     await button('Close').click()
+    // The lobby restores focus on the next task for Firefox keyboard handlers.
+    await page.waitForFunction(() => document.activeElement?.tagName === 'IFRAME')
     await page.keyboard.press('Space')
     await frame.waitForFunction(() => document.body.dataset.key === 'Space')
     if (!pointerAvailable) {
@@ -245,8 +247,16 @@ async function exercise(url, secure) {
     await button('Rematch').waitFor()
     await page.getByRole('heading', { name: 'Sol wins' }).waitFor()
     assert.equal(await page.getByText(/stopped on this device/).count(), 0)
+    await button('Rematch').click()
+    await other.frameLocator('iframe').locator('body[data-started=true] #crash').click()
+    await other.getByRole('alert').filter({ hasText: 'The game stopped on this device.' }).waitFor()
+    assert.equal(await other.locator('iframe').count(), 0)
+    const hostTap = page.frameLocator('iframe').locator('body[data-started=true] #tap')
+    for (let i = 0; i < 3; i++) await hostTap.click()
+    await other.getByRole('heading', { name: 'Piper wins' }).waitFor()
+    assert.equal(await other.getByText(/stopped on this device/).count(), 0)
     assert.deepEqual(faults, [])
-    console.log('PASS  One device stopped and stayed for the other player’s result.')
+    console.log('PASS  Explicit and uncaught game failures stayed local. Both players saw the result.')
   } finally { await other.close() }
   await page.close()
 }

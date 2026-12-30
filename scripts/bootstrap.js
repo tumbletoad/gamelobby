@@ -2,12 +2,21 @@
 // the exact bytes of this bootstrap, the game core and the selected map.
 {
   const { port1: loader, port2 } = new MessageChannel()
-  const fail = () => loader.postMessage('failed')
+  let stopped = false
+  const fail = () => {
+    if (stopped) return
+    stopped = true
+    loader.postMessage('failed')
+  }
+  // Give the game a chance to handle an optional feature failing. Send the
+  // lobby a single status, never an exception message or a stack trace.
+  const unhandled = event => setTimeout(() => { if (!event.defaultPrevented) fail() }, 0)
   loader.onmessage = ({ data: scripts }) => {
     loader.onmessage = null
     addEventListener('securitypolicyviolation', fail, { once: true })
-    addEventListener('error', fail, { once: true })
-    addEventListener('unhandledrejection', fail, { once: true })
+    addEventListener('error', unhandled)
+    addEventListener('unhandledrejection', unhandled)
+    addEventListener('pagehide', fail, { once: true })
     for (const source of scripts) {
       const script = document.createElement('script')
       script.textContent = source
