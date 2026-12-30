@@ -206,6 +206,7 @@ export class Party {
     switch (event.type) {
       case 'online':
         if (!validRoundInfo(event, match, map)) {
+          this.host.warn(match, 'roster')
           this.reset('The game returned invalid round information.')
           break
         }
@@ -226,7 +227,10 @@ export class Party {
         return
       }
       case 'update':
-        if (!validScores(event.scores, scoreRoster(match, room)) || !validScores(event.teamScores, map.teams)) return
+        if (!validScores(event.scores, scoreRoster(match, room)) || !validScores(event.teamScores, map.teams)) {
+          this.host.warn(match, 'scores')
+          return
+        }
         room.scores = event.scores
         room.teamScores = event.teamScores
         break
@@ -237,10 +241,16 @@ export class Party {
         if (validResult(result, game, map)) {
           this.reset('')
           room.result = result
-        } else this.reset('The game returned an invalid result.')
+        } else {
+          this.host.warn(match, 'result')
+          this.reset('The game returned an invalid result.')
+        }
         break
       }
-      case 'failed': this.reset('The game stopped unexpectedly. The party is still here.'); break
+      case 'failed':
+        this.host.warn(match, event.operation, event.tick)
+        this.reset('The game stopped unexpectedly. The party is still here.')
+        break
       case 'alive': return
     }
     this.broadcast()

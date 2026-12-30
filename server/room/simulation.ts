@@ -7,9 +7,12 @@ export type Request =
   | { type: 'input'; id: string; payload: Uint8Array; rttMs: number }
   | { type: 'disconnect' | 'reconnect'; id: string }
 
+export type Failure = Request['type'] | 'startup' | 'tick' | 'worker' | 'timeout'
+
 export type Report =
   | ({ type: 'online' } & RoundInfo)
-  | { type: 'alive' | 'failed' }
+  | { type: 'alive' }
+  | { type: 'failed'; operation: Failure; tick?: number }
   | { type: 'data'; payload: Uint8Array; playerId?: string }
   | { type: 'update'; scores: Scores; teamScores: Scores }
   | { type: 'finish'; scores: Scores; teamScores: Scores; winner: string | null; stats?: Record<string, Scores> }
@@ -50,7 +53,8 @@ export function simulation(factory: AuthorityFactory, match: Match, emit: Report
   })
   // Both host transports clone synchronously, before the game can change its roster.
   emit({ type: 'online', computerPlayers: game.computerPlayers, practice: game.practice })
-  const failed = () => emit({ type: 'failed' })
+  let current = 0
+  const failed = (operation: Failure) => emit({ type: 'failed', operation, tick: current })
 
   return (request: Request) => {
     if (disposed) return
@@ -62,17 +66,18 @@ export function simulation(factory: AuthorityFactory, match: Match, emit: Report
         game.dispose?.()
       } else if (request.type === 'start' && !stop) {
         stop = startClock(game.tickRate, tick => {
+          current = tick
           game.tick(tick)
           flush()
           if (tick % game.tickRate === 0) emit({ type: 'alive' })
-        }, failed)
+        }, () => failed('tick'))
       } else if (stop) {
         if (request.type === 'input') game.input(request.id, request.payload, request.rttMs)
         if (request.type === 'disconnect') game.disconnect?.(request.id)
         if (request.type === 'reconnect') game.reconnect?.(request.id)
       }
     } catch {
-      failed()
+      failed(request.type)
     }
   }
 }

@@ -33,6 +33,11 @@ export const createAuthority: AuthorityFactory = (match, out) => {
         case 4: process.exit(1)
         case 5: out.update({ 'bot-1': 2 }, { sea: 2 }); break
         case 6: out.finish({ 'bot-1': 3 }, { sea: 3 }, 'sea', { 'bot-1': { jumps: 1 } }); break
+        case 7:
+          out.send(Uint8Array.of(7), id)
+          // Block only this fixture worker. A bounded kernel wait consumes no busy-loop CPU.
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 12_000)
+          break
       }
     }
   }

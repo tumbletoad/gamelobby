@@ -94,6 +94,7 @@ test('the last result retains its map, roster, separate team scores and stats ac
 })
 
 test('bad game output cannot publish a false result or break another room', async t => {
+  const warn = t.mock.method(console, 'warn', () => {})
   const { connect, clients, games } = await lobby(t)
   const other = await connect()
   other.send({ type: 'create', name: 'Second' })
@@ -112,6 +113,8 @@ test('bad game output cannot publish a false result or break another room', asyn
     assert(room.note.includes('invalid'))
   }
   await play([other])
+  assert.equal(warn.mock.calls.length, 5)
+  for (const call of warn.mock.calls) assert.match(String(call.arguments[0]), /Invalid final scores/)
 })
 
 test('a guest can finish a round after the host leaves, using the original roster', async t => {
@@ -156,6 +159,16 @@ test('a socket interruption releases input and a single-use token resumes the sa
   assert.equal(games[0].inputs.at(-1)?.id, leader.id)
 })
 
+test('a browser going away hands over the host immediately, without a ghost seat on reload', async t => {
+  const { clients: [host, guest], connect } = await lobby(t)
+  host.socket.close(1001)
+  const room = await guest.state('lobby')
+  assert.equal(room.hostId, guest.id)
+  assert.deepEqual(room.players.map(p => p.id), [guest.id])
+  assert.deepEqual(room.disconnected, [])
+  await (await connect()).rejected({ type: 'resume', token: host.token })
+})
+
 test('a new socket may take over a half-open route without the old close removing its seat', async t => {
   const { clients, leader, connect } = await lobby(t)
   const next = await connect()
@@ -167,6 +180,7 @@ test('a new socket may take over a half-open route without the old close removin
 })
 
 test('factory, input, and tick failures stop only the affected round', async t => {
+  const warn = t.mock.method(console, 'warn', () => {})
   let round = 0
   const { clients, leader } = await lobby(t, 1, () => {
     round++
@@ -188,4 +202,12 @@ test('factory, input, and tick failures stop only the affected round', async t =
   await play(clients)
   await setImmediate()
   assert.equal(round, 4)
+  const logs = warn.mock.calls.map(c => String(c.arguments[0]))
+  assert.equal(logs.length, 3)
+  assert.match(logs[0], /example\/solo .*create the authority/)
+  assert.match(logs[1], /at tick \d+ .*processing input/)
+  assert.match(logs[2], /at tick 1 .*step failed/)
+  for (const sensitive of [leader.id, leader.token, matchId, 'test factory', 'test input', 'test tick']) {
+    assert(!logs.join(' ').includes(sensitive))
+  }
 })

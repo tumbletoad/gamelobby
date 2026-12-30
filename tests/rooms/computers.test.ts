@@ -17,6 +17,7 @@ function accepts(room: Room) {
 }
 
 test('computers can score, win and have stats without gaining seats, settings or profiles', async t => {
+  const warn = t.mock.method(console, 'warn', () => {})
   const roster = [{ ...bot }]
   let out!: AuthorityOutput
   const { leader, clients } = await lobby(t, 1, (_, sink) => {
@@ -27,6 +28,7 @@ test('computers can score, win and have stats without gaining seats, settings or
   roster[0].id = 'bot-new'
   out.update({ 'bot-new': 42 })
   assert.deepEqual(await leader.drain(), [])
+  assert.match(String(warn.mock.calls[0].arguments[0]), /Ignored invalid player or team scores/)
   const scores = { [leader.id]: 1, [bot.id]: 3 }
   out.finish(scores, {}, bot.id, { [bot.id]: { jumps: 5 } })
   const lobbyRoom = await state(clients, 'lobby')
@@ -73,6 +75,7 @@ test('practice is declared explicitly and cannot return a winner', async t => {
 })
 
 test('invalid computer rosters and malformed practice declarations cannot launch a round', async t => {
+  const warn = t.mock.method(console, 'warn', () => {})
   let info: Partial<Authority>
   const { clients, leader } = await lobby(t, 1, () => ({ ...info, tickRate: 60, tick() {}, input() {} }))
   for (const value of [...invalid.map(computerPlayers => ({ computerPlayers })), { practice: null }, { practice: 1 }]) {
@@ -84,6 +87,8 @@ test('invalid computer rosters and malformed practice declarations cannot launch
     assert(back.note.includes('invalid') && !back.result)
     assert.equal(back.computerPlayers, undefined)
   }
+  assert(warn.mock.calls.length > 0 && warn.mock.calls.length < invalid.length)
+  for (const call of warn.mock.calls) assert.match(String(call.arguments[0]), /Invalid computer roster/)
   leader.send({ type: 'select', gameId: 'example', mapId: 'bots' })
   await leader.state('lobby')
   const matchId = await launch(clients)

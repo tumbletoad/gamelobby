@@ -2,11 +2,27 @@ import { availableParallelism } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import type { AuthorityFactory } from '../../sdk/authority'
-import type { Match } from '../../shared/protocol'
-import { simulation, type Report, type ReportToHost, type Request } from './simulation'
+import { allowance, type Match } from '../../shared/protocol'
+import { simulation, type Failure, type Report, type ReportToHost, type Request } from './simulation'
 
 export type Dispatch = (request: Request) => void
 export type AuthoritySource = AuthorityFactory | URL | ReadonlyMap<string, URL>
+type Problem = Failure | 'roster' | 'scores' | 'result'
+
+const reasons: Record<Problem, string> = {
+  startup: 'Could not load or create the authority.',
+  start: 'Could not start the simulation clock.',
+  input: 'The authority threw while processing input.',
+  tick: 'The simulation step failed.',
+  disconnect: 'The disconnect handler failed.',
+  reconnect: 'The reconnect handler failed.',
+  stop: 'The dispose handler failed.',
+  worker: 'The authority worker stopped unexpectedly.',
+  timeout: 'The authority did not respond for eight seconds.',
+  roster: 'Invalid computer roster or practice flag.',
+  scores: 'Ignored invalid player or team scores.',
+  result: 'Invalid final scores, stats or winner.'
+}
 
 function localFile(url: URL | undefined): string {
   if (!(url instanceof URL) || url.protocol !== 'file:' || url.host || url.search || url.hash ||
@@ -22,11 +38,25 @@ export class Host {
   private readonly limit = Math.max(1, Math.min(8, availableParallelism() - 1))
 
   private readonly source: AuthorityFactory | ReadonlyMap<string, string>
+  private readonly logged = new WeakMap<Match, Set<Problem>>()
+  private readonly allowLog = allowance(0.5, 8)
 
   constructor(source: AuthoritySource, games: readonly { id: string }[]) {
     // Snapshot the registry at startup. Neither a subsequent mutation nor a client can add a module.
     this.source = typeof source === 'function' ? source :
       new Map(games.map(({ id }) => [id, localFile(source instanceof URL ? source : source.get(id))]))
+  }
+
+  /** A game can throw player input in an exception. Only log known labels and public catalog IDs. */
+  warn(match: Match, problem: Problem, tick?: number) {
+    const seen = this.logged.get(match) ?? new Set<Problem>()
+    if (seen.has(problem) || !this.allowLog()) return
+    seen.add(problem)
+    this.logged.set(match, seen)
+    const id = (value: string) => /^[a-z0-9._-]{1,64}$/i.test(value) ? value : '?'
+    const where = id(match.gameId) + '/' + id(match.mapId)
+    const when = Number.isSafeInteger(tick) ? ' at tick ' + tick : ''
+    console.warn('[GameLobby] ' + where + when + ' — ' + reasons[problem])
   }
 
   open(match: Match, notify: ReportToHost): Dispatch | undefined {
@@ -36,12 +66,15 @@ export class Host {
     this.active++
     let closed = false
     let last = performance.now()
-    const failed = () => { if (!closed) notify({ type: 'failed' }) }
+    let online = false
+    const failed = (operation: Failure) => { if (!closed) notify({ type: 'failed', operation }) }
     const check = setInterval(() => {
-      if (performance.now() - last > 8000) failed()
+      if (performance.now() - last > 8000) failed('timeout')
     }, 1000)
     const receive = (report: Report) => {
+      if (report.type === 'failed' && report.operation === 'stop') this.warn(match, 'stop', report.tick)
       if (closed) return
+      if (report.type === 'online') online = true
       if (report.type === 'online' || report.type === 'alive') last = performance.now()
       if (report.type !== 'alive') notify(report)
     }
@@ -63,8 +96,9 @@ export class Host {
           resourceLimits: { maxOldGenerationSizeMb: 256 }
         })
         worker.on('message', receive)
-        worker.on('error', failed)
-        worker.on('exit', () => { this.active--; failed() })
+        const stopped = () => failed(online ? 'worker' : 'startup')
+        worker.on('error', stopped)
+        worker.on('exit', () => { this.active--; stopped() })
         post = request => {
           if (request.type === 'input') {
             // A ws Buffer can share a larger slab with unrelated messages.
@@ -82,7 +116,7 @@ export class Host {
     } catch {
       clearInterval(check)
       this.active--
-      queueMicrotask(failed)
+      queueMicrotask(() => failed('startup'))
       return () => { closed = true }
     }
     return request => {

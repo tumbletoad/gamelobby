@@ -71,10 +71,12 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
     let seat: Seat | undefined
     let blocked = false
 
-    socket.once('close', () => {
+    socket.once('close', code => {
       clearTimeout(idle)
       if (closed || !seat || seat.member.peer !== peer) return
-      if (blocked) seat.party.remove(seat.member)
+      // Firefox can send Going Away before pagehide. A discarded document
+      // cannot use its former in-memory credential to reconnect.
+      if (blocked || code === 1001) seat.party.remove(seat.member)
       else seat.party.lost(seat.member)
     })
 

@@ -43,6 +43,7 @@ async function readTick(client: Client, match: string) {
 }
 
 test('bundled worker keeps ticking while the party owner sends nothing, returns a result and survives a crash', async t => {
+  const warn = t.mock.method(console, 'warn', () => {})
   const { attach, authority, cleanup } = await bundleHost()
   t.after(cleanup)
   const { clients, leader } = await lobby(t, 2, authority, attach)
@@ -70,6 +71,9 @@ test('bundled worker keeps ticking while the party owner sends nothing, returns 
   await readTick(guest, recovered)
   leader.send({ type: 'return' })
   assert.equal((await state(clients, 'lobby')).result, null)
+  assert.equal(warn.mock.calls.length, 2)
+  assert.match(String(warn.mock.calls[0].arguments[0]), /processing input/)
+  assert.match(String(warn.mock.calls[1].arguments[0]), /worker stopped unexpectedly/)
 })
 
 test('a bundled worker declares computer players before the first score', async t => {
@@ -90,4 +94,26 @@ test('a bundled worker declares computer players before the first score', async 
   assert.equal(returned.result?.stats?.['bot-1'].jumps, 1)
   assert.equal(returned.result?.winner, 'sea')
   assert.equal(returned.computerPlayers, undefined)
+})
+
+test('a stalled worker returns the party and frees the host for another game', async t => {
+  const { attach, authority, cleanup } = await bundleHost()
+  t.after(cleanup)
+  const warn = t.mock.method(console, 'warn', () => {})
+  const { clients, leader } = await lobby(t, 1, authority, attach)
+  const match = await play(clients)
+  leader.data(match, 7)
+  const response = await leader.next()
+  assert(response instanceof Uint8Array)
+  assert.deepEqual(readPacket(matchHeader(match), response, snapshotLimit), Uint8Array.of(7))
+  const future = performance.now() + 9000
+  const time = t.mock.method(performance, 'now', () => future)
+  const room = await leader.state('lobby')
+  time.mock.restore()
+  assert.equal(room.result, null)
+  assert.match(room.note, /stopped unexpectedly/)
+  assert.match(String(warn.mock.calls[0].arguments[0]), /did not respond/)
+  // This also has to work on hosts with a single worker slot.
+  await setTimeout(750)
+  await readTick(leader, await play(clients))
 })
