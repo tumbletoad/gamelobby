@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { stageRelay } from './relay.ts'
+import { stageRelay } from './release.ts'
 
 // A new directory per build lets an operator keep a running release intact.
 const { values } = parseArgs({ options: { dist: { type: 'string', default: 'dist' } } })
