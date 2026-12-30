@@ -3,12 +3,13 @@ import type { IncomingMessage, Server } from 'node:http'
 import { WebSocket, WebSocketServer } from 'ws'
 import type { Catalog } from '../sdk/catalog'
 import {
-  allowance, inputLimit, inputRate, partyLimit, reconnectWindow, revisionChanged, validName, type Control, type ErrorEvent
+  allowance, inputLimit, inputRate, partyLimit, reconnectWindow, record, revisionChanged, validName, type Control, type ErrorEvent
 } from '../shared/protocol'
 import { parseCommand } from './room/commands'
 import { Host, type AuthoritySource } from './room/host'
 import { badName, choice, error, Party, type Member } from './room/party'
 import { desktopMarker, publish, sameMarker, type GuestSlot, type RoomHost, type Scope } from './room/publication'
+import { timerSetup } from './room/timer'
 import { allowedOrigin, link } from './room/transport'
 export type { GuestSlot, Publication, RoomHost } from './room/publication'
 
@@ -33,10 +34,16 @@ interface Seat {
 }
 
 export function attachRooms(server: Server, catalog: Catalog, source: AuthoritySource,
-    extraNames: readonly string[] = []): RoomHost {
-  const host = new Host(source, catalog.games)
+    extraNames: readonly string[] = []): RoomHost & { setupTimer(data: unknown): boolean } {
   const rooms = new Map<string, Party>()
   const sessions = new Map<string, Seat>()
+  let timer: ReturnType<typeof timerSetup>
+  const host = new Host(source, catalog.games, captain => {
+    if (!timer) return
+    for (const { member, marker } of sessions.values()) {
+      if (member.id === captain && member.peer && sameMarker(marker, timer.localKey)) return timer.receipt
+    }
+  })
   // A second interruption can swallow the reply to a resume. Keep at most one
   // fallback per seat, only until the replacement reaches that client.
   const pending = new Map<string, Seat>()
@@ -198,6 +205,11 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
   }
 
   return {
+    setupTimer(data) {
+      if (!record(data) || data.type !== 'timer-setup') return false
+      timer ??= timerSetup(data)
+      return true
+    },
     publish(code, playerId, localKey, ended) {
       const party = rooms.get(code)
       if (closed || !party || party.room.hostId !== playerId) return

@@ -1,6 +1,6 @@
 import type { AuthorityFactory } from '../../sdk/authority'
 import { record, snapshotLimit, type Match, type RoundInfo, type Scores } from '../../shared/protocol'
-import { startClock } from './clock'
+import { startClock, type WakeSource } from './clock'
 import { exceptionDetail } from './diagnostic'
 
 export type Request =
@@ -26,7 +26,7 @@ export type Report =
 export type ReportToHost = (report: Report) => void
 
 /** The only adapter that calls the game. Production runs it inside a dedicated Node worker. */
-export function simulation(factory: AuthorityFactory, match: Match, emit: ReportToHost, bundle?: string) {
+export function simulation(factory: AuthorityFactory, match: Match, emit: ReportToHost, bundle?: string, wake?: WakeSource) {
   let stop: (() => void) | undefined
   let disposed = false
   let lastScore = -Infinity
@@ -92,7 +92,7 @@ export function simulation(factory: AuthorityFactory, match: Match, emit: Report
             longest = 0
             lastSignal = now
           }
-        }, error => failed('tick', error))
+        }, error => failed('tick', error), wake)
       } else if (stop) {
         if (request.type === 'input') game.input(request.id, request.payload, request.rttMs)
         if (request.type === 'disconnect') game.disconnect?.(request.id)

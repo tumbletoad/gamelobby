@@ -136,6 +136,7 @@ export class Party {
     if (!room.players.length) return this.dispose()
     if (room.hostId === id) {
       room.hostId = room.players.find(p => this.members.get(p.id)?.peer)?.id ?? room.players[0].id
+      if (room.phase === 'playing') this.dispatch?.({ type: 'handoff' })
     }
     if (room.phase === 'loading') {
       this.reset('A player left during loading. Start again when everyone is here.')

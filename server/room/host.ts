@@ -5,8 +5,9 @@ import type { AuthorityFactory } from '../../sdk/authority'
 import { allowance, type Match } from '../../shared/protocol'
 import { PortBudget } from './port'
 import { simulation, type Failure, type Report, type ReportToHost, type Request, type Stall } from './simulation'
+import type { TimerReceipt } from './timer'
 
-export type Dispatch = (request: Request) => void
+export type Dispatch = (request: Request | { type: 'handoff' }) => void
 export type AuthoritySource = AuthorityFactory | URL | ReadonlyMap<string, URL>
 type Problem = Failure | 'roster' | 'scores' | 'result'
 
@@ -39,10 +40,12 @@ export class Host {
   private readonly limit = Math.max(1, Math.min(8, availableParallelism() - 1))
 
   private readonly source: AuthorityFactory | ReadonlyMap<string, string>
+  private readonly timer?: (captain: string) => TimerReceipt | undefined
   private readonly logged = new WeakMap<Match, Set<Problem>>()
   private readonly allowLog = allowance(0.5, 8)
 
-  constructor(source: AuthoritySource, games: readonly { id: string }[]) {
+  constructor(source: AuthoritySource, games: readonly { id: string }[], timer?: (captain: string) => TimerReceipt | undefined) {
+    this.timer = timer
     // Snapshot the registry at startup. Neither a subsequent mutation nor a client can add a module.
     this.source = typeof source === 'function' ? source :
       new Map(games.map(({ id }) => [id, localFile(source instanceof URL ? source : source.get(id))]))
@@ -114,13 +117,14 @@ export class Host {
           queueMicrotask(() => receive(message))
         })
         post = request => {
+          if (request.type === 'handoff') return
           local(request.type === 'input' ? { ...request, payload: new Uint8Array(request.payload) } : request)
           if (request.type === 'stop') this.active--
         }
       } else {
         const budget = new PortBudget(match.players)
         const worker = new Worker(new URL('./worker.mjs', import.meta.url), {
-          workerData: { match, url: source, pending: budget.pending },
+          workerData: { match, url: source, pending: budget.pending, timer: this.timer?.(match.hostId) },
           resourceLimits: { maxOldGenerationSizeMb: 256 }
         })
         worker.on('message', (report: Report) => {

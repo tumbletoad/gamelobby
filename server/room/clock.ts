@@ -21,24 +21,61 @@ export class TickClock {
   delay(now: number): number {
     return Math.max(1, Math.floor(this.next - now))
   }
+
+  // Called after due(). Put deadlines halfway between regular wakeups so a
+  // little jitter cannot alternate between zero and two steps. Only delay.
+  align(now: number) {
+    const midpoint = now + this.step / 2
+    this.next = this.next <= midpoint ? midpoint : midpoint + this.step
+  }
 }
 
-export function startClock(rate: number, advance: (tick: number) => void, failed: (error: unknown) => void) {
+/** Only a hint to check the clock. Neither time nor a step count comes from the source. */
+export type WakeSource = (pulse: () => void, fallback: () => void) => (() => void) | undefined
+
+export function startClock(rate: number, advance: (tick: number) => void, failed: (error: unknown) => void,
+    source?: WakeSource) {
   const clock = new TickClock(rate, performance.now())
-  let tick = 0
+  let tick = 0, running = true
   let timer: NodeJS.Timeout | undefined
-  function wake() {
+  let release: (() => void) | undefined
+  function stop() {
+    if (!running) return
+    running = false
+    clearTimeout(timer)
+    release?.()
+  }
+  function pump(now: number, limit = Infinity) {
     try {
-      const count = clock.due(performance.now())
-      for (let i = 0; i < count && timer; i++) advance(++tick)
-      if (timer) timer = setTimeout(wake, clock.delay(performance.now()))
+      const count = Math.min(clock.due(now), limit)
+      for (let i = 0; i < count && running; i++) advance(++tick)
     } catch (error) {
+      stop()
       failed(error)
     }
   }
-  timer = setTimeout(wake, clock.delay(performance.now()))
-  return () => {
+  function ordinary() {
+    pump(performance.now())
+    if (running) timer = setTimeout(ordinary, clock.delay(performance.now()))
+  }
+  function pulse() {
+    if (!running) return
+    const now = performance.now()
+    if (!timer) return pump(now)
     clearTimeout(timer)
     timer = undefined
+    pump(now)
+    clock.align(now)
   }
+  function fallback() {
+    if (!running || timer) return
+    // Discard the backlog on suspension. The ordinary clock now owns wakeups.
+    pump(performance.now(), 1)
+    if (running) timer = setTimeout(ordinary, clock.delay(performance.now()))
+  }
+  timer = setTimeout(ordinary, clock.delay(performance.now()))
+  if (rate === 120 && source) {
+    try { release = source(pulse, fallback) } catch { fallback() }
+  }
+  return stop
 }
