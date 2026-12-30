@@ -6,7 +6,7 @@ import { clearPackageCache as clearFiles, inventory, remember, removeObsolete, s
 
 /** One script per package, plus named files. No descriptor can select a host or URL. */
 function validate(files: Resource[]) {
-  if (!Array.isArray(files) || files[0]?.path !== '') throw new Error('Missing entry script')
+  if (!Array.isArray(files) || files[0]?.path !== '' || !files[0].bytes) throw new Error('Missing entry script')
   let total = 0
   const paths = new Set<string>()
   for (const { path, bytes, digest } of files) {
@@ -62,12 +62,14 @@ async function matches(bytes: ArrayBuffer, file: Resource) {
 
 async function verified(file: Resource, signal: AbortSignal, progress: (n: number) => void) {
   signal.throwIfAborted()
-  const cached = await saved(file)
+  // An empty sidecar needs no request or cache entry. Its digest still has to match.
+  const cached = file.bytes ? await saved(file) : new ArrayBuffer(0)
   signal.throwIfAborted()
   if (cached && await matches(cached, file).catch(() => false)) {
     progress(file.bytes)
     return cached
   }
+  if (!file.bytes) throw new Error('File did not pass verification')
   const buffer = new Uint8Array(file.bytes)
   let reported = 0
   let canResume = false
@@ -160,9 +162,8 @@ function sharedRead(file: Resource, signal: AbortSignal, progress: Progress) {
   return active.read(signal, progress)
 }
 
-/** Download in the lobby's cache partition. A sandbox gets a new opaque origin every round. */
-async function transfer(groups: Resource[][], cancel: AbortSignal, onProgress?: (fraction: number) => void,
-    collect?: (names: Name[], bytes: ArrayBuffer) => void) {
+// Use the very same file list to measure space, report progress and prepare a launch.
+function filesToRead(groups: Resource[][]) {
   const unique = new Map<string, { file: Resource; names: Name[] }>()
   for (const [index, group] of groups.entries()) {
     validate(group) // Enforce each package limit before counting repeated files once on the wire.
@@ -176,7 +177,13 @@ async function transfer(groups: Resource[][], cancel: AbortSignal, onProgress?: 
       entry.names.push({ index, path: file.path })
     }
   }
-  const queue = [...unique.values()]
+  return [...unique.values()]
+}
+
+/** Download in the lobby's cache partition. A sandbox gets a new opaque origin every round. */
+async function transfer(groups: Resource[][], cancel: AbortSignal, onProgress?: (fraction: number) => void,
+    collect?: (names: Name[], bytes: ArrayBuffer) => void) {
+  const queue = filesToRead(groups)
   const total = queue.reduce((bytes, { file }) => bytes + file.bytes, 0)
   if (!pruned) {
     pruned = true
@@ -213,21 +220,27 @@ async function transfer(groups: Resource[][], cancel: AbortSignal, onProgress?: 
   }
 }
 
-let saving: { gameId: string; controller: AbortController } | undefined
+type Selection = { gameId: string; mapId: string }
+let saving: { gameId: string; mapId?: string; controller: AbortController } | undefined
 
-export async function download({ gameId, mapId }: { gameId: string; mapId: string }, signal: AbortSignal,
-    onProgress?: (fraction: number) => void) {
-  // Only another game yields its connection. A matching save can finish even if the party backs out.
-  if (saving && saving.gameId !== gameId) saving.controller.abort()
+async function launchFiles({ gameId, mapId }: Selection, signal: AbortSignal) {
   const route = playURL(gameId, mapId)
   const files: LaunchFiles = await retryDrop(signal, async () => {
     const descriptor = await fetch(route + 'package.json', { ...request, signal, cache: 'no-store' })
     if (!descriptor.ok) throw new Error('Game package not found')
     return descriptor.json()
   })
+  return [files.core, files.map]
+}
+
+export async function download(selection: Selection, signal: AbortSignal, onProgress?: (fraction: number) => void) {
+  // A core save can serve any map in this game. A party save serves exactly one.
+  if (saving && (saving.gameId !== selection.gameId ||
+      (saving.mapId !== undefined && saving.mapId !== selection.mapId))) saving.controller.abort()
+  const groups = await launchFiles(selection, signal)
   const assets: Assets = { core: new Map(), map: new Map() }
   const scripts: string[] = []
-  await transfer([files.core, files.map], signal, onProgress, (names, bytes) => {
+  await transfer(groups, signal, onProgress, (names, bytes) => {
     let asset: Blob | undefined
     for (const { index, path } of names) {
       if (path) assets[index ? 'map' : 'core'].set(path, asset ??= new Blob([bytes]))
@@ -248,16 +261,27 @@ async function coreFiles(signal: AbortSignal): Promise<Record<string, Resource[]
   return cores
 }
 
-export async function saveCore(gameId: string, cancel: AbortSignal, onProgress?: (fraction: number) => void) {
+async function coreOnly(gameId: string, signal: AbortSignal) {
+  const cores = await coreFiles(signal)
+  if (!Object.hasOwn(cores, gameId)) throw new Error('Unknown game')
+  return [cores[gameId]]
+}
+
+/** Preferences saves a core. A party also saves its chosen map, without running either script. */
+export async function saveCore(gameId: string, cancel: AbortSignal, onProgress?: (fraction: number) => void,
+    mapId?: string) {
+  cancel.throwIfAborted()
   saving?.controller.abort()
   const controller = new AbortController()
-  saving = { gameId, controller }
+  saving = { gameId, mapId, controller }
   const signal = AbortSignal.any([controller.signal, cancel, AbortSignal.timeout(loadingLimitMs)])
   try {
-    const cores = await coreFiles(signal)
-    if (!Object.hasOwn(cores, gameId)) throw new Error('Unknown game')
-    await transfer([cores[gameId]], signal, onProgress)
-    if (!cores[gameId].every((await inventory()).has)) throw new Error('Could not retain all files')
+    const groups = mapId === undefined
+      ? await coreOnly(gameId, signal)
+      : await launchFiles({ gameId, mapId }, signal)
+    await transfer(groups, signal, onProgress)
+    const { has } = await inventory()
+    if (!groups.every(files => files.every(file => !file.bytes || has(file)))) throw new Error('Could not retain all files')
     signal.throwIfAborted()
   } finally {
     controller.abort()
@@ -265,16 +289,19 @@ export async function saveCore(gameId: string, cancel: AbortSignal, onProgress?:
   }
 }
 
-export async function packageStorage() {
+/** A missing index gives no answer. Zero remaining means we hold every file for this choice. */
+export async function packageStorage(selection?: Selection) {
   const { bytes, persistent, has } = await inventory()
-  const cores: string[] = []
-  if (bytes) {
-    // A missing index tells us nothing about whether a recent download is complete.
-    const current = await coreFiles(AbortSignal.timeout(5000)).catch(() => null)
-    if (!current) return { bytes, persistent, cores: null }
-    for (const [id, files] of Object.entries(current)) if (files.every(has)) cores.push(id)
-  }
-  return { bytes, persistent, cores }
+  const signal = AbortSignal.timeout(5000)
+  const [cores, remaining] = await Promise.all([
+    bytes ? coreFiles(signal).then(current => {
+      return Object.keys(current).filter(id => current[id].every(file => !file.bytes || has(file)))
+    }).catch(() => null) : [],
+    selection ? launchFiles(selection, signal).then(groups => {
+      return filesToRead(groups).reduce((sum, { file }) => sum + (has(file) ? 0 : file.bytes), 0)
+    }).catch(() => null) : null
+  ])
+  return { bytes, persistent, cores, remaining }
 }
 
 export async function clearPackageCache() {

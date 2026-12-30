@@ -32,7 +32,7 @@ test('a saved core never requests a map, and a new version cannot inherit its st
   await saveCore('sample', signal, p => progress.push(p))
   assert.equal(progress.at(-1), 1)
   assert.deepEqual(visited.splice(0).sort(), core.map(f => fileURL(f.digest)).sort())
-  assert.deepEqual(await packageStorage(), { bytes: 8, persistent: false, cores: ['sample'] })
+  assert.deepEqual(await packageStorage(), { bytes: 8, persistent: false, cores: ['sample'], remaining: null })
   const { scripts } = await download(river, signal)
   assert.deepEqual(scripts, ['core', 'map'])
   assert.deepEqual(visited.splice(0), [fileURL(map.digest)])
@@ -40,6 +40,73 @@ test('a saved core never requests a map, and a new version cannot inherit its st
   assert.deepEqual((await packageStorage()).cores, [])
   await clearPackageCache()
   assert.equal((await packageStorage()).bytes, 0)
+})
+
+test('a party saves just its chosen map and the core, counting shared files once', async t => {
+  const script = resource('', 'core')
+  const shared = resource('hat', 'art')
+  const core = [script, shared, resource('empty', '')]
+  const map = [resource('', 'map'), { ...shared, path: 'helmet' }, resource('river', 'stream')]
+  const bank = { ...river, mapId: 'bank' }
+  const visited: string[] = []
+  const signal = new AbortController().signal
+  t.after(clearPackageCache)
+  t.mock.method(globalThis, 'fetch', async (path: string) => {
+    if (path === '/cores.json') return Response.json({ sample: core })
+    if (path === '/play/sample/river/package.json') return Response.json({ core, map })
+    if (path === '/play/sample/bank/package.json') return Response.json({ core, map: [resource('', 'bank')] })
+    visited.push(path)
+    for (const data of ['core', 'art', 'map', 'stream', 'bank']) if (fileURL(digest(data)) === path) return new Response(data)
+    throw Error('Unexpected request')
+  })
+
+  assert.deepEqual(await packageStorage(river), { bytes: 0, persistent: false, cores: [], remaining: 16 })
+  assert.deepEqual(visited, [], 'asking about the map does not download any assets')
+  await saveCore('sample', signal)
+  assert.deepEqual((await packageStorage(river)).remaining, 9)
+  const progress: number[] = []
+  await saveCore('sample', signal, p => progress.push(p), 'river')
+  assert.equal(progress.at(-1), 1)
+  assert.ok(progress.every((p, i) => p > (progress[i - 1] ?? 0) && p <= 1))
+  assert.deepEqual(visited.splice(0).sort(), [script, shared, map[0], map[2]].map(f => fileURL(f.digest)).sort())
+  assert.deepEqual(await packageStorage(river), { bytes: 16, persistent: false, cores: ['sample'], remaining: 0 })
+  assert.equal((await packageStorage(bank)).remaining, 4)
+  assert.deepEqual((await download(river, signal)).scripts, ['core', 'map'])
+  assert.deepEqual(visited, [], 'launch shares every saved file')
+  assert.deepEqual((await download(bank, signal)).scripts, ['core', 'bank'])
+  assert.deepEqual(visited, [fileURL(digest('bank'))])
+  assert.equal((await packageStorage(river)).remaining, 0)
+  map[2] = resource('river', 'current')
+  assert.equal((await packageStorage(river)).remaining, 7, 'a changed map cannot inherit complete status')
+  core[0] = resource('', 'new')
+  assert.equal((await packageStorage(river)).remaining, 10)
+})
+
+test('an absent or invalid map descriptor cannot claim that a map is stored', async t => {
+  const core = [resource('', 'core')]
+  let reply = () => Response.json({ core, map: [resource('', 'map')] })
+  t.after(clearPackageCache)
+  t.mock.method(globalThis, 'fetch', async (path: string) => {
+    if (path === '/cores.json') return Response.json({ sample: core })
+    if (path === '/play/sample/river/package.json') return reply()
+    if (path === fileURL(digest('core'))) return new Response('core')
+    if (path === fileURL(digest('map'))) return new Response('map')
+    throw Error('Unexpected request')
+  })
+  const save = () => saveCore('sample', new AbortController().signal, undefined, 'river')
+  await save()
+  for (reply of [
+    () => new Response(null, { status: 404 }),
+    () => Response.json({ core }),
+    () => Response.json({ core, map: [] }),
+    () => Response.json({ core, map: [resource('', '')] }),
+    () => Response.json({ core, map: [{ ...core[0], bytes: 8 }] }),
+    () => Response.json({ core, map: [{ ...core[0], bytes: 100_000_001 }] })
+  ]) {
+    assert.equal((await packageStorage(river)).remaining, null)
+    await assert.rejects(save())
+  }
+  assert.deepEqual((await packageStorage()).cores, ['sample'])
 })
 
 test('a missing index does not turn a completed download into an empty inventory', async t => {
@@ -59,7 +126,7 @@ test('a missing index does not turn a completed download into an empty inventory
     () => Response.json([]),
     () => Response.json({ sample: [] })
   ]) {
-    assert.deepEqual(await packageStorage(), { bytes: 4, persistent: false, cores: null })
+    assert.deepEqual(await packageStorage(), { bytes: 4, persistent: false, cores: null, remaining: null })
   }
   index = () => Response.json({ sample: core })
   assert.deepEqual((await packageStorage()).cores, ['sample'])
@@ -261,6 +328,59 @@ test('launch shares an in-flight core, including its progress, with either side 
       assert.equal(progress.at(-1), 1)
     }
     assert.deepEqual((await packageStorage()).cores, cancel === 'both' ? [] : ['sample'])
+  }
+})
+
+test('launch catches a party save mid-map, and choosing a different map frees that transfer', async t => {
+  const script = resource('', 'core')
+  const map = resource('', 'game')
+  const bank = { ...river, mapId: 'bank' }
+  t.after(clearPackageCache)
+  let pending: ReadableStreamDefaultController<Uint8Array>
+  let requests: string[] = []
+  let active: AbortSignal
+  t.mock.method(globalThis, 'fetch', async (path: string, init: RequestInit) => {
+    if (path === '/cores.json') return Response.json({ sample: [script] })
+    if (path === '/play/sample/river/package.json') return Response.json({ core: [script], map: [map] })
+    if (path === '/play/sample/bank/package.json') return Response.json({ core: [script], map: [resource('', 'bank')] })
+    requests.push(path)
+    if (path === fileURL(script.digest)) return new Response('core')
+    if (path === fileURL(digest('bank'))) return new Response('bank')
+    if (path !== fileURL(map.digest)) throw Error('Unexpected request')
+    active = init.signal!
+    return new Response(new ReadableStream({
+      start(source) {
+        pending = source
+        source.enqueue(new TextEncoder().encode('ga'))
+        active.addEventListener('abort', () => source.error(active.reason))
+      }
+    }))
+  })
+
+  for (const change of [false, true]) {
+    await clearPackageCache()
+    requests = []
+    const control = new AbortController()
+    const signal = new AbortController().signal
+    await saveCore('sample', signal)
+    let ready: () => void
+    const partial = new Promise<void>(resolve => { ready = resolve })
+    const saving = saveCore('sample', control.signal, p => { if (p === 0.75) ready() }, 'river')
+    await partial
+    assert.equal((await packageStorage(river)).remaining, 4)
+    const cancelled = assert.rejects(saving, { name: 'AbortError' })
+    const playing = download(change ? bank : river, signal)
+    await new Promise(resolve => setImmediate(resolve))
+    if (!change) {
+      control.abort()
+      pending!.enqueue(new TextEncoder().encode('me'))
+      pending!.close()
+    }
+    await cancelled
+    assert.equal(active!.aborted, change)
+    assert.deepEqual((await playing).scripts, ['core', change ? 'bank' : 'game'])
+    assert.deepEqual(requests.sort(), ['core', 'game', ...(change ? ['bank'] : [])].map(x => fileURL(digest(x))).sort())
+    assert.equal((await packageStorage(river)).remaining, change ? 4 : 0)
   }
 })
 
