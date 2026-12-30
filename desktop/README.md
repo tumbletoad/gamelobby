@@ -36,7 +36,7 @@ A computer can have several addresses, for example through a VPN. The app offers
 
 ### Over the internet
 
-This is an experiment, and off for everyone without a relay: a small service that you or somebody you trust runs. Its operator gives you an address and a key. Put them in `internet.json` in the app's data folder and start the app again. On Windows that is `%APPDATA%\\GameLobby`.
+This is an experiment, and off for everyone without a relay: a small service that you or somebody you trust runs. Its operator gives you an address and a key. Put them in `internet.json` in the app's data folder and start the app again. On Windows that is `%APPDATA%\GameLobby`.
 
 ```json
 { "origin": "https://games.example", "key": "43 characters from the operator" }

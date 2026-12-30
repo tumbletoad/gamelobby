@@ -6,6 +6,7 @@ import { fitSettings } from '../profile'
 import { findGame, findMap, launchBlocker, type GameMap } from '../rules'
 import { Confirm } from './confirm'
 import { Button, DeviceFields, Fields, Notice, Segments, Switch } from './controls'
+import { PartyDownload } from './downloads'
 import { players as playerCount } from './games'
 import { InternetInvite, useEnding } from './internet'
 import { MapPicker } from './maps'
@@ -38,10 +39,13 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
             <img class="art" src={map.image} alt="" />
             <div>
               <p class="tag">{game.name}</p>
-              <h2>{map.name}</h2>
+              <h2 tabIndex={-1}>{map.name}</h2>
               <p class="facts">{map.format}<i />{playerCount(map)}</p>
               <p>{map.description}</p>
-              {isHost && <Button icon="swap" disabled={!online} onClick={() => setPicking(true)}>Change map</Button>}
+              <div class="row actions">
+                {isHost && <Button icon="swap" disabled={!online} onClick={() => setPicking(true)}>Change map</Button>}
+                {!state.desktop && <PartyDownload lobby={lobby} state={state} game={game} />}
+              </div>
             </div>
           </section>
           <section class="board" aria-label={result ? 'Last round' : 'Players'}>

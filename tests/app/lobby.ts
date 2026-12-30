@@ -325,6 +325,68 @@ const scenarios: Record<string, () => Promise<void>> = {
     await button(page, 'Download Signal').waitFor()
   },
 
+  /** A friend can fetch the game while waiting. Nothing is fetched for them, whatever the host picks. */
+  async waiting() {
+    const host = await create('Bram')
+    const link = await host.getByLabel('Invite link').inputValue()
+    const page = await open('Lotte')
+    const asked: string[] = []
+    page.on('request', request => { if (request.url().includes('/files/')) asked.push(request.url()) })
+    let mode: 'fail' | 'stall' | 'pass' = 'stall'
+    const held: (() => Promise<void>)[] = []
+    await page.route('**/files/**', route => mode === 'fail' ? route.abort() : mode === 'pass' ? route.continue() : void held.push(() => route.continue()))
+    await page.goto(link)
+    await button(page, 'Join party').click()
+    await heading(page, /'s party$/).waitFor()
+    const start = page.locator('.stage').getByRole('button', { name: /^Download now · .+ MB$/ })
+    await start.waitFor()
+    await chooseMap(host, 'Double', 1)
+    await page.locator('.stage .tag', { hasText: 'Orbit' }).waitFor()
+    await chooseMap(host, 'Relay')
+    await page.locator('.stage .tag', { hasText: 'Signal' }).waitFor()
+    await start.waitFor()
+    assert.deepEqual(asked, [], 'an invitation and a choice of the host fetch nothing')
+
+    // It goes on for the game the player asked for, and Settings shows the same download.
+    await start.click()
+    await button(page, 'Cancel the Signal download').waitFor()
+    await chooseMap(host, 'Double', 1)
+    await page.locator('.stage .tag', { hasText: 'Orbit' }).waitFor()
+    await page.locator('.ahead').getByText('Signal', { exact: true }).waitFor()
+    assert.equal(await start.count(), 0)
+    await button(page, 'Settings').click()
+    await button(page, 'Cancel the Signal download').waitFor()
+    await page.locator('.rail .party').click()
+    await button(page, 'Cancel the Signal download').click()
+    await start.waitFor()
+    assert.equal(await page.locator('.ahead').getByRole('alert').count(), 0, 'a cancelled download is not a mistake')
+
+    mode = 'fail'
+    await start.click()
+    await page.locator('.ahead').getByRole('alert').filter({ hasText: 'did not finish' }).waitFor()
+    mode = 'pass'
+    await button(page, 'Try again: Orbit').press('Enter')
+    await page.locator('.ahead').waitFor({ state: 'detached' })
+    assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'H2', 'the keyboard stays with the map')
+    await button(page, 'Settings').click()
+    await page.getByRole('region', { name: 'Downloads' }).locator('.setting', { hasText: 'Orbit' }).getByText('Downloaded', { exact: true }).waitFor()
+    await page.locator('.rail .party').click()
+    await page.waitForTimeout(300)
+    assert.equal(await page.locator('.ahead').count(), 0, 'gone once the game is here')
+
+    // A launch while the same game is on its way still starts for both.
+    await chooseMap(host, 'Relay')
+    mode = 'stall'
+    held.length = 0
+    await start.click()
+    await button(page, 'Cancel the Signal download').waitFor()
+    await button(host, 'Launch').click()
+    await page.locator('.loading').waitFor()
+    mode = 'pass'
+    for (const release of held) await release()
+    await Promise.all([playing(host), playing(page)])
+  },
+
   /** A browser that saves nothing says so where the player is, and never claims otherwise. */
   async unsaved() {
     const page = await create('Roos')

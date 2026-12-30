@@ -728,8 +728,20 @@ img {
   padding: 16px 20px;
 }
 
-.stage .button {
+.stage .actions {
+  flex-wrap: wrap;
   margin-top: 8px;
+}
+
+.stage .actions:empty {
+  display: none;
+}
+
+.ahead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
 }
 
 .board,
@@ -973,7 +985,7 @@ img {
   overflow-wrap: anywhere;
 }
 
-.setting progress {
+:is(.setting, .ahead) progress {
   width: 96px;
   height: 6px;
   accent-color: var(--accent);

@@ -6,12 +6,10 @@ import { megabytes } from '../rules'
 import { Confirm } from './confirm'
 import { Button } from './controls'
 
-/** What the games keep on this device, and a way to get the space back. */
-export function Downloads({ lobby, state: { catalog, saving, cores, files, desktop } }: { lobby: Lobby; state: State }) {
+/** Looks at the stored files now, after every change and when the player returns. Null until the first answer. */
+function useStored(lobby: Lobby, files: number) {
   const [held, setHeld] = useState<Awaited<ReturnType<typeof packageStorage>> | null>(null)
-  const [failed, setFailed] = useState(false)
   const latest = useRef(0)
-  const active = saving?.state === 'busy'
   useEffect(() => {
     async function measure() {
       const turn = ++latest.current
@@ -29,7 +27,14 @@ export function Downloads({ lobby, state: { catalog, saving, cores, files, deskt
       window.removeEventListener('focus', measure)
     }
   }, [files])
+  return held
+}
 
+/** What the games keep on this device, and a way to get the space back. */
+export function Downloads({ lobby, state: { catalog, saving, cores, files, desktop } }: { lobby: Lobby; state: State }) {
+  const held = useStored(lobby, files)
+  const [failed, setFailed] = useState(false)
+  const active = saving?.state === 'busy'
   const clear = async () => setFailed(await lobby.clearFiles().then(() => false, () => true))
   return (
     <section class="fields" aria-label="Downloads">
@@ -53,12 +58,14 @@ export function Downloads({ lobby, state: { catalog, saving, cores, files, deskt
   )
 }
 
+type AheadProps = { game: Game; lobby: Lobby; saving: State['saving']; held: boolean }
+
+const failure = 'The download did not finish.'
+
 /** One game a browser can fetch before the first match. */
-function Ahead({ game, lobby, saving, held }: { game: Game; lobby: Lobby; saving: State['saving']; held: boolean }) {
+function Ahead({ game, lobby, saving, held }: AheadProps) {
   const own = saving?.gameId === game.id ? saving : null
-  const active = own?.state === 'busy'
-  const failed = own?.state === 'failed'
-  const kept = !active && held
+  const kept = held && own?.state !== 'busy'
   // The button leaves when the game is there. A player who was on it stays in the same place.
   const row = useRef<HTMLDivElement>(null)
   const status = useRef<HTMLSpanElement>(null)
@@ -69,19 +76,49 @@ function Ahead({ game, lobby, saving, held }: { game: Game; lobby: Lobby; saving
       <div>
         <span>{game.name}</span>
         <p>{megabytes(game.coreBytes)}. Maps still download when you play them.</p>
-        {failed && <p class="mistake" role="alert">The download did not finish.</p>}
+        {own?.state === 'failed' && <p class="mistake" role="alert">{failure}</p>}
       </div>
       <div class="row">
-        {active && <progress value={own!.progress} aria-label={`Downloading ${game.name}`} />}
-        {active ? <span class="value">{Math.round(own!.progress * 100)}%</span> : kept && <span ref={status} class="value" role="status" tabIndex={-1}>Downloaded</span>}
-        {!kept && (
-          <Button label={active ? `Cancel the ${game.name} download` : failed ? `Try again: ${game.name}` : `Download ${game.name}`}
-            disabled={!active && saving?.state === 'busy'}
-            onClick={() => active ? lobby.cancelSaving() : void lobby.saveGame(game.id)}>
-            {active ? 'Cancel' : failed ? 'Try again' : 'Download'}
-          </Button>
-        )}
+        {kept ? <span ref={status} class="value" role="status" tabIndex={-1}>Downloaded</span>
+          : <Fetch game={game} lobby={lobby} saving={saving} />}
       </div>
     </div>
+  )
+}
+
+/** The same for the game this party plays, so the first launch waits less. It leaves when it is done. */
+export function PartyDownload({ lobby, state: { catalog, saving, cores, files }, game: current }: { lobby: Lobby; state: State; game: Game }) {
+  const known = useStored(lobby, files)
+  const box = useRef<HTMLDivElement>(null)
+  const here = !!box.current?.contains(document.activeElement)
+  // One that began before the host chose another game goes on, and can still be stopped here.
+  const game = saving?.state === 'busy' && catalog.games.find(other => other.id === saving.gameId) || current
+  const own = saving?.gameId === game.id ? saving : null
+  const wanted = !!own || !!known && !cores.includes(game.id)
+  useLayoutEffect(() => { if (here && !wanted) document.querySelector<HTMLElement>('.stage h2')?.focus({ preventScroll: true }) }, [wanted])
+  if (!wanted) return null
+  return (
+    <div class="ahead" ref={box}>
+      {game !== current && <span>{game.name}</span>}
+      <Fetch game={game} lobby={lobby} saving={saving} label={`Download now · ${megabytes(game.coreBytes)}`} />
+      {own?.state === 'failed' && <p class="mistake" role="alert">{failure}</p>}
+    </div>
+  )
+}
+
+function Fetch({ game, lobby, saving, label }: Omit<AheadProps, 'held'> & { label?: string }) {
+  const own = saving?.gameId === game.id ? saving : null
+  const active = own?.state === 'busy'
+  const failed = own?.state === 'failed'
+  return (
+    <>
+      {active && <progress value={own!.progress} aria-label={`Downloading ${game.name}`} />}
+      {active && <span class="value">{Math.round(own!.progress * 100)}%</span>}
+      <Button label={active ? `Cancel the ${game.name} download` : failed ? `Try again: ${game.name}` : label ?? `Download ${game.name}`}
+        disabled={!active && saving?.state === 'busy'}
+        onClick={() => active ? lobby.cancelSaving() : void lobby.saveGame(game.id)}>
+        {active ? 'Cancel' : failed ? 'Try again' : label ?? 'Download'}
+      </Button>
+    </>
   )
 }
