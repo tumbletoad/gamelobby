@@ -36,7 +36,7 @@ Change these under **Preferences**, even during a round. In Eclipse, Next goes c
 ## Read it
 
 1. **[game.json](game.json)** tells GameLobby which maps, teams, settings, keys and result columns to show. The lobby builds every menu from this file, so the game has none.
-2. **[src/protocol.ts](src/protocol.ts)** defines the two messages. A player sends the turn they saw and the bell they rang. The authority sends back the whole round.
+2. **[src/protocol.ts](src/protocol.ts)** defines the two messages. A player sends the turn they saw and the bell they rang. The turn uses four bytes so that a late strike from turn 0 stays distinct from a strike on turn 256. The authority sends back the whole board.
 3. **[src/authority.ts](src/authority.ts)** holds the rules of both maps. It runs on the host's computer and is the only code that awards points.
 4. **[src/core.ts](src/core.ts)** connects to the lobby, reads the keys and draws the bells. [src/draw.ts](src/draw.ts) has the shapes.
 5. **[maps/courtyard/view.ts](maps/courtyard/view.ts)** and **[maps/eclipse/view.ts](maps/eclipse/view.ts)** draw what differs. Each has a `layout.json` with the bell positions. Players download only the map they play.

@@ -23,11 +23,18 @@ export interface Snapshot {
 export const encodeSnapshot = (snapshot: Snapshot) => new TextEncoder().encode(JSON.stringify(snapshot))
 export const decodeSnapshot = (bytes: Uint8Array): Snapshot => JSON.parse(new TextDecoder().decode(bytes))
 
-/** Player to authority. Two bytes: the turn the player saw and the bell they rang. */
-export const encodeStrike = (turn: number, bell: number) => Uint8Array.of(turn & 255, bell)
+/** Four bytes of turn number in network order, then one byte for the bell. */
+export function encodeStrike(turn: number, bell: number) {
+  const bytes = new Uint8Array(5)
+  new DataView(bytes.buffer).setUint32(0, turn)
+  bytes[4] = bell
+  return bytes
+}
 
-/** Anyone can send any bytes. Return null unless this is a bell rung in the current turn. */
+/** A slow strike can reach the host after another player has started a new turn. */
 export function decodeStrike(bytes: Uint8Array, turn: number) {
-  const [seen, bell] = bytes
-  return bytes.length === 2 && seen === (turn & 255) && bell < bellCount ? bell : null
+  if (bytes.length !== 5) return null
+  const seen = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0)
+  const bell = bytes[4]
+  return seen === turn && bell < bellCount ? bell : null
 }

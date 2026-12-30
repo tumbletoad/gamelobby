@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createAuthority } from './dist/authority.mjs'
+import { encodeStrike } from './src/protocol.ts'
 
 function play(mapId, mapSettings, teams = [null, null]) {
   const players = teams.map((team, i) => ({ id: 'p' + i, name: 'Player ' + i, team, settings: { marker: 'arrow' } }))
@@ -15,7 +16,7 @@ function play(mapId, mapSettings, teams = [null, null]) {
   game.latest = () => game.sent.at(-1)
   game.wait = ticks => { while (ticks-- && !game.result) authority.tick(++tick) }
   game.ring = (id, { miss = 0, turn = game.latest().turn } = {}) =>
-    authority.input(id, Uint8Array.of(turn & 255, (game.latest().glowing + miss) % 6), 0)
+    authority.input(id, encodeStrike(turn, (game.latest().glowing + miss) % 6), 0)
   game.authority = authority
   game.wait(1)
   return game
@@ -96,10 +97,33 @@ test('late, damaged and unknown strikes change nothing', () => {
   const { turn, glowing } = game.latest()
   game.ring('p0')
   const count = game.sent.length
-  game.authority.input('p1', Uint8Array.of(turn, glowing), 0)
-  for (const bytes of [[], [1], [1, 6], [1, 255], [1, 0, 0]]) game.authority.input('p1', Uint8Array.from(bytes), 0)
+  game.authority.input('p1', encodeStrike(turn, glowing), 0)
+  const invalid = [[], [1], [1, 6], [0, 0, 0, 1], [0, 0, 0, 1, 6], [0, 0, 0, 1, 255], [0, 0, 0, 1, 0, 0]]
+  for (const bytes of invalid) game.authority.input('p1', Uint8Array.from(bytes), 0)
   game.ring('stranger')
   assert.equal(game.sent.length, count)
+})
+
+test('Eclipse: a delayed strike for turn zero cannot count as turn 256', () => {
+  const game = play('eclipse', { seconds: 60 }, ['dawn', 'dusk'])
+  const old = encodeStrike(0, game.latest().glowing)
+  for (let turn = 0; turn < 256; turn++) {
+    game.ring('p0')
+    game.wait(6)
+  }
+  assert.equal(game.latest().turn, 256)
+  const before = game.latest()
+  game.authority.input('p1', old, 0)
+  assert.equal(game.latest(), before)
+
+  // A fresh strike may be a small view into a larger network buffer.
+  const strike = encodeStrike(before.turn, before.glowing)
+  assert.deepEqual([...strike], [0, 0, 1, 0, before.glowing])
+  const packet = new Uint8Array(16 + strike.length)
+  packet.set(strike, 16)
+  game.authority.input('p1', packet.subarray(16), 0)
+  assert.equal(game.latest().turn, 257)
+  assert.equal(game.latest().scores.p1, 1)
 })
 
 test('a returning player gets the current round, and nobody else is disturbed', () => {
