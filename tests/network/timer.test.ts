@@ -140,11 +140,21 @@ test('a packet queue after suspension is one check, followed by six steady wakes
   advance(8)
   send()
   assert.equal(counts().pulses, 2)
+  // The long sleep reset the deadlines. Centre them again on recovery,
+  // so a little jitter around the new phase cannot alternate two and zero steps.
+  for (let i = 0; i < 10; i++) for (const gap of [11, 6, 8]) {
+    const before: number = tick
+    advance(gap)
+    send()
+    assert.equal(tick, before + 1)
+  }
+  const recovered = counts().pulses
+  assert.equal(recovered, 32)
   local.abort()
   const atHandoff = tick
   for (let i = 0; i < 12; i++) { advance(8); send() }
   assert(tick > atHandoff)
-  assert.deepEqual(counts(), { pulses: 2, fallback: 2, kills: 1 })
+  assert.deepEqual(counts(), { pulses: recovered, fallback: 2, kills: 1 })
   stop()
 })
 
