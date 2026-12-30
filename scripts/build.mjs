@@ -4,7 +4,7 @@ import { stage } from './stage.ts'
 import { claimBuild } from '../shared/build.ts'
 
 // Only this build-time list can add code to the local game host.
-const games = [{ id: 'arena', root: resolve('../gamelobby-arena') }]
+const games = [{ id: 'arena', root: resolve('../gamelobby-arena'), sdk: true }]
 const root = await realpath('.')
 const dist = join(root, 'dist')
 const audit = join(root, '.audit')
