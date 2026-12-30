@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { stage } from './stage.ts'
+import { claimBuild } from '../shared/build.ts'
 
 // Only this build-time list can add code to the local game host.
 const games = [{ id: 'arena', root: resolve('../gamelobby-arena') }]
@@ -13,8 +14,10 @@ const temp = await mkdtemp(join(audit, 'build-'))
 const next = join(temp, 'next')
 const previous = join(temp, 'previous')
 let preserveBackup = false
+let release
 try {
   const catalog = await stage(next, games)
+  release = claimBuild(dist, 'build')
   // Keep the last working build until validation and packaging both succeed.
   const current = await realpath(dist).catch(error => {
     if (error.code !== 'ENOENT') throw error
@@ -39,5 +42,6 @@ try {
     for (const map of game.maps) console.log(`  ${map.name}: ${map.bytes} bytes`)
   }
 } finally {
+  release?.()
   if (!preserveBackup && dirname(await realpath(temp)) === audit) await rm(temp, { recursive: true, force: true })
 }

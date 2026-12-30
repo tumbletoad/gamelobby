@@ -1,11 +1,14 @@
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { networkInterfaces } from 'node:os'
+import { fileURLToPath } from 'node:url'
 import type { Catalog } from '../sdk/catalog'
+import { claimBuild } from '../shared/build'
 import { serveSite } from './assets'
 import { attachRooms } from './rooms'
 
 const root = new URL('./', import.meta.url)
+claimBuild(fileURLToPath(root), 'host')
 const catalog: Catalog = JSON.parse(await readFile(new URL('catalog.json', root), 'utf8'))
 const names = (process.env.GAMELOBBY_HOSTS ?? '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
 const server = createServer(await serveSite(root, names))
