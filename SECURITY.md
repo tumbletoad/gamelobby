@@ -1,12 +1,13 @@
 # Private playtest boundaries
 
-Only run builds you and your friends trust. Anyone who can reach the host can create a room. A link is an invitation, and anyone you forward it to can try to join. Use a nickname. The service keeps parties and scores in memory. The app can remember your name, settings and verified game files locally. The local **History** page records your last 50 completed rounds by default. You can turn off recording or clear those results.
+Only run builds you and your friends trust. Anyone who can reach a direct host can create a room. A link is an invitation, and anyone you forward it to can try to join. Use a nickname. The service keeps parties and scores in memory. The app can remember your name, settings and verified game files locally. The local **History** page records your last 50 completed rounds by default. You can turn off recording or clear those results.
 
 ## Before opening a party
 
 - Use the default loopback address for solo practice. In the desktop app, **Open to your network** enables sharing. In the browser version, `npm start -- --lan` listens on all IPv4 interfaces. Both serve plain HTTP. Use them only on a trusted network. Keep the firewall closed to public networks.
 - For remote friends, use an existing private network or an access-controlled HTTPS endpoint. A reverse proxy must support WebSocket upgrades and preserve the original Host header. Keep the game service behind it. The service accepts literal IP addresses and localhost by default. Set `GAMELOBBY_HOSTS` to a comma-separated list of exact additional DNS names, without ports, if the proxy uses them.
-- Stop the host to end every connection. Turning off desktop sharing closes the listener to new guests and lets current players finish. The guests need no incoming connections.
+- Turning off **Open to your network** closes the local listener to new guests and lets current players finish. Stop the host to end every connection. Guests need no incoming connections.
+- A [private relay](relay/README.md) is optional. Only the original desktop host can enable it for that party. A guest needs an unused invitation to join. Treat both the link and its clipboard history as private. The operator terminates TLS and can see addresses, names, credentials, scores, file requests and game traffic. **Stop internet sharing** revokes these invitations and disconnects those guests immediately. It cannot remove files already downloaded.
 - Plain HTTP offers no protection against someone changing traffic on the network. A matching catalog revision helps prevent version mismatches. It cannot authenticate a host. Never treat a player-run result as proof for rankings, money or rewards.
 
 ## What runs where

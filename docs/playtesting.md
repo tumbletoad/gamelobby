@@ -1,0 +1,44 @@
+# Testing a party
+
+The first question is whether two friends can get into a game, finish it and play something else together. Test that journey on the build you intend to share. See the [commands](../README.md#develop-and-test) and [operating limits](../SECURITY.md).
+
+## Start with a clean copy
+
+Record both Git revisions, the catalog revision in `dist/catalog.json`, OS, browser or desktop version, graphics adapter, display refresh rate and connection type. Use a disposable browser profile. Leave personal game files and preferences alone. Remove names and invitation links from any recordings you share.
+
+Run `npm run setup` with the lobby and Arena checkouts side by side. Use `npm run setup:desktop` for the packaged app. Check the browser host and the packaged app separately. A packaged copy contains a fixed release. Rebuilding the browser host alone can leave it on a different revision.
+
+## Try a game night
+
+| Try this | What to look for |
+| --- | --- |
+| Start a party in the desktop app. Invite a fresh browser on a second device. | The guest can pick a name and join without signing in. The host can tell that the guest arrived. No game package downloads just for looking at the party. |
+| Pick Sluice. Choose opposing teams. Change a rule and rebind a guest control. | Both players see the new rule. The binding stays private. The party layout and keyboard order remain familiar. Together the game and map pictures take at most half the window, including at high zoom. |
+| Launch, click into the game, move and use a pump. | Each player can tell what is loading. The round waits for the party. The first movement works without clicking twice. Both players hear and see the same pump change. |
+| Press Escape. Open Preferences, change a control, then play again. | The cursor is usable in the lobby. The game ignores typing while a field has focus. The new control works after resuming. |
+| Interrupt one connection briefly during play. | The guest recovers the same seat. No second avatar appears. The host can keep playing. |
+| Finish the match and choose Rematch. | Players agree on winner, scores and team totals. The lobby keeps the same party. With storage available, the browser fetches no package files on rematch. |
+| Change to Heliostat. Play to the end. | The lobby replaces team choices and pump rules with individual scoring. Only the new map downloads. Watch a contested beam and check that scores change as the rules describe. |
+| Open History. Turn recording off, play again and clear the game files. | Completed rounds appear once. The opt-out sticks. Clearing downloads leaves settings and past results intact. |
+
+Repeat with different players hosting. Try solo practice, an odd number of players and a full room. Try keyboard-only lobby navigation, dark appearance, a narrow window and 200% zoom. Ask a first-time player to describe the objective, the team of the nearest player and why the last death happened before explaining any of them.
+
+### Optional private relay
+
+`npm run test:internet -- --fixture` uses a small game for a quick check. `npm run test:internet` uses the real desktop source, local HTTPS operator, Chrome and the built Arena. These tests run without an external operator, put the test clipboard in a disposable folder and trust a temporary certificate only in the participating clients. See the [relay guide](../relay/README.md) before trying remote hosting.
+
+Leave LAN sharing off. Compare the host and guest results, renew sharing during a party, and stop it during a rematch. The host should keep playing. Check the separate case of a guest opening an invitation and waiting until after Stop to press Join. An outdated tab should refresh before spending a valid invitation. Restarting the operator ends the sharing session. A page refresh after joining loses that seat's credentials.
+
+## Measure the slowest player
+
+Measure from opening the lobby or invitation through the first controllable frame. Record time spent waiting for human decisions separately. Include the countdown. Our target is under 30 seconds. Keep failures in the report. Record a cold launch, a rematch, a different map and a launch after downloading the core in advance. List actual transferred bytes as well as decoded package sizes.
+
+For motion, record frame times, input response, snapshot gaps and correction distance, including the worst instances. Try a short burst of lost connectivity as well as a steady delay. A steady 45 ms each way adds approximately 90 ms to a round trip. It cannot reproduce a congested wireless link. Check what both players actually saw when a shot landed at the edge of cover.
+
+Use the [soak test](../tests/play/soak.mjs) to repeat real matches with scripted clients. It exercises the host, simulation and connections without rendering. Run browser checks separately for the graphics, audio and input paths. Label every observation as scripted, measured in an instrumented build, or reported by a player. Keep local, tunneled and public network results separate.
+
+## Review and retest
+
+Have someone outside the change repeat the failing action on the same release. For game changes include someone who has not read the intended solution. For package or protocol changes include a second game and verify that the documented SDK works from a separate checkout.
+
+Record the first wrong step, expected result, observed result, affected seats, reproduction count and a small piece of evidence. A failed launch, mismatched result, lost control, crash, unintended sharing or wrong package blocks sharing the build. After a fix, repeat the original failure and then the whole party journey. Mark workarounds and untested platforms explicitly. A passing script cannot decide whether a match feels good.

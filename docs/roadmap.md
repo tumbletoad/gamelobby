@@ -8,6 +8,8 @@ GameLobby owns the invitation, teams, settings and results in its own window or 
 
 The host runs a simulation worker for each match. Clients exchange inputs and snapshots over a WebSocket. A background browser tab should never slow the match for the rest of the party. Delayed packets can still hold up later ones. Compare other transports with real game traffic, including jitter, bursts of loss, connectivity and hosting costs. Keep transport selection outside game code.
 
+Verify LAN and [optional internet invitations](../relay/README.md) separately. The desktop runs the match on both paths. A private operator can provide a single release and forward traffic. Keep sharing explicit and allow the host to revoke it during a round.
+
 Test mixed connections, slow laptops and a host leaving. Aim for under thirty seconds from opening the link to playing, excluding time spent waiting for people. Count failed launches too. A successful test on one PC cannot establish this.
 
 ## 2. A friend brings a game

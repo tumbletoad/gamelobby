@@ -89,6 +89,12 @@ The [wire types](../shared/protocol.ts) separate JSON control events from binary
 
 The lobby reconnects a lost seat within a short window, currently 15 seconds. The match can continue after a departure if the map still has enough people. Moving party leadership cannot migrate a host process that has shut down.
 
+## Diagnose a stopped match
+
+Start the local browser host with `GAMELOBBY_DEBUG=1` in its environment while developing a game. On a worker failure the host can then report the exception type and the line and column in the **built authority module**. A rejected score can include the position of an unknown stat or the declared stat ID. Use the same build when looking up that location. The diagnostics omit exception messages and player values.
+
+A lobby tab knows the revision of the script it loaded. Changing the host, a game or the application can change that revision. Rebuild and restart the host, reload the browser and repackage any desktop copies together. A [relay](../relay/README.md) must serve that same build. Updating a release between the invitation page and **Join party** can require pressing **Join party** a second time after the page refreshes.
+
 ## Verify the integration
 
-Run `npm test` and `npm run test:packages` in this repository. The latter builds two local games, plays both in Chrome and verifies the real requests reaching the host. It checks same-party map changes, cache reuse, damaged files, live settings, scores and teardown. Then test the actual game with two devices. Include a cold start, a rematch, a different map and a player who drops out and returns.
+Run `npm test` and `npm run test:packages` in this repository. The latter builds two local games, plays both in Chrome and verifies the real requests reaching the host. It checks same-party map changes, cache reuse, damaged files, live settings, scores and teardown. Then [test the actual game](playtesting.md) with two devices. Include a cold start, a rematch, a different map and a player who drops out and returns.

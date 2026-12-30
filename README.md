@@ -6,21 +6,29 @@ The first game is [Arena](https://github.com/tumbletoad/gamelobby-arena), a fast
 
 ## Join a friend
 
-Open the invitation in a desktop browser, choose a nickname and select **Join party**. If you already have the same build of the desktop app, paste the invitation into **Join a friend**. Stay in the party between matches. A map brings its own rules, teams and objectives. Your controls stay with you when the map changes.
+Open the invitation in a desktop browser, choose a nickname and select **Join party**. For a local network invitation you can also paste the link into **Join a friend** in a matching desktop build. A one-use internet invitation opens in a browser. Use it within ten minutes and keep that tab open.
+
+After each match you return to the same party. Every map brings its own rules, teams and objectives. Your controls stay with you when the map changes.
 
 Want to get the larger download out of the way? In a browser open **Settings → Downloads** and choose **Download** next to Arena. This saves the shared game files for this host. Only the map you play downloads when you launch. The desktop app comes with the game and maps.
 
 ## Start a party
 
 1. Open GameLobby. Choose a nickname and select **Create party** on Arena.
-2. In the desktop app turn on **Open to your network** to invite friends. Select **Copy link** and send the invitation to people you trust. Use **Change map** to choose what to play. The party host sets the match rules. Everyone chooses their own team and preferences.
+2. To invite friends on the same private network, turn on **Open to your network** in the desktop app and select **Copy link**. Use **Change map** to choose what to play. The party host sets the match rules. Everyone chooses their own team and preferences.
 3. Select **Launch**. The first round fetches the shared core and the selected map. Once everyone is ready, play starts together. For your first solo game keep the default bots.
-4. Click the game to capture the mouse. Move with WASD, jump with Space, slide with Left Shift, fire with the mouse, use the Ram with E and throw a charge with G. Hold Tab for standings. Press Escape for the lobby bar and **Preferences**. See [Arena's controls](https://github.com/tumbletoad/gamelobby-arena#controls).
+4. Click the game to capture the mouse. If your browser refuses, press Enter to use the free mouse controls. Move with WASD, jump with Space, slide with Left Shift, fire with the mouse, use the Ram with E and throw a charge with G. Hold Tab for standings. Press Escape for the lobby bar and **Preferences**. See [Arena's controls](https://github.com/tumbletoad/gamelobby-arena#controls).
 5. After the round, compare scores and choose **Rematch** or **Change map**. **History** keeps your last 50 completed rounds on this device. You can turn it off or clear it. **Settings → Downloads** lets you clear game files.
 
-Friends need a route to the computer hosting the game. A LAN invitation works on a shared private network. Keep the host running. One simulation worker per match handles all players. Party leadership can transfer if a player leaves. If the computer running the service shuts down, its rooms disappear.
+Keep the host running. One simulation worker per match handles all players. Party leadership can transfer if a player leaves. If the computer running the service shuts down, its rooms disappear.
 
-This private playtest includes only reviewed, bundled code. There is no public relay, matchmaking service, upload endpoint or payment requirement. Read [the playtest boundaries](SECURITY.md) before sharing.
+### Friends on different networks
+
+The desktop app has an optional [internet invitation service](relay/README.md) for private groups. You need a trusted operator serving the **same release** over HTTPS. No public operator comes with this project. Configure the [desktop app](desktop/README.md#over-the-internet) once, create a party and choose **Invite over the internet**. Copy a separate one-use link for each friend. You can leave local network sharing off.
+
+The operator serves the game files and can see the game traffic. Your computer runs the match. Sharing lasts two hours unless you renew it. Stopping it disconnects internet guests immediately. People already playing on the local network can continue.
+
+This playtest includes only reviewed, bundled code. There is no public matchmaking service, upload endpoint or payment requirement. Read [the playtest boundaries](SECURITY.md) before sharing.
 
 ## Build from source
 
@@ -64,6 +72,9 @@ Stop the browser host before rebuilding. If Arena or the [SDK](sdk/index.ts) cha
 | `npm test` | Schema, packaging, parties, simulation and networking |
 | `npm run test:app` | Live lobby flows, settings, invitations, recovery and local history |
 | `npm run test:network` | Browser transport interruption, resumption, host transfer and a background tab |
+| `npm run test:relay` | Two guests, release changes and reconnection over a temporary local HTTPS relay |
+| `npm run test:internet -- --fixture` | Desktop host and Chrome through the relay, including a one-use invitation, renewal, rematch, release change and stop |
+| `npm run test:internet` | The same sequence with a full Arena round from the staged build |
 | `npm run test:packages` | Two test games, separate maps, verified caching, failure and recovery in Chrome |
 | `npm run test:browser` | Two separate Chrome sessions playing Arena through the real lobby |
 | `npm run test:browser -- --full --capture` | A completed game, comparable results, a rematch and local screenshots under `.audit/screens/` |
@@ -73,8 +84,8 @@ Stop the browser host before rebuilding. If Arena or the [SDK](sdk/index.ts) cha
 | `npm run test:soak -- --players=8 --rounds=6 --complete` | Play each match to its conclusion. Check the same results reach all eight players |
 | `npm run test:soak -- --players=8 --delay=45` | Add 45 ms both ways on every connection and measure the resulting latency, snapshot gaps and recovery |
 
-The browser checks use an installed desktop Chrome. They start temporary loopback hosts. Four game windows can put considerable load on one PC. Test with friends on separate devices before drawing conclusions about play over a real network.
+The browser checks use an installed desktop Chrome. They start temporary loopback hosts. The two internet tests also need dependencies installed in `desktop/`. Their temporary certificates apply only to the test processes. They leave the system trust store and clipboard alone. Four game windows can put considerable load on one PC. Test with friends on separate devices before drawing conclusions about play over a real network.
 
 The soak test reports per-round peak resident memory sampled once a second, CPU time as a percentage of one core, and aggregate traffic in kilobits per second. These measure the host and its simulation workers. Traffic counts WebSocket data at the TCP stream, excluding packet headers. The p99 gap is the interval between incoming game messages for each seat, including reconnections. Host scheduling can add to the requested delay.
 
-[Vision](VISION.md) · [Integration contract](docs/integration.md) · [Roadmap](docs/roadmap.md) · [MIT license](LICENSE)
+[Playtest guide](docs/playtesting.md) · [Vision](VISION.md) · [Integration contract](docs/integration.md) · [Roadmap](docs/roadmap.md) · [MIT license](LICENSE)
