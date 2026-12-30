@@ -1,0 +1,92 @@
+import { validSettings, type Catalog, type Game, type MapDefinition } from '../../sdk/catalog'
+import {
+  partyLimit, record, stateLimit, tokenPattern, validName, validResult, validScores,
+  type Match, type Notice, type Player, type Result, type Room
+} from '../../shared/protocol'
+
+const utf8 = new TextEncoder()
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const errors = ['room-not-found', 'room-full', 'in-progress', 'bad-name', 'version', 'removed', 'other']
+
+function validRoster(players: unknown, game: Game, map: MapDefinition, max: number): players is Player[] {
+  return Array.isArray(players) && players.length > 0 && players.length <= max &&
+    players.every(p => record(p) && typeof p.id === 'string' && uuid.test(p.id) &&
+      typeof p.name === 'string' && validName(p.name) &&
+      (map.teams.length ? map.teams.some(team => team.id === p.team) : p.team === null) &&
+      validSettings(game.playerSettings, p.settings)) &&
+    new Set(players.map(p => p.id)).size === players.length
+}
+
+function selection(catalog: Catalog, value: Record<string, unknown>) {
+  const game = catalog.games.find(g => g.id === value.gameId)
+  const map = game?.maps.find(m => m.id === value.mapId)
+  if (game && map && validSettings(game.settings, value.gameSettings) &&
+      validSettings(map.settings, value.mapSettings)) return { game, map }
+}
+
+function validMatch(catalog: Catalog, value: unknown): value is Match {
+  if (!record(value) || typeof value.id !== 'string' || !uuid.test(value.id)) return false
+  const selected = selection(catalog, value)
+  if (!selected) return false
+  const { game, map } = selected
+  return validRoster(value.players, game, map, map.maxPlayers) &&
+    value.players.length >= map.minPlayers && value.players.some(p => p.id === value.hostId)
+}
+
+function resultFits(catalog: Catalog, value: unknown): value is Result {
+  if (!record(value) || !validMatch(catalog, value.match)) return false
+  const game = catalog.games.find(g => g.id === (value.match as Match).gameId)!
+  const map = game.maps.find(m => m.id === (value.match as Match).mapId)!
+  return validResult(value as unknown as Result, game, map)
+}
+
+function validRoom(catalog: Catalog, value: unknown, selfId: string): value is Room {
+  if (!record(value) || typeof value.code !== 'string' || !/^[A-Z0-9]{8}$/.test(value.code) ||
+      typeof value.note !== 'string' || value.note.length > 512) return false
+  const selected = selection(catalog, value)
+  if (!selected) return false
+  const { game, map } = selected
+  const { players, hostId, match, phase, ready, disconnected, ping, scores, teamScores, startedAt, result } = value
+  if (!validRoster(players, game, map, partyLimit(catalog))) return false
+  const ids = new Set(players.map(p => p.id))
+  const subset = (list: unknown): list is string[] => Array.isArray(list) && list.length <= ids.size &&
+    new Set(list).size === list.length && list.every(id => ids.has(id))
+  if (!ids.has(selfId) || typeof hostId !== 'string' || !ids.has(hostId) ||
+      !subset(disconnected) || disconnected.includes(selfId) || !subset(ready) ||
+      !record(ping) || Object.keys(ping).length !== ids.size || !Object.entries(ping).every(([id, n]) =>
+        ids.has(id) && (n === null || (typeof n === 'number' && Number.isSafeInteger(n) && n >= 0)))) return false
+  if (phase === 'lobby') {
+    return match === null && startedAt === null && ready.length === 0 &&
+      validScores(scores, []) && validScores(teamScores, []) && (result === null || resultFits(catalog, result))
+  }
+  if (!validMatch(catalog, match) || match.gameId !== game.id || match.mapId !== map.id || result !== null ||
+      !players.every(p => match.players.some(m => m.id === p.id)) ||
+      !validScores(scores, match.players) || !validScores(teamScores, map.teams)) return false
+  if (phase === 'loading') return startedAt === null && players.length === match.players.length
+  return phase === 'playing' && ready.length === ids.size && Number.isSafeInteger(startedAt)
+}
+
+/** A desktop guest may connect to another person's server. Validate before touching UI or game state. */
+export function readNotice(catalog: Catalog, text: string): Notice | null {
+  if (text.length > stateLimit || utf8.encode(text).length > stateLimit) return null
+  let value: unknown
+  try { value = JSON.parse(text) } catch { return null }
+  if (!record(value)) return null
+  switch (value.type) {
+    case 'pulse': return { type: 'pulse' }
+    case 'session':
+      if (typeof value.token === 'string' && tokenPattern.test(value.token)) {
+        return { type: 'session', token: value.token }
+      }
+      break
+    case 'error':
+      if (typeof value.code === 'string' && errors.includes(value.code) &&
+          typeof value.message === 'string' && value.message.length <= 512) return value as unknown as Notice
+      break
+    case 'state':
+      if (typeof value.selfId === 'string' && validRoom(catalog, value.room, value.selfId)) {
+        return { type: 'state', selfId: value.selfId, room: value.room }
+      }
+  }
+  return null
+}

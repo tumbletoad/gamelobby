@@ -1,55 +1,52 @@
-import type { Command, Scores } from '../../shared/protocol'
+import { controlLimit, record, tokenPattern, type Control, type Value } from '../../shared/protocol'
 
-export const payloadLimit = 16 * 1024
-
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
+function scalar(value: unknown): value is Value {
+  return typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value)
 }
 
-function scores(value: unknown): value is Scores {
-  if (!record(value)) return false
-  const entries = Object.values(value)
-  return entries.length > 0 && entries.length <= 8 && entries.every(Number.isFinite)
-}
-
-// Bound nesting before serializing untrusted data or cloning it into a game frame.
-function safePayload(value: unknown, depth = 0): boolean {
-  if (depth > 64) return false
-  if (typeof value === 'number') return Number.isFinite(value)
-  if (!value || typeof value !== 'object') return value !== undefined
-  return Object.values(value).every(item => safePayload(item, depth + 1))
-}
-
-export function parseCommand(text: string): Command | null {
+/** Rebuild each command from its allowed fields. Identity and outcomes never come from the client. */
+export function parseCommand(text: string): Control | null {
+  if (Buffer.byteLength(text) > controlLimit) return null
   let value: unknown
-  try {
-    value = JSON.parse(text)
-  } catch {
-    return null
-  }
+  try { value = JSON.parse(text) } catch { return null }
   if (!record(value)) return null
-  const { type, name, code, mode, team, matchId, payload } = value
+  const { type, name, code, gameId, mapId, settings, scope, id, playerId, team, matchId, token } = value
   switch (type) {
     case 'create':
-      return typeof name === 'string' ? { type, name } : null
-    case 'join':
-      return typeof name === 'string' && typeof code === 'string' ? { type, name, code } : null
-    case 'mode':
-      return mode === 'ffa' || mode === 'teams' ? { type, mode } : null
-    case 'team':
-      return team === 'red' || team === 'blue' ? { type, team } : null
+    case 'join': {
+      if (typeof name !== 'string' || settings !== undefined && !record(settings)) return null
+      // Saved choices from a previous build may be missing, obsolete, or wrongly typed.
+      const saved = settings && Object.fromEntries(Object.entries(settings).filter(
+        (pair): pair is [string, Value] => scalar(pair[1])))
+      if (type === 'join') {
+        return typeof code === 'string' ? { type, name, code: code.trim().toUpperCase(), settings: saved } : null
+      }
+      if (gameId !== undefined && typeof gameId !== 'string' ||
+          mapId !== undefined && typeof mapId !== 'string') return null
+      return { type, name, gameId, mapId, settings: saved }
+    }
+    case 'resume':
+      return typeof token === 'string' && tokenPattern.test(token) ? { type, token } : null
+    case 'select':
+      return typeof gameId === 'string' && typeof mapId === 'string' ? { type, gameId, mapId } : null
+    case 'setting':
+      return (scope === 'game' || scope === 'map' || scope === 'player') && typeof id === 'string' &&
+        scalar(value.value) ? { type, scope, id, value: value.value } : null
+    case 'rename': return typeof name === 'string' ? { type, name } : null
+    case 'remove': return typeof playerId === 'string' ? { type, playerId } : null
+    case 'team': return typeof team === 'string' ? { type, team } : null
     case 'launch':
+    case 'leave':
     case 'return':
       return { type }
+    case 'progress': {
+      const { percent } = value
+      return typeof matchId === 'string' && typeof percent === 'number' && Number.isInteger(percent) &&
+        percent >= 1 && percent <= 100 ? { type, matchId, percent } : null
+    }
     case 'ready':
+    case 'failed':
       return typeof matchId === 'string' ? { type, matchId } : null
-    case 'update':
-    case 'finish':
-      return typeof matchId === 'string' && scores(value.scores)
-        ? { type, matchId, scores: value.scores } : null
-    case 'data':
-      if (typeof matchId !== 'string' || !safePayload(payload)) return null
-      return Buffer.byteLength(JSON.stringify(payload)) < payloadLimit ? { type, matchId, payload } : null
     default:
       return null
   }

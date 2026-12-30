@@ -1,0 +1,158 @@
+import type { Catalog } from '../sdk/catalog'
+import {
+  controlLimit, inputLimit, matchHeader, packet, readPacket, reconnectWindow, revisionChanged, snapshotLimit,
+  type Command, type Event, type Room
+} from '../shared/protocol'
+import { readNotice } from './network/validate'
+
+export interface Handlers {
+  onOpen(): void
+  onReconnecting?(): void
+  onEvent(event: Event): void
+  onClose(reason: string): void
+}
+
+const utf8 = new TextEncoder()
+const lost = 'Connection lost. Open the invitation to join again.'
+
+export function connectRoom(catalog: Catalog, handlers: Handlers, url?: string) {
+  let socket: WebSocket | undefined
+  let closed = false
+  let token: string | undefined
+  let identity: { selfId: string; code: string } | undefined
+  let active: { id: string; header: Uint8Array } | undefined
+  let pending: Extract<Command, { type: 'ready' | 'failed' }> | undefined
+  let phase: Room['phase'] | undefined
+  let deadline = 0
+  let attempts = 0
+  let retry: ReturnType<typeof setTimeout> | undefined
+  let lastMessage = performance.now()
+
+  function stop(reason?: string) {
+    if (closed) return
+    closed = true
+    clearTimeout(retry)
+    clearInterval(watchdog)
+    if (socket?.readyState === WebSocket.OPEN && reason === undefined) {
+      socket.send(JSON.stringify({ type: 'leave' }))
+    }
+    socket?.close()
+    socket = undefined
+    token = undefined
+    if (reason) handlers.onClose(reason)
+  }
+
+  function send(command: Command) {
+    if (closed) return
+    if (command.type === 'leave') return stop()
+    // A one-shot loading event may fire while a broken connection is still being detected.
+    if ((command.type === 'ready' || command.type === 'failed') && phase === 'loading' &&
+        command.matchId === active?.id) pending = command
+    if (deadline || socket?.readyState !== WebSocket.OPEN) return
+    if (command.type === 'data') {
+      const { payload } = command
+      if (phase !== 'playing' || active?.id !== command.matchId ||
+          !(payload instanceof Uint8Array) || payload.length < 1 || payload.length > inputLimit ||
+          socket.bufferedAmount > 16 * 1024) return
+      socket.send(packet(active.header, payload))
+    } else {
+      const text = JSON.stringify(command)
+      if (utf8.encode(text).length <= controlLimit) socket.send(text)
+      else handlers.onEvent({ type: 'error', code: 'other', message: 'The request is too large.' })
+    }
+  }
+
+  function recover() {
+    if (closed) return
+    const old = socket
+    socket = undefined
+    old?.close()
+    if (!token || !identity) return stop(lost)
+    const now = performance.now()
+    if (!deadline) {
+      deadline = now + reconnectWindow
+      handlers.onReconnecting?.()
+    }
+    if (now >= deadline) return stop(lost)
+    retry = setTimeout(open, Math.min(150 * 2 ** attempts++, 2000, deadline - now))
+  }
+
+  function receive(data: unknown) {
+    lastMessage = performance.now()
+    if (data instanceof ArrayBuffer) {
+      if (!active || phase !== 'playing' || deadline) return
+      const payload = readPacket(active.header, new Uint8Array(data), snapshotLimit)
+      if (payload) handlers.onEvent({ type: 'data', sender: 'server', matchId: active.id, payload })
+      return
+    }
+    const event = typeof data === 'string' && readNotice(catalog, data)
+    if (!event) return stop('The host sent an invalid message. Reload GameLobby.')
+    if (event.type === 'pulse') return
+    if (event.type === 'session') {
+      token = event.token
+      return
+    }
+    if (event.type === 'error') {
+      if (deadline) return stop(lost)
+      if (!identity || event.code === 'removed') stop()
+      handlers.onEvent(event)
+      return
+    }
+    const { room, selfId } = event
+    if (!token || identity && (identity.selfId !== selfId || identity.code !== room.code)) {
+      return stop('The host changed your seat. Join the party again.')
+    }
+    identity ??= { selfId, code: room.code }
+    phase = room.phase
+    if (active?.id !== room.match?.id) {
+      active = room.match ? { id: room.match.id, header: matchHeader(room.match.id) } : undefined
+      pending = undefined
+    }
+    if (phase !== 'loading' || room.ready.includes(selfId)) pending = undefined
+    if (deadline) {
+      deadline = 0
+      attempts = 0
+      handlers.onOpen()
+      if (pending) send(pending)
+    }
+    handlers.onEvent(event)
+  }
+
+  function open() {
+    if (closed) return
+    if (deadline && performance.now() >= deadline) return stop(lost)
+    let ws: WebSocket
+    try {
+      const target = url ? new URL(url) : new URL('/ws', location.href)
+      if (target.protocol === 'http:') target.protocol = 'ws:'
+      if (target.protocol === 'https:') target.protocol = 'wss:'
+      target.searchParams.set('revision', catalog.revision)
+      ws = socket = new WebSocket(target)
+    } catch {
+      return stop('Cannot connect to that host. Check the invitation.')
+    }
+    lastMessage = performance.now()
+    ws.binaryType = 'arraybuffer'
+    ws.onopen = () => {
+      if (socket !== ws) return
+      if (token) ws.send(JSON.stringify({ type: 'resume', token }))
+      else handlers.onOpen()
+    }
+    ws.onmessage = ({ data }) => { if (socket === ws) receive(data) }
+    ws.onclose = ({ code }) => {
+      if (socket !== ws) return
+      if (code === 4001) return stop(revisionChanged)
+      if (code === 4002 || code === 1008 || code === 1009) return stop(lost)
+      recover()
+    }
+  }
+
+  // A black-holed route can leave a WebSocket apparently open for minutes.
+  const watchdog = setInterval(() => {
+    const now = performance.now()
+    if (deadline && now >= deadline) stop(lost)
+    else if (socket && now - lastMessage > (deadline ? 3000 : 10_000)) recover()
+  }, 1000)
+  queueMicrotask(open)
+  return { send, close: () => stop() }
+}

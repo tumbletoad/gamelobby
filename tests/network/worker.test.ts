@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict'
+import { setTimeout } from 'node:timers/promises'
+import { test } from 'node:test'
+import { Host } from '../../server/room/host.ts'
+import { matchHeader, readPacket, snapshotLimit } from '../../shared/protocol.ts'
+import { launch, lobby, play, state, type Client } from '../rooms/support.ts'
+import { bundleHost } from './bundle.ts'
+
+test('local registration rejects missing authority files, remote URLs and network shares', () => {
+  const games = [{ id: 'one' }, { id: 'two' }]
+  const url = new URL('./fixture.mjs', import.meta.url)
+  assert.throws(() => new Host(new Map([['one', url]]), games))
+  for (const invalid of ['https://example.invalid/game.mjs', 'data:text/plain,abc', 'file://example.invalid/game.mjs']) {
+    assert.throws(() => new Host(new URL(invalid), games))
+  }
+})
+
+test('only the selected local module runs and later changes cannot replace it', async t => {
+  const { attach, authority, cleanup } = await bundleHost()
+  t.after(cleanup)
+  const missing = new URL('missing.mjs', authority)
+  const registry = new Map([['example', authority], ['other', missing]])
+  const { clients, leader } = await lobby(t, 1, registry, attach)
+  registry.set('example', missing)
+  authority.pathname = missing.pathname
+  await readTick(leader, await play(clients))
+  leader.send({ type: 'return' })
+  await leader.state('lobby')
+  leader.send({ type: 'select', gameId: 'other', mapId: 'race' })
+  await leader.state('lobby')
+  leader.send({ type: 'ready', matchId: await launch(clients) })
+  await leader.state('loading')
+  assert((await leader.state('lobby')).note.includes('unexpectedly'))
+})
+
+async function readTick(client: Client, match: string) {
+  client.data(match, 2)
+  const frame = await client.next()
+  assert(frame instanceof Uint8Array)
+  const data = readPacket(matchHeader(match), frame, snapshotLimit)
+  assert(data && data.length === 5)
+  return new DataView(data.buffer, data.byteOffset, data.length).getUint32(1)
+}
+
+test('bundled worker keeps ticking while the party owner sends nothing, returns a result and survives a crash', async t => {
+  const { attach, authority, cleanup } = await bundleHost()
+  t.after(cleanup)
+  const { clients, leader } = await lobby(t, 2, authority, attach)
+  const guest = clients[1]
+  const match = await play(clients)
+  const before = await readTick(guest, match)
+  await setTimeout(100)
+  assert(await readTick(guest, match) > before)
+  assert.deepEqual(await leader.drain(), [])
+  guest.data(match, 1)
+  assert.deepEqual((await state(clients, 'playing')).scores, { [guest.id]: 1 })
+  guest.data(match, 1)
+  guest.data(match, 1)
+  const result = (await state(clients, 'lobby')).result
+  assert.equal(result?.winner, guest.id)
+  assert.equal(result.scores[guest.id], 3)
+  assert.equal(result.stats?.[guest.id]?.jumps, 1)
+  for (const action of [3, 4]) {
+    const next = await play(clients)
+    guest.data(next, action)
+    const back = await state(clients, 'lobby')
+    assert(back.note && !back.result)
+  }
+  const recovered = await play(clients)
+  await readTick(guest, recovered)
+  leader.send({ type: 'return' })
+  assert.equal((await state(clients, 'lobby')).result, null)
+})

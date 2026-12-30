@@ -1,0 +1,125 @@
+// Run with node --import tsx tests/network/browser.ts [chrome|firefox|webkit].
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import type { Duplex } from 'node:stream'
+import { setTimeout } from 'node:timers/promises'
+import { build } from 'esbuild'
+import { chromium, firefox, webkit, type Page } from 'playwright-core'
+import type { Room } from '../../shared/protocol.ts'
+import { catalog } from '../rooms/support.ts'
+import { bundleHost } from './bundle.ts'
+import type {} from './client.ts'
+
+async function waitPhase(page: Page, phase: Room['phase']) {
+  await page.waitForFunction(value => window.probe.state.room?.phase === value, phase)
+  return page.evaluate(() => window.probe.state.room!)
+}
+
+async function check() {
+  const name = process.argv[2] ?? 'chrome'
+  const engine = { chrome: chromium, firefox, webkit }[name]
+  if (!engine) throw new Error('Choose chrome, firefox or webkit.')
+  const bundle = await build({ entryPoints: ['tests/network/client.ts'], platform: 'browser', bundle: true, write: false })
+  const { attach, authority, cleanup } = await bundleHost()
+  const browsers = await engine.launch({ headless: true, ...(name === 'chrome' && { channel: 'chrome' }) })
+  const routes = new Map<string, Duplex>()
+  const errors: string[] = []
+  const server = createServer((request, response) => {
+    if (request.url === '/client.js') {
+      response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(bundle.outputFiles[0].contents)
+    } else {
+      const current = request.url === '/old' ? { ...catalog, revision: 'old' } : catalog
+      response.writeHead(200, { 'Content-Type': 'text/html' })
+        .end(`<!doctype html><script>window.catalog=${JSON.stringify(current)}</script><script src="/client.js"></script>`)
+    }
+  })
+  server.on('upgrade', (request, socket) => {
+    const key = new URL(request.url!, 'http://localhost').searchParams.get('slot') ?? 'leader'
+    routes.set(key, socket)
+  })
+  attach(server, catalog, authority)
+  try {
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const address = server.address()
+    assert(address && typeof address !== 'string')
+    async function open(path: string) {
+      const context = await browsers.newContext()
+      const page = await context.newPage()
+      page.setDefaultTimeout(12_000)
+      page.on('pageerror', error => errors.push(error.message))
+      await page.goto(`http://127.0.0.1:${(address as { port: number }).port}${path}`)
+      return page
+    }
+
+    const old = await open('/old')
+    await old.waitForFunction(() => window.probe.state.error.includes('Reload'))
+    await old.context().close()
+    const invalid = await open('/#join=00000000')
+    await invalid.waitForFunction(() => window.probe.state.error === 'room-not-found')
+    await invalid.context().close()
+    const leader = await open('/')
+    const { code } = await waitPhase(leader, 'lobby')
+    const guest = await open('/#join=' + code)
+    const players = [leader, guest]
+    for (const player of players) await player.waitForFunction(() => window.probe.state.room?.players.length === 2)
+    const original = await guest.evaluate(() => window.probe.state.id)
+    await leader.evaluate(() => window.probe.command({ type: 'launch' }))
+    const loading = await waitPhase(leader, 'loading')
+    assert.deepEqual(loading, await waitPhase(guest, 'loading'))
+    await leader.evaluate(() => window.probe.command({ type: 'ready', matchId: window.probe.state.room!.match!.id }))
+    await guest.waitForFunction(() => window.probe.state.room?.ready.length === 1)
+    await guest.evaluate(() => { window.probe.state.readyDuringDrop = true })
+    routes.get('guest')!.destroy()
+    for (const player of players) {
+      assert.equal((await waitPhase(player, 'playing')).match?.id, loading.match?.id)
+    }
+    const resumed = await guest.evaluate(() => window.probe.state)
+    assert.equal(resumed.id, original)
+    assert.equal(resumed.drops, 1)
+    assert.equal(resumed.opens, 2)
+    assert.equal(resumed.privateFieldsSeen, false)
+
+    // The party leader's renderer may freeze. The guest and worker must remain active.
+    const cdp = name === 'chrome' ? await leader.context().newCDPSession(leader) : null
+    await guest.bringToFront()
+    await cdp?.send('Page.setWebLifecycleState', { state: 'frozen' })
+    try {
+      await guest.evaluate(() => window.probe.act(2))
+      await guest.waitForFunction(() => window.probe.state.ticks.length === 1)
+      routes.get('guest')!.destroy()
+      await guest.waitForFunction(() => window.probe.state.opens === 3)
+      await setTimeout(200)
+      await guest.evaluate(() => window.probe.act(2))
+      await guest.waitForFunction(() => window.probe.state.ticks.length === 2)
+      const ticks = await guest.evaluate(() => window.probe.state.ticks)
+      assert(ticks[1] > ticks[0])
+      await guest.evaluate(() => { for (let i = 0; i < 3; i++) window.probe.act(1) })
+      assert.equal((await waitPhase(guest, 'lobby')).result?.winner, original)
+    } finally { await cdp?.send('Page.setWebLifecycleState', { state: 'active' }) }
+    const result = await waitPhase(leader, 'lobby')
+    assert.equal(result.result?.scores[original], 3)
+    assert.deepEqual(result, await waitPhase(guest, 'lobby'))
+    await leader.evaluate(() => window.probe.command({ type: 'launch' }))
+    for (const player of players) {
+      assert.notEqual((await waitPhase(player, 'loading')).match?.id, loading.match?.id)
+    }
+    await leader.evaluate(() => window.probe.command({ type: 'return' }))
+    for (const player of players) {
+      assert.equal((await waitPhase(player, 'lobby')).result, null)
+      assert.equal(await player.evaluate(() => window.probe.state.error), '')
+    }
+    await leader.evaluate(() => window.probe.close())
+    await guest.waitForFunction(() => window.probe.state.room?.hostId === window.probe.state.id)
+    await guest.evaluate(() => window.probe.close())
+    assert.deepEqual(errors, [])
+    console.log(`${name} ${browsers.version()} passed. Invitation, revision, readiness, two resumes, scoring, rematch, return and host transfer. Host ${cdp ? 'frozen' : 'silent'}.`)
+  } finally {
+    await browsers.close()
+    for (const socket of routes.values()) socket.destroy()
+    await new Promise<void>(resolve => server.close(() => resolve()))
+    await cleanup()
+  }
+}
+await check()

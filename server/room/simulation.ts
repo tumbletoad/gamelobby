@@ -1,0 +1,75 @@
+import type { AuthorityFactory } from '../../sdk/authority'
+import { snapshotLimit, type Match, type Scores } from '../../shared/protocol'
+import { startClock } from './clock'
+
+export type Request =
+  | { type: 'start' | 'stop' }
+  | { type: 'input'; id: string; payload: Uint8Array; rttMs: number }
+  | { type: 'disconnect' | 'reconnect'; id: string }
+
+export type Report =
+  | { type: 'online' | 'alive' | 'failed' }
+  | { type: 'data'; payload: Uint8Array; playerId?: string }
+  | { type: 'update'; scores: Scores; teamScores: Scores }
+  | { type: 'finish'; scores: Scores; teamScores: Scores; winner: string | null; stats?: Record<string, Scores> }
+
+export type ReportToHost = (report: Report) => void
+
+/** The only adapter that calls the game. Production runs it inside a dedicated Node worker. */
+export function simulation(factory: AuthorityFactory, match: Match, emit: ReportToHost) {
+  let stop: (() => void) | undefined
+  let disposed = false
+  let lastScore = -Infinity
+  let pending: Extract<Report, { type: 'update' }> | undefined
+  function flush() {
+    if (!pending || !stop) return
+    const now = performance.now()
+    if (now - lastScore < 500) return
+    lastScore = now
+    emit(pending)
+    pending = undefined
+  }
+  const game = factory(match, {
+    send(payload, playerId) {
+      if (!stop || !(payload instanceof Uint8Array) || payload.length < 1 || payload.length > snapshotLimit) return
+      // Copy only the active view. Games may reuse a much larger encoding buffer.
+      emit({ type: 'data', payload: new Uint8Array(payload), playerId })
+    },
+    update(scores, teamScores = {}) {
+      if (!stop) return
+      pending = { type: 'update', scores: { ...scores }, teamScores: { ...teamScores } }
+      flush()
+    },
+    finish(scores, teamScores = {}, winner = null, stats) {
+      if (!stop) return
+      stop()
+      stop = undefined
+      emit({ type: 'finish', scores, teamScores, winner, stats })
+    }
+  })
+  const failed = () => emit({ type: 'failed' })
+
+  return (request: Request) => {
+    if (disposed) return
+    try {
+      if (request.type === 'stop') {
+        disposed = true
+        stop?.()
+        stop = undefined
+        game.dispose?.()
+      } else if (request.type === 'start' && !stop) {
+        stop = startClock(game.tickRate, tick => {
+          game.tick(tick)
+          flush()
+          if (tick % game.tickRate === 0) emit({ type: 'alive' })
+        }, failed)
+      } else if (stop) {
+        if (request.type === 'input') game.input(request.id, request.payload, request.rttMs)
+        if (request.type === 'disconnect') game.disconnect?.(request.id)
+        if (request.type === 'reconnect') game.reconnect?.(request.id)
+      }
+    } catch {
+      failed()
+    }
+  }
+}

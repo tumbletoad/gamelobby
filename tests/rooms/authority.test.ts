@@ -1,0 +1,191 @@
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { setImmediate } from 'node:timers/promises'
+import { test } from 'node:test'
+import { matchHeader, packet, snapshotLimit } from '../../shared/protocol.ts'
+import { launch, lobby, play, state } from './support.ts'
+
+test('only the authority receives inputs, labels come from the socket, and snapshots may be private', async t => {
+  const { clients, games, leader } = await lobby(t, 3)
+  const [, guest, other] = clients
+  const id = await launch(clients)
+  guest.data(id, 3)
+  assert.deepEqual(await guest.drain(), [])
+  await play(clients, id)
+  assert.equal(games[0].inputs.length, 0)
+  guest.data(id, 1, 2, 255)
+  await guest.drain()
+  leader.data(id, 254)
+  for (const c of clients) assert.deepEqual(await c.drain(), [])
+  assert.deepEqual(games[0].inputs.map(i => [i.id, [...i.payload]]), [[guest.id, [1, 2, 255]], [leader.id, [254]]])
+  assert(games[0].inputs.every(i => Number.isFinite(i.rttMs) && i.rttMs >= 0))
+  const privateData = Uint8Array.of(9, 0, 7)
+  const publicData = Uint8Array.of(8, 6, 5)
+  games[0].output.send(privateData, guest.id)
+  games[0].output.send(Uint8Array.of(4), 'unknown')
+  games[0].output.send(new Uint8Array())
+  games[0].output.send(new Uint8Array(snapshotLimit + 1))
+  games[0].output.send(publicData)
+  assert.deepEqual(await guest.next(), packet(matchHeader(id), privateData))
+  for (const c of [leader, guest, other]) assert.deepEqual(await c.next(), packet(matchHeader(id), publicData))
+})
+
+test('browsers cannot send state or scores, old packets cannot control a rematch', async t => {
+  const { leader, clients, games } = await lobby(t)
+  const id = await play(clients)
+  for (const c of clients) {
+    for (const type of ['update', 'finish', 'state', 'data']) {
+      await c.rejected(JSON.stringify({ type, matchId: id, scores: { [c.id]: 999 }, sender: 'server', payload: [1] }))
+    }
+  }
+  games[0].output.update({ [leader.id]: 1 })
+  assert.deepEqual((await state(clients, 'playing')).scores, { [leader.id]: 1 })
+  games[0].output.finish({ [leader.id]: 2 }, {}, leader.id)
+  const back = await state(clients, 'lobby')
+  assert(games[0].disposed)
+  assert.equal(back.result?.match.id, id)
+  assert.equal(back.result?.winner, leader.id)
+  assert.deepEqual(back.result?.scores, { [leader.id]: 2 })
+  assert.equal(back.match, null)
+  assert.equal(back.startedAt, null)
+  assert.deepEqual(back.scores, {})
+  const next = await launch(clients)
+  assert.notEqual(next, id)
+  leader.send({ type: 'ready', matchId: id })
+  assert.deepEqual(await leader.drain(), [])
+  await play(clients, next)
+  games[0].output.finish({ [leader.id]: 100 })
+  games[0].output.send(Uint8Array.of(1))
+  leader.data(id, 11)
+  leader.data(next, 12)
+  assert.deepEqual(await leader.drain(), [])
+  assert.deepEqual(games[1].inputs.map(i => [...i.payload]), [[12]])
+})
+
+test('the last result retains its map, roster, separate team scores and stats across changes and joins', async t => {
+  const { leader, clients, games, connect, code } = await lobby(t)
+  leader.send({ type: 'select', gameId: 'example', mapId: 'sides' })
+  const before = await state(clients, 'lobby')
+  const id = await play(clients)
+  const scores = { [leader.id]: 1, [clients[1].id]: 20 }
+  const teamScores = { sun: 7, sea: 2 }
+  const stats = { [leader.id]: { jumps: 5 } }
+  games[0].output.update(scores, teamScores)
+  const playing = await state(clients, 'playing')
+  assert.deepEqual(playing.teamScores, teamScores)
+  games[0].output.finish(scores, teamScores, 'sun', stats)
+  const { result } = await state(clients, 'lobby')
+  assert.equal(result?.match.id, id)
+  assert.equal(result.match.mapId, 'sides')
+  assert.deepEqual(result.match.players, before.players)
+  assert.deepEqual(result.stats, stats)
+  assert.deepEqual(result.teamScores, teamScores)
+  assert.equal(result.winner, 'sun')
+  clients[1].send({ type: 'team', team: 'sun' })
+  assert.deepEqual((await state(clients, 'lobby')).result, result)
+  leader.send({ type: 'select', gameId: 'other', mapId: 'race' })
+  assert.deepEqual((await state(clients, 'lobby')).result, result)
+  const friend = await connect()
+  friend.send({ type: 'join', name: 'Late', code })
+  clients.push(friend)
+  assert.deepEqual((await state(clients, 'lobby')).result, result)
+  leader.send({ type: 'return' })
+  assert.equal((await state(clients, 'lobby')).result, null)
+})
+
+test('bad game output cannot publish a false result or break another room', async t => {
+  const { connect, clients, games } = await lobby(t)
+  const other = await connect()
+  other.send({ type: 'create', name: 'Second' })
+  await other.state()
+  for (const invalid of [
+    () => games.at(-1)!.output.finish({ unknown: 9 }),
+    () => games.at(-1)!.output.finish({ [clients[0].id]: Infinity }),
+    () => games.at(-1)!.output.finish({}, { badTeam: 2 }),
+    () => games.at(-1)!.output.finish({}, {}, 'unknown'),
+    () => games.at(-1)!.output.finish({}, {}, null, { [clients[0].id]: { hidden: 5 } })
+  ]) {
+    await play(clients)
+    invalid()
+    const room = await state(clients, 'lobby')
+    assert.equal(room.result, null)
+    assert(room.note.includes('invalid'))
+  }
+  await play([other])
+})
+
+test('a guest can finish a round after the host leaves, using the original roster', async t => {
+  const { leader, clients, games } = await lobby(t)
+  const guest = clients[1]
+  const id = await play(clients)
+  leader.send({ type: 'leave' })
+  const room = await guest.state('playing')
+  assert.equal(room.hostId, guest.id)
+  assert.equal(room.match?.hostId, leader.id)
+  assert.equal(room.match?.id, id)
+  assert.equal(room.match?.players.length, 2)
+  assert.deepEqual(games[0].events, ['lost ' + leader.id])
+  games[0].output.finish({ [leader.id]: 1, [guest.id]: 3 }, {}, guest.id)
+  const { result } = await guest.state('lobby')
+  assert.equal(result?.match.players.length, 2)
+  assert.equal(result?.winner, guest.id)
+  await play([guest])
+})
+
+test('a socket interruption releases input and a single-use token resumes the same seat and match', async t => {
+  const { clients, leader, games, connect } = await lobby(t)
+  const guest = clients[1]
+  const matchId = await play(clients)
+  const token = leader.token
+  assert(token !== guest.token)
+  leader.socket.terminate()
+  const interrupted = await guest.state('playing')
+  assert(!JSON.stringify(interrupted).includes(token))
+  assert.deepEqual(interrupted.disconnected, [leader.id])
+  const resumed = await connect()
+  resumed.send({ type: 'resume', token })
+  const room = await state([resumed, guest], 'playing')
+  assert.equal(resumed.id, leader.id)
+  assert.equal(room.match?.id, matchId)
+  assert.deepEqual(room.disconnected, [])
+  assert.notEqual(resumed.token, token)
+  assert.deepEqual(games[0].events, ['lost ' + leader.id, 'back ' + leader.id])
+  await (await connect()).rejected({ type: 'resume', token })
+  resumed.data(matchId, 42)
+  await resumed.drain()
+  assert.equal(games[0].inputs.at(-1)?.id, leader.id)
+})
+
+test('a new socket may take over a half-open route without the old close removing its seat', async t => {
+  const { clients, leader, connect } = await lobby(t)
+  const next = await connect()
+  const oldClosed = once(leader.socket, 'close')
+  next.send({ type: 'resume', token: leader.token })
+  assert.equal((await state([next, clients[1]], 'lobby')).hostId, leader.id)
+  assert.equal((await oldClosed)[0], 4002)
+  await play([next, clients[1]])
+})
+
+test('factory, input, and tick failures stop only the affected round', async t => {
+  let round = 0
+  const { clients, leader } = await lobby(t, 1, () => {
+    round++
+    if (round === 1) throw new Error('test factory')
+    return {
+      tickRate: 120,
+      input() { if (round === 2) throw new Error('test input') },
+      tick() { if (round === 3) throw new Error('test tick') }
+    }
+  })
+  const matchId = await launch(clients)
+  leader.send({ type: 'ready', matchId })
+  await leader.state('loading')
+  assert((await leader.state('lobby')).note)
+  leader.data(await play(clients), 1)
+  assert((await leader.state('lobby')).note)
+  await play(clients)
+  assert((await leader.state('lobby')).note)
+  await play(clients)
+  await setImmediate()
+  assert.equal(round, 4)
+})
