@@ -1,0 +1,241 @@
+// A real desktop host, one loopback HTTPS relay and separate Chrome guests.
+// Only this private utility and this browser instance trust the disposable certificate.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, unlink, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve, sep } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { parseArgs } from 'node:util'
+import { gunzipSync } from 'node:zlib'
+import { chromium } from 'playwright-core'
+import { stage as stageDesktop } from '../../desktop/scripts/build.mjs'
+import { listenRelay } from '../../relay/service.ts'
+import { exportSite } from '../../scripts/relay.ts'
+import { stage } from '../../scripts/stage.ts'
+import { makeFixture } from '../packages/fixture.ts'
+import { disposableTLS } from '../relay/tls.ts'
+import { utilityForTest } from '../relay/utility.ts'
+import { arena } from './arena.mjs'
+import { button, exercise, visit } from './seat.mjs'
+
+const { values } = parseArgs({ options: {
+  dist: { type: 'string', default: 'dist' }, fixture: { type: 'boolean' }
+} })
+const local = '127.0.0.1'
+const root = await realpath(tmpdir())
+const work = await mkdtemp(join(root, 'gamelobby-internet-'))
+const dist = values.fixture ? join(work, 'site') : resolve(values.dist)
+const appDir = join(work, 'app')
+const data = join(work, 'profile')
+const clipboard = join(work, 'link')
+const operator = join(work, 'operator')
+const key = randomBytes(32).toString('base64url')
+let desktop, relay, browser
+const errors = []
+
+async function prepare(certificate) {
+  if (values.fixture) await stage(dist, [await makeFixture(join(work, 'fixture'))])
+  await exportSite(operator, dist)
+  await stageDesktop(dist, appDir)
+  const lobby = join(appDir, 'lobby')
+  await cp(await utilityForTest(lobby, certificate), join(lobby, 'server.mjs'))
+
+  // Replace the clipboard import *only in the disposable copy*. A test must
+  // never read or overwrite what the user has copied, even on failure.
+  const path = join(appDir, 'main.mjs')
+  const bundle = await readFile(path, 'utf8')
+  const main = bundle.replace(/^(import \{ [^\n]*), clipboard, (.*\} from "electron";)$/m, '$1, $2')
+  assert.ok(bundle !== main && !/^import .*\bclipboard\b/m.test(main), 'Could not isolate clipboard')
+  await writeFile(path, `import { writeFileSync as copyForTest } from 'node:fs'
+const clipboard = {writeText: value => copyForTest(${JSON.stringify(clipboard)}, value, {flag: 'wx', mode: 0o600})}
+${main}`)
+  execFileSync(process.execPath, ['--check', path], { windowsHide: true })
+}
+
+const toggle = page => page.getByRole('switch', { name: 'Invite over the internet', exact: true })
+const internet = page => page.evaluate(() => window.gamelobby.internet.state())
+const playing = page => page.locator('.matchbar .tally').first().waitFor({ state: 'attached', timeout: 100_000 })
+const results = page => page.getByRole('region', { name: 'Scores' }).waitFor({ timeout: 310_000 })
+
+// A guest has a tab open from a previous build. Load that actual module once,
+// then let the page recover over HTTPS and accept the very same link.
+async function afterUpdate(link, host) {
+  const previous = join(work, 'previous')
+  await stage(previous, [await makeFixture(join(work, 'orbit'), 'orbit')])
+  const app = JSON.parse(await readFile(join(previous, 'routes.json'), 'utf8'))['/app.js']
+  const raw = await readFile(join(previous, app.file))
+  const page = await browser.newPage()
+  page.on('pageerror', e => errors.push(e.message))
+  await page.route('**/app.js', route => route.fulfill({
+    contentType: 'text/javascript', body: app.gzip ? gunzipSync(raw) : raw
+  }), { times: 1 })
+  const replies = []
+  page.on('response', r => {
+    if (new URL(r.url()).pathname === '/admit') replies.push(r.status())
+  })
+  await page.goto(link)
+  await page.getByLabel('Your name').fill('Kit')
+  const reload = page.waitForEvent('load')
+  await Promise.all([reload, button(page, 'Join party').click()])
+  await page.getByRole('heading', { name: 'You are invited' }).waitFor()
+  assert.equal(new URL(page.url()).hash, '')
+  assert.deepEqual(replies, [409])
+  assert.equal((await page.context().cookies()).length, 0)
+  assert.equal((await internet(host)).guests.length, 0)
+  await page.getByLabel('Your name').fill('Kit')
+  await button(page, 'Join party').click()
+  await page.getByRole('heading', { name: "Morgan's party" }).waitFor()
+  assert.deepEqual(replies, [409, 200])
+  console.log('PASS  A stale page updated before joining. The original one-use link still worked.')
+  return page
+}
+
+async function rehearse() {
+  const electron = createRequire(resolve('desktop/package.json'))('electron')
+  const { certificate, privateKey, spki } = await disposableTLS()
+  await prepare(certificate)
+  relay = await listenRelay(pathToFileURL(operator + sep), {
+    origin: 'https://' + local + ':0', bind: local, key, certificate, privateKey
+  })
+  const { origin } = relay
+  await mkdir(data)
+  await writeFile(join(data, 'internet.json'), JSON.stringify({ origin, key }), { mode: 0o600 })
+  process.env.GAMELOBBY_WORK = work
+  process.env.GAMELOBBY_COMMAND = JSON.stringify([electron, appDir, '--mute-audio'])
+  const { launch, until } = await import('../../desktop/tests/app.mjs')
+  desktop = await launch({ data })
+  await desktop.attach()
+  const host = desktop.page
+  let room
+  host.on('pageerror', e => errors.push(e.message))
+  host.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
+    if (typeof payload !== 'string') return
+    const event = JSON.parse(payload)
+    if (event.type === 'state') room = event.room
+  }))
+  browser = await chromium.launch({
+    channel: process.env.BROWSER_CHANNEL || 'chrome',
+    args: ['--no-proxy-server', '--mute-audio', '--ignore-certificate-errors-spki-list=' + spki]
+  })
+  console.log('Chrome', browser.version(), values.fixture ? 'test game' : 'Arena')
+  await host.getByLabel('Your name').fill('Morgan')
+  await button(host, 'Create party').first().click()
+  if (!values.fixture) {
+    await button(host, 'Change map').click()
+    await host.getByRole('dialog').locator('.choice', { hasText: 'Heliostat' }).click()
+    await button(host, 'Use this map').click()
+    for (const [field, value] of [['Points to win', '20'], ['Time limit', '4']]) {
+      const input = host.getByRole('spinbutton', { name: field })
+      await input.fill(value)
+      await input.press('Enter')
+    }
+  }
+  assert.equal((await internet(host)).state, 'off')
+  assert.equal((await host.evaluate(() => window.gamelobby.sharing())).on, false)
+  const driver = values.fixture ? undefined : (await arena(dist)).driver
+
+  async function copyLink() {
+    await toggle(host).check()
+    await button(host, 'Copy one-use link').click()
+    await button(host, 'Copied').waitFor()
+    const link = await readFile(clipboard, 'utf8')
+    await unlink(clipboard)
+    assert.ok(new URL(link).origin === origin && /^#guest=[\w-]{43}$/.test(new URL(link).hash))
+    return link
+  }
+  async function invite(name) {
+    const seat = await visit(browser, await copyLink(), name, { driver, viewport: { width: 1280, height: 800 } })
+    const { page } = seat
+    assert.equal(new URL(page.url()).hash, '')
+    assert.equal(await page.getByRole('button', { name: 'Create party' }).count(), 0)
+    assert.equal((await internet(host)).guests.length, 0)
+    await page.getByText(/operator can see names/).waitFor()
+    await button(page, 'Join party').click()
+    await page.getByRole('heading', { name: "Morgan's party" }).waitFor()
+    await host.locator('.board .name', { hasText: name }).waitFor()
+    await until('one remote seat', async () => (await internet(host)).guests.length === 1)
+    assert.equal((await internet(host)).links.length, 0)
+    assert.equal(seat.files.length, 0)
+    return seat
+  }
+
+  const guest = await invite('River')
+  const before = await internet(host)
+  // The UI's Renew action appears in the final hour. Exercise the same bridge without moving a clock.
+  await host.evaluate(() => window.gamelobby.internet.renew())
+  await until('lease renewal', async () => (await internet(host)).until > before.until)
+  console.log('PASS  A one-use invitation joined a browser without opening LAN sharing. Renewal kept the guest.')
+  await button(host, 'Launch').click()
+  if (values.fixture) {
+    const tap = guest.page.frameLocator('iframe').locator('body[data-started=true] #tap')
+    for (let i = 0; i < 3; i++) await tap.click()
+  } else {
+    const [game] = await Promise.all([guest.entered('heliostat'), playing(host)])
+    assert.equal(guest.room().match.players.length, 2)
+    assert.ok(game.info.secure)
+    await exercise(guest, game)
+  }
+  await Promise.all([results(host), results(guest.page)])
+  assert.ok(room.result)
+  assert.deepEqual(room.result, guest.room().result)
+  assert.deepEqual(guest.errors, [])
+  assert.ok(guest.files.length)
+  guest.files.length = 0
+  console.log('PASS  Both saw the same result and returned to their party.')
+  await button(host, 'Rematch').click()
+  await Promise.all([playing(host), playing(guest.page)])
+  assert.deepEqual(guest.files, [])
+  await button(host, 'Preferences').click()
+  await button(host, 'Stop internet sharing').click()
+  await button(host, 'Disconnect 1 friend?').click()
+  await guest.page.getByRole('heading', { name: 'Ask for a new link' }).waitFor()
+  assert.equal((await internet(host)).state, 'off')
+  assert.equal(room.phase, 'playing')
+  assert.equal(await host.locator('iframe').count(), 1)
+  await button(host, 'Close').click()
+  await button(host, 'End match').click()
+  await button(host, 'End for everyone?').click()
+  await button(host, 'Launch').waitFor()
+  console.log('PASS  The rematch reused both packages. Stopping sharing left the host in the game.')
+  const replacement = await afterUpdate(await copyLink(), host)
+  await until('replacement joined', async () => (await internet(host)).guests.length === 1)
+  // Someone else has opened the invitation in time, but has yet to join.
+  const late = await browser.newPage()
+  late.on('pageerror', e => errors.push(e.message))
+  await late.goto(await copyLink())
+  await late.getByLabel('Your name').fill('Jules')
+  await toggle(host).uncheck()
+  await replacement.getByRole('heading', { name: 'Ask for a new link' }).waitFor()
+  assert.equal(room.phase, 'lobby')
+  assert.equal((await internet(host)).state, 'off')
+  await button(late, 'Join party').click()
+  await late.getByRole('heading', { name: 'Ask for a new link' }).waitFor()
+  assert.equal((await late.context().cookies()).length, 0)
+  assert.equal(await button(late, 'Join party').count(), 0)
+  assert.equal((await internet(host)).guests.length, 0)
+  assert.deepEqual(errors, [])
+  assert.deepEqual(guest.errors, [])
+  console.log('PASS  A late guest saw that the host stopped sharing. No public listener or system trust change.')
+}
+
+try {
+  await rehearse()
+} catch (error) {
+  // A browser navigation error could contain a temporary URL. Do not copy it to a test log.
+  const text = error instanceof Error ? error.stack : String(error)
+  console.error(text.replace(/[\w-]{43,}/g, '[redacted]'))
+  process.exitCode = 1
+} finally {
+  for (const close of [() => browser?.close(), () => desktop?.stop(), () => relay?.close()]) {
+    try { await close() } catch {
+      console.error('Could not shut down a test process cleanly.')
+      process.exitCode = 1
+    }
+  }
+  if (dirname(await realpath(work)) === root) {
+    await rm(work, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 })
+  }
+}

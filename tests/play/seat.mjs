@@ -50,10 +50,12 @@ export async function visit(browser, url, name, { driver, lag, captures, viewpor
       return
     }
     const bytes = readPacket(matches.at(-1).header, payload, inputLimit)
-    const input = bytes && driver.unpackInput(bytes)
-    if (!input) return report('Undecodable Arena input')
+    if (!bytes) return report('Unexpected input header or size')
     const m = matches.at(-1)
     m.inputs++
+    if (!driver) return // Test games exercise the transport without Arena's controls.
+    const input = driver.unpackInput(bytes)
+    if (!input) return report('Undecodable Arena input')
     for (const cmd of input.commands) {
       m.buttons |= cmd.buttons
       m.moved ||= !!(cmd.forward || cmd.right)
