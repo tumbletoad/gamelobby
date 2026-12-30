@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from 'preact/hooks'
 import { statColumns, type Settings } from '../../sdk/catalog'
 import type { Result, Room } from '../../shared/protocol'
 import type { State } from '../lobby'
-import { contenders, findGame, findMap, type Contender } from '../rules'
+import { contenders, findGame, findMap, statText, type Contender } from '../rules'
 
 const same = (a: Settings, b: Settings) => Object.keys(a).every(id => a[id] === b[id])
 
@@ -39,15 +39,18 @@ export function Results({ state, result: { match, scores, teamScores, stats, com
       node.classList.toggle('stacked', node.scrollWidth > node.clientWidth)
     }
     fit()
-    const watch = new ResizeObserver(fit)
+    // The table itself grows when a translation or a font changes its words. The next frame, or its own change would call it again.
+    let frame = 0
+    const watch = new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(fit) })
     watch.observe(node)
-    return () => watch.disconnect()
+    watch.observe(node.firstElementChild!)
+    return () => { cancelAnimationFrame(frame); watch.disconnect() }
   }, [match.id])
   // A changed layout costs a table its meaning in some browsers, so the roles are written out.
   const row = (player: Contender) => (
     <tr role="row" key={player.id} class={player.id === state.selfId ? 'self' : ''}>
       <th role="rowheader" scope="row" title={player.name}><div><span>{player.name}</span>{player.bot && <small> bot</small>}</div></th>
-      {columns.map(column => <td role="cell" key={column.id} data-label={column.label}>{stats?.[player.id]?.[column.id] ?? 0}</td>)}
+      {columns.map(column => <td role="cell" key={column.id} data-label={column.label}>{statText(stats?.[player.id]?.[column.id] ?? 0, column.format)}</td>)}
       <td role="cell"><b>{scores[player.id] ?? 0}</b></td>
     </tr>
   )

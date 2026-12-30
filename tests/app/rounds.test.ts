@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
 import type { Result } from '../../shared/protocol'
 import { addRound, clearRounds, keepHistory, keepsHistory, loadRounds, roundOf } from '../../web/rounds'
+import { statText } from '../../web/rules'
 import { loadProfile, saveProfile } from '../../web/profile'
 import { catalog } from './fixtures'
 
@@ -27,7 +28,7 @@ async function during(name: 'getItem' | 'setItem' | 'removeItem', act: () => voi
 const players = [['a', 'ebb'], ['b', 'flood']].map(([id, team]) => ({ id: id!, name: 'Friend ' + id, team: team!, settings: {} }))
 const result = (patch: Partial<Result>): Result => ({
   match: { id: 'match-id', hostId: 'a', players, gameId: 'arena', mapId: 'sluice', gameSettings: {}, mapSettings: {} },
-  scores: { a: 7, b: 3 }, teamScores: {}, winner: null, stats: { a: { kills: 7, deaths: 2, turns: 4 } }, ...patch
+  scores: { a: 7, b: 3 }, teamScores: {}, winner: null, stats: { a: { kills: 7, deaths: 2, accuracy: 34, turns: 4 } }, ...patch
 })
 const seen = (patch: Partial<Result>, self = 'a') => roundOf(catalog, result(patch), self, 1000)
 
@@ -43,8 +44,18 @@ test('tells the outcome from the player\'s side', () => {
 
 test('keeps only the agreed fields', () => {
   assert.deepEqual(seen({ winner: 'ebb' }), { at: 1000, game: 'Arena', map: 'Sluice', outcome: 'won', score: 7,
-    stats: [{ label: 'Kills', value: 7 }, { label: 'Deaths', value: 2 }, { label: 'Hit %', value: 0 },
-      { label: 'Gate turns', value: 4 }, { label: 'Time held', value: 0 }] })
+    stats: [{ label: 'Kills', value: 7 }, { label: 'Deaths', value: 2 }, { label: 'Damage', value: 0 },
+      { label: 'Accuracy', value: 34, format: 'percent' }, { label: 'Winch turns', value: 4 }] })
+})
+
+test('keeps a percentage, and rounds from before there were any', () => {
+  const old = JSON.stringify({ at: 1, game: 'Arena', map: 'Sluice', outcome: 'won', score: 7, stats: [{ label: 'Accuracy %', value: 34 }] })
+  storage['gamelobby.round.1.old'] = old
+  storage['gamelobby.round.2.odd'] = JSON.stringify({ ...JSON.parse(old), at: 2, stats: [{ label: 'Lap', value: 3, format: 'time' }] })
+  addRound(seen({})!)
+  assert.deepEqual(loadRounds(), [seen({}), JSON.parse(old)])
+  assert.equal(storage['gamelobby.round.1.old'], old)
+  assert.deepEqual([statText(34, 'percent'), statText(34), statText(0, 'percent')], ['34%', '34', '0%'])
 })
 
 test('holds fifty rounds, newest first, and clears', () => {

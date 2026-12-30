@@ -36,7 +36,7 @@ export const catalog: Catalog = {
         ['ram', 'Ram', 'KeyE'], ['next', 'Next weapon', 'WheelDown'], ['previous', 'Previous weapon', 'WheelUp'], ['board', 'Show scores', 'Tab']] as const).map(([id, label, key]) => ({ id, label, kind: 'key' as const, default: key }))
     ],
     inputs: ['keyboard-mouse'],
-    stats: [{ id: 'kills', label: 'Kills' }, { id: 'deaths', label: 'Deaths' }, { id: 'damage', label: 'Damage' }, { id: 'accuracy', label: 'Accuracy %' }],
+    stats: [{ id: 'kills', label: 'Kills' }, { id: 'deaths', label: 'Deaths' }, { id: 'damage', label: 'Damage' }, { id: 'accuracy', label: 'Accuracy', format: 'percent' }],
     maps: [
       { id: 'sluice', name: 'Sluice', format: 'Two teams', minPlayers: 1, maxPlayers: 8, bytes: 21_300_000,
         description: 'Work the gates of a tidal lock. Your water level is your score.', image: scene('#b9d3d2', '#4f8a8b', '#1f4a50'),
@@ -105,7 +105,7 @@ const four: Room = { ...room(7), gameId: 'command', mapId: 'command-0',
 
 const rounds = (['won', 'lost', 'practice', 'draw', 'won', 'lost'] as const).map((outcome, n) => ({
   at: Date.UTC(2026, 11, 29 - n, 20, 15), game: n > 3 ? 'Circuit' : 'Arena', map: ['Sluice', 'Heliostat', 'Heliostat', 'Sluice', 'Old Harbour', 'Causeway'][n]!,
-  outcome, score: 25 - n * 3, stats: n > 3 ? [] : [{ label: 'Kills', value: 25 - n }, { label: 'Deaths', value: 9 + n }, { label: 'Hit %', value: 31 },
+  outcome, score: 25 - n * 3, stats: n > 3 ? [] : [{ label: 'Kills', value: 25 - n }, { label: 'Deaths', value: 9 + n }, { label: 'Accuracy', value: 31, format: 'percent' as const },
     ...n % 3 ? [] : [{ label: 'Gate turns', value: 3 }, { label: 'Time held', value: 128 }]] }))
 
 // Long words, as other languages have them.

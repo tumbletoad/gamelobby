@@ -1,5 +1,6 @@
 import type { Lobby, State } from '../lobby'
 import type { Round } from '../rounds'
+import { statText } from '../rules'
 import { Confirm } from './confirm'
 import { Notice, Switch } from './controls'
 
@@ -33,7 +34,7 @@ export function History({ lobby, state: { rounds, recording, desktop, problem } 
                 <b class={round.outcome}>{words[round.outcome]}</b>
                 <div>
                   <span>{round.map}</span><small>{round.game}</small>
-                  {round.stats.length > 0 && <p>{round.stats.map(({ label, value }) => `${label} ${value}`).join(', ')}</p>}
+                  {round.stats.length > 0 && <p>{round.stats.map(({ label, value, format }) => `${label} ${statText(value, format)}`).join(', ')}</p>}
                 </div>
                 <time dateTime={new Date(round.at).toISOString()}>{when.format(round.at)}</time>
                 <span class="score"><small>Score</small> {round.score}</span>

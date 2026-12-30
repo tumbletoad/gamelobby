@@ -867,6 +867,7 @@ img {
 }
 
 .scores {
+  position: relative;
   margin: 0 16px 12px;
   overflow: hidden;
 }
@@ -935,8 +936,12 @@ img {
   display: block;
 }
 
-.stacked thead {
+/* Still there for a screen reader, which counts the columns. */
+.stacked :is(thead, td:empty) {
   position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
   clip-path: inset(50%);
 }
 
@@ -950,6 +955,7 @@ img {
 
 .stacked tbody :is(th, td) {
   height: auto;
+  max-width: 100%;
   padding: 0;
   border: 0;
   line-height: 20px;
@@ -970,10 +976,9 @@ img {
   order: 1;
   margin-right: 12px;
   font-size: 12px;
-}
-
-.stacked tbody td:empty {
-  display: none;
+  overflow-wrap: anywhere;
+  text-align: left;
+  white-space: normal;
 }
 
 .stacked td[data-label]::before {

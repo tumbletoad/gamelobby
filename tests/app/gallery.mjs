@@ -95,7 +95,8 @@ function measure() {
   // Every number of a result is on the page, with its whole heading.
   for (const cell of scope.querySelectorAll('.scores :is(th, td)')) {
     const box = cell.getBoundingClientRect(), frame = cell.closest('.scores').getBoundingClientRect()
-    if (cell.checkVisibility() && !cell.closest('.stacked thead') && (box.right > frame.right + 1 || box.left < frame.left - 1 ||
+    if (cell.closest('.stacked thead') || !cell.textContent) continue
+    if (!cell.checkVisibility({ visibilityProperty: true }) || box.width < 2 || (box.right > frame.right + 1 || box.left < frame.left - 1 ||
       (!cell.matches('[scope^=row]') && cell.scrollWidth > cell.clientWidth + 1))) lost.push('the result ' + cell.textContent)
   }
   const ends = [...scope.querySelectorAll('.scores tbody td:last-child')].map(cell => cell.getBoundingClientRect().right)
@@ -104,7 +105,7 @@ function measure() {
   const table = document.querySelector('.stacked tbody tr, .scores:not(.stacked) thead'), footer = document.querySelector('.launch')
   if (table && footer && table.getBoundingClientRect().bottom > footer.getBoundingClientRect().top + 1) lost.push('the result without scrolling')
   const content = document.querySelector('.scroll, .loading') ?? document.documentElement
-  return { art, lost, wide: content.scrollWidth - content.clientWidth }
+  return { art, lost, wide: Math.max(content.scrollWidth - content.clientWidth, document.documentElement.scrollWidth - innerWidth) }
 }
 
 const sizes = { desktop: [1280, 800], minimum: [720, 540], wide: [2560, 1300], phone: [390, 844],

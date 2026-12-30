@@ -1,4 +1,4 @@
-import type { Catalog, ComputerPlayer, Game, InputMethod, Player, Selection } from '../sdk/index'
+import type { Catalog, ComputerPlayer, Game, InputMethod, Player, Selection, Stat } from '../sdk/index'
 
 export { launchBlocker } from '../shared/protocol'
 
@@ -74,6 +74,9 @@ export function codeIn(hash: string): string {
   const code = new URLSearchParams(hash.slice(1)).get('join')?.trim().toUpperCase() ?? ''
   return codeShape.test(code) ? code : ''
 }
+
+/** A number of a result as its game means it. */
+export const statText = (value: number, format?: Stat['format']) => format === 'percent' ? value + '%' : String(value)
 
 export function megabytes(bytes: number): string {
   const size = bytes / 1_000_000

@@ -1,4 +1,4 @@
-import { statColumns, statLimit, type Catalog } from '../sdk/catalog'
+import { statColumns, statLimit, type Catalog, type Stat } from '../sdk/catalog'
 import type { Result } from '../shared/protocol'
 import { findGame, findMap } from './rules'
 
@@ -11,8 +11,12 @@ export interface Round {
   map: string
   outcome: (typeof outcomes)[number]
   score: number
-  stats: { label: string; value: number }[]
+  stats: Kept[]
 }
+
+type Kept = { label: string; value: number; format?: Stat['format'] }
+/** A plain number has no format at all, so rounds from before there were any still read as they were written. */
+const kept = ({ label, value, format }: Kept): Kept => format === 'percent' ? { label, value, format } : { label, value }
 
 // Every round is an entry of its own, and so is the choice to keep none. Windows of one browser
 // never write back what they read, so a round, a deletion and a choice cannot undo each other.
@@ -31,7 +35,7 @@ export function roundOf(catalog: Catalog, { match, winner, scores, stats, practi
   return {
     at, game: game.name, map: map.name, score: scores[selfId] ?? 0,
     outcome: practice ? 'practice' : winner === null ? 'draw' : winner === selfId || winner === self.team ? 'won' : 'lost',
-    stats: own ? statColumns(game, map).map(({ id, label }) => ({ label, value: own[id] ?? 0 })) : []
+    stats: own ? statColumns(game, map).map(({ id, label, format }) => kept({ label, value: own[id] ?? 0, format })) : []
   }
 }
 
@@ -66,7 +70,7 @@ function readRound(text: string): Round | null {
     if (!Number.isFinite(at) || Math.abs(at) >= 8.64e15 || !Number.isFinite(score) || !labelled(game) || !labelled(map) ||
       !outcomes.includes(outcome) || !Array.isArray(stats) || stats.length > statLimit ||
       !stats.every(stat => labelled(stat?.label) && Number.isFinite(stat.value))) return null
-    return { at, game, map, outcome, score, stats: stats.map(({ label, value }) => ({ label, value })) }
+    return { at, game, map, outcome, score, stats: stats.map(kept) }
   } catch {
     return null
   }
