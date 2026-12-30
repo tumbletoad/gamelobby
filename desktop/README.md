@@ -24,6 +24,16 @@ The tests use `playwright-core` and `ws` from the root `node_modules` and their 
 | `GAMELOBBY_PORT` | Lobby port. Default 4200, then 4202, 4203 or any free port |
 | `GAMELOBBY_SHARE_PORT`, `GAMELOBBY_SHARE_HOST` | Where sharing listens. Default 4201 on all IPv4 interfaces |
 
+## How a friend joins
+
+1. Create a party and turn on **Open to your network**. The first time, Windows may ask whether GameLobby may use the network. Allow it for private networks only.
+2. Send the link from **Copy link**. It holds this computer's address, for example `http://192.168.1.20:4201/#join=ABCDEFGH`.
+3. A friend on the same network opens the link in a browser, with nothing to install. Or they paste the whole link under **Join a friend** in their own app, which needs the same build.
+
+A browser on such a link has no WebGPU, because plain HTTP is not a [secure context](https://developer.mozilla.org/en-US/docs/Web/API/GPU). Games then use WebGL 2. The desktop app has both.
+
+A computer can have several addresses, for example through a VPN. The app offers the likeliest one. If a friend gets no answer, check that both are on the same network and not on a guest network that keeps devices apart. The link does not work across the internet.
+
 ## Trust model
 
 - **The window only shows this computer's lobby.** The page and every game come from `http://127.0.0.1`. A friend's host supplies messages, never code. Other navigation, popups and requests are refused.
