@@ -27,6 +27,12 @@ jobs:
       - run: npm run test:app
       - run: npm run test:network
       - run: npm run test:relay
+      - name: Build and play both maps in the SDK tutorial
+        run: |
+          npm --prefix examples/bell-garden ci
+          npm --prefix examples/bell-garden run build
+          npm --prefix examples/bell-garden test
+          npm run test:example
       - name: Check desktop sources
         working-directory: desktop
         run: |

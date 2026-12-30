@@ -63,6 +63,12 @@ For a trusted LAN use `npm start -- --lan` or double-click **Play on LAN.cmd** o
 
 WebGPU needs a [secure context](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Secure_Contexts). Loopback, HTTPS and the desktop app can use it with compatible hardware and drivers. Arena uses WebGL 2 for plain HTTP on a LAN.
 
+## Make a game
+
+Start with [Bell Garden](examples/bell-garden/README.md). Two players can race to ring the right bell or play on opposite teams against a clock. Both maps use the same GameLobby controls for setup, teams, key bindings and scores.
+
+The [tutorial](examples/bell-garden/README.md#play-it) needs just the GameLobby checkout, Node.js, npm and Chrome. It opens a private party on your computer. You can try your own rule change without rebuilding Arena or adding the example to the library. Only run host code you wrote or reviewed.
+
 ## Develop and test
 
 Stop the browser host before rebuilding. If Arena or the [SDK](sdk/index.ts) changed, run `npm run build` in Arena first. Then run `npm run build` in GameLobby. Repackage the app to test a new desktop build.
@@ -71,6 +77,7 @@ Stop the browser host before rebuilding. If Arena or the [SDK](sdk/index.ts) cha
 | --- | --- |
 | `npm run check:game -- ../gamelobby-arena --sdk` | [Check a game](docs/integration.md#check-a-game-locally) and measure the files a guest downloads |
 | `npm run try:game -- ../gamelobby-arena --trust-game arena --players 2` | [Try your own SDK game](docs/integration.md#try-your-game-in-a-private-party) with two Chrome players on this computer |
+| `npm run test:example` | [Play both maps](docs/integration.md#verify-the-integration) of the built SDK example in Chrome |
 | `npm test` | Schema, packaging, parties, simulation and networking |
 | `npm run test:app` | Live lobby flows, settings, invitations, recovery and local history |
 | `npm run test:network` | Browser transport interruption, resumption, host transfer and a background tab |

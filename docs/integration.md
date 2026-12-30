@@ -1,6 +1,8 @@
 # Bring a game to GameLobby
 
-Protocol 2 is for reviewed games in a private playtest. Expect changes while Arena and the lobby evolve together. [Arena](https://github.com/tumbletoad/gamelobby-arena) exercises the whole contract. The much smaller [two-map test game](../tests/packages/fixture.ts) is a runnable example.
+Protocol 2 is for reviewed games in a private playtest. Expect changes while Arena and the lobby evolve together.
+
+To try the SDK, [play Bell Garden](../examples/bell-garden/README.md) with two players and change what a missed bell costs. Its two maps share the player controls and drawing code. Each map supplies a layout, its own view and a different way to win. [Arena](https://github.com/tumbletoad/gamelobby-arena) shows how a larger game handles real-time movement, physics and audio.
 
 ## What players choose
 
@@ -185,4 +187,15 @@ A lobby tab knows the revision of the script it loaded. Changing the host, a gam
 
 ## Verify the integration
 
-Run `npm test` and `npm run test:packages` in this repository. The latter builds two local games, plays both in Chrome and verifies the real requests reaching the host. It checks same-party map changes, cache reuse, damaged files, live settings, scores and teardown. Then [test the actual game](playtesting.md) with two devices. Include a cold start, a rematch, a different map and a player who drops out and returns.
+Run `npm test` and `npm run test:packages` in this repository. The latter builds two [test games](../tests/packages/fixture.ts), plays both in Chrome and verifies the real requests reaching the host. It checks same-party map changes, cache reuse, damaged files, live settings, scores and teardown.
+
+To check the tutorial from the GameLobby root, run `npm ci` once, then build and test the example. Two Chrome players finish a team game, rematch, switch to a race, change a key and reconnect.
+
+```sh
+npm --prefix examples/bell-garden ci
+npm --prefix examples/bell-garden run build
+npm --prefix examples/bell-garden test
+npm run test:example
+```
+
+Then [test your game](playtesting.md) with two devices. Include a cold start, a rematch, a different map and a player who drops out and returns.

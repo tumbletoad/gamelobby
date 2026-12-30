@@ -2,10 +2,11 @@ import { button, label } from './seat.mjs'
 
 // A separate browser context gives each player a private name, cache and history.
 // Exercise the same party controls that a guest would, leaving Launch to the host.
-export async function openParty(browser, base, mapIndex, count) {
+export async function openParty(browser, base, mapIndex, count, prepare) {
   async function visit(url, name, action) {
     const page = await browser.newPage({ viewport: null })
     page.setDefaultTimeout(15_000)
+    await prepare?.(page, name)
     await page.goto(url)
     await label(page, 'Your name').fill(name)
     await button(page, action).first().click()
