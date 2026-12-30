@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { appendFile, copyFile, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { gunzipSync } from 'node:zlib'
 import { exportSite } from '../../scripts/relay'
 import { stage } from '../../scripts/stage'
 import type { Route } from '../../server/assets'
@@ -13,7 +14,8 @@ test('the relay gets only the registered files from one complete release', async
   t.after(() => rm(root, { recursive: true, force: true }))
   const dist = join(root, 'dist')
   const out = join(root, 'out')
-  const catalog = await stage(dist, [await makeFixture(join(root, 'game'))])
+  const game = await makeFixture(join(root, 'game'))
+  const catalog = await stage(dist, [game])
   await writeFile(join(dist, 'site/operator.json'), 'unlisted')
   await writeFile(join(dist, 'local.txt'), 'unlisted')
   const routes: Record<string, Route> = JSON.parse(await readFile(join(dist, 'routes.json'), 'utf8'))
@@ -33,6 +35,19 @@ test('the relay gets only the registered files from one complete release', async
   await reject('stale', /Different catalogs/)
   await writeFile(join(dist, 'catalog.json'), JSON.stringify(catalog))
   const manifest = join(dist, 'routes.json')
+  const app = routes['/app.js']
+  const script = await readFile(join(dist, app.file))
+  assert.ok((app.gzip ? gunzipSync(script) : script).toString('utf8')
+    .startsWith('const __GAMELOBBY_REVISION__ = ' + JSON.stringify(catalog.revision) + ';\n'))
+  const other = join(root, 'other')
+  assert.deepEqual(await stage(other, [game]), catalog)
+  await appendFile(join(game.root, 'dist/authority.mjs'), '\n// New authority\n')
+  const changed = await stage(other, [game])
+  assert.notEqual(changed.revision, catalog.revision)
+  const replacement: Route = JSON.parse(await readFile(join(other, 'routes.json'), 'utf8'))['/app.js']
+  await copyFile(join(other, replacement.file), join(dist, replacement.file))
+  await writeFile(manifest, JSON.stringify({ ...routes, '/app.js': replacement }))
+  await reject('mixed', /Different lobby script/)
   await writeFile(manifest, JSON.stringify({ ...routes, '/': { ...routes['/'], file: 'game-0.mjs' } }))
   await reject('private', /Invalid release route/)
   await writeFile(manifest, JSON.stringify(routes))

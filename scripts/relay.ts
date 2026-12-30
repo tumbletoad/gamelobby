@@ -5,7 +5,7 @@ import { protocolVersion, packageLimit, type Catalog } from '../sdk/catalog'
 import type { Route } from '../server/assets'
 import { claimBuild } from '../shared/build'
 import { digest } from './site'
-import { bundleNode } from './stage'
+import { applicationStamp, bundleNode } from './stage'
 
 async function read(path: string) {
   const stat = await lstat(path)
@@ -48,6 +48,9 @@ export async function exportSite(out: string, dist: string) {
       if (raw.length !== route.stored || bytes.length !== route.bytes ||
           route.file !== 'site/' + hash + (route.gzip ? '.gz' : '')) throw new Error('Damaged release file: ' + path)
       if (path === '/catalog.json' && !manifest.equals(bytes)) throw new Error('Different catalogs in release')
+      if (path === '/app.js' && !bytes.toString('utf8').startsWith(applicationStamp(catalog.revision))) {
+        throw new Error('Different lobby script in release')
+      }
       if (written.has(route.file)) continue
       await writeFile(join(out, route.file), raw, { flag: 'wx' })
       written.add(route.file)

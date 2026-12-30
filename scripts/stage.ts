@@ -22,6 +22,10 @@ export async function bundleNode(out: string, entryPoints: Record<string, string
   await build(server)
 }
 
+export function applicationStamp(revision: string) {
+  return 'const __GAMELOBBY_REVISION__ = ' + JSON.stringify(revision) + ';\n'
+}
+
 /** Each registration is local and reviewed. Nothing a client sends can install a game. */
 export async function stage(out: string, registrations: { id: string; root: string }[]) {
   const site = new Site(out)
@@ -32,17 +36,19 @@ export async function stage(out: string, registrations: { id: string; root: stri
     bundleNode(out, { server: 'server/main.ts', worker: 'server/worker.ts' })
   ])
   const html = await readFile('web/index.html')
+  const script = web.outputFiles.find(file => file.path.endsWith('.js'))
+  const styles = web.outputFiles.find(file => file.path.endsWith('.css'))
+  if (!script || !styles || web.outputFiles.length !== 2) throw new Error('Expected one lobby script and stylesheet')
+  // Hash a blank revision field, then fill it in the module itself. An old tab
+  // must know its own build even after a new one starts serving the same URL.
+  const application = (revision: string) => applicationStamp(revision) + script.text
   await site.write('/', 'text/html', html)
-  for (const asset of web.outputFiles) {
-    if (asset.path.endsWith('.js')) await site.write('/app.js', 'text/javascript', asset.contents)
-    else if (asset.path.endsWith('.css')) await site.write('/app.css', 'text/css', asset.contents)
-    else throw new Error('Unregistered application asset ' + asset.path)
-  }
+  await site.write('/app.css', 'text/css', styles.contents)
 
   const games: Game[] = []
   const cores: Record<string, Resource[]> = Object.create(null)
   const revisions = [
-    digest(html), ...web.outputFiles.map(asset => digest(asset.contents)),
+    digest(html), digest(application('')), digest(styles.contents),
     digest(await readFile(join(out, 'server.mjs'))),
     digest(await readFile(join(out, 'worker.mjs')))
   ]
@@ -56,6 +62,7 @@ export async function stage(out: string, registrations: { id: string; root: stri
     revisions.push(revision)
   }
   const revision = digest(JSON.stringify([protocolVersion, revisions])).replaceAll('+', '-').replaceAll('/', '_')
+  await site.write('/app.js', 'text/javascript', application(revision))
   const catalog: Catalog = { protocolVersion, revision, games }
   const bytes = JSON.stringify(catalog)
   await writeFile(join(out, 'catalog.json'), bytes)
