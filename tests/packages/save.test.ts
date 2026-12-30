@@ -437,10 +437,18 @@ test('changing maps preserves a partial core file beyond the first batch and dro
     await new Promise(resolve => setImmediate(resolve))
     assert.equal(coreGets, 1, change)
     if (change === 'cancel') {
+      // The short files can still be in Web Crypto when the old map is
+      // dropped. Cancel once only the held core and dropped map are missing.
+      const missing = data.length + map.bytes
+      const deadline = AbortSignal.timeout(5000)
+      while ((await packageStorage(river)).remaining !== missing) {
+        deadline.throwIfAborted()
+        await new Promise(resolve => setTimeout(resolve, 1))
+      }
       cancel.abort()
       await assert.rejects(next, { name: 'AbortError' })
       assert.equal(held!.aborted, true)
-      assert.equal((await packageStorage(river)).remaining, data.length + 3)
+      assert.equal((await packageStorage(river)).remaining, missing)
     } else {
       pending!.enqueue(new TextEncoder().encode(data.slice(900)))
       pending!.close()
