@@ -105,6 +105,31 @@ test('a full party can retry a refused start when another round frees its slot',
   assert.equal(games[limit].match.id, retry)
 })
 
+for (const outcome of ['result', 'load failure'] as const) {
+  test(`a late host return preserves the ${outcome} for the whole party`, async t => {
+    const { clients, leader, games } = await lobby(t)
+    const guest = clients[1]
+    const matchId = await launch(clients)
+    if (outcome === 'result') {
+      await play(clients, matchId)
+      games[0].output.finish({ [leader.id]: 2 }, {}, leader.id)
+    } else guest.send({ type: 'failed', matchId })
+    const back = await state(clients, 'lobby')
+    if (outcome === 'result') assert.equal(back.result?.match.id, matchId)
+    else assert.equal(back.note, 'Guest 1 could not load the game.')
+
+    await guest.rejected({ type: 'return' })
+    leader.send({ type: 'return' })
+    // The next update must still carry the outcome, with no reset in between.
+    leader.send({ type: 'rename', name: 'Captain' })
+    const next = await state(clients, 'lobby')
+    assert.equal(next.result?.match.id, back.result?.match.id)
+    assert.equal(next.note, back.note)
+    assert.equal(next.players[0].name, 'Captain')
+    assert.deepEqual(next.result, back.result)
+  })
+}
+
 test('browsers cannot send state or scores, old packets cannot control a rematch', async t => {
   const { leader, clients, games } = await lobby(t)
   const id = await play(clients)
@@ -164,8 +189,8 @@ test('the last result retains its map, roster, separate team scores and stats ac
   friend.send({ type: 'join', name: 'Late', code })
   clients.push(friend)
   assert.deepEqual((await state(clients, 'lobby')).result, result)
-  leader.send({ type: 'return' })
-  assert.equal((await state(clients, 'lobby')).result, null)
+  leader.send({ type: 'launch' })
+  assert.equal((await state(clients, 'loading')).result, null)
 })
 
 test('duplicate score samples stay off the wire while team changes and clears are immediate', async t => {

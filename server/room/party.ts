@@ -411,6 +411,8 @@ export class Party {
         break
       }
       case 'return':
+        // The game can finish while the host's End match command is in flight.
+        if (phase === 'lobby') return
         this.reset('')
         break
     }
