@@ -12,11 +12,27 @@ npm run build
 cd desktop
 npm install
 npm start             # run from source
-npm run package       # runnable folder in out/ for this platform
+npm run package       # runnable folder in out/, or the one after -- --out
 npm test              # drive the real app
 npm run test:package  # the same tests against a packaged build
 npm run icon          # redraw the icon files after editing icon/icon.svg
 ```
+
+### A steadier host on Windows
+
+A host advances a 120 Hz round with JavaScript timers. On Windows those often wake late and then take two steps at once. A small program of our own, [native/timer.c](native/timer.c), can wake the round on time:
+
+```sh
+npm run package -- --with-timer
+npm run test:timer            # check such a package
+```
+
+This needs 64-bit Windows, the C++ x64 tools of Visual Studio or its Build Tools, and a Windows SDK. Nothing is downloaded, and no other command here needs a compiler.
+
+- **What it gives.** In our tests on one computer, with two players and four bots, 99 percent of the updates arrived within about 17 ms of the one before. With JavaScript timers that was 31 ms.
+- **What it costs.** The host used 1 to 4 percent of one processor core more for each running round, and about 0.5 MB of memory.
+- **How it stays contained.** The package holds the size and digest of the file it was built with. The server looks in the app's own `resources` folder only and starts nothing that differs. The program takes no input, opens no files or connections, and ends with the round. It only says when to look at the clock, never how far the round has come.
+- **When it runs.** Only in a 120 Hz round of the party made in this app. If it is missing, changed or late, the round goes on with JavaScript timers.
 
 The tests need no lobby build. They use `playwright-core` and `ws` from the root `node_modules` and their own small lobby in `tests/lobby`. On Windows they run on a private desktop, so no window appears and nothing takes focus. Elsewhere the window stays hidden and the fullscreen test is skipped. Everything listens on 127.0.0.1.
 

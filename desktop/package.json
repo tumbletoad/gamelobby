@@ -14,7 +14,8 @@
     "package": "tsc --noEmit && node scripts/package.mjs",
     "icon": "electron scripts/icon.mjs",
     "test": "tsc --noEmit && node tests/run.mjs",
-    "test:package": "tsc --noEmit && node tests/run.mjs --packaged"
+    "test:package": "tsc --noEmit && node tests/run.mjs --packaged",
+    "test:timer": "tsc --noEmit && node tests/run.mjs --with-timer timer"
   },
   "devDependencies": {
     "@electron/fuses": "2.1.3",

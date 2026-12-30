@@ -3,6 +3,9 @@ import { readFileSync } from 'node:fs'
 import type { FromHost, InternetState, ToHost } from '../../relay/messages.ts'
 import type { Internet, Publisher } from '../bridge.ts'
 
+/** Marks the page's own connection to the server. Friends on the network arrive from this computer's address too. */
+export const newLocalKey = () => randomBytes(32).toString('base64url')
+
 export type Setup = { origin: string; key: string }
 
 const secret = /^[A-Za-z0-9_-]{43}$/
@@ -39,8 +42,7 @@ export function createInternet({ origin, key }: Setup, on: {
   write(text: string): void
 }) {
   const operator = new URL(origin).host
-  // Marks the page's own connection to the server. Friends on the network arrive from this computer's address too.
-  const localKey = randomBytes(32).toString('base64url')
+  const localKey = newLocalKey()
   const waiting = new Map<number, (answer: { link: string | null; error?: 'busy' | 'unreachable' }) => void>()
   let state: Internet = { operator, ...off }
   let last = 0

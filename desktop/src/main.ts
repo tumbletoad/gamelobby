@@ -3,12 +3,15 @@ import { join } from 'node:path'
 import type { FromHost } from '../../relay/messages.ts'
 import type { Resolved } from '../bridge.ts'
 import { guardContents, guardSession } from './guard.ts'
-import { createInternet, readPublisher, readSetup } from './internet.ts'
+import { createInternet, newLocalKey, readPublisher, readSetup } from './internet.ts'
 import { parseInvite, revision } from './invite.ts'
 import { createLobby } from './server.ts'
 import { createSharing } from './sharing.ts'
 import { statusPage } from './status.ts'
 import { createWindow } from './window.ts'
+
+/** Filled in by a package with the optional timer beside it. The server finds that file by itself and accepts no other. */
+declare const __TIMER__: { size: number; digest: string } | null
 
 const { env } = process
 const ports = env.GAMELOBBY_PORT ? [Number(env.GAMELOBBY_PORT)] : [4200, 4202, 4203]
@@ -37,7 +40,11 @@ function run() {
 
   const lobby = createLobby(join(import.meta.dirname, 'lobby/server.mjs'), ports, {
     // An open page reconnects by itself after a restart. It may be in a friend's party.
-    started: () => internet?.started(),
+    started() {
+      internet?.started()
+      // Only a party this page made may use the timer.
+      if (__TIMER__) lobby.post({ type: 'timer-setup', ...__TIMER__, localKey })
+    },
     ready: () => { if (URL.parse(page.getURL())?.origin !== ui()) void load(ui() + '/') },
     failed: detail => void load(statusPage(detail)),
     message(message) {
@@ -48,6 +55,7 @@ function run() {
   const internet = setup && createInternet(setup, {
     post: lobby.post, changed: state => page.send('internet', state), write: text => clipboard.writeText(text)
   })
+  const localKey = internet?.localKey ?? (__TIMER__ ? newLocalKey() : undefined)
   const load = (url: string) => win.loadURL(url).catch(error => console.error('Could not load the page.', error))
 
   function leave() {
@@ -55,7 +63,7 @@ function run() {
     friend = null
   }
 
-  guardSession(session.defaultSession, ui, () => friend, internet?.localKey)
+  guardSession(session.defaultSession, ui, () => friend, localKey)
   guardContents(page, ui)
   page.on('will-frame-navigate', () => { if (page.getURL().startsWith('data:')) lobby.start() })
   // Only a page that really loads starts over. A denied navigation keeps the party.

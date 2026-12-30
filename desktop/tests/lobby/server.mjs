@@ -18,9 +18,11 @@ const type = path => path.endsWith('.js') ? 'text/javascript' : 'text/html'
 // Stands in for the relay side of the real server. It connects to nothing and never gives a link,
 // because a copied one would replace what is on the clipboard of whoever runs this test.
 const heard = []
+const timers = []
 const tell = (state, rest) => process.parentPort.postMessage({ type: 'internet-state',
   state: { state, error: null, links: [], until: null, guests: [], ...rest } })
 process.parentPort?.on('message', ({ data }) => {
+  if (data.type === 'timer-setup') return void timers.push(data)
   heard.push(data)
   if (data.type === 'internet-open') data.code.startsWith('X') ? tell('off', { error: 'refused' }) : tell('on', { until: Date.now() + 7_200_000 })
   if (data.type === 'internet-close') tell('off')
@@ -35,6 +37,8 @@ const server = createServer(async (req, res) => {
   }
   // The page reads this, so it holds what was asked and no secret.
   if (path === '/internet') return res.end(JSON.stringify(heard.map(message => message.type)))
+  if (path === '/timer') return res.end(JSON.stringify({ resources: process.resourcesPath, timers: timers.map(({ localKey, ...rest }) =>
+    ({ ...rest, localKey: !/^[\w-]{43}$/.test(localKey) ? 'wrong' : heard[0] ? heard[0].localKey === localKey ? 'shared' : 'different' : 'own' })) }))
   if (path === '/worker') return res.end(await answer.catch(String))
   if (!files[path]) return res.writeHead(404).end()
   const policy = path.startsWith('/play/')
@@ -51,7 +55,7 @@ server.on('upgrade', (req, socket, head) => {
   sockets.handleUpgrade(req, socket, head, ws => {
     if (url.searchParams.get('revision') !== REVISION) return ws.close(4001, 'Different version')
     const mark = req.headers['x-gamelobby-owner']
-    const owner = !mark ? 'no mark' : mark === heard[0]?.localKey ? 'marked' : 'wrong mark'
+    const owner = !mark ? 'no mark' : mark === (heard[0] ?? timers[0])?.localKey ? 'marked' : 'wrong mark'
     ws.on('message', data => ws.send(String(data) === 'owner' ? owner : REVISION + ' echoes ' + data))
   })
 })

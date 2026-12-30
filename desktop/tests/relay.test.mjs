@@ -29,7 +29,7 @@ test('without a relay the app never mentions the internet', async t => {
   const { page } = await open(t, { ...setup, origin: 'http://relay.example' })
   assert.equal(await page.evaluate(() => 'internet' in gamelobby), false)
   assert.deepEqual(await heard(page), [])
-  assert.equal(await mark(page, own(page)), 'no mark')
+  assert.equal(await mark(page, own(page)), process.env.GAMELOBBY_TIMER ? 'marked' : 'no mark')
 })
 
 test('marks its own connection for its own server only', async t => {

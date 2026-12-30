@@ -1,16 +1,18 @@
 import { flipFuses, FuseV1Options as Fuse, FuseVersion } from '@electron/fuses'
 import { packager } from '@electron/packager'
 import { readFile, readdir, rm } from 'node:fs/promises'
-import { join } from 'node:path'
-import { buildApp } from './build.mjs'
+import { join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { buildApp, claim } from './build.mjs'
+import { buildTimer } from './timer.mjs'
 
 const root = join(import.meta.dirname, '..')
 
-/** Turn a staged app into a runnable folder for this platform. Returns that folder. */
-export async function pack(app, out) {
+/** Turn a staged app into a runnable folder for this platform. Extra files stay outside the archive. Returns that folder. */
+export async function pack(app, out, extraResource = []) {
   const electron = JSON.parse(await readFile(join(root, 'node_modules/electron/package.json'), 'utf8'))
   const [folder] = await packager({
-    dir: app, out, overwrite: true, quiet: true, prune: false, asar: true,
+    dir: app, out, overwrite: true, quiet: true, prune: false, asar: true, extraResource,
     electronVersion: electron.version, download: { cacheRoot: join(root, 'build/cache') },
     icon: join(root, 'icon/icon'), appBundleId: 'io.github.tumbletoad.gamelobby',
     appCategoryType: 'public.app-category.games',
@@ -38,4 +40,10 @@ export async function pack(app, out) {
 }
 
 // One process stages and packs, so no other build can change the app in between.
-if (process.argv[1] === import.meta.filename) console.log(await pack(await buildApp(), join(root, 'out')))
+if (process.argv[1] === import.meta.filename) {
+  const { values } = parseArgs({ options: { dist: { type: 'string' }, out: { type: 'string' }, 'with-timer': { type: 'boolean' } } })
+  await claim('app')
+  const timer = values['with-timer'] && await buildTimer(join(root, 'build/timer'))
+  const app = await buildApp({ dist: values.dist, timer: timer?.receipt })
+  console.log(await pack(app, resolve(values.out ?? join(root, 'out')), timer ? [timer.file] : []))
+}
