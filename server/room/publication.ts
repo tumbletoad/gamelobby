@@ -59,8 +59,8 @@ export function publish(party: Party, owner: Member, capacity: number, ended: ()
   }
 
   function end() {
-    close()
-    ended()
+    // Let the publisher signal the reason before individual slots are revoked.
+    try { ended() } finally { close() }
   }
 
   function offer(revoked: () => void) {
