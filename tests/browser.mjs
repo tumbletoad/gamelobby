@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { chromium, firefox, webkit } from 'playwright-core'
 import { host } from './host.mjs'
+import { arena } from './play/arena.mjs'
 import { visit, button, label, exercise } from './play/seat.mjs'
 import { fileURL } from '../shared/package.ts'
 
@@ -13,6 +14,8 @@ const { values } = parseArgs({ options: {
 const engine = process.env.BROWSER || 'chromium'
 const captures = values.capture ? join('.audit', 'screens', engine + (values.http ? '-http' : '')) : undefined
 const viewport = values.four ? { width: 992, height: 640 } : { width: 1280, height: 800 }
+const { driver } = await arena(resolve(values.dist))
+assert.ok(driver.unpackInput && driver.Button, 'Rebuild Arena and the lobby to include the input decoder')
 const service = await host(resolve(values.dist))
 const start = values.http ? service.base.replace('127.0.0.1', 'local-fixture.test') : service.base
 const party = []
@@ -79,7 +82,7 @@ try {
   } : {})
   console.log(engine, browser.version(), values.http ? 'HTTP' : 'loopback')
   const startVisit = performance.now()
-  const leader = await visit(browser, start, 'Morgan', { captures, viewport })
+  const leader = await visit(browser, start, 'Morgan', { driver, captures, viewport })
   party.push(leader)
   const { page } = leader
   await leader.picture('games')
@@ -87,7 +90,7 @@ try {
   const link = await label(page, 'Invite link').inputValue()
   assert.match(link, /#join=[A-Z2-9]{8}$/)
   for (const name of (values.four ? ['River', 'Kit', 'Ash'] : ['River'])) {
-    const member = await visit(browser, link, name, { captures, viewport, lag: name === 'River' && values.delay ? 45 : 0 })
+    const member = await visit(browser, link, name, { driver, captures, viewport, lag: name === 'River' && values.delay ? 45 : 0 })
     party.push(member)
     await button(member.page, 'Join party').click()
     await page.locator('.board .name', { hasText: name }).waitFor()

@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { readFile } from 'node:fs/promises'
 import { createConnection, createServer } from 'node:net'
-import { join, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
+import { arena } from './arena.mjs'
 import { host } from '../host.mjs'
 import { connectRoom } from '../../web/network.ts'
 
@@ -18,12 +17,9 @@ const { values } = parseArgs({ options: {
   seconds: { type: 'string', default: '30' }, complete: { type: 'boolean' }
 } })
 const out = resolve(values.dist)
-const catalog = JSON.parse(await readFile(join(out, 'catalog.json')))
-const index = catalog.games.findIndex(g => g.id === 'arena')
-assert.ok(index >= 0, 'Stage Arena before running this test')
-const maps = catalog.games[index].maps.filter(map => !values.map || map.id === values.map)
+const { catalog, game, driver: { createHeadlessClient } } = await arena(out)
+const maps = game.maps.filter(map => !values.map || map.id === values.map)
 assert.ok(maps.length, 'Unknown Arena map')
-const { createHeadlessClient } = await import(pathToFileURL(join(out, 'game-' + index + '.mjs')))
 const count = Number(values.players), rounds = Number(values.rounds), seconds = Number(values.seconds)
 const oneWay = Number(values.delay)
 assert.ok(Number.isInteger(count) && count >= 2 && count <= 8)

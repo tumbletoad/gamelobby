@@ -2,14 +2,13 @@ import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { unpackInput } from '../../../gamelobby-arena/src/net/commands.ts'
-import { Button } from '../../../gamelobby-arena/src/sim/types.ts'
+import { inputLimit, matchHeader, readPacket, snapshotLimit } from '../../shared/protocol.ts'
 
 export const button = (page, name) => page.getByRole('button', { name, exact: true })
 export const label = (page, name) => page.getByLabel(name, { exact: true })
 
 /** Inspect the real messages leaving this browser, without adding test hooks to a game. */
-export async function visit(browser, url, name, { lag, captures, viewport }) {
+export async function visit(browser, url, name, { driver, lag, captures, viewport }) {
   const page = await browser.newPage({ viewport })
   const errors = []
   const files = []
@@ -33,9 +32,13 @@ export async function visit(browser, url, name, { lag, captures, viewport }) {
       if (msg.type !== 'state') return
       state = msg.room
       if (state.match && matches.at(-1)?.id !== state.match.id) {
-        matches.push({ id: state.match.id, loading: performance.now(), inputs: 0, snapshots: 0, buttons: 0, moved: false })
+        matches.push({ id: state.match.id, header: matchHeader(state.match.id),
+          loading: performance.now(), inputs: 0, snapshots: 0, buttons: 0, moved: false })
       }
-    } else if (matches.length) matches.at(-1).snapshots++
+    } else if (matches.length) {
+      if (!readPacket(matches.at(-1).header, payload, snapshotLimit)) return report('Unexpected snapshot header or size')
+      matches.at(-1).snapshots++
+    }
   }
   function sent(payload) {
     if (!matches.length) return
@@ -46,7 +49,8 @@ export async function visit(browser, url, name, { lag, captures, viewport }) {
       if (event.type === 'ready') round.ready = performance.now()
       return
     }
-    const input = unpackInput(payload.subarray(16))
+    const bytes = readPacket(matches.at(-1).header, payload, inputLimit)
+    const input = bytes && driver.unpackInput(bytes)
     if (!input) return report('Undecodable Arena input')
     const m = matches.at(-1)
     m.inputs++
@@ -104,7 +108,7 @@ export async function visit(browser, url, name, { lag, captures, viewport }) {
     assert.ok(info.size.every(n => n > 100))
     return { frame, canvas, info }
   }
-  return { page, name, entered, picture, files, matches, errors, room: () => state }
+  return { page, name, entered, picture, files, matches, errors, room: () => state, driver }
 }
 
 /** Real keyboard, pointer lock and mouse events on the invited player's page. */
@@ -113,8 +117,15 @@ export async function exercise(seat, round) {
   const { frame, canvas } = round
   await page.bringToFront()
   await canvas.click()
-  await frame.waitForFunction(() => document.pointerLockElement === document.querySelector('#world'))
-  await page.locator('#app[hidden]').waitFor({ state: 'attached' })
+  const webkit = page.context().browser().browserType().name() === 'webkit'
+  const locked = await frame.waitForFunction(() => document.pointerLockElement === document.querySelector('#world'),
+    null, { timeout: 3500 }).then(() => true, () => false)
+  if (!locked) {
+    assert.ok(webkit, 'Mouse capture failed')
+    await frame.getByText(/Enter to play with a free mouse/).waitFor()
+    await page.keyboard.press('Enter')
+    await frame.waitForFunction(() => document.querySelector('#world').style.cursor === 'none')
+  } else await page.locator('#app[hidden]').waitFor({ state: 'attached' })
   await page.keyboard.down('Tab')
   await frame.getByRole('cell', { name: seat.name, exact: true }).waitFor()
   await picture('standings')
@@ -140,9 +151,13 @@ export async function exercise(seat, round) {
   assert.ok(m.inputs > 20 && m.snapshots > 20, 'Two-way binary traffic')
   assert.ok(m.moved, 'Movement reached the wire')
   for (const action of ['jump', 'slide', 'fire', 'ram', 'charge']) {
-    assert.ok((m.buttons & Button[action]) !== 0, action + ' reached the wire')
+    assert.ok((m.buttons & seat.driver.Button[action]) !== 0, action + ' reached the wire')
   }
-  await frame.evaluate(() => document.exitPointerLock())
+  if (locked) await frame.evaluate(() => document.exitPointerLock())
+  else {
+    await page.keyboard.press('Escape')
+    await frame.waitForFunction(() => document.querySelector('#world').style.cursor !== 'none')
+  }
   await button(page, 'Preferences').waitFor()
-  console.log('PASS  Pointer, movement, jump, slide, fire, ram, charge, scores and release')
+  console.log('PASS', locked ? 'Pointer lock' : 'Free mouse', 'movement, jump, slide, fire, ram, charge, scores and release')
 }
