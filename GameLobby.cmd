@@ -5,7 +5,7 @@ call :find_app
 if defined app goto play
 
 echo Building the desktop app for the first time. This can take a few minutes.
-call npm run setup:desktop
+call npm run setup:desktop -- --play
 if errorlevel 1 goto failed
 call :find_app
 if not defined app goto failed

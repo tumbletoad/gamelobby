@@ -1,10 +1,15 @@
 @echo off
-setlocal
-cd /d "%~dp0"
-if not exist "dist\server.mjs" (
-  call npm run setup
-  if errorlevel 1 goto failed
-)
+setlocal DisableDelayedExpansion
+cd /d "%~dp0" || goto failed
+for %%F in (server.mjs catalog.json routes.json worker.mjs) do if not exist "dist\%%F" goto build
+goto serve
+
+:build
+echo Checking the LAN host. A first build can take a few minutes.
+call npm run setup -- --play
+if errorlevel 1 goto failed
+
+:serve
 echo Use a trusted network. Press Ctrl+C to stop sharing.
 call npm start -- --lan
 if not errorlevel 1 exit /b 0

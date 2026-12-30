@@ -32,7 +32,13 @@ This playtest includes only reviewed, bundled code. There is no public matchmaki
 
 ## Build from source
 
-Install Git, Node.js 22.19 or later and npm. Keep the two checkouts next to one another. The setup command installs locked dependencies, tests both projects, builds Arena and packages the lobby.
+Install Git, Node.js 22.19 or later and npm. Keep the two checkouts next to one another.
+
+On Windows, you can skip the setup command and double-click **GameLobby.cmd** for the app or **Play on LAN.cmd** for a browser host. Each shortcut builds its first copy in a temporary folder. It uses the checked-out commits and leaves your development dependencies alone. Later launches open the saved build.
+
+If you downloaded ZIP files instead, extract the sources into two folders named `gamelobby` and `gamelobby-arena` under the same parent. The shortcuts build from the files inside those folders.
+
+For development, the setup command reinstalls locked dependencies with `npm ci`, tests both projects, builds Arena and packages the lobby. Close development tools using these dependencies before running setup.
 
 ```sh
 git clone https://github.com/tumbletoad/gamelobby.git
@@ -43,7 +49,7 @@ npm run setup
 
 ### Desktop
 
-On Windows, double-click **GameLobby.cmd** from the checkout. The first launch builds both projects and the desktop app. Later launches open that build directly. Hosting starts on your computer only. Turn on **Open to your network** when you want to share.
+Hosting starts on your computer only. Turn on **Open to your network** when you want to share.
 
 On any supported desktop, `npm run setup:desktop` in `gamelobby/` builds the complete app from both checkouts. If you already built the lobby with `npm run setup`, only the following steps remain. Keep the whole output folder together.
 
