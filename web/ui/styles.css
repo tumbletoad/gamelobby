@@ -1,0 +1,684 @@
+/* Tahoma and Verdana set every server browser worth remembering. They still read best at this size. */
+.gl {
+  --ink: #0a1113;
+  --panel: #0f191a;
+  --raised: #182526;
+  --line: #263839;
+  --text: #dfe5d8;
+  --dim: #93a59f;
+  --sodium: #f2b33d;
+  --red: #ff5a46;
+  --blue: #4ea1ff;
+  --gutter: max(40px, (100% - 1280px) / 2);
+  --bevel: inset 1px 1px rgb(255 255 255 / 0.1), inset -1px -1px rgb(0 0 0 / 0.4);
+
+  color: var(--text);
+  font: 15px/20px Tahoma, Verdana, 'DejaVu Sans', sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+
+html:has(.gl),
+body:has(.gl) {
+  margin: 0;
+  background: #0a1113;
+  color-scheme: dark;
+}
+
+.gl *,
+.gl *::before {
+  box-sizing: border-box;
+}
+
+.gl [hidden] {
+  display: none !important;
+}
+
+.gl :is(h1, h2, p, ol, fieldset, legend) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  font: inherit;
+  list-style: none;
+}
+
+.gl ::selection {
+  background: var(--sodium);
+  color: var(--ink);
+}
+
+.gl :focus-visible {
+  outline: 2px solid var(--sodium);
+  outline-offset: 2px;
+}
+
+.gl .field:focus-visible {
+  outline-width: 1px;
+  outline-offset: 0;
+}
+
+/* Controls */
+
+.gl button {
+  flex: none;
+  min-height: 40px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 0;
+  background: var(--raised);
+  box-shadow: var(--bevel);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.gl button:hover:not(:disabled) {
+  background: #213132;
+}
+
+.gl button:active:not(:disabled) {
+  box-shadow: inset 1px 1px rgb(0 0 0 / 0.4), inset -1px -1px rgb(255 255 255 / 0.1);
+}
+
+.gl button:disabled {
+  color: #71827d;
+  cursor: default;
+}
+
+.gl button.primary:not(:disabled) {
+  background: var(--sodium);
+  box-shadow: inset 1px 1px rgb(255 255 255 / 0.45), inset -1px -1px rgb(0 0 0 / 0.3);
+  color: #1a1305;
+  font-weight: bold;
+}
+
+.gl button.primary:hover:not(:disabled) {
+  background: #ffc75c;
+}
+
+.gl button.primary:active:not(:disabled) {
+  box-shadow: inset 1px 1px rgb(0 0 0 / 0.35), inset -1px -1px rgb(255 255 255 / 0.3);
+}
+
+.gl button:is(.quiet, .text) {
+  background: none;
+  box-shadow: none;
+}
+
+.gl button.quiet {
+  min-height: 32px;
+  padding: 0 12px;
+}
+
+.gl button.quiet:hover:not(:disabled) {
+  background: rgb(223 229 216 / 0.12);
+}
+
+.gl button.text {
+  padding: 0;
+  color: var(--dim);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.gl button.text:hover:not(:disabled) {
+  background: none;
+  color: var(--text);
+}
+
+.gl button.join {
+  min-height: 28px;
+  margin-left: 4px;
+  padding: 0 14px;
+}
+
+.gl .label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--dim);
+}
+
+.gl .field {
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: var(--ink);
+  box-shadow: inset 1px 1px rgb(0 0 0 / 0.6), inset 0 0 0 1px var(--line);
+  color: var(--text);
+  font: inherit;
+}
+
+/* Bar */
+
+.gl .bar {
+  position: fixed;
+  z-index: 1;
+  inset: 0 0 auto;
+  display: grid;
+  grid-template-columns: 1fr minmax(0, auto) 1fr;
+  align-items: center;
+  gap: 24px;
+  height: 48px;
+  padding: 0 calc(var(--gutter) - 12px) 0 var(--gutter);
+}
+
+.gl[data-screen='match'] .bar {
+  padding: 0 8px 0 20px;
+  background: var(--panel);
+  box-shadow: inset 0 -1px var(--line);
+}
+
+.gl .brand {
+  font-weight: bold;
+}
+
+.gl .bar-status {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.gl .bar-actions {
+  grid-column: 3;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.gl .bar-text,
+.gl .bar-alert {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gl .bar-alert {
+  color: #ff9a8c;
+}
+
+.gl .bar-score {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--dim);
+}
+
+.gl .bar-score:is(.self, .red, .blue) {
+  color: var(--text);
+}
+
+.gl .bar-score b {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.gl .bar-name {
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gl .pips {
+  display: flex;
+  gap: 4px;
+}
+
+.gl .pips i {
+  width: 8px;
+  height: 14px;
+  background: var(--line);
+}
+
+.gl .pips .on {
+  background: var(--sodium);
+}
+
+/* Triangle for red and square for blue, as painted on the platforms. */
+.gl .glyph {
+  display: none;
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+
+.gl .red .glyph {
+  display: block;
+  background: var(--red);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+
+.gl .blue .glyph {
+  display: block;
+  background: var(--blue);
+}
+
+/* Stage */
+
+.gl .stage {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.gl .vista {
+  position: relative;
+  isolation: isolate;
+  flex: 1 1 320px;
+  display: flex;
+  align-items: flex-end;
+  min-height: 260px;
+  overflow: hidden;
+}
+
+.gl .vista > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* Keeps the bar and the wordmark legible over the scene. */
+.gl .vista::before {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  background: linear-gradient(rgb(10 17 19 / 0.7), transparent 96px), linear-gradient(transparent 55%, var(--panel));
+}
+
+.gl .headline {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px 40px;
+  width: 100%;
+  padding: 0 var(--gutter) 20px;
+}
+
+.gl .title {
+  outline: 0;
+}
+
+.gl .title svg {
+  display: block;
+  width: clamp(220px, 30vw, 420px);
+}
+
+.gl[data-screen='results'] .title svg {
+  width: clamp(130px, 13vw, 180px);
+}
+
+.gl .verdict {
+  flex-basis: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: clamp(32px, 5vw, 60px);
+  font-weight: bold;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+.gl .verdict:empty {
+  display: none;
+}
+
+.gl .deck {
+  padding: 20px var(--gutter) 40px;
+  background: var(--panel);
+}
+
+.gl .notice {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 20px;
+  overflow-wrap: anywhere;
+}
+
+.gl .notice.error {
+  color: #ff9a8c;
+}
+
+/* A normal connection opens before this shows. */
+.gl .notice.connecting {
+  animation: gl-appear 0s 1.2s backwards;
+}
+
+@keyframes gl-appear {
+  from {
+    visibility: hidden;
+  }
+}
+
+/* Entry */
+
+.gl .entry {
+  max-width: 520px;
+}
+
+.gl .invitation {
+  margin-bottom: 16px;
+}
+
+.gl .entry-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.gl .entry-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.gl .entry .text {
+  margin-top: 8px;
+}
+
+/* Party */
+
+.gl .party {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 56px;
+}
+
+.gl .roster {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 32px;
+}
+
+.gl .column header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+}
+
+.gl .column h2 {
+  font-weight: bold;
+}
+
+.gl .tally {
+  margin-left: auto;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.gl[data-screen='results'] :is(.red, .blue) .tally {
+  color: var(--text);
+  font-size: 20px;
+  font-weight: bold;
+}
+
+.gl .column li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 40px;
+  padding: 0 12px;
+  border-top: 1px solid var(--line);
+}
+
+.gl .column ol {
+  border-bottom: 1px solid var(--line);
+}
+
+.gl .column li.self {
+  background: var(--raised);
+}
+
+.gl .seat {
+  flex: none;
+  width: 12px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.gl .open .seat {
+  opacity: 0.5;
+}
+
+.gl .name {
+  font-size: 17px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gl .gone .name,
+.gl .tag {
+  color: var(--dim);
+}
+
+.gl .tag {
+  flex: none;
+}
+
+.gl .score {
+  margin-left: auto;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+}
+
+.gl .side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 8px;
+}
+
+/* A long side grows upwards, away from the controls. */
+.gl[data-screen='room'] .side {
+  align-self: end;
+}
+
+.gl .segments {
+  display: flex;
+  gap: 1px;
+}
+
+.gl .segments label {
+  position: relative;
+  flex: 1;
+  cursor: pointer;
+}
+
+.gl .segments input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+
+.gl .segments span {
+  display: grid;
+  place-items: center;
+  height: 40px;
+  background: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--dim);
+}
+
+.gl .segments label:hover span {
+  color: var(--text);
+}
+
+.gl .segments :checked + span {
+  background: var(--raised);
+  box-shadow: var(--bevel), inset 0 -2px var(--sodium);
+  color: var(--text);
+}
+
+.gl .segments :focus-visible + span {
+  outline: 2px solid var(--sodium);
+  outline-offset: 2px;
+}
+
+/* Guests see the choice, without the control. */
+.gl .mode:disabled label:not(:has(:checked)) {
+  display: none;
+}
+
+.gl .mode:disabled label {
+  cursor: default;
+}
+
+.gl .mode:disabled span {
+  display: block;
+  height: auto;
+  background: none;
+  box-shadow: none;
+}
+
+.gl .invite-row {
+  display: flex;
+  gap: 8px;
+}
+
+.gl .invite .field {
+  flex: 1;
+  color: var(--dim);
+  text-overflow: ellipsis;
+}
+
+.gl .copy {
+  min-width: 80px;
+}
+
+.gl .actions {
+  display: grid;
+  gap: 8px;
+}
+
+.gl .actions .launch {
+  min-height: 52px;
+  font-size: 18px;
+}
+
+/* Always takes its line, so Launch stays put when a friend joins. */
+.gl .hint {
+  min-height: 20px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+/* Small screens */
+
+@media (max-width: 960px) {
+  .gl {
+    --gutter: 24px;
+  }
+
+  .gl .party {
+    grid-template-columns: minmax(0, 1fr) 280px;
+    gap: 32px;
+  }
+
+  .gl .roster {
+    gap: 16px;
+  }
+}
+
+@media (max-width: 680px) {
+  .gl {
+    --gutter: 16px;
+  }
+
+  .gl .party {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+
+  /* The controls come first here, so the roster can grow without moving them. */
+  .gl[data-screen='room'] .side {
+    order: -1;
+    align-self: auto;
+  }
+
+  .gl .roster {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+
+  .gl .solo li.open,
+  .gl .solo + .solo:not(:has(li:not(.open))),
+  .gl .solo + .solo header {
+    display: none;
+  }
+
+  .gl .solo ol {
+    border-bottom: 0;
+  }
+
+  .gl .roster:has(.solo) {
+    gap: 0;
+  }
+
+  /* Keeps both players in frame on a tall phone. */
+  .gl .vista {
+    max-height: 100vw;
+  }
+
+  .gl[data-screen='room'] .vista {
+    flex: none;
+    height: 260px;
+  }
+
+  .gl .deck {
+    flex: 1 0 auto;
+  }
+
+  .gl .bar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px;
+  }
+
+  .gl[data-screen='match'] .bar {
+    padding: 0 4px 0 16px;
+  }
+
+  .gl .bar-actions {
+    grid-column: 2;
+  }
+
+  .gl[data-screen='match'] .brand,
+  .gl:not([data-screen='match']) .bar-status {
+    display: none;
+  }
+
+  /* 16px stops iOS from zooming into the field. */
+  .gl .field {
+    font-size: 16px;
+  }
+}
+
+@media (max-height: 620px) and (min-width: 681px) {
+  .gl .vista {
+    min-height: 180px;
+  }
+}
+
+/* Windows high contrast drops backgrounds, and with them the glyphs and pips. */
+@media (forced-colors: active) {
+  .gl :is(.glyph, .pips i, .segments span) {
+    forced-color-adjust: none;
+  }
+
+  .gl :is(button, .field) {
+    border: 1px solid;
+  }
+}

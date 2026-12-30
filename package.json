@@ -1,0 +1,27 @@
+{
+  "name": "gamelobby",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "setup": "node scripts/check.mjs",
+    "build": "tsc --noEmit && node scripts/build.mjs",
+    "start": "node dist/server.mjs",
+    "test": "node --import tsx --test \"tests/**/*.test.ts\"",
+    "test:browser": "node tests/browser.mjs"
+  },
+  "dependencies": {
+    "ws": "8.23.4"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "@types/ws": "8.18.2",
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.1",
+    "tsx": "4.23.18",
+    "typescript": "5.9.3"
+  }
+}
