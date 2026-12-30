@@ -1,23 +1,24 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Game } from '../../sdk/index'
-import type { Lobby, State } from '../lobby'
+import { choice, type Lobby, type State } from '../lobby'
 import { packageStorage } from '../packages'
-import { megabytes } from '../rules'
+import { megabytes, type GameMap } from '../rules'
 import { Confirm } from './confirm'
 import { Button } from './controls'
 
-/** Looks at the stored files now, after every change and when the player returns. Null until the first answer. */
-function useStored(lobby: Lobby, files: number) {
-  const [held, setHeld] = useState<Awaited<ReturnType<typeof packageStorage>> | null>(null)
+/** Looks at the stored files now, after every change and when the player returns. Null until the first answer about this choice. */
+function useStored(lobby: Lobby, files: number, gameId = '', mapId = '') {
+  const chosen = mapId && choice(gameId, mapId)
+  const [held, setHeld] = useState<Awaited<ReturnType<typeof packageStorage>> & { chosen: string } | null>(null)
   const latest = useRef(0)
   useEffect(() => {
     async function measure() {
       const turn = ++latest.current
-      const found = await packageStorage()
+      const found = await packageStorage(mapId ? { gameId, mapId } : undefined)
       // A slow answer must not replace a newer one.
       if (turn !== latest.current) return
-      setHeld(found)
-      lobby.found(found.cores, files)
+      setHeld({ ...found, chosen })
+      lobby.found(files, found.cores, chosen, found.remaining)
     }
     void measure()
     // Another window can also change the files by playing.
@@ -26,8 +27,8 @@ function useStored(lobby: Lobby, files: number) {
       latest.current++
       window.removeEventListener('focus', measure)
     }
-  }, [files])
-  return held
+  }, [files, chosen])
+  return held?.chosen === chosen ? held : null
 }
 
 /** What the games keep on this device, and a way to get the space back. */
@@ -76,8 +77,8 @@ function Ahead({ game, lobby, saving, held }: AheadProps) {
     <div class="setting" ref={row}>
       <div>
         <span>{game.name}</span>
-        <p>{megabytes(game.coreBytes)}. Maps still download when you play them.</p>
-        {own?.state === 'failed' && <p class="mistake" role="alert">{failure}</p>}
+        <p>{megabytes(game.coreBytes)}. Maps download when you play them, or ahead in a party.</p>
+        {own?.state === 'failed' && !kept && <p class="mistake" role="alert">{failure}</p>}
       </div>
       <div class="row">
         {kept ? <span ref={status} class="value" role="status" tabIndex={-1}>Downloaded</span>
@@ -87,27 +88,28 @@ function Ahead({ game, lobby, saving, held }: AheadProps) {
   )
 }
 
-/** The same for the game this party plays, so the first launch waits less. It leaves when it is done. */
-export function PartyDownload({ lobby, state: { catalog, saving, cores, files }, game: current }: { lobby: Lobby; state: State; game: Game }) {
-  const known = useStored(lobby, files)
+/** The same for the game and map this party plays, so the launch waits less. It leaves when both are here. */
+export function PartyDownload({ lobby, state: { catalog, saving, ready, files }, game: current, map }: { lobby: Lobby; state: State; game: Game; map: GameMap }) {
+  const known = useStored(lobby, files, current.id, map.id)
   const box = useRef<HTMLDivElement>(null)
   const here = !!box.current?.contains(document.activeElement)
-  // One that began before the host chose another game goes on, and can still be stopped here.
+  // It can also be only a game: from Settings, or because the host chose another map since. Its name tells which.
   const game = saving?.state === 'busy' && catalog.games.find(other => other.id === saving.gameId) || current
   const own = saving?.gameId === game.id ? saving : null
-  const wanted = !!own || !!known && !cores.includes(game.id)
+  const wanted = !!own || !!known && ready !== choice(current.id, map.id)
   useLayoutEffect(() => { if (here && !wanted) document.querySelector<HTMLElement>('.stage h2')?.focus({ preventScroll: true }) }, [wanted])
   if (!wanted) return null
   return (
     <div class="ahead" ref={box}>
-      {game !== current && <span>{game.name}</span>}
-      <Fetch game={game} lobby={lobby} saving={saving} label={`Download now · ${megabytes(game.coreBytes)}`} />
+      {own?.state === 'busy' && !own.mapId && <span>{game.name}</span>}
+      <Fetch game={game} lobby={lobby} saving={saving} mapId={map.id}
+        label={`Download now · ${megabytes(known?.remaining ?? current.coreBytes + map.bytes)}`} />
       {own?.state === 'failed' && <p class="mistake" role="alert">{failure}</p>}
     </div>
   )
 }
 
-function Fetch({ game, lobby, saving, label }: Omit<AheadProps, 'held'> & { label?: string }) {
+function Fetch({ game, lobby, saving, label, mapId }: Omit<AheadProps, 'held'> & { label?: string; mapId?: string }) {
   const own = saving?.gameId === game.id ? saving : null
   const active = own?.state === 'busy'
   const failed = own?.state === 'failed'
@@ -117,7 +119,7 @@ function Fetch({ game, lobby, saving, label }: Omit<AheadProps, 'held'> & { labe
       {active && <span class="value">{Math.round(own!.progress * 100)}%</span>}
       <Button label={active ? `Cancel the ${game.name} download` : failed ? `Try again: ${game.name}` : label ?? `Download ${game.name}`}
         disabled={!active && saving?.state === 'busy'}
-        onClick={() => active ? lobby.cancelSaving() : void lobby.saveGame(game.id)}>
+        onClick={() => active ? lobby.cancelSaving() : void lobby.saveGame(game.id, mapId)}>
         {active ? 'Cancel' : failed ? 'Try again' : label ?? 'Download'}
       </Button>
     </>

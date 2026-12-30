@@ -33,9 +33,11 @@ export interface State {
   /** Own game download, 0 to 1. */
   progress: number
   /** A game the player asked to download ahead, or the one that did not finish. */
-  saving: { gameId: string; progress: number; state: 'busy' | 'failed' } | null
+  saving: { gameId: string; mapId?: string; party: boolean; progress: number; state: 'busy' | 'failed' } | null
   /** Games this browser holds completely, as far as it last could tell. */
   cores: string[]
+  /** The game and map known to be complete on this device, as `choice` writes them. */
+  ready: string
   /** Goes up whenever the stored game files change, in this window or another. */
   files: number
   /** The game stopped here while the round goes on for the others. */
@@ -76,6 +78,8 @@ const editWindow = 2000
 const reloadWindow = 5000
 const badName = 'Choose a name with 1 to 24 visible characters.'
 
+export const choice = (gameId: string, mapId: string) => gameId + '/' + mapId
+
 /** Holds what the interface shows and turns its actions into room commands. */
 export class Lobby {
   state: State
@@ -115,7 +119,7 @@ export class Lobby {
     if (guest && location.hash || broken) history.replaceState(null, '', location.pathname)
     this.state = {
       catalog, page: 'games', profile: loadProfile(), rounds: loadRounds(), recording: keepsHistory(), unsaved: false, link: 'offline', room: null, selfId: '', invited,
-      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : '', progress: 0, saving: null, cores: [], files: 0, interrupted: false, desktop, sharing: null, internet: null, created: false, guest
+      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : '', progress: 0, saving: null, cores: [], ready: '', files: 0, interrupted: false, desktop, sharing: null, internet: null, created: false, guest
     }
     window.addEventListener('hashchange', () => {
       const { room } = this.state
@@ -198,42 +202,58 @@ export class Lobby {
   }
 
   /** Goes on while the player looks elsewhere. The launch of another game ends it, because that needs the connection more. */
-  readonly saveGame = async (gameId: string) => {
-    this.download?.abort()
+  /** One for the party ends when the player leaves it, or it goes on with another game. A new download ends an earlier one. */
+  readonly saveGame = async (gameId: string, mapId?: string, party = !!mapId) => {
     const download = this.download = new AbortController()
     const show = (saving: State['saving']) => { if (this.download === download) this.set({ saving }) }
-    show({ gameId, progress: 0, state: 'busy' })
+    show({ gameId, mapId, party, progress: 0, state: 'busy' })
     try {
-      await saveCore(gameId, download.signal, progress => show({ gameId, progress, state: 'busy' }))
+      await saveCore(gameId, download.signal, progress => show({ gameId, mapId, party, progress, state: 'busy' }), mapId)
       show(null)
       // Known from here on, whatever becomes of the next look at the files.
-      this.filesChanged([...this.state.cores, gameId])
+      this.filesChanged([...this.state.cores, gameId], mapId && choice(gameId, mapId))
     } catch (error) {
-      show((error as Error).name === 'AbortError' ? null : { gameId, progress: 0, state: 'failed' })
+      show((error as Error).name === 'AbortError' ? null : { gameId, mapId, party, progress: 0, state: 'failed' })
       this.filesChanged()
     }
   }
   readonly cancelSaving = () => this.download?.abort()
+
+  /** On another map the game itself still comes, since the player asked for it. The new map waits for a new press. */
+  private keepSaving(room: Room | null) {
+    const { saving, cores } = this.state
+    if (!saving?.party) return
+    if (room?.gameId === saving.gameId) {
+      if (!saving.mapId || saving.mapId === room.mapId) return
+      if (saving.state === 'busy' && !cores.includes(saving.gameId)) return void this.saveGame(saving.gameId, undefined, true)
+    }
+    this.cancelSaving()
+    this.set({ saving: null })
+  }
+
   /** What a look at the stored files found. Without the list of games, what was known stays. A change since then outdates it. */
-  readonly found = (cores: string[] | null, files: number) => {
-    const { saving } = this.state
-    if (!cores || files !== this.state.files) return
+  readonly found = (files: number, cores: string[] | null, chosen = '', remaining: number | null = null) => {
+    let { saving, ready } = this.state
+    if (files !== this.state.files) return
+    if (remaining === 0) ready = chosen
+    else if (remaining && ready === chosen) ready = ''
     // Another window may have finished what failed here.
-    this.set({ cores, saving: saving?.state === 'failed' && cores.includes(saving.gameId) ? null : saving })
+    if (saving?.state === 'failed' && (saving.mapId ? ready === choice(saving.gameId, saving.mapId) : cores?.includes(saving.gameId))) saving = null
+    this.set({ cores: cores ?? this.state.cores, ready, saving })
   }
 
   readonly clearFiles = async () => {
-    let cores: string[] | undefined
+    let left: [] | undefined
     try {
       await clearPackageCache()
-      cores = []
+      left = []
     } finally {
-      this.filesChanged(cores)
+      this.filesChanged(left, left && '')
     }
   }
 
-  private filesChanged(cores = this.state.cores) {
-    this.set({ cores, files: this.state.files + 1 })
+  private filesChanged(cores = this.state.cores, ready = this.state.ready) {
+    this.set({ cores, ready, files: this.state.files + 1 })
     this.windows.postMessage(null)
   }
 
@@ -430,6 +450,7 @@ export class Lobby {
         : entered || before.phase !== room.phase ? '' : this.state.problem,
       ...(entered || (playing && before.phase === 'lobby') ? { page: 'party' as const } : {})
     })
+    this.keepSaving(room)
     this.record(room)
     if (!this.synced && room.phase === 'lobby') this.sync(room)
     this.follow(room, selfId)
@@ -519,6 +540,7 @@ export class Lobby {
     this.confirmed = null
     this.played = ''
     this.edits.clear()
+    this.keepSaving(null)
     this.closeGame()
     if (this.hostOrigin !== location.origin || this.state.link === 'connecting') void this.state.desktop?.leaveHost()
     if (this.state.internet && this.state.internet.state !== 'off') this.openInternet(false)

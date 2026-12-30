@@ -75,7 +75,7 @@ const stats = Object.fromEntries(Object.entries(scores).map(([id, n]) => [id, { 
 
 const alone: State = {
   catalog, page: 'games', link: 'offline', room: null, selfId: '', invited: '', inviteUrl: '', hosting: false, problem: '', progress: 0, saving: null, interrupted: false,
-  profile: { name: 'Morgan', theme: 'light', fullscreen: true, games: {} }, rounds: [], recording: true, unsaved: false, cores: [], files: 0, desktop: null, sharing: null,
+  profile: { name: 'Morgan', theme: 'light', fullscreen: true, games: {} }, rounds: [], recording: true, unsaved: false, cores: [], ready: '', files: 0, desktop: null, sharing: null,
   internet: null, created: false, guest: null
 }
 const inParty = (value: Room, patch: Partial<State> = {}): State => ({
@@ -132,8 +132,8 @@ export const states: Record<string, State> = {
   newcomer: { ...alone, profile: { ...alone.profile, name: '' }, problem: 'No answer from 192.168.1.20:4200. Check that you are on the same network and that your friend is still sharing.' },
   invited: { ...alone, invited: 'QK7MX2RD', profile: { ...alone.profile, name: '' } },
   settings: { ...alone, page: 'settings', desktop, sharing: { on: false, addresses: [], port: null, error: null } },
-  'settings-saving': { ...alone, page: 'settings', catalog: shelf, saving: { gameId: 'arena', progress: 0.42, state: 'busy' } },
-  'settings-failed': { ...alone, cores: ['arena'], page: 'settings', catalog: shelf, saving: { gameId: 'circuit', progress: 0, state: 'failed' } },
+  'settings-saving': { ...alone, page: 'settings', catalog: shelf, saving: { gameId: 'arena', party: false, progress: 0.42, state: 'busy' } },
+  'settings-failed': { ...alone, cores: ['arena'], page: 'settings', catalog: shelf, saving: { gameId: 'circuit', party: false, progress: 0, state: 'failed' } },
   'party-alone': inParty(room(1), { desktop, hosting: true, inviteUrl: '', sharing: { on: false, addresses: [], port: null, error: null } }),
   'party-teams': inParty(team, { desktop, hosting: true, sharing: { on: true, addresses: ['192.168.1.20'], port: 4200, error: null } }),
   'guest-link': { ...alone, catalog: { ...catalog, revision: '', games: [] }, guest: { host: unbroken, used: false }, problem: 'The party did not answer. Try again in a moment.' },
@@ -144,9 +144,10 @@ export const states: Record<string, State> = {
   'internet-ending': inParty(team, { ...hosting, internet: { ...internet, state: 'on', links: [minutes(4), minutes(9)], until: minutes(12), guests: ['p1', 'p2'] } }),
   'party-full': inParty(room(8, 'sluice', { disconnected: ['p4'], note: 'Kit left. The round was interrupted.' })),
   'party-guest': inParty(team, { selfId: 'p1' }),
-  'party-saving': inParty(team, { selfId: 'p1', saving: { gameId: 'arena', progress: 0.42, state: 'busy' } }),
-  'party-saving-other': inParty(team, { catalog: shelf, saving: { gameId: 'circuit', progress: 0.42, state: 'busy' } }),
-  'party-saving-failed': inParty(team, { saving: { gameId: 'arena', progress: 0, state: 'failed' } }),
+  'party-saving': inParty(team, { selfId: 'p1', saving: { gameId: 'arena', mapId: 'sluice', party: true, progress: 0.42, state: 'busy' } }),
+  'party-saving-other': inParty(team, { catalog: shelf, saving: { gameId: 'circuit', party: false, progress: 0.42, state: 'busy' } }),
+  'party-saving-game': inParty(team, { saving: { gameId: 'arena', party: true, progress: 0.42, state: 'busy' } }),
+  'party-saving-failed': inParty(team, { saving: { gameId: 'arena', mapId: 'sluice', party: true, progress: 0, state: 'failed' } }),
   'party-problem': inParty(team, { problem: 'That map is not available any more. Choose another one.' }),
   'guest-lost': inParty(team, { selfId: 'p1', link: 'reconnecting' }),
   'games-lost': inParty(solo, { page: 'games', link: 'reconnecting' }),

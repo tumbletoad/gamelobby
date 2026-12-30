@@ -283,7 +283,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Downloaded', 'the keyboard keeps its place')
     const cores: Record<string, { digest: string }[]> = await page.evaluate(() => fetch('/cores.json').then(response => response.json()))
     const own = cores.signal!.map(file => '/files/' + file.digest.replaceAll('+', '-').replaceAll('/', '_'))
-    assert.deepEqual([...new Set(asked.filter(path => path !== '/cores.json'))].filter(path => !own.includes(path)), [], 'only the core, never a map')
+    assert.deepEqual([...new Set(asked.filter(path => path.startsWith('/files/')))].filter(path => !own.includes(path)), [], 'only the core, never a map')
     // Without the list of games, what was known still holds, also on a return to this page.
     await page.route('**/cores.json', route => route.abort())
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
@@ -352,9 +352,42 @@ const scenarios: Record<string, () => Promise<void>> = {
     await start.waitFor()
     assert.deepEqual(asked, [], 'an invitation and a choice of the host fetch nothing')
 
-    // It goes on for the game the player asked for, and Settings shows the same download.
+    // Settings shows the same download. When the host goes on with another map, only the game itself still comes.
     await start.click()
     await button(page, 'Cancel the Signal download').waitFor()
+    await button(page, 'Settings').click()
+    await button(page, 'Cancel the Signal download').waitFor()
+    await page.locator('.rail .party').click()
+    await button(page, 'Cancel the Signal download').waitFor()
+    await chooseMap(host, 'Double')
+    await page.locator('.ahead').getByText('Signal', { exact: true }).waitFor()
+    await button(page, 'Cancel the Signal download').waitFor()
+    // It ends with another game, and nothing comes for that one.
+    await chooseMap(host, 'Double', 1)
+    await page.locator('.stage .tag', { hasText: 'Orbit' }).waitFor()
+    await start.waitFor()
+    assert.equal(await page.locator('.ahead').getByRole('alert').count(), 0, 'nobody made a mistake')
+    await chooseMap(host, 'Relay')
+    await page.locator('.stage .tag', { hasText: 'Signal' }).waitFor()
+    await start.click()
+    await button(page, 'Cancel the Signal download').waitFor()
+    await chooseMap(host, 'Double')
+    await page.locator('.ahead').getByText('Signal', { exact: true }).waitFor()
+    // Also when the player leaves.
+    await button(page, 'Leave').click()
+    await button(page, 'Leave the party?').click()
+    await button(page, 'Settings').click()
+    await button(page, 'Download Signal').waitFor()
+    assert.equal(await page.getByRole('region', { name: 'Downloads' }).getByRole('alert').count(), 0)
+
+    // One that began in Settings goes on for its own game.
+    await page.goto('about:blank')
+    await page.goto(link)
+    await button(page, 'Join party').click()
+    await heading(page, /'s party$/).waitFor()
+    await button(page, 'Settings').click()
+    await button(page, 'Download Signal').click()
+    await page.locator('.rail .party').click()
     await chooseMap(host, 'Double', 1)
     await page.locator('.stage .tag', { hasText: 'Orbit' }).waitFor()
     await page.locator('.ahead').getByText('Signal', { exact: true }).waitFor()
@@ -377,7 +410,44 @@ const scenarios: Record<string, () => Promise<void>> = {
     await page.getByRole('region', { name: 'Downloads' }).locator('.setting', { hasText: 'Orbit' }).getByText('Downloaded', { exact: true }).waitFor()
     await page.locator('.rail .party').click()
     await page.waitForTimeout(300)
-    assert.equal(await page.locator('.ahead').count(), 0, 'gone once the game is here')
+    assert.equal(await page.locator('.ahead').count(), 0, 'gone once the game and this map are here')
+    // Another map of the same game needs only its own files. Then the launch needs none at all.
+    const whole = asked.length
+    await chooseMap(host, 'Relay', 1)
+    await page.locator('.stage h2', { hasText: 'Relay' }).waitFor()
+    asked.length = 0
+    await start.click()
+    await page.locator('.ahead').waitFor({ state: 'detached' })
+    assert.ok(asked.length > 0 && asked.length < whole, 'only what is missing')
+    asked.length = 0
+    await button(host, 'Launch').click()
+    await Promise.all([playing(host), playing(page)])
+    assert.deepEqual(asked, [], 'the launch has everything')
+    await button(host, 'End match').click()
+    await button(host, 'End for everyone?').click()
+    await heading(page, /'s party$/).waitFor()
+    await chooseMap(host, 'Double', 1)
+    await page.locator('.stage h2', { hasText: 'Double' }).waitFor()
+    await page.waitForTimeout(300)
+    assert.equal(await page.locator('.ahead').count(), 0, 'the first map is still known')
+
+    // The game goes on and arrives after the host chose another map. That map then takes one more press.
+    await chooseMap(host, 'Relay')
+    mode = 'stall'
+    held.length = 0
+    await start.click()
+    await button(page, 'Cancel the Signal download').waitFor()
+    await chooseMap(host, 'Double')
+    await page.locator('.ahead').getByText('Signal', { exact: true }).waitFor()
+    mode = 'pass'
+    for (const release of held) await release().catch(() => {})
+    await start.waitFor()
+    await button(page, 'Settings').click()
+    await page.getByRole('region', { name: 'Downloads' }).locator('.setting', { hasText: 'Signal' }).getByText('Downloaded', { exact: true }).waitFor()
+    await button(page, 'Clear game files').click()
+    await button(page, 'Clear all?').click()
+    await button(page, 'Download Signal').waitFor()
+    await page.locator('.rail .party').click()
 
     // A launch while the same game is on its way still starts for both.
     await chooseMap(host, 'Relay')

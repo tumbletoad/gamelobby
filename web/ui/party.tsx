@@ -48,7 +48,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
               {caution && <p class="mistake">{caution}</p>}
               <div class="row actions">
                 {isHost && <Button icon="swap" disabled={!online} onClick={() => setPicking(true)}>Change map</Button>}
-                {!state.desktop && <PartyDownload lobby={lobby} state={state} game={game} />}
+                {!state.desktop && <PartyDownload lobby={lobby} state={state} game={game} map={map} />}
               </div>
             </div>
           </section>
