@@ -113,15 +113,19 @@ function Fetch({ game, lobby, saving, label, mapId }: Omit<AheadProps, 'held'> &
   const own = saving?.gameId === game.id ? saving : null
   const active = own?.state === 'busy'
   const failed = own?.state === 'failed'
+  // Cancel and Download are two buttons, so a press held on one never acts on the other. The keyboard keeps its place.
+  const place = useRef<HTMLSpanElement>(null)
+  const here = !!place.current?.contains(document.activeElement)
+  useLayoutEffect(() => { if (here) place.current?.querySelector('button')?.focus() }, [active])
   return (
     <>
       {active && <progress value={own!.progress} aria-label={`Downloading ${game.name}`} />}
       {active && <span class="value">{Math.round(own!.progress * 100)}%</span>}
-      <Button label={active ? `Cancel the ${game.name} download` : failed ? `Try again: ${game.name}` : label ?? `Download ${game.name}`}
+      <span class="place" ref={place}><Button key={active ? 'cancel' : 'fetch'} label={active ? `Cancel the ${game.name} download` : failed ? `Try again: ${game.name}` : label ?? `Download ${game.name}`}
         disabled={!active && saving?.state === 'busy'}
         onClick={() => active ? lobby.cancelSaving() : void lobby.saveGame(game.id, mapId)}>
         {active ? 'Cancel' : failed ? 'Try again' : label ?? 'Download'}
-      </Button>
+      </Button></span>
     </>
   )
 }

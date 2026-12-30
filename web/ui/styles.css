@@ -521,6 +521,10 @@ select.field {
   display: inline-block;
 }
 
+.place {
+  display: contents;
+}
+
 .facts span:not(:last-child)::after {
   content: '|';
   margin: 0 8px;

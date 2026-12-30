@@ -432,6 +432,12 @@ const scenarios: Record<string, () => Promise<void>> = {
     assert.equal(await page.locator('.ahead').count(), 0, 'the first map is still known')
 
     // The game goes on and arrives after the host chose another map. That map then takes one more press.
+    // Both sample games have the same maps, so begin with nothing.
+    await button(page, 'Settings').click()
+    await button(page, 'Clear game files').click()
+    await button(page, 'Clear all?').click()
+    await button(page, 'Download Signal').waitFor()
+    await page.locator('.rail .party').click()
     await chooseMap(host, 'Relay')
     mode = 'stall'
     held.length = 0
@@ -439,15 +445,30 @@ const scenarios: Record<string, () => Promise<void>> = {
     await button(page, 'Cancel the Signal download').waitFor()
     await chooseMap(host, 'Double')
     await page.locator('.ahead').getByText('Signal', { exact: true }).waitFor()
+    // A press on Cancel that ends after the download did not ask for the new map.
+    await button(page, 'Cancel the Signal download').focus()
+    await page.keyboard.down('Space')
     mode = 'pass'
     for (const release of held) await release().catch(() => {})
     await start.waitFor()
-    await button(page, 'Settings').click()
-    await page.getByRole('region', { name: 'Downloads' }).locator('.setting', { hasText: 'Signal' }).getByText('Downloaded', { exact: true }).waitFor()
-    await button(page, 'Clear game files').click()
-    await button(page, 'Clear all?').click()
-    await button(page, 'Download Signal').waitFor()
-    await page.locator('.rail .party').click()
+    assert.match(await page.evaluate(() => document.activeElement?.textContent ?? ''), /^Download now/, 'the keyboard keeps its place')
+    asked.length = 0
+    await page.keyboard.up('Space')
+    await page.waitForTimeout(300)
+    assert.deepEqual(asked, [])
+    await start.waitFor()
+    // Without the list of files, an emptied store still means that nothing is here.
+    await start.click()
+    await page.locator('.ahead').waitFor({ state: 'detached' })
+    await page.route('**/package.json', route => route.abort())
+    const helper = await page.context().newPage()
+    await helper.goto(base)
+    await button(helper, 'Settings').click()
+    await button(helper, 'Clear game files').click()
+    await button(helper, 'Clear all?').click()
+    await start.waitFor()
+    await helper.close()
+    await page.unroute('**/package.json')
 
     // A launch while the same game is on its way still starts for both.
     await chooseMap(host, 'Relay')

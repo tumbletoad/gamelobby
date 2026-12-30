@@ -236,7 +236,7 @@ export class Lobby {
     let { saving, ready } = this.state
     if (files !== this.state.files) return
     if (remaining === 0) ready = chosen
-    else if (remaining && ready === chosen) ready = ''
+    else if ((remaining && ready === chosen) || (cores && !cores.includes(ready.split('/')[0]!))) ready = ''
     // Another window may have finished what failed here.
     if (saving?.state === 'failed' && (saving.mapId ? ready === choice(saving.gameId, saving.mapId) : cores?.includes(saving.gameId))) saving = null
     this.set({ cores: cores ?? this.state.cores, ready, saving })
