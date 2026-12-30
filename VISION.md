@@ -1,17 +1,39 @@
-# GameLobby
+# GameLobby vision
 
-Four friends follow one invitation. Nobody installs anything or creates an account. They pick sides, play a round and come back together, ready for a rematch. The party outlives the match.
+Someone in the call says, “We have twenty minutes. Fancy a game?” By the time the conversation turns to who plays on which side, everyone should be in the same room.
 
-## The room
+This is the experience we want to build. The [README](README.md) covers what you can play today.
 
-Think of the server browser at a LAN party. The roster, the map and the action you can take should be obvious at a glance. Use quiet typography, precise spacing and a restrained palette. Give the game room to look great. Keep the route back to friends visible.
+## One invitation for the evening
 
-Joining stays free. Anyone with an invitation can take a seat while the room is open. The first release is for small groups that trust one another. Solo matchmaking and open rooms come later.
+Send one link wherever you already talk. A friend opens it, picks a name and appears beside you. A new player should have as much right to that seat as someone who has been here for years. Joining a game stays free. Nobody has to install anything or open an account to find out if they like it.
 
-## The shelf
+The last person to arrive often has the least time. Aim to get everyone playing within thirty seconds of opening the link. If one machine needs longer, show the group what is happening. Let people change their minds together without making the slowest player start over.
 
-Show a short selection of tested, reviewed builds by default. Judge a build by whether people can start it, finish it and want to play again. A new creator should eventually be able to share a private build, then appear in community search without having to buy placement. Review security separately from taste. An unsafe build can never earn access through popularity.
+At the end of a close round, give the score a moment. The teams are still there. One click should settle the argument about a rematch. If someone would rather race, change games and keep the company. The invitation your friend missed half an hour ago should still lead to you.
 
-## The workshop
+## A room you recognise
 
-A friend should be able to build a game in a tool they already know, connect the SDK and play it with us. Stabilize the protocol through games with different demands before inviting outside publishers. Keep parties, results and invitations portable across engines and networking models.
+Borrow the clarity of an old PC server browser. You can scan the names in a column, see which side needs another player and find the start button with your eyes half on the conversation. A friend joining changes a row. It should never move a control out from under your hand.
+
+Give the game one good picture. Keep the rest quiet. Choose type you can read from the far side of a desk, use colour sparingly and leave empty space alone. A room with two people in it can feel complete.
+
+## What can we play together?
+
+Five friends, one gamepad, one old laptop and twenty minutes before someone has to go. The first games you see should fit that evening. A spectacular game that leaves one friend behind belongs further down the list. When you arrive alone, make it as natural to find a group with an open seat as to invite your own.
+
+A short shelf of games you trust is worth returning to. A place on it means people have checked this version, it starts reliably, and groups who finish a round choose to play again. A new version has to earn that confidence. Neither a large audience nor a payment can buy it.
+
+Go looking and you should be able to find the odd experiments too. Let a new creator share something with six friends before it has a single rating. Keep unfinished work out of the default selection. Keep dangerous work out of play altogether.
+
+## The person who made it
+
+One evening a friend says, “I made something. Can we try it?” They can use the tools they know and bring their game to the room you already share. It gets the same invitation, teams and way back as a game built here. When it breaks, the party stays together.
+
+The next day they can take their work elsewhere, keep developing it in private or open the source for everyone to learn from. Someone who makes a game worth coming back to should be able to earn money from hosting it without charging each guest at the door.
+
+## What stays with you
+
+Sometimes the pleasure of a profile is finding the score of a match you still argue about. Sometimes you just want to play under a ridiculous name and leave. Both are good evenings.
+
+When two good ideas compete, choose the one that gets the whole group to the next good round with less fuss.
