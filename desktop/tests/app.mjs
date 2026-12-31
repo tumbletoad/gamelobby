@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -56,7 +57,8 @@ export async function launch({ env = {}, data } = {}) {
   let output = ''
   host.stdout.on('data', chunk => { output += chunk })
   host.stderr.on('data', chunk => { output += chunk })
-  const exited = new Promise(resolve => host.once('exit', resolve))
+  let end, forced = false
+  const exited = new Promise(resolve => host.once('exit', (code, signal) => { end = { code, signal, forced }; resolve(code) }))
   const pid = windows ? Number(await until('the process', () => /pid (\d+)/.exec(output)?.[1])) : host.pid
   const app = { pid, data, exited, started, output: () => output,
     attach: () => attach().catch(async error => { await app.stop(); throw error }),
@@ -68,6 +70,13 @@ export async function launch({ env = {}, data } = {}) {
     },
     press: key => app.post([WM.activate, 1], [WM.setFocus, 0], [WM.keyDown, key], [WM.keyUp, key]),
     close: () => windows ? app.post([WM.close, 0]) : host.kill(),
+    /** Closes it and requires that it ends by itself without an error. A crash, also an earlier one, is no close. */
+    async quit() {
+      if (end) throw new Error('The app ended before it was closed: ' + JSON.stringify(end))
+      await app.close()
+      await until('the app to close', () => end)
+      assert.deepEqual(end, { code: 0, signal: null, forced: false })
+    },
     /** What Windows draws, native buttons included. False if there is no visible window. */
     async photo(name) {
       if (!windows) return false
@@ -84,14 +93,17 @@ export async function launch({ env = {}, data } = {}) {
       await sleep(500)
     },
     targets: async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).filter(t => t.type === 'page'),
+    /** Ends it in any case, and tells how it ended. */
     async stop(keep = false) {
       await app.browser?.close().catch(() => {})
       if (alive(pid)) {
+        forced = true
         if (windows) try { execFileSync('taskkill', ['/F', '/T', '/PID', String(pid)], { stdio: 'ignore' }) } catch {}
         else host.kill('SIGKILL')
       }
       await exited
       if (!keep) await rm(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+      return end
     }
   }
   let port

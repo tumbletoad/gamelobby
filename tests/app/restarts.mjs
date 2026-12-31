@@ -3,7 +3,7 @@
 // node --import tsx tests/app/restarts.mjs
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { createServer } from 'node:net'
 import { join, resolve } from 'node:path'
@@ -18,30 +18,49 @@ process.env.GAMELOBBY_WORK = out
 await stageLobby(join(out, 'dist'), [await makeFixture(join(out, 'games', 'signal'), 'signal')])
 await stageApp(join(out, 'dist'), join(out, 'app'))
 process.env.GAMELOBBY_COMMAND = JSON.stringify([electron, join(out, 'app')])
-const { launch } = await import('../../desktop/tests/app.mjs')
+const { launch, until } = await import('../../desktop/tests/app.mjs')
 
 const button = (page, name) => page.getByRole('button', { name, exact: true })
 const listen = port => new Promise((done, fail) => { const server = createServer().once('error', fail).listen(port, '127.0.0.1', () => done(server)) })
-const free = async () => { const server = await listen(0), { port } = server.address(); await new Promise(done => server.close(done)); return port }
-const [usual, other] = [await free(), await free()]
+const release = server => new Promise(done => server.close(done))
+// Both are held at once, so they differ.
+const held = [await listen(0), await listen(0)]
+const [usual, other] = held.map(server => server.address().port)
+await Promise.all(held.map(release))
+assert.notEqual(usual, other)
+const at = port => 'http://127.0.0.1:' + port
 const data = await mkdtemp(join(out, 'data-'))
 const saved = join(data, 'saved.json'), consent = join(data, 'history-on')
 const faults = []
 
-/** Runs the app once, on this port if it is free, and ends it as a player would. */
-async function run(port, act) {
-  const app = await launch({ data, env: { GAMELOBBY_PORT: String(port) } })
+/** Runs the app once and ends it as a player would. It must get this port, or with `elsewhere` one that no other run asks for. */
+async function run(port, act, { folder = data, elsewhere = false } = {}) {
+  const app = await launch({ data: folder, env: { GAMELOBBY_PORT: String(port) } })
   try {
     const { page } = await app.attach()
     page.on('pageerror', error => faults.push(error.message))
     await page.locator('h1').waitFor()
-    const result = await act(page, Number(new URL(page.url()).port))
-    app.close()
-    await app.exited
+    const origin = await page.evaluate(() => location.origin)
+    if (elsewhere) {
+      assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
+      assert.ok(![at(usual), at(other)].includes(origin), origin)
+    } else assert.equal(origin, at(port))
+    const result = await act(page)
+    await app.quit()
+    // The server goes just after the app. The next run may need its port.
+    if (!elsewhere) await until('the port', () => listen(port).then(server => release(server).then(() => true), () => false))
     return result
   } finally {
-    await app.stop(true)
+    const end = await app.stop(true)
+    if (end.code !== 0 || end.forced) console.log('INFO  the app ended with ' + JSON.stringify(end))
   }
+}
+/** What the other port still holds, seen before a clear. The app takes older data along when it opens, so this opens a copy. */
+async function uncleared(act) {
+  const folder = await mkdtemp(join(out, 'copy-'))
+  // Chromium's links name the process and socket of the original.
+  await cp(data, folder, { recursive: true, filter: async path => !(await lstat(path)).isSymbolicLink() })
+  await run(other, act, { folder })
 }
 const stored = page => page.evaluate(() => ({ ...localStorage }))
 const round = at => JSON.stringify({ at, game: 'Signal', map: 'Relay', outcome: 'won', score: 1, stats: [] })
@@ -68,8 +87,7 @@ const off = page => page.getByRole('alert').filter({ hasText: 'History is off. Y
 
 try {
   // Earlier versions kept things under the address: a name, keys and rounds under one port, an opt-out under another.
-  await run(usual, async (page, port) => {
-    assert.equal(port, usual)
+  await run(usual, async page => {
     assert.equal(await page.getByRole('alert').count(), 0)
     await page.evaluate(entry => { localStorage.setItem('gamelobby.round.5.a', entry); localStorage.setItem('gamelobby.profile', JSON.stringify({ name: 'Noor', theme: 'dark', fullscreen: false, games: { signal: { local: { volume: 0.5 } } } })) }, round(5))
   })
@@ -92,24 +110,28 @@ try {
 
   // The usual port is taken, so the app falls back to any other.
   const taken = await listen(usual)
-  await run(usual, async (page, port) => {
-    assert.notEqual(port, usual)
+  await run(usual, async page => {
     assert.equal(await page.getByLabel('Your name').inputValue(), 'Noor')
     assert.equal((await history(page)).on, false)
     await page.getByRole('switch', { name: 'Keep a history' }).check()
-  })
+  }, { elsewhere: true })
   await run(usual, async page => {
     assert.equal((await history(page)).on, true)
     await page.locator('.rail .games').click()
     await play(page)
     assert.equal((await history(page)).rounds, 2)
     await page.getByRole('switch', { name: 'Keep a history' }).uncheck()
-  })
-  await new Promise(done => taken.close(done))
-  for (const port of [usual, 0, 0]) assert.deepEqual(await run(port, history), { on: false, rounds: 2 })
+  }, { elsewhere: true })
+  await release(taken)
+  assert.deepEqual(await run(usual, history), { on: false, rounds: 2 })
+  for (let n = 0; n < 2; n++) assert.deepEqual(await run(0, history, { elsewhere: true }), { on: false, rounds: 2 })
   console.log('PASS  choices hold on every port')
 
   // The other old port still has its round until somebody opens it or clears the history.
+  await uncleared(async page => {
+    assert.equal(await off(page).count(), 0, 'its opt-out is there')
+    assert.deepEqual(await history(page), { on: false, rounds: 3 }, 'and its round')
+  })
   assert.equal(await run(usual, async page => {
     await button(page, 'History').click()
     // A game that was paused after a graphics failure stays paused.
@@ -133,6 +155,10 @@ try {
   // The first start after an update, on a port without older rounds. Another one still has them, and nobody plays first.
   await run(other, page => page.evaluate(entry => { localStorage.setItem('gamelobby.round.7.a', entry); localStorage.setItem('gamelobby.profile', '{"name":"Old name"}') }, round(7)))
   await rm(saved)
+  await uncleared(async page => {
+    assert.equal(await page.getByLabel('Your name').inputValue(), 'Old name')
+    assert.deepEqual(await history(page), { on: false, rounds: 1 })
+  })
   await run(usual, async page => {
     await page.getByLabel('Your name').fill('Ada')
     assert.deepEqual(await history(page), { on: false, rounds: 0 })
@@ -151,6 +177,7 @@ try {
   const before = await readFile(saved, 'utf8')
   await run(other, page => page.evaluate(entry => { localStorage.setItem('gamelobby.round.8.a', entry); localStorage.setItem('gamelobby.profile', '{"name":"Old name"}') }, round(8)))
   assert.equal(await readFile(saved, 'utf8'), before)
+  await uncleared(async page => assert.deepEqual(await history(page), { on: true, rounds: 1 }))
   await run(usual, async page => {
     assert.deepEqual(await history(page), { on: true, rounds: 0 })
     await clearOld(page)
