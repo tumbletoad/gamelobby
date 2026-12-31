@@ -6,11 +6,13 @@ The first game is [Arena](https://github.com/tumbletoad/gamelobby-arena/tree/pla
 
 > **Windows playtest** — One Windows PC logged repeated graphics driver timeouts during Arena matches. We’re investigating the cause. If your display freezes or the driver resets, stop playing on that PC. Please don’t retry to reproduce the problem.
 
+**Played an earlier build?** Update both projects and [rebuild your saved copies](#build-from-source) before playing again. An earlier Arena loader could run out of memory if graphics recovery interrupted startup. The Windows play shortcuts reuse the last build.
+
 ## Join a friend
 
 Open the invitation in a desktop browser, choose a nickname and select **Join party**. For a local network invitation you can also paste the link into **Join a friend** in a matching desktop build. A one-use internet invitation opens in a browser and lasts at most ten minutes.
 
-If GameLobby says a round is underway, leave the invitation open. It will try again for you. Waiting keeps your link unused, but someone else can still take the last place. If the link expires, ask your friend for a new one. After you join, keep the tab open. Refreshing it loses your seat.
+If GameLobby says a round is underway, leave the invitation open. It will try again for you. Waiting keeps your link unused, but someone else can still take the last place. If the link expires, ask your friend for a new one. If your connection drops after you join, keep the tab open. GameLobby tries to reconnect for 15 seconds. Refreshing loses your seat.
 
 After each match you return to the same party. Every map brings its own rules, teams and objectives. Your controls stay with you when the map changes.
 
@@ -24,7 +26,7 @@ While your friends gather, select **Download now** in the browser party to save 
 4. Click the game to capture the mouse. If your browser refuses, press Enter to use the free mouse controls. Move with WASD, jump with Space, slide with Left Shift, fire with the mouse, use the Ram with E and throw a charge with G. Hold Tab for standings. Press Escape for the lobby bar and **Preferences**. See [Arena's controls](https://github.com/tumbletoad/gamelobby-arena/tree/playtest/second-edition#controls).
 5. After the round, compare scores, choose **Rematch** or pick another map.
 
-To save results in the desktop app, open **History** and turn on **Keep a history**. In a browser this starts on for each site. You can keep up to 50 completed rounds on this device. **Clear history** removes the results. **Settings → Downloads** clears downloaded game files separately.
+The desktop app saves results when you turn on **History → Keep a history**. Browsers start with history on for each site. Each keeps up to 50 rounds. Use **Clear history** in the current version to remove them. In the app, this also removes older results and settings that the app hasn’t imported yet. If the app shows an empty list, choose **Clear old data**. **Settings → Downloads** clears game files separately.
 
 Keep the host running. One simulation worker per match handles all players. Party leadership can transfer if a player leaves. If the computer running the service shuts down, its rooms disappear.
 

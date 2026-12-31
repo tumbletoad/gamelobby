@@ -45,7 +45,9 @@ A new guest who tries to join during a round receives `in-progress`. GameLobby t
 
 While loading, fresh progress from any seat or a new ready seat renews a two-minute idle timer. There is also a ten-minute deadline for the whole launch. A game reporting 100% still has to call `ready()`. A player leaving during loading cancels the launch.
 
-After a connection loss, keep the page open. The page retries for up to 15 seconds from its own detection. The host holds the seat for 15 seconds from its detection. Both windows must still be open. A refresh discards the seat credentials. In play, a permanent departure ends the match if too few players remain. Otherwise the game must be able to continue without fresh input from that seat.
+If the connection drops, **keep the page open**. Refreshing discards your seat credentials. The [page](../web/network.ts) has 15 seconds from detecting the loss to start another attempt. The [host](../server/room/party.ts) holds a disconnected seat for 15 seconds from its own detection. These clocks can start at different times. A reply already in flight can arrive after the page’s deadline and still count if it beats the next one-second connection check.
+
+During play, a permanent departure ends the match if too few players remain. Otherwise the game must be able to continue without fresh input from that seat.
 
 ### When a player stops sending input
 
@@ -70,6 +72,8 @@ Even an empty socket queue can hide a busy simulation. The [worker queues](../se
 ### For lobby maintainers
 
 The [room protocol](../shared/protocol.ts) is internal to GameLobby. Games receive only their own payload. The transport prefixes each binary message with the 16 bytes of the match UUID. The receiver checks the size and current match before passing it on.
+
+If the next retry would fall at the deadline, the page can try once more when the browser reports it is [back online](https://developer.mozilla.org/en-US/docs/Web/API/Window/online_event). The original timer stays in place. The signal cannot interrupt an attempt or prove the host is reachable. The page resumes play only after the host confirms the original seat. If the connection check gives up after the extra attempt, the page sends `leave` on any still-open paired connection. That can close an otherwise empty party. If the message cannot get through, the host applies its normal timeout.
 
 Most party updates are complete `state` messages. When a full table would exceed the 256 KiB frame budget, the [encoder](../server/room/state.ts) sends `columns` instead. It uses field order from the catalog, with zero-based indices for choices. A result always uses the game and map played, even after the host switches games. Each statistics row follows that map’s declared columns. A missing statistic is `null` and zero is a value.
 
