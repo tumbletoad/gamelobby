@@ -6,6 +6,7 @@ import fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { claimBuild } from '../../shared/build'
 
 const { firstBuild, updateSaved } = await import(new URL('../../scripts/first-build.mjs', import.meta.url).href)
 
@@ -35,7 +36,12 @@ test('setup identifies missing or incompatible Arena sources before installing a
   const app = join(parent, 'gamelobby'), arena = join(parent, 'gamelobby-arena')
   await mkdir(join(app, 'scripts'), { recursive: true })
   await mkdir(join(app, 'sdk'))
-  for (const file of ['scripts/check.mjs', 'scripts/first-build.mjs', 'sdk/game.schema.json']) {
+  await mkdir(join(app, 'shared'))
+  await mkdir(join(app, 'desktop/scripts'), { recursive: true })
+  for (const file of [
+    'scripts/check.mjs', 'scripts/first-build.mjs', 'sdk/game.schema.json',
+    'shared/build.ts', 'desktop/scripts/claim.mjs'
+  ]) {
     await copyFile(new URL('../../' + file, import.meta.url), join(app, file))
   }
   const npm = join(parent, 'fake npm.mjs')
@@ -234,10 +240,14 @@ test('an app-only update respects another installer and leaves the LAN host unin
   const { app, arena, read, refresh } = await savedCopies(t)
   await firstBuild(app, arena, true, refresh(true))
   await writeFile(join(app, bundle), 'old')
-  await mkdir(join(app, '.audit', 'saving'))
-  await assert.rejects(updateSaved(app, arena, refresh(true)), /another setup/i)
+  // A concurrent desktop packager uses its process ID as the claim.
+  const guard = join(app, 'desktop/build/claims/app', String(process.ppid))
+  await mkdir(join(app, 'desktop/build/claims/app'), { recursive: true })
+  await writeFile(guard, '')
+  await assert.rejects(updateSaved(app, arena, refresh(true)), /already writing the desktop/)
   assert.equal(await read(bundle), 'old')
-  await fs.rmdir(join(app, '.audit', 'saving'))
+  assert.deepEqual(await readdir(join(app, 'desktop/build/claims/app')), [String(process.ppid)])
+  await rm(guard)
   await updateSaved(app, arena, refresh(true))
   await firstBuild(app, arena, true, () => assert.fail('Unexpected rebuild'))
   assert.equal(await read(bundle), 'new')
@@ -254,4 +264,26 @@ test('another architecture cannot silently keep launching a stale Windows build'
   await assert.rejects(updateSaved(app, arena, () => assert.fail('Unexpected build')), /other Windows build/)
   assert.equal(await read(host), 'old')
   assert.equal(await read(bundle), 'old')
+})
+
+test('a LAN host starting during an update prevents either saved copy changing', async t => {
+  const { app, arena, read, refresh } = await savedCopies(t)
+  await writeOutputs(app, 'old', true)
+  let stop: (() => void) | undefined
+  try {
+    await assert.rejects(updateSaved(app, arena, async (root: string, game: string, desktopBuild: boolean) => {
+      await refresh(true)(root, game, desktopBuild)
+      stop = claimBuild(join(app, 'dist'), 'host')
+      assert.ok(stop)
+    }), /Stop the running GameLobby host/)
+    assert.equal(await read(host), 'old')
+    assert.equal(await read(bundle), 'old')
+    assert.equal((await readdir(join(app, '.audit'))).length, 1)
+  } finally { stop?.() }
+  await updateSaved(app, arena, refresh(true))
+  assert.equal(await read(host), 'new')
+  assert.equal(await read(bundle), 'new')
+  const release = claimBuild(join(app, 'dist'), 'host')
+  assert.ok(release)
+  release()
 })

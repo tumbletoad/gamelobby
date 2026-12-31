@@ -1,33 +1,11 @@
 import { build } from 'esbuild'
-import { rmSync } from 'node:fs'
-import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { claim } from './claim.mjs'
+export { claim }
 
 const root = join(import.meta.dirname, '..')
-
-function running(pid) {
-  try {
-    return process.kill(pid, 0)
-  } catch (error) {
-    // It exists but belongs to another account. Any other answer means there is no such process.
-    return error.code === 'EPERM'
-  }
-}
-
-/** Until this process ends, no other one may write the same folders. Publish the claim before looking for others, so two never both go on. */
-export async function claim(folder) {
-  const claims = join(root, 'build/claims', folder)
-  const mine = String(process.pid)
-  await mkdir(claims, { recursive: true })
-  await writeFile(join(claims, mine), '')
-  process.once('exit', () => rmSync(join(claims, mine), { force: true }))
-  for (const other of await readdir(claims)) {
-    if (other === mine || !/^[1-9]\d*$/.test(other)) continue
-    if (running(Number(other))) throw new Error(`Process ${other} is already writing the desktop ${folder}. Try again when it finishes.`)
-    await rm(join(claims, other), { force: true })
-  }
-}
 
 const copy = (from, to) => cp(from, to, { recursive: true })
 

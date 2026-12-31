@@ -1,8 +1,10 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs'
-import fs, { cp, mkdir, mkdtemp, readdir, realpath, rm, rmdir } from 'node:fs/promises'
+import fs, { cp, mkdir, mkdtemp, readdir, realpath, rm } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
+import { claimBuild } from '../shared/build.ts'
+import { claim } from '../desktop/scripts/claim.mjs'
 
 // A player may start from the same checkouts as a running editor or dev server.
 // In a checkout, use one committed version even during a build or a file save.
@@ -125,22 +127,23 @@ async function stage(lobby, arena, outputs, build, update) {
     for (const path of outputs) {
       if (!installed(app, path)) throw new Error('Missing build in ' + join(app, path))
     }
-    // Serialize only the short swap so two launches cannot interleave their moves.
-    const lock = join(audit, 'saving')
+    // A LAN host or a packager may have started while setup was running.
+    // Hold the same claims as the development commands through rollback.
+    let releaseApp, releaseHost
     try {
-      await mkdir(lock)
-    } catch (error) {
-      if (error.code !== 'EEXIST') throw error
-      throw new Error('Another setup is saving builds. If it stopped, check .audit/previous-* before removing ' + lock)
-    }
-    try {
+      if (outputs.includes(desktopPath)) {
+        const desktop = join(lobby, 'desktop')
+        await localFolder(join(desktop, 'build/claims/app'))
+        releaseApp = await claim('app', desktop)
+      }
+      if (outputs.includes('dist')) releaseHost = claimBuild(join(lobby, 'dist'), 'build')
       if (update) await replace(lobby, app, outputs, audit)
       else {
         const [path] = outputs
         if (!installed(lobby, path)) await move(join(app, path), join(lobby, path))
       }
     } finally {
-      await rmdir(lock)
+      try { releaseHost?.() } finally { releaseApp?.() }
     }
     for (const path of outputs) console.log('Ready in ' + join(lobby, path))
   } finally {
