@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Room } from '../../shared/protocol'
 import type { Game } from '../../sdk/index'
-import { company, loadAdvice, pausedAdvice, stoppedAdvice, stagePercent, stageText, unevenTeams, type GameMap } from '../../web/rules'
+import { company, loadAdvice, openingMap, partySizes, pausedAdvice, stoppedAdvice, stagePercent, stageText, unevenTeams, type GameMap } from '../../web/rules'
 import { catalog } from './fixtures'
 
 const game = catalog.games[0]!
@@ -25,6 +25,29 @@ function join(sizes: number[], bots: number | boolean, map: GameMap = sluice, of
   const { bots: joining, alone } = company({ players, hostId: 'p0', gameSettings: { bots } } as unknown as Room, of, map)
   return alone ? 'alone' : joining
 }
+
+const sized = (...spans: [number, number][]) => spans.map(([minPlayers, maxPlayers]) => ({ ...game.maps[1]!, id: `${minPlayers}-${maxPlayers}`, minPlayers, maxPlayers }))
+
+test('a game names the party sizes it has a map for, and no others', () => {
+  const say = (...spans: [number, number][]) => partySizes(sized(...spans))
+  assert.equal(say([2, 2], [4, 4]), '2 or 4 players')
+  assert.equal(say([4, 4], [2, 2], [3, 3]), '2 to 4 players')
+  assert.equal(say([1, 8], [2, 4]), '1 to 8 players')
+  assert.equal(say([1, 1]), '1 player')
+  assert.equal(say([1, 1], [1, 1], [3, 3]), '1 or 3 players')
+  assert.equal(say([1, 2], [4, 4], [6, 8]), '1 to 2, 4 or 6 to 8 players')
+})
+
+test('a party goes to the first map that everyone can play now', () => {
+  const open = (party: number, current?: string, maps = sized([2, 2], [4, 4], [3, 3], [2, 8])) => openingMap({ ...game, maps }, party, current)?.id
+  assert.deepEqual([1, 2, 3, 4, 5].map(party => open(party)), ['2-2', '2-2', '3-3', '4-4', '2-8'])
+  assert.equal(open(3, undefined, sized([2, 2], [6, 8], [4, 4])), '6-8', 'then the first with room for more friends')
+  assert.equal(open(5, undefined, sized([2, 2], [4, 4])), '2-2', 'nothing holds them, and the page says so')
+  assert.equal(open(3, '4-4'), '4-4', 'a map chosen for four stays while they wait for the last one')
+  assert.equal(open(3, '2-8'), '2-8')
+  assert.equal(open(3, '2-2'), '3-3', 'a map they outgrew does not')
+  assert.equal(open(3, undefined, []), undefined)
+})
 
 test('bots join up to the number a game asks for, people included', () => {
   const free = game.maps[1]!

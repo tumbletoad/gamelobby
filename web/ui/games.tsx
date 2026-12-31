@@ -2,15 +2,13 @@ import { useRef, useState } from 'preact/hooks'
 import type { Game } from '../../sdk/index'
 import { validName } from '../../shared/protocol'
 import { otherBuild, type Lobby, type State } from '../lobby'
-import { inputCaution, megabytes, playedWith } from '../rules'
+import { inputCaution, megabytes, openingMap, partySizes, playedWith, tooSmall, type GameMap } from '../rules'
 import { Button, Facts, Notice } from './controls'
 import { disclosure } from './internet'
 
 const count = (n: number, one: string) => `${n} ${n === 1 ? one : one + 's'}`
 
-export function players({ minPlayers: min, maxPlayers: max }: { minPlayers: number; maxPlayers: number }): string {
-  return min === max ? count(max, 'player') : `${min} to ${max} players`
-}
+export const players = (map: GameMap) => partySizes([map])
 
 export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
   const { catalog: { games }, profile, problem, link, room, invited, guest, elsewhere } = state
@@ -40,6 +38,12 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
   // Which game the party plays shows after joining, unless there is only one.
   const caution = games.length === 1 ? inputCaution(games[0]) : ''
   const isGuest = !!room && room.hostId !== state.selfId
+  const party = room?.players.length ?? 0
+  /** A party goes where everyone fits. Someone who starts one does not know yet how many will come. */
+  function open(item: Game) {
+    const map = room ? openingMap(item, party, room.gameId === item.id ? room.mapId : undefined) : item.maps[0]
+    if (map) create(item.id, map.id)
+  }
 
   const name = (
     <div class="entry">
@@ -98,7 +102,7 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
       <div class="cards">
         {games.map(item => (
           <GameCard key={item.id} game={item} included={!!state.desktop} busy={busy || isGuest} inParty={!!room}
-            onCreate={() => item.maps[0] && create(item.id, item.maps[0].id)}
+            onCreate={() => open(item)}
             onMaps={games.length > 1 ? () => {
               setChosen(item.id)
               mapsTitle.current?.focus({ preventScroll: true })
@@ -111,13 +115,16 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
           <h2 id="maps-title" ref={mapsTitle} tabIndex={-1}>{games.length > 1 ? `Maps in ${game.name}` : 'Maps'}</h2>
           <p class="note">{!room ? 'Choose a map to create a party on it.' : isGuest ? 'The host chooses the map.' : 'Choose a map for your party.'}</p>
           <div class="maps">
-            {game.maps.map(map => (
-              <button key={map.id} type="button" class="map" disabled={busy || isGuest} onClick={() => create(game.id, map.id)}
-                aria-label={`${room ? 'Choose' : 'Create a party on'} ${map.name}, ${map.format}`}>
-                <img src={map.image} alt="" loading="lazy" />
-                <span><b>{map.name}</b>{map.format}<small>{players(map)}</small></span>
-              </button>
-            ))}
+            {game.maps.map(map => {
+              const small = !isGuest && map.maxPlayers < party && tooSmall
+              return (
+                <button key={map.id} type="button" class="map" disabled={busy || isGuest} onClick={() => create(game.id, map.id)}
+                  aria-label={`${room ? 'Choose' : 'Create a party on'} ${map.name}, ${map.format}, ${players(map)}${small ? `. ${small}` : ''}`}>
+                  <img src={map.image} alt="" loading="lazy" />
+                  <span><b>{map.name}</b>{map.format}<small>{players(map)}</small>{small && <small class="mistake">{small}</small>}</span>
+                </button>
+              )
+            })}
           </div>
         </section>
       )}
@@ -128,7 +135,6 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
 /** The desktop app holds every game and map, also in a friend's party. A browser still has to download them. */
 function GameCard({ game, included, busy, inParty, onCreate, onMaps }:
   { game: Game; included: boolean; busy: boolean; inParty: boolean; onCreate: () => void; onMaps?: () => void }) {
-  const seats = { minPlayers: Math.min(...game.maps.map(map => map.minPlayers)), maxPlayers: Math.max(...game.maps.map(map => map.maxPlayers)) }
   const inputs = playedWith(game)
   return (
     <article class="game">
@@ -137,7 +143,7 @@ function GameCard({ game, included, busy, inParty, onCreate, onMaps }:
         <p class="tag">{game.genre}</p>
         <h2>{game.name}</h2>
         <p>{game.description}</p>
-        <Facts items={[count(game.maps.length, 'map'), players(seats), inputs && inputs[0]!.toUpperCase() + inputs.slice(1),
+        <Facts items={[count(game.maps.length, 'map'), partySizes(game.maps), inputs && inputs[0]!.toUpperCase() + inputs.slice(1),
           included ? 'Included in the app' : `${megabytes(game.coreBytes)} once, plus each map you play`]} />
         <div class="row">
           <Button kind="primary" disabled={busy} onClick={onCreate}>{inParty ? 'Choose game' : 'Create party'}</Button>

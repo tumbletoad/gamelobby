@@ -107,6 +107,13 @@ const shelf: Catalog = { ...catalog, games: [game,
 const four: Room = { ...room(7), gameId: 'command', mapId: 'command-0',
   players: people(7).map((player, n) => ({ ...player, team: ['amber', 'teal', 'violet', 'stone'][n % 4]! })) }
 
+// A first game whose maps take exactly two, four and three.
+const sized = (...sizes: number[]) => sizes.map((size, n) => {
+  const { maps } = shelf.games[1]!, { id, name, image } = maps[n]!
+  return { ...maps[1]!, id, name, image, minPlayers: size, maxPlayers: size }
+})
+const sizes: Catalog = { ...shelf, games: [{ ...game, maps: sized(2, 4, 3) }, { ...shelf.games[1]!, maps: sized(2, 4) }] }
+
 const settled: Room = { ...four, result: { match: matchOf(four), scores: { p0: 14 }, teamScores: { amber: 34, teal: 52, violet: 8, stone: 1000 }, winner: 'stone', stats } }
 /** The longest label a map may give its team totals. */
 const labelled = (teamScoreLabel: string): Catalog => ({ ...shelf, games: shelf.games.map(item => ({ ...item, maps: item.maps.map(map => ({ ...map, ...map.teams.length && { teamScoreLabel } })) })) })
@@ -140,6 +147,7 @@ export const states: Record<string, State> = {
   'games-other-build': { ...alone, desktop, elsewhere: '192.168.1.20:4201', problem: otherBuild('192.168.1.20:4201') },
   shelf: { ...alone, catalog: shelf },
   'party-shelf': inParty(four, { catalog: shelf }),
+  'games-sizes': inParty({ ...room(3, 'heliostat'), mapId: 'circuit-2' }, { catalog: sizes, page: 'games' }),
   newcomer: { ...alone, profile: { ...alone.profile, name: '' }, problem: 'No answer from 192.168.1.20:4200. Check that you are on the same network and that your friend is still sharing.' },
   invited: { ...alone, invited: 'QK7MX2RD', profile: { ...alone.profile, name: '' } },
   settings: { ...alone, page: 'settings', desktop, sharing: { on: false, addresses: [], port: null, error: null } },

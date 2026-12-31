@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import type { Browser, Page, WebSocketRoute } from 'playwright-core'
 import { WebSocket } from 'ws'
 import { stage } from '../../scripts/stage'
-import { makeFixture } from '../packages/fixture'
+import { definition, makeFixture } from '../packages/fixture'
 import { checkWebKitPointer } from '../play/pointer.ts'
 import { engine, launch } from './browser.mjs'
 
@@ -24,6 +24,10 @@ await writeFile(orbit, JSON.stringify(manifest))
 await stage(join(out, 'dist'), games)
 // A friend with fewer games.
 await stage(join(out, 'other'), games.slice(0, 1))
+// Three maps in the order a game may list them. Only the last one suits three players.
+const trio = definition('trio'), relay = trio.maps[0]!
+Object.assign(trio, { name: 'Trio', maps: [['pair', 'Pair', 2], ['square', 'Square', 4], ['circle', 'Circle', 3]].map(([id, name, size]) => ({ ...relay, id, name, minPlayers: size, maxPlayers: size })) })
+await stage(join(out, 'sizes'), [games[0]!, await makeFixture(join(out, 'games/trio'), trio)])
 let browser: Browser
 const running = new Set<ChildProcess>()
 
@@ -923,6 +927,72 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await joinOtherBuild(base, friend)
     } finally {
       await friend.close()
+    }
+  },
+
+  /** Another game opens on a map that everyone in the party can play. Planning for more friends stays possible. */
+  async sizes() {
+    const { create, close } = await serve(4, 'sizes')
+    try {
+      const host = await create('Pim')
+      const guests = [await invite(host, 'Zoë'), await invite(host, 'Kai')]
+      const card = (name: string) => host.locator('.game', { hasText: name })
+      const games = () => host.locator('.rail .games').click()
+      const on = (name: string) => Promise.all([host, ...guests].map(page => page.locator('.stage h2', { hasText: name }).waitFor()))
+      const maps = async (page = host) => {
+        await page.locator('.rail .games').click()
+        await page.locator('.game', { hasText: 'Trio' }).getByRole('button', { name: 'See maps' }).click()
+        await heading(page, 'Maps in Trio').waitFor()
+      }
+      const map = (name: string) => host.locator('.map', { hasText: name })
+
+      await games()
+      await card('Trio').getByText('2 to 4 players').waitFor()
+      await card('Trio').getByRole('button', { name: 'Choose game' }).click()
+      await on('Circle')
+      assert.equal(await button(host, 'Launch').isEnabled(), true)
+
+      // The pair is still there to choose. Its button says what is wrong, also to a screen reader.
+      await maps()
+      await host.getByRole('button', { name: 'Choose Pair, Individual, 2 players. Too small for your party', exact: true }).waitFor()
+      assert.deepEqual(await host.locator('.map .mistake').allTextContents(), ['Too small for your party'])
+      await map('Pair').click()
+      await on('Pair')
+      await host.getByText('Pair holds up to 2 players.').waitFor()
+      assert.equal(await button(host, 'Launch').isDisabled(), true)
+      // The guests cannot choose, so nothing there looks like their mistake.
+      await maps(guests[0])
+      await guests[0]!.locator('.map', { hasText: 'Pair' }).waitFor()
+      assert.equal(await guests[0]!.locator('.map .mistake').count(), 0)
+      await guests[0]!.locator('.rail .party').click()
+      await games()
+      await card('Trio').getByRole('button', { name: 'Choose game' }).click()
+      await on('Circle')
+
+      // A map for four, chosen ahead of a fourth friend, stays with its settings.
+      await maps()
+      await map('Square').click()
+      await on('Square')
+      await host.getByText('Needs 1 more player.').waitFor()
+      const target = host.getByRole('spinbutton', { name: 'Target' })
+      await target.fill('5')
+      await target.press('Enter')
+      await guests[0]!.locator('.setting', { hasText: 'Target' }).getByText('5', { exact: true }).waitFor()
+      await games()
+      await card('Trio').getByRole('button', { name: 'Choose game' }).click()
+      await on('Square')
+      assert.equal(await target.inputValue(), '5')
+
+      await games()
+      await card('Signal').getByRole('button', { name: 'Choose game' }).click()
+      await on('Relay')
+      await games()
+      await card('Trio').getByRole('button', { name: 'Choose game' }).click()
+      await on('Circle')
+      await button(host, 'Launch').click()
+      await Promise.all([host, ...guests].map(playing))
+    } finally {
+      await close()
     }
   },
 

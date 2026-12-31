@@ -20,6 +20,28 @@ export function findMap(catalog: Catalog, { gameId, mapId }: Pick<Selection, 'ga
   return findGame(catalog, gameId)?.maps.find(map => map.id === mapId)
 }
 
+/** Where a party starts in a game it goes to. A map the host already chose there stays as long as it holds everyone.
+ *  Otherwise the first one they can play now, then the first with room for more friends. */
+export function openingMap({ maps }: Game, party: number, current?: string): GameMap | undefined {
+  const roomy = maps.filter(map => map.maxPlayers >= party)
+  return roomy.find(map => map.id === current) ?? roomy.find(map => map.minPlayers <= party) ?? roomy[0] ?? maps[0]
+}
+
+export const tooSmall = 'Too small for your party'
+
+/** Every party size a game has a map for, such as "2 or 4 players". */
+export function partySizes(maps: Pick<GameMap, 'minPlayers' | 'maxPlayers'>[]): string {
+  const spans: [number, number][] = []
+  for (const { minPlayers: min, maxPlayers: max } of [...maps].sort((a, b) => a.minPlayers - b.minPlayers)) {
+    const last = spans.at(-1)
+    if (last && min <= last[1] + 1) last[1] = Math.max(last[1], max)
+    else spans.push([min, max])
+  }
+  const words = spans.map(([min, max]) => min === max ? `${min}` : `${min} to ${max}`)
+  const end = words.pop() ?? ''
+  return `${words.length ? words.join(', ') + ' or ' : ''}${end} ${end === '1' ? 'player' : 'players'}`
+}
+
 const inputNames: Record<InputMethod, string> = {
   'keyboard-mouse': 'keyboard and mouse', keyboard: 'keyboard', pointer: 'mouse', gamepad: 'gamepad', touch: 'touch'
 }
