@@ -16,7 +16,17 @@ For a change to both projects, test the pair together first. Make both reviewed 
 
 ### Check a packaged Windows host
 
-On Windows x64, run this from the GameLobby checkout with a matching Arena build. The example uses the desktop package with the optional high-resolution timer.
+GameLobby also runs the `party` job on Windows x64 with Node 22. It builds the app with its optional timer and checks the package without launching it. To repeat that step after `npm run setup`, use the Visual Studio C++ x64 tools and a Windows SDK. Run these commands in `desktop`.
+
+```powershell
+npm ci --ignore-scripts --include=dev --include=optional
+npm run package -- --with-timer
+npm run test:archive -- --with-timer
+```
+
+The check compares the embedded files with the host build, matches the archive header to the executable and checks the timer against the size and digest in the app. For the standard desktop package, omit `-- --with-timer` from both commands.
+
+To test a running Windows host, return to the GameLobby checkout and run the following command.
 
 ```powershell
 node --import tsx tests/network/desktop-timer.mjs --exe "desktop/out/GameLobby-win32-x64/GameLobby.exe" --dist dist --expect-timer

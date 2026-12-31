@@ -34,8 +34,21 @@ jobs:
           node node_modules/typescript/bin/tsc --noEmit
 
   party:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            node: '24'
+            minutes: 12
+          - os: windows-2022
+            node: '22'
+            minutes: 25
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.minutes }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,7 +62,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24'
+          node-version: ${{ matrix.node }}
           package-manager-cache: false
       - name: Build and test Arena with GameLobby
         working-directory: gamelobby
@@ -62,3 +75,10 @@ jobs:
       - name: Play a short round on each map and recover a lost connection
         working-directory: gamelobby
         run: npm run test:soak -- --players=4 --delay=0,25,55,90 --seconds=10
+      - name: Package the Windows app and check its contents
+        if: runner.os == 'Windows'
+        working-directory: gamelobby/desktop
+        run: |
+          npm ci --ignore-scripts --include=dev --include=optional
+          npm run package -- --with-timer
+          npm run test:archive -- --with-timer
