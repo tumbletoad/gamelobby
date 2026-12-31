@@ -3,9 +3,11 @@
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
+import { rmSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { constants } from 'node:os'
 import { join } from 'node:path'
-import type { Browser, Locator, Page, WebSocketRoute } from 'playwright-core'
+import type { Browser, BrowserContext, BrowserContextOptions, Locator, Page, WebSocketRoute } from 'playwright-core'
 import { WebSocket } from 'ws'
 import { stage } from '../../scripts/stage'
 import { definition, makeFixture } from '../packages/fixture'
@@ -38,17 +40,51 @@ trio.settings.push({ id: 'depth', label: 'Depth', kind: 'number', default: 10000
   { id: 'grain', label: 'Grain', kind: 'number', default: 1e-7, min: 1e-7, max: 1e-6, step: 1e-7 })
 await stage(join(out, 'sizes'), [games[0]!, await makeFixture(join(out, 'games/trio'), trio)])
 let browser: Browser
-const running = new Set<ChildProcess>()
+let failed = false
+/** The signal that ends this run. */
+let stopping: NodeJS.Signals | undefined
+/** Between two scenarios. */
+let closing = false
+/** Every server until it has ended. */
+const running = new Map<ChildProcess, Promise<void>>()
+const contexts = new Set<Promise<BrowserContext>>()
+
+/** Every window belongs to the scenario that opened it, also one that is still on its way when the scenario fails. */
+function newContext(options?: BrowserContextOptions) {
+  const made = browser.newContext(options)
+  contexts.add(made)
+  return made
+}
+
+/** Closes all windows and servers of a scenario before the next one starts. Gives what went wrong. */
+async function release() {
+  closing = true
+  const problems: unknown[] = []
+  // This also reaches whatever is added meanwhile.
+  for (const made of contexts) {
+    contexts.delete(made)
+    const context = await made.catch(() => null)
+    await context?.close().catch(error => { problems.push(error) })
+  }
+  const others = browser.isConnected() ? browser.contexts().length : 0
+  if (others) problems.push(new Error(`Windows left open: ${others}. Open them with newContext.`))
+  for (const [service, ended] of running) {
+    service.kill()
+    await ended
+  }
+  return problems
+}
 
 /** Every scenario has a server of its own. A server runs one game less than it has processors, so scenarios that share one
  *  can take each other's place. It sees the same few processors here on every computer. */
 async function serve(processors = 4, edition = 'dist') {
+  if (stopping) throw new Error('Stopped by ' + stopping)
   const few = `import os from 'node:os'; import { syncBuiltinESMExports } from 'node:module'; os.availableParallelism = () => ${processors}; syncBuiltinESMExports()`
   const service = spawn(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(few), join(out, edition, 'server.mjs')], {
     env: { ...process.env, HOST: '127.0.0.1', PORT: '0' }, stdio: ['ignore', 'pipe', 'inherit']
   })
-  running.add(service)
   const ended = once(service, 'exit').then(() => { running.delete(service) })
+  running.set(service, ended)
   const [line] = await Promise.race([once(service.stdout, 'data'), ended.then(() => { throw new Error('The server exited') })])
   const base = String(line).trim().split(/\s+/).at(-1)!
   const open = (name = '', url = base) => visit(name, url)
@@ -62,14 +98,12 @@ async function serve(processors = 4, edition = 'dist') {
 }
 type Host = Awaited<ReturnType<typeof serve>>
 
-let failed = false
-
 const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name, exact: true })
 const heading = (page: Page, name: string | RegExp) => page.getByRole('heading', { name, exact: true })
 const game = (page: Page) => page.frameLocator('iframe')
 
 async function visit(name: string, url: string) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const context = await newContext({ viewport: { width: 1280, height: 800 } })
   if (engine === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const page = await context.newPage()
   page.setDefaultTimeout(8000)
@@ -140,7 +174,7 @@ function keyboard(page: Page) {
 async function joinOtherBuild(base: string, friend: Host) {
   const host = await friend.create('Morgan')
   const theirs = host.url(), at = new URL(theirs).host
-  const context = await browser.newContext()
+  const context = await newContext()
   // Stands in for the app's main process. It compares the real builds and never opens a real browser.
   await context.exposeFunction('revisionAt', (origin: string) =>
     fetch(origin + '/catalog.json').then(async answer => (await answer.json() as { revision: string }).revision, () => ''))
@@ -544,7 +578,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
 
   /** Answers arrive late and in order, as they do from a friend across town. */
   async delays({ base, create }) {
-    const context = await browser.newContext()
+    const context = await newContext()
     const page = await context.newPage()
     let delay = 0
     await page.routeWebSocket('**/ws*', socket => {
@@ -922,7 +956,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
 
   /** On a computer with several networks the host picks the one the friends are on. */
   async networks({ base, create }) {
-    const context = await browser.newContext()
+    const context = await newContext()
     if (engine === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write'])
     await context.addInitScript('globalThis.__name = value => value')
     await context.addInitScript(() => {
@@ -1074,7 +1108,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       assert.equal(await page.getByRole('alert').count(), 0)
     }
     // The desktop app takes a pasted link. It stands on its own files, so this page plays its part.
-    const context = await browser.newContext()
+    const context = await newContext()
     await context.addInitScript('globalThis.__name = value => value')
     await context.addInitScript(() => {
       const left = { count: 0 }
@@ -1329,7 +1363,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
 
   /** The switch for friends elsewhere exists only with a relay, and only for whoever made the party. */
   async internet({ base }) {
-    const context = await browser.newContext()
+    const context = await newContext()
     // The test runner wraps named functions in a helper the page does not have.
     await context.addInitScript('globalThis.__name = value => value')
     // Stands in for the desktop app. It keeps what it was asked and answers as the test says.
@@ -1468,7 +1502,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     const { revision } = await (await fetch(base + 'catalog.json')).json()
     const secret = (letter: string) => letter.repeat(43)
     const relay = 'https://relay.example'
-    const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage()
+    const page = await (await newContext({ viewport: { width: 1280, height: 800 } })).newPage()
     page.setDefaultTimeout(8000)
     page.on('pageerror', error => { failed = true; console.error('FAIL  guest', error.message) })
     let answer: object = { ok: false, reason: 'busy' }
@@ -1780,7 +1814,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
 
   /** Two windows of one browser share the history, but each stays its own player. */
   async windows({ base }) {
-    const context = await browser.newContext()
+    const context = await newContext()
     const [one, two] = [await context.newPage(), await context.newPage()]
     for (const [page, name] of [[one, 'Fenna'], [two, 'Guus']] as const) {
       await page.goto(base)
@@ -1822,7 +1856,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
 
   /** The app keeps things itself and records only after a choice. The real file has tests of its own, so this page plays its part. */
   async remembers({ base }) {
-    const context = await browser.newContext()
+    const context = await newContext()
     await context.addInitScript('globalThis.__name = value => value')
     await context.addInitScript(() => {
       type Kept = { entries: Record<string, string>; history: boolean; older: boolean; trouble: boolean; refuse?: boolean; partly?: boolean; clears?: number }
@@ -1961,7 +1995,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
   /** A player who was away when the round began has nothing to remember. */
   async absent({ create }) {
     const host = await create('Pim')
-    const guest = await (await browser.newContext()).newPage()
+    const guest = await (await newContext()).newPage()
     let away = false
     let missing = true
     await guest.routeWebSocket('**/ws*', socket => {
@@ -2257,7 +2291,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     assert.deepEqual((await cells())[1], ['Sun', '', '', '4'])
 
     // One player finished without a time, and one has a real zero. Each number stays in its own column.
-    const context = await browser.newContext()
+    const context = await newContext()
     const page = await context.newPage()
     page.setDefaultTimeout(8000)
     page.on('pageerror', error => { failed = true; console.error('FAIL  totals', error.message) })
@@ -2339,7 +2373,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await host.getByLabel('Your name').fill('Pim')
     await host.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
     await heading(host, 'Your party').waitFor()
-    const context = await browser.newContext()
+    const context = await newContext()
     let fails = false
     await context.exposeFunction('failsNow', () => fails)
     await context.addInitScript(() => {
@@ -2473,7 +2507,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
 
   async interruption({ create }) {
     const host = await create('Wim')
-    const context = await browser.newContext()
+    const context = await newContext()
     const guest = await context.newPage()
     let line: WebSocketRoute | undefined
     let blocked = false
@@ -2663,28 +2697,48 @@ if (unknown?.length) {
 }
 const chosen = Object.keys(scenarios).filter(name => !only || only.includes(name))
 async function check(name: string) {
-  const host = await serve()
+  closing = false
+  const problems: unknown[] = []
   try {
-    await scenarios[name]!(host)
-    console.log('PASS ', name)
+    await scenarios[name]!(await serve())
   } catch (error) {
-    failed = true
-    console.error('FAIL ', name, error)
-  } finally {
-    await host.close()
+    problems.push(error)
   }
+  problems.push(...await release())
+  if (problems.length) {
+    failed = true
+    console.error('FAIL ', name, ...problems)
+  } else console.log('PASS ', name)
 }
+
+for (const signal of ['SIGHUP', 'SIGINT', 'SIGTERM'] as const) process.on(signal, () => {
+  // Playwright closes the browser on the same signal. That ends the scenario, and no other one starts.
+  stopping ??= signal
+  for (const service of running.keys()) service.kill()
+})
+// Something that nobody waited for. Closing its window can be the reason, and that is no fault of the app.
+process.on('unhandledRejection', error => {
+  if (!closing) failed = true
+  console.error(closing ? 'INFO  while closing' : 'FAIL ', error)
+})
+// Also after a crash of this script.
+process.on('exit', () => {
+  for (const service of running.keys()) service.kill()
+  rmSync(out, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+})
+
+let next = 0
 try {
   browser = await launch()
-  // Three at a time, each with its own server and windows, also fit a small computer.
-  // Capturing the mouse needs the focus, which other windows would take. And when a mouse button goes down in one window
-  // while another one opens, Firefox can lose every later click in the new one.
-  const alone = ['first', 'teams'], queue = chosen.filter(name => !alone.includes(name))
-  await Promise.all(Array.from({ length: 3 }, async () => { for (let name; name = queue.shift();) await check(name) }))
-  for (const name of alone) if (chosen.includes(name)) await check(name)
+  // One at a time, so a small computer can run them too. Capturing the mouse needs the focus, which other windows would
+  // take. And when a mouse button goes down in one window while another one opens, Firefox can lose every later click in
+  // the new one.
+  while (next < chosen.length && !stopping && browser.isConnected()) await check(chosen[next++]!)
+  if (stopping || !browser.isConnected()) {
+    failed = true
+    console.error('STOP ', stopping ?? 'The browser is gone.', 'Not run:', chosen.slice(next).join(', ') || 'none')
+  }
 } finally {
   await browser!?.close()
-  for (const service of running) service.kill()
-  await rm(out, { recursive: true, force: true })
 }
-process.exit(failed ? 1 : 0)
+process.exit(stopping ? 128 + constants.signals[stopping] : failed ? 1 : 0)
