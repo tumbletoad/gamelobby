@@ -7,6 +7,7 @@ import { rmSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { constants } from 'node:os'
 import { join } from 'node:path'
+import { setImmediate as turn } from 'node:timers/promises'
 import type { Browser, BrowserContext, BrowserContextOptions, Locator, Page, WebSocketRoute } from 'playwright-core'
 import { WebSocket } from 'ws'
 import { stage } from '../../scripts/stage'
@@ -16,76 +17,135 @@ import { engine, launch } from './browser.mjs'
 
 await mkdir('.audit', { recursive: true })
 const out = await mkdtemp('.audit/app-check-')
-const games = await Promise.all(['signal', 'orbit'].map(id => makeFixture(join(out, 'games', id), id)))
-const orbit = join(out, 'games/orbit/game.json'), manifest = JSON.parse(await readFile(orbit, 'utf8'))
-manifest.settings.push({ id: 'crew', label: 'Fill teams', kind: 'toggle', default: false },
-  { id: 'bots', label: 'Fill with bots up to', kind: 'number', default: 3, min: 0, max: 8, step: 1 })
-manifest.maps[0].fill = 'bots'
-Object.assign(manifest.maps[1], { minPlayers: 2, teamBalance: { target: 'equal', fill: 'crew' }, teamScoreLabel: 'Points' })
-await writeFile(orbit, JSON.stringify(manifest))
-await stage(join(out, 'dist'), games)
-// A friend with fewer games.
-await stage(join(out, 'other'), games.slice(0, 1))
-// Three maps in the order a game may list them. Only the last one suits three players.
-const trio = definition('trio'), relay = trio.maps[0]!
-Object.assign(trio, { name: 'Trio', maps: [['pair', 'Pair', 2], ['square', 'Square', 4], ['circle', 'Circle', 3]].map(([id, name, size]) => ({ ...relay, id, name, minPlayers: size, maxPlayers: size })) })
-// A map with fewer seats than the game can fill. On the last one the seats are not a number its setting can take.
-const crew = definition('crew')
-Object.assign(crew, { name: 'Crew', maps: [['wide', 'Wide', 8, 'bots'], ['cabin', 'Cabin', 6, 'bots'], ['raft', 'Raft', 6, 'pairs']].map(([id, name, size, fill]) => ({ ...relay, id, name, maxPlayers: size, fill })) })
-crew.settings.push({ id: 'bots', label: 'Fill with bots up to', kind: 'number', default: 3, min: 0, max: 8, step: 1 },
-  { id: 'pairs', label: 'Fill by four up to', kind: 'number', default: 0, min: 0, max: 8, step: 4 })
-await stage(join(out, 'caps'), [await makeFixture(join(out, 'games/crew'), crew)])
-// Numbers far from zero, and numbers written with an exponent.
-trio.settings.push({ id: 'depth', label: 'Depth', kind: 'number', default: 1000000, min: 1000000, max: 1000000.01, step: 0.001 },
-  { id: 'grain', label: 'Grain', kind: 'number', default: 1e-7, min: 1e-7, max: 1e-6, step: 1e-7 })
-await stage(join(out, 'sizes'), [games[0]!, await makeFixture(join(out, 'games/trio'), trio)])
 let browser: Browser
+/** Whether the scenario, or what comes before and after them all, went wrong. */
 let failed = false
-/** The signal that ends this run. */
-let stopping: NodeJS.Signals | undefined
-/** Between two scenarios. */
-let closing = false
-/** Every server until it has ended. */
-const running = new Map<ChildProcess, Promise<void>>()
+/** Why nothing new may start. */
+let halt = ''
+let signalled: NodeJS.Signals | undefined
+/** Every server that has not ended. */
+const servers = new Set<ChildProcess>()
+/** Every window that is not closed, also one that is still on its way. */
 const contexts = new Set<Promise<BrowserContext>>()
 
-/** Every window belongs to the scenario that opened it, also one that is still on its way when the scenario fails. */
+for (const signal of ['SIGHUP', 'SIGINT', 'SIGTERM'] as const) process.on(signal, () => {
+  signalled ??= signal
+  halt ||= signal
+  // The scenario cannot go on without it. The clean-up below waits for the same close and tells if it failed.
+  void closeBrowser()?.catch(() => {})
+})
+/** Something failed that nobody waited for. */
+function stray(error: unknown) {
+  failed = true
+  halt ||= 'An error came that nobody waited for.'
+  console.error('ERROR', error)
+}
+process.on('uncaughtException', stray)
+process.on('unhandledRejection', stray)
+// Only for an end that skips the clean-up below. After that one, nothing is left to do here.
+process.on('exit', () => {
+  for (const service of servers) service.kill('SIGKILL')
+  try {
+    rmSync(out, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  } catch (error) {
+    console.error('ERROR', error)
+  }
+})
+
+/** Whatever starts something asks this first. */
+function proceed() {
+  if (halt) throw new Error('Stopped: ' + halt)
+  if (!browser.isConnected()) throw new Error('The browser is gone.')
+}
+async function within<T>(work: Promise<T>, what: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<never>((_, fail) => { timer = setTimeout(() => fail(new Error(what + ' took too long.')), 20_000) })
+  try {
+    return await Promise.race([work, late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+/** One part of a clean-up. If it fails, the other parts still get their turn, but nothing new starts. */
+async function attempt(what: string, work: () => Promise<unknown>) {
+  try {
+    await within(work(), what)
+  } catch (error) {
+    failed = true
+    halt ||= 'A clean-up failed.'
+    console.error('ERROR', what, error)
+  }
+}
+
+let closed: Promise<void> | undefined
+const closeBrowser = () => closed ??= browser?.close()
+
+/** Every window belongs to the scenario that opened it. */
 function newContext(options?: BrowserContextOptions) {
+  proceed()
   const made = browser.newContext(options)
   contexts.add(made)
   return made
 }
 
-/** Closes all windows and servers of a scenario before the next one starts. Gives what went wrong. */
+async function stop(service: ChildProcess) {
+  // Without a number it never started.
+  if (!servers.has(service) || !service.pid) return
+  const ended = once(service, 'exit')
+  service.kill()
+  await ended
+}
+
+/** Closes what a scenario opened. This also reaches a window that arrives meanwhile. */
 async function release() {
-  closing = true
-  const problems: unknown[] = []
-  // This also reaches whatever is added meanwhile.
-  for (const made of contexts) {
-    contexts.delete(made)
+  for (const made of contexts) await attempt('Closing a window', async () => {
+    // Whoever asked for a window that never came has heard why.
     const context = await made.catch(() => null)
-    await context?.close().catch(error => { problems.push(error) })
-  }
-  const others = browser.isConnected() ? browser.contexts().length : 0
-  if (others) problems.push(new Error(`Windows left open: ${others}. Open them with newContext.`))
-  for (const [service, ended] of running) {
-    service.kill()
-    await ended
-  }
-  return problems
+    await context?.close()
+    contexts.delete(made)
+  })
+  if (browser?.isConnected()) await attempt('Looking for other windows', async () => assert.equal(browser.contexts().length, 0, 'open them with newContext'))
+  for (const service of servers) await attempt('Stopping a server', () => stop(service))
+}
+
+async function prepare() {
+  const games = await Promise.all(['signal', 'orbit'].map(id => makeFixture(join(out, 'games', id), id)))
+  const orbit = join(out, 'games/orbit/game.json'), manifest = JSON.parse(await readFile(orbit, 'utf8'))
+  manifest.settings.push({ id: 'crew', label: 'Fill teams', kind: 'toggle', default: false },
+    { id: 'bots', label: 'Fill with bots up to', kind: 'number', default: 3, min: 0, max: 8, step: 1 })
+  manifest.maps[0].fill = 'bots'
+  Object.assign(manifest.maps[1], { minPlayers: 2, teamBalance: { target: 'equal', fill: 'crew' }, teamScoreLabel: 'Points' })
+  await writeFile(orbit, JSON.stringify(manifest))
+  await stage(join(out, 'dist'), games)
+  // A friend with fewer games.
+  await stage(join(out, 'other'), games.slice(0, 1))
+  // Three maps in the order a game may list them. Only the last one suits three players.
+  const trio = definition('trio'), relay = trio.maps[0]!
+  Object.assign(trio, { name: 'Trio', maps: [['pair', 'Pair', 2], ['square', 'Square', 4], ['circle', 'Circle', 3]].map(([id, name, size]) => ({ ...relay, id, name, minPlayers: size, maxPlayers: size })) })
+  // A map with fewer seats than the game can fill. On the last one the seats are not a number its setting can take.
+  const crew = definition('crew')
+  Object.assign(crew, { name: 'Crew', maps: [['wide', 'Wide', 8, 'bots'], ['cabin', 'Cabin', 6, 'bots'], ['raft', 'Raft', 6, 'pairs']].map(([id, name, size, fill]) => ({ ...relay, id, name, maxPlayers: size, fill })) })
+  crew.settings.push({ id: 'bots', label: 'Fill with bots up to', kind: 'number', default: 3, min: 0, max: 8, step: 1 },
+    { id: 'pairs', label: 'Fill by four up to', kind: 'number', default: 0, min: 0, max: 8, step: 4 })
+  await stage(join(out, 'caps'), [await makeFixture(join(out, 'games/crew'), crew)])
+  // Numbers far from zero, and numbers written with an exponent.
+  trio.settings.push({ id: 'depth', label: 'Depth', kind: 'number', default: 1000000, min: 1000000, max: 1000000.01, step: 0.001 },
+    { id: 'grain', label: 'Grain', kind: 'number', default: 1e-7, min: 1e-7, max: 1e-6, step: 1e-7 })
+  await stage(join(out, 'sizes'), [games[0]!, await makeFixture(join(out, 'games/trio'), trio)])
 }
 
 /** Every scenario has a server of its own. A server runs one game less than it has processors, so scenarios that share one
  *  can take each other's place. It sees the same few processors here on every computer. */
 async function serve(processors = 4, edition = 'dist') {
-  if (stopping) throw new Error('Stopped by ' + stopping)
+  proceed()
   const few = `import os from 'node:os'; import { syncBuiltinESMExports } from 'node:module'; os.availableParallelism = () => ${processors}; syncBuiltinESMExports()`
   const service = spawn(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(few), join(out, edition, 'server.mjs')], {
     env: { ...process.env, HOST: '127.0.0.1', PORT: '0' }, stdio: ['ignore', 'pipe', 'inherit']
   })
-  const ended = once(service, 'exit').then(() => { running.delete(service) })
-  running.set(service, ended)
-  const [line] = await Promise.race([once(service.stdout, 'data'), ended.then(() => { throw new Error('The server exited') })])
+  servers.add(service)
+  const ended = once(service, 'exit').then(() => { servers.delete(service) })
+  const [line] = await within(Promise.race([once(service.stdout, 'data'), ended.then(() => { throw new Error('The server exited') })]), 'Starting a server')
+  proceed()
   const base = String(line).trim().split(/\s+/).at(-1)!
   const open = (name = '', url = base) => visit(name, url)
   async function create(name: string, gameName = 'Signal') {
@@ -94,7 +154,7 @@ async function serve(processors = 4, edition = 'dist') {
     await heading(page, 'Your party').waitFor()
     return page
   }
-  return { base, open, create, close: () => { service.kill(); return ended } }
+  return { base, open, create, close: () => attempt('Stopping a server', () => stop(service)) }
 }
 type Host = Awaited<ReturnType<typeof serve>>
 
@@ -2691,54 +2751,47 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
 const only = process.argv.find(arg => arg.startsWith('--only='))?.slice(7).split(',')
 const unknown = only?.filter(name => !Object.hasOwn(scenarios, name))
 if (unknown?.length) {
-  await rm(out, { recursive: true, force: true })
   console.error(`No scenario is called "${unknown.join('", "')}". Choose from ${Object.keys(scenarios).join(', ')}.`)
   process.exit(2)
 }
 const chosen = Object.keys(scenarios).filter(name => !only || only.includes(name))
+const bad: string[] = []
 async function check(name: string) {
-  closing = false
-  const problems: unknown[] = []
+  failed = false
   try {
     await scenarios[name]!(await serve())
+    proceed()
   } catch (error) {
-    problems.push(error)
-  }
-  problems.push(...await release())
-  if (problems.length) {
     failed = true
-    console.error('FAIL ', name, ...problems)
-  } else console.log('PASS ', name)
+    console.error('ERROR', name, error)
+  }
+  await release()
+  // An error that is there already still counts.
+  await turn()
+  if (failed) bad.push(name)
+  console.log(failed ? 'FAIL ' : 'PASS ', name)
 }
-
-for (const signal of ['SIGHUP', 'SIGINT', 'SIGTERM'] as const) process.on(signal, () => {
-  // Playwright closes the browser on the same signal. That ends the scenario, and no other one starts.
-  stopping ??= signal
-  for (const service of running.keys()) service.kill()
-})
-// Something that nobody waited for. Closing its window can be the reason, and that is no fault of the app.
-process.on('unhandledRejection', error => {
-  if (!closing) failed = true
-  console.error(closing ? 'INFO  while closing' : 'FAIL ', error)
-})
-// Also after a crash of this script.
-process.on('exit', () => {
-  for (const service of running.keys()) service.kill()
-  rmSync(out, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
-})
 
 let next = 0
 try {
-  browser = await launch()
-  // One at a time, so a small computer can run them too. Capturing the mouse needs the focus, which other windows would
-  // take. And when a mouse button goes down in one window while another one opens, Firefox can lose every later click in
-  // the new one.
-  while (next < chosen.length && !stopping && browser.isConnected()) await check(chosen[next++]!)
-  if (stopping || !browser.isConnected()) {
-    failed = true
-    console.error('STOP ', stopping ?? 'The browser is gone.', 'Not run:', chosen.slice(next).join(', ') || 'none')
+  await prepare()
+  if (!halt) {
+    // The signals are handled above.
+    browser = await launch({ handleSIGHUP: false, handleSIGINT: false, handleSIGTERM: false })
+    // One at a time, so a small computer can run them too. Capturing the mouse needs the focus, which other windows would
+    // take. And when a mouse button goes down in one window while another one opens, Firefox can lose every later click in
+    // the new one.
+    while (next < chosen.length && !halt && browser.isConnected()) await check(chosen[next++]!)
+    if (!browser.isConnected()) halt ||= 'The browser is gone.'
   }
-} finally {
-  await browser!?.close()
+} catch (error) {
+  halt ||= 'It could not start.'
+  console.error('ERROR', error)
 }
-process.exit(stopping ? 128 + constants.signals[stopping] : failed ? 1 : 0)
+failed = !!halt
+if (halt) console.error('STOP ', halt, 'Not run:', chosen.slice(next).join(', ') || 'none')
+await release()
+await attempt('Closing the browser', async () => closeBrowser())
+await attempt('Removing the files', () => rm(out, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
+await turn()
+process.exit(signalled ? 128 + constants.signals[signalled] : failed || bad.length ? 1 : 0)

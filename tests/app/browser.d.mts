@@ -1,4 +1,4 @@
-import type { Browser } from 'playwright-core'
+import type { Browser, LaunchOptions } from 'playwright-core'
 
 export const engine: 'chromium' | 'firefox' | 'webkit'
-export function launch(): Promise<Browser>
+export function launch(options?: LaunchOptions): Promise<Browser>
