@@ -4,6 +4,8 @@ Get a group into the same game with one invitation. GameLobby is a desktop app, 
 
 The first game is [Arena](https://github.com/tumbletoad/gamelobby-arena/tree/playtest/second-edition), a fast shooter for one to eight players. Everyone starts with the same equipment. Practice alone, fill empty places with bots or invite friends. Play on a computer with a keyboard, mouse and a graphics adapter that supports WebGPU or WebGL 2.
 
+> **Windows playtest** — One Windows PC logged repeated graphics driver timeouts during Arena matches. We’re investigating the cause. If your display freezes or the driver resets, stop playing on that PC. Please don’t retry to reproduce the problem.
+
 ## Join a friend
 
 Open the invitation in a desktop browser, choose a nickname and select **Join party**. For a local network invitation you can also paste the link into **Join a friend** in a matching desktop build. A one-use internet invitation opens in a browser. Use it within ten minutes and keep that tab open.
