@@ -84,7 +84,14 @@ function saved(lobby) {
       }
     }
   }
-  return [desktopPath, 'dist'].filter(path => installed(lobby, path))
+  const outputs = [desktopPath, 'dist'].filter(path => installed(lobby, path))
+  // Each publish swaps the entire folder. A second update may have finished
+  // while this one was compiling, even if the paths and options are unchanged.
+  const folders = outputs.map(path => {
+    const { dev, ino, birthtimeNs } = lstatSync(join(lobby, path), { bigint: true })
+    return `${path}:${dev}:${ino}:${birthtimeNs}`
+  }).join('|')
+  return { outputs, folders, timer: hasTimer(lobby, outputs) }
 }
 
 function hasTimer(lobby, outputs) {
@@ -92,8 +99,10 @@ function hasTimer(lobby, outputs) {
     && existsSync(join(lobby, desktopPath, 'resources', 'gamelobby-timer.exe'))
 }
 
-async function replace(lobby, app, outputs, audit, previousTimer) {
-  if (saved(lobby).join() !== outputs.join() || hasTimer(lobby, outputs) !== previousTimer) {
+async function replace(lobby, app, audit, previous) {
+  const { outputs } = previous
+  const current = saved(lobby)
+  if (current.folders !== previous.folders || current.timer !== previous.timer) {
     throw new Error('Saved builds changed during setup. Try again.')
   }
   // Keep the old builds outside the temporary tree, including on interruption.
@@ -120,9 +129,8 @@ async function replace(lobby, app, outputs, audit, previousTimer) {
   }
 }
 
-async function stage(lobby, arena, outputs, build, update, withoutTimer = false) {
-  const previousTimer = update && hasTimer(lobby, outputs)
-  const withTimer = previousTimer && !withoutTimer
+async function stage(lobby, arena, outputs, build, previous, withoutTimer = false) {
+  const withTimer = !!previous?.timer && !withoutTimer
   const audit = join(lobby, '.audit')
   await mkdir(audit, { recursive: true })
   if (await realpath(audit) !== audit) throw new Error('Expected a local staging directory')
@@ -149,7 +157,7 @@ async function stage(lobby, arena, outputs, build, update, withoutTimer = false)
         releaseApp = await claim('app', desktop)
       }
       if (outputs.includes('dist')) releaseHost = claimBuild(join(lobby, 'dist'), 'build')
-      if (update) await replace(lobby, app, outputs, audit, previousTimer)
+      if (previous) await replace(lobby, app, audit, previous)
       else {
         const [path] = outputs
         if (!installed(lobby, path)) await move(join(app, path), join(lobby, path))
@@ -165,11 +173,11 @@ async function stage(lobby, arena, outputs, build, update, withoutTimer = false)
 
 export async function firstBuild(lobby, arena, desktop, build) {
   const path = desktop ? desktopPath : 'dist'
-  if (!installed(lobby, path)) await stage(lobby, arena, [path], build, false)
+  if (!installed(lobby, path)) await stage(lobby, arena, [path], build)
 }
 
 export async function updateSaved(lobby, arena, build, { withoutTimer = false } = {}) {
-  const outputs = saved(lobby)
-  if (!outputs.length) throw new Error('No saved copy for this computer. Use a play shortcut first.')
-  await stage(lobby, arena, outputs, build, true, withoutTimer)
+  const previous = saved(lobby)
+  if (!previous.outputs.length) throw new Error('No saved copy for this computer. Use a play shortcut first.')
+  await stage(lobby, arena, previous.outputs, build, previous, withoutTimer)
 }

@@ -238,6 +238,19 @@ test('update replaces only the saved copies and keeps their predecessors', async
   }
 })
 
+test('a slower update cannot overwrite a completed update to the same folders', async t => {
+  const { app, arena, read } = await savedCopies(t)
+  await writeOutputs(app, 'initial', true)
+  const versions = () => Promise.all([read(host), read(bundle)])
+  await assert.rejects(updateSaved(app, arena, async (slow: string) => {
+    await writeOutputs(slow, 'older', true)
+    await updateSaved(app, arena, (fast: string) => writeOutputs(fast, 'latest', true))
+    assert.deepEqual(await versions(), ['latest', 'latest'])
+  }), /changed during setup/i)
+  assert.deepEqual(await versions(), ['latest', 'latest'])
+  assert.equal((await readdir(join(app, '.audit'))).length, 1)
+})
+
 test('an update rebuilds an installed Windows timer until the player opts out', {
   skip: process.platform !== 'win32'
 }, async t => {
