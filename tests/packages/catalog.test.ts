@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { Ajv2020 } from 'ajv/dist/2020.js'
 import { accepts, acceptsKey, defaults, validSettings, type GameDefinition, type Setting } from '../../sdk/catalog'
-import { validateGame } from '../../scripts/manifest'
+import { ManifestError, validateGame } from '../../scripts/manifest'
 import { definition } from './fixture'
 
 test('a map selects rules while the game, player and local fields stay distinct', () => {
@@ -190,4 +192,48 @@ test('game.json rejects invalid structure, ambiguous selectors and unsafe paths'
   reject(game => { Object.assign(game.maps[0].settings[0], { max: 7.5 }) })
   reject(game => { Object.assign(game, { modes: ['ffa', 'teams'] }) })
   reject(game => { Object.assign(game, { entryPoint: 'https://invalid.invalid' }) })
+})
+
+test('setting diagnostics follow the declared kind without changing which shapes the editor accepts', () => {
+  const schema = JSON.parse(readFileSync(new URL('../../sdk/game.schema.json', import.meta.url), 'utf8'))
+  const editor = new Ajv2020().compile(schema)
+  const { localSettings, playerSettings, settings } = definition()
+  for (const field of [...settings, ...playerSettings, ...localSettings]) {
+    for (const group of ['settings', 'playerSettings', 'localSettings', 'map'] as const) {
+      for (const change of [{}, { kind: 'unknown' }, { kind: undefined }, { default: null }, { extra: 1 }]) {
+        const game = definition()
+        const fields = group === 'map' ? game.maps[0].settings : game[group]
+        fields.splice(0, fields.length, Object.assign({ ...field }, change))
+        if (editor(game)) assert.equal(validateGame(game), game)
+        else assert.throws(() => validateGame(game), ManifestError)
+      }
+    }
+  }
+})
+
+test('the first diagnostic points to the broken setting or the second use of an ID', () => {
+  function reject(change: (game: GameDefinition) => void, pointer: string, reason: RegExp) {
+    const game = definition()
+    change(game)
+    assert.throws(() => validateGame(game), (err: unknown) => {
+      assert.ok(err instanceof ManifestError)
+      assert.equal(err.pointer, pointer)
+      assert.match(err.message, reason)
+      return true
+    })
+  }
+  reject(g => { g.localSettings[0].default = 123 }, '/localSettings/0/default', /string/)
+  reject(g => { g.localSettings[1].default = 1.3 }, '/localSettings/1/default', /Invalid default/)
+  reject(g => { g.playerSettings = [g.localSettings[0]] }, '/playerSettings/0/kind', /toggle, choice, number$/)
+  reject(g => { Object.assign(g.localSettings[0], { kind: 'press' }) }, '/localSettings/0/kind', /number, key$/)
+  reject(g => { Object.assign(g.maps[0].settings[0], { stepp: 1 }) }, '/maps/0/settings/0', /"stepp"/)
+  reject(g => {
+    const field = g.playerSettings[0]
+    assert.equal(field.kind, 'choice')
+    field.options[0].label = '\u0001'
+  }, '/playerSettings/0/options/0/label', /pattern/)
+  reject(g => { g.maps[1].id = g.maps[0].id }, '/maps/1/id', /Duplicate map ID/)
+  reject(g => { g.maps[1].stats = g.stats }, '/maps/1/stats/0/id', /Duplicate stat ID/)
+  reject(g => { g.localSettings.push({ ...g.localSettings[0], id: 'alternate' }) },
+    '/localSettings/2/default', /Duplicate key binding/)
 })

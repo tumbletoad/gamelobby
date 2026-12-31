@@ -33,6 +33,29 @@ test('a creator can check just a manifest before writing the game', async t => {
   await assert.rejects(check('--manifest'), /Duplicate map/)
 })
 
+test('a failed machine-readable check names the field and still exits unsuccessfully', async t => {
+  const { root, check } = await gameFolder(t)
+  const manifest = definition()
+  const setting = manifest.maps[0].settings[0]
+  assert.equal(setting.kind, 'number')
+  setting.step = 0
+  await writeFile(join(root, 'game.json'), JSON.stringify(manifest))
+  await assert.rejects(check('--manifest', '--json'), (failure: unknown) => {
+    assert.ok(failure instanceof Error && 'code' in failure && failure.code === 1)
+    assert.ok('stdout' in failure && typeof failure.stdout === 'string')
+    const report = JSON.parse(failure.stdout)
+    assert.equal(report.pointer, '/maps/0/settings/0/step')
+    assert.match(report.error, /step must be > 0/)
+    assert.ok('stderr' in failure && failure.stderr === report.error + '\n')
+    return true
+  })
+  await assert.rejects(check('--json', '--sdk', '--manifest'), (failure: unknown) => {
+    assert.ok(failure instanceof Error && 'stdout' in failure && typeof failure.stdout === 'string')
+    assert.match(JSON.parse(failure.stdout).error, /check:game/)
+    return true
+  })
+})
+
 test('the creator report counts the same bytes across a map change without running the host module', async t => {
   const { root, check } = await gameFolder(t)
   await makeFixture(root)

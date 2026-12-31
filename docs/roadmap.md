@@ -18,7 +18,7 @@ Use the [SDK contract](../sdk/README.md) and [local launcher](integration.md#try
 
 Use [Command](https://github.com/tumbletoad/gamelobby-command) to test command ordering, deterministic replay and recovery. Use [Circuit](https://github.com/tumbletoad/gamelobby-circuit) to test steering prediction, item hits and photo finishes. Start each game's implementation separately when there is capacity to playtest it.
 
-A game declares which networking patterns it supports. Offer separate examples for real-time host snapshots, ordered commands and independent server authority. Document their limits so a developer or coding assistant can choose. Keep the party and result format common. Extend game statistics by game ID and schema version.
+A game declares which networking patterns it supports. Document the requirements and limits of real-time host snapshots, ordered commands and independent server authority so a developer or coding assistant can choose. Keep the party and result format common. Extend game statistics by game ID and schema version.
 
 ## 3. Open the catalog
 

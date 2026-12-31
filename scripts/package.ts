@@ -5,7 +5,7 @@ import { Script } from 'node:vm'
 import { matchesGameBuild } from '../sdk/build.mjs'
 import { packageLimit, type Game, type GameDefinition } from '../sdk/catalog'
 import { fileURL, playURL, type Resource } from '../shared/package'
-import { validateGame } from './manifest'
+import { ManifestError, validateGame } from './manifest'
 import { digest, Site } from './site'
 
 const text = new TextDecoder('utf-8', { fatal: true })
@@ -136,8 +136,10 @@ export async function packageGame(site: Site, root: string, expectedId: string, 
     game.maps.push({ ...map, image: await artwork(map.image), bytes: active.bytes })
     revision.push(digest(JSON.stringify(active.files)))
   }
-  for (const [folder, used] of loadLast) {
-    if (!used) throw new Error('game.json/loadLast names a folder with no files in the core or maps: ' + folder)
+  for (const [i, folder] of (source.loadLast ?? []).entries()) {
+    if (!loadLast.get(folder)) {
+      throw new ManifestError('/loadLast/' + i, 'names a folder with no files in the core or maps: ' + folder)
+    }
   }
   // The host imports only this explicitly registered module. No manifest field selects executable code.
   const authority = await file(join(dir, 'authority.mjs'), Infinity)

@@ -64,7 +64,11 @@ The first command checks `game.json`, including defaults, player counts and dupl
 
 **First** counts the game files needed with an empty cache. **Additional** counts what remains after saving the core. With `--from`, it assumes the player has also played that map. Both use the server's gzip representation where available and count identical files once. Each launch also needs the document and file index shown separately. Lobby pages, previews, headers and live traffic are outside these numbers.
 
-Use `npm run --silent check:game -- ../gamelobby-arena --sdk --json` for a script. The full report includes a `warnings` array. The checker points out asset folders outside the package layout and map scripts without a matching ID. Check these messages even if the command succeeds. A failed check exits with a nonzero status. The checker parses the browser entries and checks the host module without running either one. It leaves the game list untouched. You still need to review the code and play a round.
+Use `npm run --silent check:game -- ../gamelobby-arena --sdk --json` for a script. The full report includes a `warnings` array. The checker points out asset folders outside the package layout and map scripts without a matching ID. Check these messages even if the command succeeds.
+
+A failed check exits with a nonzero status. With `--json`, read `error` from standard output. For manifest validation errors, `pointer` locates the field or group in `game.json`, such as `/maps/0/settings/1/step`. File and JSON syntax errors have no pointer.
+
+The checker parses the browser entries and checks the host module without running either one. It leaves the game list untouched. You still need to review the code and play a round.
 
 ## Try your game in a private party
 

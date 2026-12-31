@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util'
 import { gunzipSync } from 'node:zlib'
 import { packageLimit } from '../sdk/catalog.ts'
 import { fileURL, playURL } from '../shared/package.ts'
-import { validateGame } from './manifest.ts'
+import { ManifestError, validateGame } from './manifest.ts'
 import { packageGame } from './package.ts'
 import { Site } from './site.ts'
 
@@ -115,6 +115,11 @@ async function check() {
 }
 
 check().catch(error => {
+  const args = process.argv.slice(2)
+  const flag = args.indexOf('--json')
+  if (flag >= 0 && !args.slice(0, flag).includes('--')) console.log(JSON.stringify({
+    error: error.message, pointer: error instanceof ManifestError ? error.pointer : undefined
+  }))
   console.error(error.message)
   process.exitCode = 1
 })

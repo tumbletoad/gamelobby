@@ -71,7 +71,7 @@ test('loading a folder last requires the current SDK and changes the release, ne
   // Only a complete top-level folder matches. A script is never deferred.
   for (const folders of [['med'], ['core'], ['maps'], ['media', 'typo']]) {
     await declare(folders)
-    await assert.rejects(packageIt(), /loadLast.*no files/)
+    await assert.rejects(packageIt(), { pointer: '/loadLast/' + (folders.length - 1), message: /loadLast.*no files/ })
   }
 
   // A map can be the only package with assets in a listed folder.
