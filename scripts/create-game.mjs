@@ -18,7 +18,7 @@ if (args.length === 1 && args[0] === '--help') {
     console.log(`Created ${path}
 
 In the new folder, run
-  npm ci
+  npm ci --ignore-scripts --include=dev --include=optional
   npm run build
   npm test
 

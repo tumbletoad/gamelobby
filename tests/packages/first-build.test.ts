@@ -57,6 +57,11 @@ test('play and update build the two projects without running development suites'
   await writeFile(npm, `
     import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
     import { basename } from 'node:path'
+    if (process.argv[2] === 'ci') {
+      for (const flag of ['--ignore-scripts', '--include=dev', '--include=optional']) {
+        if (!process.argv.includes(flag)) throw new Error('Missing build installation flag ' + flag)
+      }
+    }
     const project = basename(process.cwd())
     const command = process.argv.slice(2).filter(arg => !arg.startsWith('-')).join(' ')
     appendFileSync(new URL('./commands', import.meta.url), project + ' ' + command + '\\n')
@@ -78,7 +83,9 @@ test('play and update build the two projects without running development suites'
   assert.deepEqual(await check(['--play']), playback)
   assert.deepEqual(await check(['--play']), [])
   assert.deepEqual(await check(['--update']), playback)
-  assert.deepEqual(await check([]), projects.flatMap(name => [name + ' ci', name + ' test', name + ' run build']))
+  const development = projects.flatMap(name => [name + ' ci', name + ' test', name + ' run build'])
+  assert.deepEqual(await check([]), development)
+  assert.deepEqual(await check(['--desktop']), [...development, 'desktop ci', 'desktop run package'])
 })
 
 test('setup identifies missing or incompatible Arena sources before installing anything', async t => {

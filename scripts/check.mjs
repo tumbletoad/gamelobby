@@ -34,10 +34,14 @@ async function run(cwd, ...args) {
   if (code !== 0) throw new Error(`npm ${args.join(' ')} failed in ${cwd}`)
 }
 
+// Build tools include esbuild's platform binary in the locked optional packages.
+// Install those files without running dependency lifecycle scripts.
+const install = ['ci', '--ignore-scripts', '--include=dev', '--include=optional', '--no-fund', '--no-audit']
+
 async function build(app, game, desktopBuild, withTimer = false) {
   checkEdition(app, game)
   for (const project of [game, app]) {
-    await run(project, 'ci', '--no-fund', '--no-audit')
+    await run(project, ...install)
     // The player build still type-checks and validates the finished package.
     // Development setup and CI also run both repositories' test suites.
     if (!play && !update) await run(project, 'test')
@@ -45,7 +49,7 @@ async function build(app, game, desktopBuild, withTimer = false) {
   }
   if (desktopBuild) {
     const desktop = join(app, 'desktop')
-    await run(desktop, 'ci', '--no-fund', '--no-audit')
+    await run(desktop, ...install)
     if (withTimer) {
       console.log('Rebuilding the Windows timer.')
       try {

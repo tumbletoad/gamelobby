@@ -22,7 +22,7 @@ Protocol 2 is the current private playtest contract. Build against the SDK in th
 
 ## Verify the build
 
-Run `npm ci` in GameLobby. Substitute your own folder, game ID and map ID for Arena's in these commands. The first check can run before you build the game. The second needs the finished files.
+Run `npm ci --ignore-scripts --include=dev --include=optional` in GameLobby. Substitute your own folder, game ID and map ID for Arena's in these commands. The first check can run before you build the game. The second needs the finished files.
 
 ```sh
 npm run check:game -- ../gamelobby-arena --manifest

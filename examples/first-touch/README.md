@@ -9,8 +9,8 @@ The [manifest](game.json) describes the two maps. The [client](src/core.ts) send
 With Node.js 22.19 or later, npm and Chrome, run these from GameLobby.
 
 ```sh
-npm ci
-npm --prefix examples/first-touch ci
+npm ci --ignore-scripts --include=dev --include=optional
+npm --prefix examples/first-touch ci --ignore-scripts --include=dev --include=optional
 npm --prefix examples/first-touch run build
 npm run try:game -- examples/first-touch --trust-game first-touch --map court --players 2
 ```

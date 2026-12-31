@@ -53,7 +53,7 @@ Play shortcuts and updates type-check both projects and verify the host, simulat
 
 If you use ZIPs, extract both into fresh sibling folders and use the normal play shortcuts there.
 
-For development, close tools using these dependencies before running setup. It reinstalls locked dependencies with `npm ci`, tests both projects, builds Arena and packages the lobby.
+For development, close tools using these dependencies before running setup. Setup installs the locked tools and platform binaries without running dependency install scripts. It tests both projects, builds Arena and packages the lobby.
 
 ```sh
 cd gamelobby
@@ -68,7 +68,7 @@ On any supported desktop, `npm run setup:desktop` in `gamelobby/` builds the com
 
 ```sh
 cd desktop
-npm ci
+npm ci --ignore-scripts --include=dev --include=optional
 npm run package
 ```
 

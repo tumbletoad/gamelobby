@@ -55,7 +55,7 @@ For example, on an eight-player map with four people on one side and two on the 
 
 ## Check a game locally
 
-Run these commands from GameLobby after `npm ci`. Substitute your own game folder and starting map ID.
+Run these commands from GameLobby after `npm ci --ignore-scripts --include=dev --include=optional`. Substitute your own game folder and starting map ID.
 
 ```sh
 npm run check:game -- ../gamelobby-arena --manifest
@@ -118,7 +118,7 @@ To include another game, append its folder and `--trust-game <id>`. Every game m
 
 Guests only need a browser. You can move the whole folder to another host with Node.js 22.19 or later. Run `node play.mjs` there. The folder contains executable code and every map, so share the invitation with players and keep the folder with the host.
 
-To give this set of games its own desktop window, install the desktop dependencies once with `npm --prefix desktop ci`. From the same GameLobby checkout, run
+To give this set of games its own desktop window, install the desktop dependencies once with `npm --prefix desktop ci --ignore-scripts --include=dev --include=optional`. From the same GameLobby checkout, run
 
 ```sh
 npm --prefix desktop run package -- --dist ../parties/party-ABC123/dist --out ../parties/party-ABC123/app

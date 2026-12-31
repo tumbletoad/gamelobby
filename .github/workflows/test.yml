@@ -20,7 +20,7 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - run: npm ci
+      - run: npm ci --ignore-scripts --include=dev --include=optional
       - run: npm run check
       - run: npm test
       - run: npm run test:packages
@@ -30,7 +30,7 @@ jobs:
       - name: Check desktop sources
         working-directory: desktop
         run: |
-          npm ci --ignore-scripts
+          npm ci --ignore-scripts --include=dev --include=optional
           node node_modules/typescript/bin/tsc --noEmit
 
   party:
