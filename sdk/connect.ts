@@ -59,7 +59,11 @@ export function connect(): Promise<GameSession> {
             port.postMessage({ type: 'preparing', percent })
           },
           ready() { preparation = 100; port.postMessage({ type: 'ready' }) },
-          failed() { preparation = 100; port.postMessage({ type: 'failed' }) },
+          failed(reason?: 'graphics') {
+            preparation = 100
+            // Some games use failed as an error handler. Never forward the error or event.
+            port.postMessage(reason === 'graphics' ? { type: 'failed', reason } : { type: 'failed' })
+          },
           onStart: fn => { start = fn },
           send(value) {
             // Games often reuse a large scratch buffer. Only copy the visible

@@ -16,6 +16,8 @@ export interface GameSession {
   ready(): void
   /** Abort loading for the party, or report a local interruption once play has started. */
   failed(): void
+  /** Tell the local lobby when the game cannot recover a lost graphics device or context. */
+  failed(reason: 'graphics'): void
   onStart(callback: () => void): void
   send(payload: Uint8Array): void
   onMessage(callback: (sender: 'server', payload: Uint8Array) => void): void

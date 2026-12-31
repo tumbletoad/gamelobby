@@ -3,7 +3,7 @@ import type { Match, Player, Setting, Settings } from '../../sdk/index'
 import type { Internet } from '../../desktop/bridge'
 import type { Room } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
-import { contenders, findGame, findMap, stagePercent, stageText, type Contender, type LoadingStage } from '../rules'
+import { contenders, findGame, findMap, stagePercent, stageText, stoppedAdvice, pausedAdvice, type Contender, type LoadingStage } from '../rules'
 import { Button, DeviceFields, Facts, Notice } from './controls'
 import { Confirm } from './confirm'
 import { Icon } from './icons'
@@ -15,7 +15,8 @@ import { Mark, Unsaved } from './shell'
 export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: State; room: Room; match: Match }) {
   const [open, setOpen] = useState(false)
   const { catalog, link, selfId, interrupted } = state
-  const fields = findGame(catalog, match.gameId)?.localSettings ?? []
+  const game = findGame(catalog, match.gameId)
+  const fields = game?.localSettings ?? []
   const isHost = room.hostId === selfId
   const sharing = state.internet && state.internet.state !== 'off' ? state.internet : null
   /** The keys belong to a running game. Before that, focus returns to where it came from. */
@@ -47,9 +48,9 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
         {isHost && <Confirm kind="quiet" icon="stop" ask="End for everyone?" disabled={link !== 'online'} onConfirm={() => lobby.send({ type: 'return' })}>End match</Confirm>}
         <Confirm kind="quiet" icon="leave" ask="Leave the party?" onConfirm={lobby.leave}>Leave</Confirm>
       </header>
-      {room.phase === 'loading' && <Loading key={match.id} room={room} match={match} state={state} values={lobby.localSettings(match.gameId)} />}
+      {room.phase === 'loading' && <Loading key={match.id} lobby={lobby} room={room} match={match} state={state} values={lobby.localSettings(match.gameId)} />}
       {interrupted && (
-        <main class="loading"><Notice text="The game stopped on this device. You can stay for the result or leave." /></main>
+        <main class="loading"><Notice text={stoppedAdvice(game?.name ?? 'The game', interrupted)} /></main>
       )}
       {open && !interrupted && <Sheet lobby={lobby} sharing={sharing} unsaved={state.unsaved} gameId={match.gameId} fields={fields} onClose={close} />}
     </>
@@ -90,8 +91,8 @@ const patience = 10_000
 const calm = 'This can take a while on some devices.'
 
 /** Covers the game until everyone is ready, so no game needs a loading screen of its own. */
-function Loading({ room, match, state: { catalog, progress, preparation, selfId, desktop }, values }:
-  { room: Room; match: Match; state: State; values: Settings }) {
+function Loading({ lobby, room, match, state: { catalog, progress, preparation, selfId, desktop, link, paused, held }, values }:
+  { lobby: Lobby; room: Room; match: Match; state: State; values: Settings }) {
   const map = findMap(catalog, match)
   // Rounded down, so a step that still has work never looks finished. 0.29 * 100 is just below 29.
   const percent = (fraction: number) => Math.floor(fraction * 100 + 1e-6)
@@ -103,7 +104,7 @@ function Loading({ room, match, state: { catalog, progress, preparation, selfId,
   const words = stageText(own, !desktop)
   const share = done ? 100 : own.percent
   // Where the preparation is, and where it last stood still for long. Any progress makes these differ.
-  const at = own.step === 'prepare' && !done ? `${own.percent}` : ''
+  const at = own.step === 'prepare' && !done && !held ? `${own.percent}` : ''
   const [stuck, setStuck] = useState('')
   useEffect(() => {
     if (!at) return
@@ -117,6 +118,7 @@ function Loading({ room, match, state: { catalog, progress, preparation, selfId,
   function status(player: Player): string {
     if (ready(player)) return 'Ready'
     if (room.disconnected.includes(player.id)) return 'Reconnecting'
+    if (held && player.id === selfId) return 'Paused'
     const stage = player.id === selfId ? own : room.loading?.[player.id]
     return stage ? `${stageText(stage, player.id === selfId && !desktop)} ${stagePercent(stage)}`.trim() : 'Loading'
   }
@@ -131,6 +133,11 @@ function Loading({ room, match, state: { catalog, progress, preparation, selfId,
           <p>{map?.description}</p>
         </div>
       </section>
+      {held ? (
+        <Notice text={`${pausedAdvice(findGame(catalog, paused)?.name ?? 'a game', !!desktop)} Your party is waiting for you.`}>
+          <Button kind="primary" disabled={link !== 'online'} onClick={lobby.resume}>Start game</Button>
+        </Notice>
+      ) : <>
       {/* Another bar for another step, so none of them ever runs back. Without a measurement it has no value at all,
           and a new bar is the only way to that: Preact turns a value it takes away into 0. */}
       <progress key={own.step + (share === undefined)} max={100} value={share} aria-label={own.step === 'download' ? desktop ? 'Loading' : 'Download' : 'Preparation'} />
@@ -141,6 +148,7 @@ function Loading({ room, match, state: { catalog, progress, preparation, selfId,
       <p class="note calm">{slow && calm}</p>
       {/* From the first standstill on this speaks for the line above: a screen reader hears it once, however often it returns. */}
       <span class="heard" role="status">{stuck && (slow || (at && own.percent !== 100) ? `${still}. ${calm}` : step)}</span>
+      </>}
       <ul>
         {match.players.map(player => (
           <li key={player.id} class={ready(player) ? 'ready' : ''}>

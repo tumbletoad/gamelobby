@@ -40,7 +40,7 @@ export const catalog: Catalog = {
     stats: [{ id: 'kills', label: 'Kills' }, { id: 'deaths', label: 'Deaths' }, { id: 'damage', label: 'Damage' }, { id: 'accuracy', label: 'Accuracy', format: 'percent' }],
     maps: [
       { id: 'sluice', name: 'Sluice', format: 'Two teams', minPlayers: 1, maxPlayers: 8, bytes: 21_300_000,
-        teamBalance: { target: 'equal', fill: 'bots' },
+        teamBalance: { target: 'equal', fill: 'bots' }, teamScoreLabel: 'Floods',
         description: 'Work the gates of a tidal lock. Your water level is your score.', image: scene('#b9d3d2', '#4f8a8b', '#1f4a50'),
         stats: [{ id: 'turns', label: 'Winch turns' }],
         teams: [{ id: 'ebb', name: 'Ebb', color: '#d9772b' }, { id: 'flood', name: 'Flood', color: '#2b7fc4' }],
@@ -77,7 +77,7 @@ const scores = { p0: 14, p1: 19, p2: 7, p3: 11 }
 const stats = Object.fromEntries(Object.entries(scores).map(([id, n]) => [id, { kills: n, deaths: 20 - n, damage: n * 137, accuracy: 20 + n, turns: n % 5, held: n * 9 }]))
 
 const alone: State = {
-  catalog, page: 'games', link: 'offline', room: null, selfId: '', invited: '', inviteUrl: '', hosting: false, problem: '', progress: 0, preparation: null, saving: null, interrupted: false,
+  catalog, page: 'games', link: 'offline', room: null, selfId: '', invited: '', inviteUrl: '', hosting: false, problem: '', progress: 0, preparation: null, saving: null, interrupted: null, paused: '', held: false,
   profile: { name: 'Morgan', theme: 'light', fullscreen: true, games: {} }, rounds: [], recording: true, unsaved: false, cores: [], ready: '', files: 0, desktop: null, sharing: null, network: '',
   internet: null, created: false, guest: null, elsewhere: ''
 }
@@ -106,6 +106,10 @@ const shelf: Catalog = { ...catalog, games: [game,
         teams: n % 2 ? [] : ['Amber', 'Teal', 'Violet', 'Stone'].map((team, t) => ({ id: team.toLowerCase(), name: team, color: ['#c98a12', '#13857b', '#7b4fb0', '#6b6f72'][t]! })) })) }))] }
 const four: Room = { ...room(7), gameId: 'command', mapId: 'command-0',
   players: people(7).map((player, n) => ({ ...player, team: ['amber', 'teal', 'violet', 'stone'][n % 4]! })) }
+
+const settled: Room = { ...four, result: { match: matchOf(four), scores: { p0: 14 }, teamScores: { amber: 34, teal: 52, violet: 8, stone: 1000 }, winner: 'stone', stats } }
+/** The longest label a map may give its team totals. */
+const labelled = (teamScoreLabel: string): Catalog => ({ ...shelf, games: shelf.games.map(item => ({ ...item, maps: item.maps.map(map => ({ ...map, ...map.teams.length && { teamScoreLabel } })) })) })
 
 const rounds = (['won', 'lost', 'practice', 'draw', 'won', 'lost'] as const).map((outcome, n) => ({
   at: Date.UTC(2026, 11, 29 - n, 20, 15), game: n > 3 ? 'Circuit' : 'Arena', map: ['Sluice', 'Heliostat', 'Heliostat', 'Sluice', 'Old Harbour', 'Causeway'][n]!,
@@ -168,10 +172,15 @@ export const states: Record<string, State> = {
   'games-lost': inParty(solo, { page: 'games', link: 'reconnecting' }),
   'party-solo': inParty(solo, browserHost),
   'party-unable': inParty({ ...solo, note: 'Morgan could not load the game.' }, { problem: loadAdvice('Arena', 'verification', false) }),
+  'party-graphics': inParty({ ...solo, note: 'Morgan could not load the game.' }, { selfId: 'p1', paused: 'arena' }),
+  'party-graphics-host': inParty({ ...room(7), gameSettings: { ...defaults(game.settings), bots: 0 } }, { paused: 'arena' }),
+  'loading-paused': inParty({ ...team, phase: 'loading', match: matchOf(team), ready: ['p1', 'p2', 'p3'] }, { paused: 'arena', held: true }),
   'party-lost': inParty(solo, { link: 'reconnecting' }),
   'results-teams': inParty({ ...team, result: { match: matchOf(team), scores, teamScores: { ebb: 61, flood: 100 }, winner: 'flood', stats } }),
   // The host already chose the next map. The columns belong to the one just played.
   'results-rotated': inParty({ ...solo, result: { match: matchOf(team), scores, teamScores: { ebb: 61, flood: 100 }, winner: 'flood', stats } }),
+  'results-long-label': inParty(settled, { catalog: labelled('Settlements that still belong to this side at the end of the last winter season!') }),
+  'results-long-word': inParty(settled, { catalog: labelled('Nederzettingen'.repeat(6).slice(0, 80)) }),
   'results-solo': inParty({ ...solo, result: { match: matchOf(solo), scores, teamScores: {}, winner: 'p1' } }, { selfId: 'p1' }),
   loading: inParty({ ...team, phase: 'loading', match: matchOf(team), ready: ['p1'], loading: { p2: { step: 'download', percent: 71 }, p3: { step: 'prepare', percent: 8 } } }, { progress: 0.42 }),
   'loading-preparing': inParty({ ...team, phase: 'loading', match: matchOf(team), ready: ['p1'], loading: { p2: { step: 'prepare', percent: 100 } } }, { progress: 1, preparation: 0.42 }),
@@ -185,7 +194,8 @@ export const states: Record<string, State> = {
     scores, startedAt: 0, computerPlayers: [{ id: 'bot-1', name: 'Vesper', team: null }] }, { selfId: 'p2' }),
   'results-bot': inParty({ ...solo, result: { match: matchOf(solo), scores: { ...scores, 'bot-1': 25 }, teamScores: {}, winner: 'bot-1',
     stats: { ...stats, 'bot-1': { kills: 25, deaths: 4, accuracy: 41 } }, computerPlayers: [{ id: 'bot-1', name: 'Vesper', team: null }] } }),
-  'match-interrupted': inParty({ ...team, phase: 'playing', match: matchOf(team), teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }, { interrupted: true }),
+  'match-interrupted': inParty({ ...team, phase: 'playing', match: matchOf(team), teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }, { interrupted: 'startup' }),
+  'match-graphics': inParty({ ...team, phase: 'playing', match: matchOf(team), teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }, { interrupted: 'graphics', paused: 'arena' }),
   'match-practice': inParty({ ...room(1, 'heliostat', { phase: 'playing', scores: { p0: 14 }, startedAt: 0, practice: true }), match: matchOf(room(1, 'heliostat')) }),
   'results-practice': inParty({ ...room(1, 'heliostat'), result: { match: matchOf(room(1, 'heliostat')), scores: { p0: 14 }, teamScores: {}, winner: null, practice: true } }),
   match: inParty({ ...team, phase: 'playing', match: matchOf(team), ready: [], teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }),

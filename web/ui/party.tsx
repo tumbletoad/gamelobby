@@ -3,7 +3,7 @@ import type { Player, Team } from '../../sdk/index'
 import type { Room } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
 import { fitSettings } from '../profile'
-import { company, findGame, findMap, inputCaution, launchBlocker, unevenTeams, type GameMap } from '../rules'
+import { company, findGame, findMap, inputCaution, launchBlocker, pausedAdvice, unevenTeams, type GameMap } from '../rules'
 import { Confirm } from './confirm'
 import { Button, DeviceFields, Facts, Fields, Notice, Segments, Switch } from './controls'
 import { PartyDownload } from './downloads'
@@ -16,7 +16,7 @@ import { Results, sameSetup, verdict } from './results'
 export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room: Room }) {
   const [picking, setPicking] = useState(false)
   const [view, setView] = useState<'result' | 'players'>('result')
-  const { catalog, selfId, link, problem } = state
+  const { catalog, selfId, link, problem, paused } = state
   const ending = useEnding(state.internet)
   const game = findGame(catalog, room.gameId)
   const map = findMap(catalog, room)
@@ -77,6 +77,11 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
     </div></div>
       <footer class="launch">
         <div class="state">
+          {paused && (
+            <Notice text={pausedAdvice(findGame(catalog, paused)?.name ?? 'a game', !!state.desktop) + (isHost ? ' Launching starts them again.' : '')}>
+              {!isHost && <Button onClick={lobby.resume}>Allow games</Button>}
+            </Notice>
+          )}
           {problem ? <Notice text={problem} onClose={lobby.dismiss} /> : <p role="status">{status}</p>}
           <p class="uneven" role="status">{uneven}</p>
         </div>
@@ -87,7 +92,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
           {!state.guest && <Button kind="quiet" icon="party" class="to-invite" onClick={showInvite}>Invite</Button>}
           <Confirm kind="quiet" icon="leave" ask="Leave the party?" onConfirm={lobby.leave}>Leave</Confirm>
           {isHost && (
-            <Button kind="primary" icon="play" disabled={!!blocker} onClick={() => lobby.send({ type: 'launch' })}>
+            <Button kind="primary" icon="play" disabled={!!blocker} onClick={lobby.launch}>
               {sameSetup(room) ? 'Rematch' : 'Launch'}
             </Button>
           )}

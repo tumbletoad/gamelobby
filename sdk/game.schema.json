@@ -136,6 +136,12 @@
             "fill": { "$ref": "#/$defs/id" }
           }
         },
+        "teamScoreLabel": {
+          "description": "Unit for each team's score on this map, such as Rounds won.",
+          "$ref": "#/$defs/label",
+          "type": "string",
+          "pattern": "\\S"
+        },
         "teams": {
           "type": "array",
           "items": {

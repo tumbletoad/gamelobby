@@ -966,6 +966,13 @@ img {
   font-weight: 600;
 }
 
+.scores .team small {
+  color: var(--dim);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .scores .team .swatch {
   margin-right: 8px;
   vertical-align: -1px;
@@ -1223,7 +1230,7 @@ progress:indeterminate::-moz-progress-bar {
   color: var(--text);
 }
 
-.launch .notice + .uneven:not(:empty) {
+.launch .notice + :not(:empty) {
   margin-top: 6px;
 }
 

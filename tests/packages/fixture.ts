@@ -68,6 +68,7 @@ globalThis.enter = async map => {
   }
   document.onkeydown = event => { root.key = event.code }
   document.querySelector('#interrupt').onclick = () => session.failed()
+  document.querySelector('#graphics').onclick = () => session.failed('graphics')
   document.querySelector('#crash').onclick = () => { throw Error('Deliberate fixture error') }
   session.ready()
 }`
@@ -106,7 +107,7 @@ export async function makeFixture(root: string, game: string | GameDefinition = 
   await writeFile(join(root, 'game.json'), JSON.stringify(manifest))
   await writeFile(join(dist, 'index.html'), '<!DOCTYPE html><body><button id="tap">Tap</button>' +
     '<button id="capture">Capture</button><button id="interrupt">Interrupt</button>' +
-    '<button id="early">Report ready</button><button id="crash">Crash</button><!--gamelobby--></body>')
+    '<button id="graphics">Report graphics</button><button id="early">Report ready</button><button id="crash">Crash</button><!--gamelobby--></body>')
   await build({
     stdin: { contents: core, resolveDir: process.cwd() }, outfile: join(dist, 'core.js'),
     format: 'iife', bundle: true, minify: true

@@ -5,14 +5,14 @@ import { playURL } from '../shared/package'
 import { download, VerificationError } from './packages'
 
 /** A local hint for the player. The party only learns who could not load. */
-export type LoadFailure = 'download' | 'verification' | 'timeout' | 'startup'
+export type LoadFailure = 'download' | 'verification' | 'timeout' | 'startup' | 'graphics'
 
 interface FrameOptions {
   title?: string
   onProgress?: (fraction: number) => void
   onPreparation?: (fraction: number) => void
   onLoadFailure?: (reason: LoadFailure) => void
-  onInterrupted?: () => void
+  onInterrupted?: (reason: LoadFailure) => void
 }
 
 export function mountGame(match: Match, selfId: string, send: (msg: Command) => void,
@@ -44,7 +44,7 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
   let verified = false
   let ready = false
   let started = false
-  let failed = false
+  let failure: LoadFailure | undefined
   let lastReport = performance.now()
   let preparation = -1
   let nextPreparation = 0
@@ -107,10 +107,10 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
   }
   function fail(reason: LoadFailure = 'startup') {
     if (loading.signal.aborted) return
-    failed = true
+    failure = reason
     dispose()
     // A client losing its GPU after the start must not end the other players' round.
-    if (started) options.onInterrupted?.()
+    if (started) options.onInterrupted?.(reason)
     else {
       options.onLoadFailure?.(reason)
       send({ type: 'failed', matchId })
@@ -125,7 +125,7 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
   function receive({ data }: MessageEvent) {
     if (loading.signal.aborted || !data || typeof data !== 'object') return
     if (started && data.type === 'capture') capture(data.active === true)
-    else if (data.type === 'failed') fail()
+    else if (data.type === 'failed') fail(data.reason === 'graphics' ? 'graphics' : 'startup')
     else if (data.type === 'preparing' && !prepared) {
       const percent = data.percent
       if (!Number.isInteger(percent) || percent <= preparation || percent > 100) return
@@ -178,9 +178,9 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
       // The server can cross the ready barrier just before our failure reaches it.
       // In that case the party is already playing and this device needs the same
       // explanation as a failure after we received the start notice.
-      if (failed) {
+      if (failure) {
         started = true
-        options.onInterrupted?.()
+        options.onInterrupted?.(failure)
         return
       }
       if (loading.signal.aborted) return

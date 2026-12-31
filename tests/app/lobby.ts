@@ -19,7 +19,7 @@ const orbit = join(out, 'games/orbit/game.json'), manifest = JSON.parse(await re
 manifest.settings.push({ id: 'crew', label: 'Fill teams', kind: 'toggle', default: false },
   { id: 'bots', label: 'Fill with bots up to', kind: 'number', default: 3, min: 0, max: 8, step: 1 })
 manifest.maps[0].fill = 'bots'
-Object.assign(manifest.maps[1], { minPlayers: 2, teamBalance: { target: 'equal', fill: 'crew' } })
+Object.assign(manifest.maps[1], { minPlayers: 2, teamBalance: { target: 'equal', fill: 'crew' }, teamScoreLabel: 'Bells' })
 await writeFile(orbit, JSON.stringify(manifest))
 await stage(join(out, 'dist'), games)
 // A friend with fewer games.
@@ -1607,6 +1607,214 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await heading(host, 'Games').waitFor()
     assert.equal(new URL(host.url()).hash, '')
     await heading(heir, 'Your party').waitFor()
+  },
+
+  /** A map can say what its team totals count. Players keep their own score, and another map changes nothing about a finished round. */
+  async totals({ create }) {
+    const host = await create('Bram', 'Orbit')
+    await invite(host, 'Cato')
+    await chooseMap(host, 'Double', 1)
+    await button(host, 'Launch').click()
+    await playing(host)
+    for (let i = 0; i < 2; i++) await game(host).locator('#tap').click()
+    await host.locator('.scores').waitFor()
+    const cells = () => host.locator('.scores tr', { hasText: /Player|Sun|Bram/ }).evaluateAll(rows => rows.map(row => [...row.children].map(cell => cell.textContent)))
+    const expected = [['Player', 'Taps', 'Bonus', 'Score'], ['Sun', 'Bells 4'], ['Bram', '2', '2', '4']]
+    assert.deepEqual(await cells(), expected)
+    await chooseMap(host, 'Relay', 1)
+    await heading(host, 'Relay').first().waitFor()
+    assert.deepEqual(await cells(), expected)
+    // Without a label the total stands under Score, and every column keeps its cell.
+    await chooseMap(host, 'Double')
+    await button(host, 'Launch').click()
+    await playing(host)
+    for (let i = 0; i < 2; i++) await game(host).locator('#tap').click()
+    await host.locator('.scores').waitFor()
+    assert.deepEqual((await cells())[1], ['Sun', '', '', '4'])
+  },
+
+  /** After a graphics problem no game starts on that device until its player agrees. Nobody else hears why. */
+  async graphics({ base, open }) {
+    const host = await open()
+    let fate: 'arrives' | 'refused' | 'lost' | 'unanswered' = 'arrives'
+    /** Notes every game frame and every question, however short it was there, and where the last press landed. */
+    const watch = () => {
+      const seen = { frames: 0, questions: 0 }
+      Object.assign(window, { seen, pressed: 'nothing' })
+      addEventListener('pointerdown', ({ target }) => { if (target instanceof Element) Object.assign(window, { pressed: target.id || target.className || target.tagName }) }, true)
+      if (self === top) new MutationObserver(changes => {
+        for (const node of changes.flatMap(change => [...change.addedNodes])) {
+          if (!(node instanceof Element)) continue
+          for (const part of [node, ...node.querySelectorAll('*')]) {
+            if (part.matches('iframe')) seen.frames++
+            if (part.matches('button') && part.textContent === 'Start game') seen.questions++
+          }
+        }
+      }).observe(document, { childList: true, subtree: true })
+    }
+    const seen = (page: Page) => page.evaluate(() => Object.values((window as unknown as { seen: object }).seen) as number[])
+    await host.routeWebSocket('**/ws*', socket => {
+      const server = socket.connectToServer()
+      socket.onMessage(message => {
+        const now = typeof message === 'string' && JSON.parse(message).type === 'launch' ? fate : 'arrives'
+        if (now !== 'arrives') fate = 'arrives'
+        if (now === 'arrives' || now === 'unanswered') server.send(message)
+        if (now === 'lost' || now === 'unanswered') void socket.close()
+        if (now === 'refused') socket.send(JSON.stringify({ type: 'error', code: 'other', message: 'Not every player is back yet.' }))
+      })
+    })
+    await host.addInitScript('globalThis.__name = value => value')
+    await host.addInitScript(watch)
+    /** The running game reports the problem. If the page does not answer, the error tells what it did instead. */
+    const breakDown = async (page: Page) => {
+      await game(page).locator('#graphics').click()
+      try {
+        await page.getByRole('alert').filter({ hasText: 'Signal reports a graphics problem on this device. Wait for the result or leave.' }).waitFor()
+      } catch (cause) {
+        const pressed = await Promise.all(page.frames().map(frame => frame.evaluate(() => (window as unknown as { pressed: string }).pressed)))
+        const shown = (await page.locator('body').innerText()).replace(/\s+/g, ' ')
+        throw new Error(`No word about the problem. Pressed in the page and its games: ${pressed}. The page says: ${shown}`, { cause })
+      }
+    }
+    // This browser keeps nothing for a tab. The pause still holds for as long as the page lives.
+    await host.addInitScript(() => {
+      if (self === top) Object.defineProperty(window, 'sessionStorage', { get() { throw new DOMException('Denied', 'SecurityError') } })
+    })
+    await host.goto(base)
+    assert.equal(await host.evaluate(() => { try { return typeof sessionStorage } catch { return 'denied' } }), 'denied')
+    await host.getByLabel('Your name').fill('Pim')
+    await host.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+    await heading(host, 'Your party').waitFor()
+    const context = await browser.newContext()
+    let fails = false
+    await context.exposeFunction('failsNow', () => fails)
+    await context.addInitScript(() => {
+      type Session = { failed(report: 'graphics'): void }
+      const page = globalThis as unknown as { failsNow(): Promise<boolean>; beforeSettings?: (session: Session) => Promise<void> }
+      page.beforeSettings = async session => {
+        if (!await page.failsNow()) return
+        session.failed('graphics')
+        await new Promise(() => {})
+      }
+    })
+    await context.addInitScript('globalThis.__name = value => value')
+    await context.addInitScript(watch)
+    const guest = await context.newPage(), sent: string[] = []
+    guest.setDefaultTimeout(8000)
+    guest.on('pageerror', error => { failed = true; console.error('FAIL  graphics', error.message) })
+    let slow = false, news = 0
+    await guest.routeWebSocket('**/ws*', socket => {
+      const server = socket.connectToServer()
+      let release: (() => void) | undefined
+      socket.onMessage(message => {
+        if (typeof message !== 'string') return server.send(message)
+        sent.push(message)
+        const { type, matchId } = JSON.parse(message)
+        if (!slow || type !== 'failed') return server.send(message)
+        // The party goes on loading for a moment and says so before it hears of the failure.
+        release = () => server.send(message)
+        server.send(JSON.stringify({ type: 'preparing', matchId, percent: 50 }))
+      })
+      server.onMessage(message => {
+        socket.send(message)
+        if (!release || typeof message !== 'string') return
+        news++
+        setTimeout(release, 300)
+        release = undefined
+      })
+    })
+    const enter = async () => {
+      await guest.getByLabel('Your name').fill('Zoë')
+      await button(guest, 'Join party').click()
+      await heading(guest, "Pim's party").waitFor()
+    }
+    const end = async () => {
+      await button(host, 'End match').click()
+      await button(host, 'End for everyone?').click()
+      await Promise.all([heading(host, 'Your party').waitFor(), heading(guest, "Pim's party").waitFor()])
+    }
+    const paused = guest.getByText('Games are paused in this tab because Signal reported a graphics problem.')
+    await guest.goto(await host.getByLabel('Invite link').inputValue())
+    await enter()
+    await button(host, 'Launch').click()
+    await Promise.all([playing(host), playing(guest)])
+
+    // One player stops, the other plays on.
+    await breakDown(guest)
+    assert.deepEqual([await guest.locator('iframe').count(), await host.locator('iframe').count()], [0, 1])
+    await end()
+    await paused.waitFor()
+
+    // The next round waits for this player and starts nothing here.
+    await button(host, 'Launch').click()
+    await button(guest, 'Start game').waitFor()
+    await guest.getByText('Your party is waiting for you.').waitFor()
+    await guest.waitForTimeout(700)
+    assert.deepEqual(await seen(guest), [1, 1], 'only the frame of the first round, and one question')
+    assert.equal(await host.locator('.loading li', { hasText: 'Zoë' }).innerText().then(text => text.replace(/\s+/g, ' ')), 'Zoë Loading')
+    await button(guest, 'Start game').click()
+    await Promise.all([playing(host), playing(guest)])
+    await end()
+    assert.equal(await paused.count(), 0)
+
+    // The same before a round begins. Agreeing ahead leaves no question for later.
+    fails = slow = true
+    await button(host, 'Launch').click()
+    await host.getByText('Zoë could not load the game.').waitFor()
+    await paused.waitFor()
+    assert.deepEqual(await seen(guest), [3, 1], 'the failed start asks nothing by itself')
+    fails = slow = false
+    assert.ok(news, 'the party had news in between')
+    // The question is still there after a reload.
+    await guest.reload()
+    await enter()
+    await paused.waitFor()
+    // It belongs to this tab. The same link pasted into another one starts without it.
+    const other = await context.newPage()
+    await other.goto(guest.url())
+    await other.getByLabel('Your name').fill('Ada')
+    await button(other, 'Join party').click()
+    await heading(other, "Pim's party").waitFor()
+    assert.equal(await other.getByText('Games are paused').count(), 0)
+    // A tab that the paused one opens inherits the question. Answering it there leaves this one alone.
+    const [copy] = await Promise.all([context.waitForEvent('page'), guest.evaluate(() => { window.open(location.href) })])
+    await copy.getByLabel('Your name').fill('Kim')
+    await button(copy, 'Join party').click()
+    await button(copy, 'Allow games').click()
+    await copy.getByText('Games are paused').waitFor({ state: 'detached' })
+    assert.equal(await paused.count(), 1)
+    await Promise.all([other.close(), copy.close()])
+    for (const name of ['Ada', 'Kim']) await host.locator('.board .name', { hasText: name }).waitFor({ state: 'detached', timeout: 20_000 })
+    await button(guest, 'Allow games').click()
+    await paused.waitFor({ state: 'detached' })
+    await button(host, 'Launch').click()
+    await Promise.all([playing(host), playing(guest)])
+
+    // A host who launches again has chosen.
+    await breakDown(host)
+    await end()
+    await host.getByText('Launching starts them again.').waitFor()
+    assert.equal(await button(host, 'Allow games').count(), 0)
+    // A launch that the party refuses or never hears starts nothing, so the pause stays.
+    fate = 'refused'
+    await button(host, 'Launch').click()
+    await host.getByText('Not every player is back yet.').waitFor()
+    await host.getByText('Launching starts them again.').waitFor()
+    fate = 'lost'
+    await button(host, 'Launch').click()
+    await host.getByText('Connection lost', { exact: false }).first().waitFor()
+    await host.locator('.status .online').waitFor()
+    await host.getByText('Launching starts them again.').waitFor()
+    // The party heard this one, only its answer got lost. That is no reason to ask again.
+    fate = 'unanswered'
+    assert.equal(await guest.getByText(/graphics|paused/i).count(), 0, 'nobody else hears about it')
+    await button(host, 'Launch').click()
+    await Promise.all([playing(host), playing(guest)])
+    // The failure itself went out as it always did, without a reason.
+    const reports = sent.map(text => JSON.parse(text) as Record<string, unknown>).filter(({ type }) => type === 'failed')
+    assert.deepEqual(reports.map(report => Object.keys(report).sort()), [['matchId', 'type']])
+    assert.deepEqual(sent.filter(text => /graphics|paused/i.test(text)), [])
+    assert.equal((await seen(host))[1], 0, 'a host who launches is never asked again')
   },
 
   async interruption({ create }) {

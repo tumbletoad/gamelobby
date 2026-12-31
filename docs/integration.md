@@ -31,6 +31,10 @@ For a percentage, declare `{ "id": "accuracy", "label": "Accuracy", "format": "p
 
 [Build validation](../scripts/manifest.ts) checks the schema, uniqueness, reserved IDs, defaults, ranges and keys. The service validates incoming changes again. Switching maps resets map settings and assigns teams. Switching games also resets the game and player fields to their defaults.
 
+### Name the team score
+
+Players and their team can earn points in different ways. If a team scores by winning rounds, put `"teamScoreLabel": "Rounds won"` on the map. The lobby can show **Rounds won 2** for one team alongside a player's 15 points. Keep the label short. Omit it for individual play. The game still sends a number per team in `teamScores`.
+
 ### Warn about unequal teams
 
 If a map plays best with equal sides, add `"teamBalance": { "target": "equal" }` to that map. The lobby can warn the party before launch. The warning itself leaves the host free to start. Leave out this field for individual or intentionally asymmetric play.
@@ -193,6 +197,12 @@ The package provides TypeScript source. Use a bundler that resolves [package imp
 4. The service creates a worker for this match and loads the game's host module. The lobby signals `onStart` when the simulation is ready. Begin accepting input then. Request pointer lock and resume audio on a user gesture. Releasing the pointer makes the common match controls available again.
 5. Send commands with `session.send(bytes)`. Only the host simulation can publish game state. Incoming `onMessage(sender, bytes)` identifies it as `'server'`. The lobby owns the network connection, including short interruptions.
 6. The simulation publishes the result. GameLobby removes the frame, stops the worker and shows the scores in the same party. Rematching creates another match ID. After the start, `session.failed()` or an uncaught script error closes the affected frame. That player can still see the result and everyone else can finish. Ending the whole round early returns the party without inventing a winner.
+
+### Report a graphics failure
+
+If a graphics device or context is lost and the game cannot recover, release held inputs and call `session.failed('graphics')`. A failure received by the host while the party is loading returns everyone to the lobby. Once play starts, the others can finish and the affected player can stay for the result. GameLobby waits for the affected player’s permission before opening another game in this tab or desktop window. The pause survives a reload if the browser allows session storage. The reason remains local. Keep driver messages and other diagnostics out of the call. For other fatal failures, including a missing capability, use `session.failed()`.
+
+If the party is still loading, everyone returns to the party with the same players and settings. If play has started, the other players can finish. In either case the game has no further work to do in that frame.
 
 ### Report preparation
 

@@ -51,6 +51,7 @@ export function validateGame(source: unknown): GameDefinition {
     if (stats.length > statLimit) throw new Error(`Game and map share a limit of ${statLimit} stats for ${map.id}`)
     distinct('stat', stats)
     distinct('team', map.teams)
+    if (map.teamScoreLabel && !map.teams.length) throw new Error(`teamScoreLabel requires a team on ${map.id}`)
     if (map.fill) {
       if (map.teams.length) throw new Error(`Map fill needs individual play on ${map.id}. Use teamBalance.fill for teams.`)
       if (!playerCount(source.settings.find(setting => setting.id === map.fill))) {

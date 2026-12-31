@@ -45,6 +45,25 @@ test('individual fill names a single game setting for the total number of player
   assert.throws(() => validateGame(game), /fill/)
 })
 
+test('only a map with a team score can name its unit', () => {
+  const game = definition()
+  const [solo, team] = game.maps
+  team.teamScoreLabel = 'Rounds won'
+  assert.equal(validateGame(game).maps[1].teamScoreLabel, 'Rounds won')
+  // A co-operative map can put everyone on one side.
+  team.teams.length = 1
+  assert.equal(validateGame(game), game)
+  solo.teamScoreLabel = 'Rounds won'
+  assert.throws(() => validateGame(game), /teamScoreLabel/)
+  delete solo.teamScoreLabel
+  for (const value of [false, null, 2, {}, '', '  ', 'a\n', 'x\u202ey', 'a'.repeat(81)]) {
+    Object.assign(team, { teamScoreLabel: value })
+    assert.throws(() => validateGame(game), /teamScoreLabel/)
+  }
+  team.teamScoreLabel = 'a'.repeat(80)
+  assert.equal(validateGame(game), game)
+})
+
 test('teamBalance applies only to maps that want equal teams', () => {
   const game = definition()
   const map = game.maps[0]

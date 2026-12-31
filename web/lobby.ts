@@ -43,7 +43,11 @@ export interface State {
   /** Goes up whenever the stored game files change, in this window or another. */
   files: number
   /** The game stopped here while the round goes on for the others. */
-  interrupted: boolean
+  interrupted: LoadFailure | null
+  /** The game that reported a graphics problem here. Until the player agrees, no other one starts in this tab or window. */
+  paused: string
+  /** The party waits with a round that has not begun here, because games are paused. */
+  held: boolean
   desktop: DesktopBridge | null
   sharing: Sharing | null
   /** The subnet the host chose for the invitation, on a computer with several networks. Its address can change. */
@@ -82,6 +86,15 @@ const isCutOff = (hash: string, guest: boolean) => guest ? /^#guest\b/.test(hash
 /** A round cannot be joined again, so the browser asks before a stray reload or Back leaves it. */
 const askToStay = (event: BeforeUnloadEvent) => event.preventDefault()
 
+const pauseKey = 'gamelobby-paused'
+/** Belongs to one tab or window. Survives a reload, also one after the browser itself gave up. Without storage it lasts as long as the page. */
+function readPause(): string {
+  try { return sessionStorage.getItem(pauseKey) ?? '' } catch { return '' }
+}
+function keepPause(gameId: string) {
+  try { gameId ? sessionStorage.setItem(pauseKey, gameId) : sessionStorage.removeItem(pauseKey) } catch { /* The page still knows. */ }
+}
+
 /** Long enough for the host to answer. After that its word counts. */
 const editWindow = 2000
 const reloadWindow = 5000
@@ -110,6 +123,8 @@ export class Lobby {
   private played = ''
   /** Why the last launch did not load here. It stays on this device. */
   private failure: LoadFailure | null = null
+  /** This player pressed Launch and the party has not answered. After a lost connection its next word settles it. */
+  private launching: 'no' | 'sent' | 'unsettled' = 'no'
   private download?: AbortController
   /** The player saw that this browser keeps nothing. Forgotten as soon as it keeps something. */
   private warned = false
@@ -130,7 +145,7 @@ export class Lobby {
     if (guest && location.hash || broken) history.replaceState(null, '', location.pathname)
     this.state = {
       catalog, page: 'games', profile: loadProfile(), rounds: loadRounds(), recording: keepsHistory(), unsaved: false, link: 'offline', room: null, selfId: '', invited,
-      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : '', progress: 0, preparation: null, saving: null, cores: [], ready: '', files: 0, interrupted: false, desktop, sharing: null, network: '', internet: null, created: false, guest, elsewhere: ''
+      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : '', progress: 0, preparation: null, saving: null, cores: [], ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', internet: null, created: false, guest, elsewhere: ''
     }
     window.addEventListener('hashchange', () => {
       const { room } = this.state
@@ -447,6 +462,7 @@ export class Lobby {
       onReconnecting: () => {
         // Nothing reaches the host now, and what was on its way may be lost.
         this.synced = false
+        if (this.launching === 'sent') this.launching = 'unsettled'
         this.revert()
         this.set({ link: 'reconnecting' })
       },
@@ -464,6 +480,7 @@ export class Lobby {
   private receive(event: Event) {
     if (event.type === 'data') return this.frame?.deliver(event)
     if (event.type === 'error') {
+      this.launching = 'no'
       if (!this.state.room) return this.end(entryProblems[event.code] ?? event.message)
       if (event.code === 'removed') return this.end(event.message)
       if (event.code === 'bad-name') this.remember({ name: this.self()?.name ?? '' })
@@ -483,7 +500,7 @@ export class Lobby {
     this.set({ selfId })
     this.set({
       room: this.edited(room), link: 'online', invited: '', guest: guest && { ...guest, used: true }, inviteUrl: this.inviteUrl(room.code),
-      problem: before?.phase === 'loading' && !playing && this.failure && before.mapId === room.mapId && before.gameId === room.gameId ? this.whyUnable(before.gameId, this.failure)
+      problem: before?.phase === 'loading' && !playing && this.failure && this.failure !== 'graphics' && before.mapId === room.mapId && before.gameId === room.gameId ? this.whyUnable(before.gameId, this.failure)
         : entered || before.phase !== room.phase ? '' : this.state.problem,
       ...(entered || (playing && before.phase === 'lobby') ? { page: 'party' as const } : {})
     })
@@ -495,7 +512,7 @@ export class Lobby {
 
   /** A host who chose another map while this device was away has moved on, and so does the advice.
    *  The room only says who could not start. This player needs to know what to do about it. */
-  private whyUnable(gameId: string, reason: LoadFailure): string {
+  private whyUnable(gameId: string, reason: Exclude<LoadFailure, 'graphics'>): string {
     const { catalog, desktop } = this.state
     return loadAdvice(findGame(catalog, gameId)?.name ?? 'The game', reason, !!desktop)
   }
@@ -530,7 +547,12 @@ export class Lobby {
   private follow(room: Room, selfId: string) {
     const match = room.phase === 'lobby' ? null : room.match
     if (this.frame && this.frame.matchId !== match?.id) this.closeGame()
-    if (match && !this.frame) {
+    // The host who launched wants to play. A launch that was refused or never arrived says nothing.
+    if (match?.hostId === selfId && this.launching !== 'no' && this.state.paused) this.allow()
+    if (match || this.launching === 'unsettled') this.launching = 'no'
+    const held = !!match && !this.frame && !!this.state.paused
+    if (held !== this.state.held) this.set({ held })
+    if (match && !this.frame && !held) {
       this.set({ progress: 0, preparation: null })
       this.failure = null
       this.state.desktop?.setPlaying(true, this.state.profile.fullscreen)
@@ -540,11 +562,15 @@ export class Lobby {
         title: findMap(this.state.catalog, match)?.name,
         onProgress: progress => this.set({ progress }),
         onPreparation: preparation => this.set({ preparation }),
-        onLoadFailure: reason => { this.failure = reason },
+        onLoadFailure: reason => {
+          this.failure = reason
+          if (reason === 'graphics') this.pause(match.gameId)
+        },
         // The frame stays known, so the same round does not start here again.
-        onInterrupted: () => {
+        onInterrupted: reason => {
           this.state.desktop?.setPlaying(false, false)
-          this.set({ interrupted: true })
+          this.set({ interrupted: reason })
+          if (reason === 'graphics') this.pause(match.gameId)
         }
       })
     }
@@ -554,9 +580,31 @@ export class Lobby {
     }
   }
 
+  /** Only this device knows. In the party it looks like a player who is still loading, or who could not. */
+  private pause(gameId: string) {
+    keepPause(gameId)
+    this.set({ paused: gameId })
+  }
+
+  /** The player lets games start here again, also the one the party is waiting with. */
+  readonly resume = () => {
+    this.allow()
+    if (this.confirmed) this.follow(this.confirmed, this.state.selfId)
+  }
+
+  private allow() {
+    keepPause('')
+    this.set({ paused: '' })
+  }
+
+  readonly launch = () => {
+    this.launching = 'sent'
+    this.send({ type: 'launch' })
+  }
+
   private closeGame() {
     window.removeEventListener('beforeunload', askToStay)
-    if (this.state.interrupted) this.set({ interrupted: false })
+    if (this.state.interrupted) this.set({ interrupted: null })
     this.frame?.dispose()
     this.frame = undefined
     this.state.desktop?.setPlaying(false, false)
@@ -569,6 +617,7 @@ export class Lobby {
 
   private end(problem: string) {
     this.attempt++
+    this.launching = 'no'
     this.connection = undefined
     this.confirmed = null
     this.played = ''
@@ -580,7 +629,7 @@ export class Lobby {
     // Keep a failed invitation in view so the player can try it again.
     const code = problem ? codeIn(location.hash) : ''
     if (!code) history.replaceState(null, '', location.pathname)
-    this.set({ link: 'offline', room: null, selfId: '', invited: code, page: 'games', network: '', problem })
+    this.set({ link: 'offline', room: null, held: false, selfId: '', invited: code, page: 'games', network: '', problem })
   }
 
   private setSharingState(sharing: Sharing) {

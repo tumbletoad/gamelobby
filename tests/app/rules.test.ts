@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Room } from '../../shared/protocol'
 import type { Game } from '../../sdk/index'
-import { company, loadAdvice, stagePercent, stageText, unevenTeams, type GameMap } from '../../web/rules'
+import { company, loadAdvice, pausedAdvice, stoppedAdvice, stagePercent, stageText, unevenTeams, type GameMap } from '../../web/rules'
 import { catalog } from './fixtures'
 
 const game = catalog.games[0]!
@@ -65,6 +65,14 @@ test('a game that did not load comes with advice that fits the reason and the de
   assert.equal(say('startup'), 'Arena could not start on this device. Try again, or use another browser.')
   assert.equal(say('startup', true), 'Arena could not start on this device. Try again.')
   for (const reason of ['download', 'verification', 'timeout', 'startup'] as const) assert.doesNotMatch(say(reason), /3D|graphics|driver/)
+})
+
+test('a graphics problem is only what the game reports, and promises no cure', () => {
+  assert.equal(stoppedAdvice('Arena', 'startup'), 'The game stopped on this device. You can stay for the result or leave.')
+  assert.equal(stoppedAdvice('Arena', 'graphics'), 'Arena reports a graphics problem on this device. Wait for the result or leave.')
+  assert.equal(pausedAdvice('Arena', false), 'Games are paused in this tab because Arena reported a graphics problem.')
+  assert.equal(pausedAdvice('Arena', true), 'Games are paused in this window because Arena reported a graphics problem.')
+  for (const words of [stoppedAdvice('Arena', 'graphics'), pausedAdvice('Arena', true)]) assert.doesNotMatch(words, /restart|try again|driver|safe/i)
 })
 
 test('each stage of loading has its own words, and a finished step gives way to the next', () => {

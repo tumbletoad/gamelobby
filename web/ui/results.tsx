@@ -64,8 +64,10 @@ export function Results({ state, result: { match, scores, teamScores, stats, com
           <tbody role="rowgroup" key={team.id}>
             <tr role="row" class="team">
               <th role="rowheader" scope="rowgroup" title={team.name}><i class="swatch" style={{ background: team.color }} />{team.name}</th>
-              {columns.map(column => <td role="cell" key={column.id} />)}
-              <td role="cell"><b>{teamScores[team.id] ?? 0}</b></td>
+              {/* A label needs the room of the empty cells. The narrow layout is no table to a browser, so the width is written out as well. */}
+              {map?.teamScoreLabel
+                ? <td role="cell" colSpan={columns.length + 1} aria-colspan={columns.length + 1}><small>{map.teamScoreLabel} </small><b>{teamScores[team.id] ?? 0}</b></td>
+                : <>{columns.map(column => <td role="cell" key={column.id} />)}<td role="cell"><b>{teamScores[team.id] ?? 0}</b></td></>}
             </tr>
             {ranked.filter(player => player.team === team.id).map(row)}
           </tbody>

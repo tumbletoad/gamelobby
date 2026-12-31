@@ -119,7 +119,7 @@ export function stageText({ step, percent }: LoadingStage, fetching = false): st
 export const stagePercent = ({ percent }: LoadingStage) => percent == null || percent === 100 ? '' : `${percent}%`
 
 /** What the player whose game did not load can do. Only what is known, never a guess about the device. */
-export function loadAdvice(name: string, reason: LoadFailure, desktop: boolean): string {
+export function loadAdvice(name: string, reason: Exclude<LoadFailure, 'graphics'>, desktop: boolean): string {
   switch (reason) {
     // The app reads every game from its own folder, also in a friend's party.
     case 'download': return `${name} did not finish downloading. ${desktop ? 'Restart GameLobby' : 'Check your connection'} and try again.`
@@ -129,6 +129,15 @@ export function loadAdvice(name: string, reason: LoadFailure, desktop: boolean):
     case 'startup': return `${name} could not start on this device. Try again${desktop ? '.' : ', or use another browser.'}`
   }
 }
+
+/** For a player whose game stopped while the round goes on for the others. */
+export const stoppedAdvice = (name: string, reason: LoadFailure) => reason === 'graphics'
+  ? `${name} reports a graphics problem on this device. Wait for the result or leave.`
+  : 'The game stopped on this device. You can stay for the result or leave.'
+
+/** The game says so and GameLobby cannot check it, so it only keeps the next game from starting here by itself.
+ *  Another tab or the app next to it does not share the pause. */
+export const pausedAdvice = (name: string, desktop: boolean) => `Games are paused in this ${desktop ? 'window' : 'tab'} because ${name} reported a graphics problem.`
 
 // Codes leave out the characters people confuse when they read one aloud.
 const codeShape = /^[A-HJ-NP-Z2-9]{8}$/

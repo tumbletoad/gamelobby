@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { Script } from 'node:vm'
 import { build } from 'esbuild'
 import ts from 'typescript'
@@ -20,6 +20,8 @@ test('strict games can import the SDK without the lobby compiler settings or a D
       document.title = session.match.gameId + protocolVersion
       session.onStart(() => session.send(Uint8Array.of(1)))
       session.progress(0.5)
+      window.addEventListener('error', session.failed)
+      window.addEventListener('webglcontextlost', () => session.failed('graphics'))
       session.ready()
     }
     void play()
@@ -51,26 +53,34 @@ test('strict games can import the SDK without the lobby compiler settings or a D
   assert.match(result.outputFiles[0].text, /gamelobby:connect:2/)
 })
 
-test('measured preparation sends only increasing percentages and stops after ready or failure', async t => {
+// Run the actual browser bundle in an isolated realm with a real MessageChannel.
+async function clientHarness(t: TestContext) {
   const bundle = await build({ entryPoints: ['sdk/index.ts'], platform: 'browser', format: 'iife',
     globalName: 'sdk', bundle: true, write: false })
   const code = new Script(bundle.outputFiles[0].text + '\nsdk.connect()')
+  return (receive: (event: MessageEvent) => void) => {
+    const parent = {
+      postMessage(_hello: string, _origin: string, [port]: MessagePort[]) {
+        t.after(() => port.close())
+        port.onmessage = receive
+        port.postMessage({ type: 'init', selfId: 'player', match: {}, localSettings: {}, assets: {} })
+      }
+    }
+    return code.runInNewContext({
+      window: {}, parent, document: new EventTarget(), MessageChannel, setTimeout, clearTimeout
+    })
+  }
+}
+
+test('measured preparation sends only increasing percentages and stops after ready or failure', { timeout: 10_000 }, async t => {
+  const open = await clientHarness(t)
   for (const end of ['ready', 'failed', 'complete'] as const) {
     const reports: number[] = []
     let finished!: () => void
     const done = new Promise<void>(resolve => { finished = resolve })
-    const parent = {
-      postMessage(_hello: string, _origin: string, [port]: MessagePort[]) {
-        t.after(() => port.close())
-        port.onmessage = ({ data }) => {
-          if (data.type === 'preparing') reports.push(data.percent)
-          if (data.type === 'data') { port.close(); finished() }
-        }
-        port.postMessage({ type: 'init', selfId: 'player', match: {}, localSettings: {}, assets: {} })
-      }
-    }
-    const session = await code.runInNewContext({
-      window: {}, parent, document: new EventTarget(), MessageChannel, setTimeout, clearTimeout
+    const session = await open(({ data }) => {
+      if (data.type === 'preparing') reports.push(data.percent)
+      if (data.type === 'data') finished()
     })
     for (const fraction of [null, '0', NaN, -1, 0, 0, 0.29, 0.2999, 0.3, 0.2, 0.3, 1.1, Infinity, 0.99999]) {
       session.progress(fraction)
@@ -82,5 +92,17 @@ test('measured preparation sends only increasing percentages and stops after rea
     session.send(Uint8Array.of(1))
     await done
     assert.deepEqual(reports, end === 'complete' ? [0, 29, 30, 99, 100] : [0, 29, 30, 99])
+  }
+})
+
+test('only the graphics category reaches the local frame, never a callback argument', { timeout: 10_000 }, async t => {
+  const open = await clientHarness(t)
+  const entries = [undefined, 'graphics', 'Graphics', 'timeout', new Error('device detail'), { unsafe() {} }]
+  for (const reason of entries) {
+    let resolve!: (value: unknown) => void
+    const result = new Promise<unknown>(done => { resolve = done })
+    const session = await open(event => resolve(event.data))
+    session.failed(reason)
+    assert.deepEqual(await result, reason === 'graphics' ? { type: 'failed', reason } : { type: 'failed' })
   }
 })

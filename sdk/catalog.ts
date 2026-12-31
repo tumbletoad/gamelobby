@@ -33,6 +33,8 @@ export interface MapDefinition {
   maxPlayers: number
   /** Empty for individual play. */
   teams: Team[]
+  /** Unit for the team's total, such as "Rounds won". Players have their own scores. */
+  teamScoreLabel?: string
   /** Individual play only. This game setting gives the desired total including bots. */
   fill?: string
   /** Warn about unequal sides before launch. The optional fill names a game setting for bots. */
