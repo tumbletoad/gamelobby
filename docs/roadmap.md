@@ -16,7 +16,7 @@ Test mixed connections, slow laptops and a host leaving. Aim for under thirty se
 
 Use the [SDK contract](../sdk/README.md) and [local launcher](integration.md#try-your-game-in-a-private-party). An invited creator should be able to check the game, try it from several seats and change games without losing the party. Then test a reviewed build with friends on separate devices. Give authors a way to inspect their own game messages and reproduce disconnects. Allow breaking protocol changes while the games can move together.
 
-Use [Command](https://github.com/tumbletoad/gamelobby-command) to test command ordering, deterministic replay and recovery. Use [Circuit](https://github.com/tumbletoad/gamelobby-circuit) to test steering prediction, item hits and photo finishes. Start each game's implementation separately when there is capacity to playtest it.
+[Command](https://github.com/tumbletoad/gamelobby-command) and [Circuit](https://github.com/tumbletoad/gamelobby-circuit) are early design sketches. A strategy prototype could test command ordering and replay. A racing prototype could test steering prediction and close finishes. Pick the network tests to suit each game once its rules take shape.
 
 A game declares which networking patterns it supports. Document the requirements and limits of real-time host snapshots, ordered commands and independent server authority so a developer or coding assistant can choose. Keep the party and result format common. Extend game statistics by game ID and schema version.
 
