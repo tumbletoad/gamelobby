@@ -2,11 +2,32 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 
-const { firstBuild } = await import(new URL('../../scripts/first-build.mjs', import.meta.url).href)
+const { firstBuild, updateSaved } = await import(new URL('../../scripts/first-build.mjs', import.meta.url).href)
+
+const desktop = join('desktop', 'out', `GameLobby-${process.platform}-${process.arch}`)
+const executable = process.platform === 'win32' ? 'GameLobby.exe' : process.platform === 'darwin'
+  ? 'GameLobby.app/Contents/MacOS/GameLobby' : 'GameLobby'
+const resources = process.platform === 'darwin' ? 'GameLobby.app/Contents/Resources' : 'resources'
+
+const host = 'dist/server.mjs', bundle = join(desktop, resources, 'app.asar')
+
+async function writeOutputs(root: string, version: string, withDesktop: boolean) {
+  await mkdir(join(root, 'dist'))
+  for (const file of ['server.mjs', 'catalog.json', 'routes.json', 'worker.mjs']) {
+    await writeFile(join(root, 'dist', file), version)
+  }
+  if (withDesktop) {
+    await mkdir(join(root, desktop, resources), { recursive: true })
+    if (process.platform === 'darwin') await mkdir(join(root, desktop, 'GameLobby.app/Contents/MacOS'))
+    await writeFile(join(root, desktop, executable), version)
+    await writeFile(join(root, bundle), version)
+  }
+}
 
 test('setup identifies missing or incompatible Arena sources before installing anything', async t => {
   const parent = await realpath(await mkdtemp(join(tmpdir(), 'mixed editions ')))
@@ -30,6 +51,7 @@ test('setup identifies missing or incompatible Arena sources before installing a
   }
   check([], /beside gamelobby/)
   await mkdir(arena)
+  await writeOutputs(app, 'saved', false)
   for (const [source, message] of [
     ['{"id":"arena","protocolVersion":1}', /different editions/],
     ['{"id":"unfinished"', /read game.json/]
@@ -37,6 +59,8 @@ test('setup identifies missing or incompatible Arena sources before installing a
     await writeFile(join(arena, 'game.json'), source)
     check([], message)
     check(['--desktop', '--play'], message)
+    check(['--update'], message)
+    assert.equal(await readFile(join(app, 'dist/server.mjs'), 'utf8'), 'saved')
     assert.deepEqual(await readdir(join(app, '.audit')), [])
   }
 })
@@ -58,10 +82,6 @@ test('a first launch builds in isolation and publishes only the requested output
   await mkdir(join(arena, 'parties'))
   await mkdir(join(parent, 'unrelated'))
   await symlink(join(parent, 'unrelated'), join(arena, 'linked'), 'junction')
-  const desktop = join('desktop', 'out', `GameLobby-${process.platform}-${process.arch}`)
-  const executable = process.platform === 'win32' ? 'GameLobby.exe' : process.platform === 'darwin'
-    ? 'GameLobby.app/Contents/MacOS/GameLobby' : 'GameLobby'
-  const resources = process.platform === 'darwin' ? 'GameLobby.app/Contents/Resources' : 'resources'
   async function build(a: string, b: string) {
     for (const project of [a, b]) {
       assert.equal(await readFile(join(project, 'package.json'), 'utf8'), '{}')
@@ -72,13 +92,7 @@ test('a first launch builds in isolation and publishes only the requested output
     assert.equal(existsSync(join(a, 'parties')), false)
     assert.equal(existsSync(join(b, 'parties')), true)
     assert.equal(existsSync(join(b, 'linked')), false)
-    await mkdir(join(a, desktop, resources), { recursive: true })
-    if (process.platform === 'darwin') await mkdir(join(a, desktop, 'GameLobby.app/Contents/MacOS'))
-    await writeFile(join(a, desktop, executable), 'ready')
-    await writeFile(join(a, desktop, resources, 'app.asar'), 'ready')
-    await mkdir(join(a, 'dist'))
-    await writeFile(join(a, 'dist/server.mjs'), 'ready')
-    for (const file of ['catalog.json', 'routes.json', 'worker.mjs']) await writeFile(join(a, 'dist', file), '{}')
+    await writeOutputs(a, 'ready', true)
   }
   await assert.rejects(firstBuild(app, arena, false, async (a: string, b: string) => {
     await build(a, b)
@@ -133,4 +147,111 @@ test('a checkout builds from the commit even when a file is being edited', {
   })
   assert.equal(await readFile(join(app, 'dist/server.mjs'), 'utf8'), 'first')
   assert.equal(await readFile(join(arena, 'game.json'), 'utf8'), 'edit in progress')
+})
+
+async function savedCopies(t: TestContext) {
+  const parent = await realpath(await mkdtemp(join(tmpdir(), 'saved games ')))
+  t.after(() => rm(parent, { recursive: true, force: true, maxRetries: 3 }))
+  const app = join(parent, 'gamelobby'), arena = join(parent, 'gamelobby-arena')
+  await mkdir(app)
+  await mkdir(arena)
+  for (const project of [app, arena]) {
+    await mkdir(join(project, 'node_modules'))
+    await writeFile(join(project, 'node_modules/tool'), 'open')
+  }
+  const read = (file: string) => readFile(join(app, file), 'utf8')
+  const refresh = (withDesktop: boolean) => async (root: string, game: string, packageApp: boolean) => {
+    assert.equal(packageApp, withDesktop)
+    assert.notEqual(root, app)
+    assert.notEqual(game, arena)
+    for (const project of [root, game]) assert.equal(existsSync(join(project, 'node_modules')), false)
+    await writeOutputs(root, 'new', packageApp)
+  }
+  return { app, arena, read, refresh }
+}
+
+test('update replaces only the saved copies and keeps their predecessors', async t => {
+  const { app, arena, read, refresh } = await savedCopies(t)
+  const unexpected = () => assert.fail('Unexpected build')
+  await assert.rejects(updateSaved(app, arena, unexpected), /no saved/i)
+  await writeOutputs(app, 'one', false)
+  await updateSaved(app, arena, refresh(false))
+  assert.equal(await read(host), 'new')
+  assert.equal(existsSync(join(app, desktop)), false)
+  await firstBuild(app, arena, true, refresh(true))
+  await writeFile(join(app, host), 'two')
+  await writeFile(join(app, bundle), 'three')
+  await updateSaved(app, arena, refresh(true))
+  assert.deepEqual(await Promise.all([read(host), read(bundle)]), ['new', 'new'])
+  const backups = await readdir(join(app, '.audit'))
+  assert.equal(backups.length, 2)
+  const older = await Promise.all(backups.map(dir => read(join('.audit', dir, host))))
+  assert.deepEqual([...older].sort(), ['one', 'two'])
+  assert.equal(await read(join('.audit', backups[older.indexOf('two')], bundle)), 'three')
+  for (const project of [app, arena]) {
+    assert.equal(await readFile(join(project, 'node_modules/tool'), 'utf8'), 'open')
+  }
+})
+
+test('update validates both outputs before swapping and rolls back a failed move', async t => {
+  const { app, arena, read, refresh } = await savedCopies(t)
+  await writeOutputs(app, 'old', true)
+  const unchanged = async () => assert.deepEqual(await Promise.all([read(host), read(bundle)]), ['old', 'old'])
+  await assert.rejects(updateSaved(app, arena, async () => { throw new Error('test failed') }), /test failed/)
+  await unchanged()
+  await assert.rejects(updateSaved(app, arena, (root: string) => writeOutputs(root, 'new', false)), /missing build/i)
+  await unchanged()
+  const rename = fs.rename
+  let published = 0
+  t.mock.method(fs, 'rename', async (from: string, to: string) => {
+    if ((to === join(app, 'dist') || to === join(app, desktop)) && ++published === 2) {
+      throw new Error('second move blocked')
+    }
+    return rename(from, to)
+  })
+  await assert.rejects(updateSaved(app, arena, refresh(true)), /second move blocked/)
+  assert.ok(published >= 2)
+  await unchanged()
+})
+
+test('update leaves an incomplete folder or a link to another installation in place', async t => {
+  const { app, arena, read } = await savedCopies(t)
+  const unexpected = () => assert.fail('Unexpected build')
+  await writeOutputs(app, 'old', false)
+  await mkdir(join(app, desktop), { recursive: true })
+  await assert.rejects(updateSaved(app, arena, unexpected), /incomplete/i)
+  assert.equal(await read(host), 'old')
+  await rm(join(app, desktop), { recursive: true })
+  const other = join(arena, 'other')
+  await mkdir(other)
+  await symlink(other, join(app, desktop), 'junction')
+  await assert.rejects(updateSaved(app, arena, unexpected), /local|link/i)
+  assert.deepEqual(await readdir(other), [])
+  assert.equal(await read(host), 'old')
+})
+
+test('an app-only update respects another installer and leaves the LAN host uninstalled', async t => {
+  const { app, arena, read, refresh } = await savedCopies(t)
+  await firstBuild(app, arena, true, refresh(true))
+  await writeFile(join(app, bundle), 'old')
+  await mkdir(join(app, '.audit', 'saving'))
+  await assert.rejects(updateSaved(app, arena, refresh(true)), /another setup/i)
+  assert.equal(await read(bundle), 'old')
+  await fs.rmdir(join(app, '.audit', 'saving'))
+  await updateSaved(app, arena, refresh(true))
+  await firstBuild(app, arena, true, () => assert.fail('Unexpected rebuild'))
+  assert.equal(await read(bundle), 'new')
+  assert.equal(existsSync(join(app, 'dist')), false)
+})
+
+test('another architecture cannot silently keep launching a stale Windows build', {
+  skip: process.platform !== 'win32'
+}, async t => {
+  const { app, arena, read } = await savedCopies(t)
+  const other = process.arch === 'arm64' ? 'x64' : 'arm64'
+  await writeOutputs(app, 'old', true)
+  await mkdir(join(app, 'desktop', 'out', 'GameLobby-win32-' + other))
+  await assert.rejects(updateSaved(app, arena, () => assert.fail('Unexpected build')), /other Windows build/)
+  assert.equal(await read(host), 'old')
+  assert.equal(await read(bundle), 'old')
 })

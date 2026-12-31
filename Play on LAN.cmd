@@ -2,6 +2,7 @@
 setlocal DisableDelayedExpansion
 cd /d "%~dp0" || goto failed
 for %%F in (server.mjs catalog.json routes.json worker.mjs) do if not exist "dist\%%F" goto build
+echo Starting the saved host. After a source change, use Update GameLobby.cmd.
 goto serve
 
 :build

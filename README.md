@@ -45,6 +45,10 @@ You can also download the [GameLobby ZIP](https://github.com/tumbletoad/gamelobb
 
 On Windows, open the `gamelobby` folder and double-click **GameLobby.cmd** for the app or **Play on LAN.cmd** for a browser host. Each shortcut builds its first copy in a temporary folder. It uses the checked-out commits or the extracted files and leaves your development dependencies alone. Later launches open the saved build.
 
+**To update a saved build**, close the app and stop the LAN host with Ctrl+C. Get the latest commits in both checkouts. Double-click **Update GameLobby.cmd** or run `npm run update:play` in `gamelobby/`. This rebuilds whichever copies you have from both local commits, keeps the old ones in `.audit/previous-*` and leaves your development dependencies alone.
+
+If you use ZIPs, extract both into fresh sibling folders and use the normal play shortcuts there.
+
 For development, close tools using these dependencies before running setup. It reinstalls locked dependencies with `npm ci`, tests both projects, builds Arena and packages the lobby.
 
 ```sh

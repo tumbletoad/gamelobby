@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
-import { firstBuild } from './first-build.mjs'
+import { firstBuild, updateSaved } from './first-build.mjs'
 
 const npm = process.env.npm_execpath
 const withDesktop = process.argv.includes('--desktop')
@@ -32,14 +32,14 @@ async function run(cwd, ...args) {
   if (code !== 0) throw new Error(`npm ${args.join(' ')} failed in ${cwd}`)
 }
 
-async function build(app, game) {
+async function build(app, game, desktopBuild) {
   checkEdition(app, game)
   for (const project of [game, app]) {
     await run(project, 'ci', '--no-fund', '--no-audit')
     await run(project, 'test')
     await run(project, 'run', 'build')
   }
-  if (withDesktop) {
+  if (desktopBuild) {
     const desktop = join(app, 'desktop')
     await run(desktop, 'ci', '--no-fund', '--no-audit')
     await run(desktop, 'run', 'package')
@@ -48,8 +48,9 @@ async function build(app, game) {
 
 try {
   if (!existsSync(arena)) throw new Error('GameLobby needs a folder named gamelobby-arena beside gamelobby. ' + guide)
-  if (process.argv.includes('--play')) await firstBuild(lobby, arena, withDesktop, build)
-  else await build(lobby, arena)
+  if (process.argv.includes('--update')) await updateSaved(lobby, arena, build)
+  else if (process.argv.includes('--play')) await firstBuild(lobby, arena, withDesktop, build)
+  else await build(lobby, arena, withDesktop)
 } catch (error) {
   console.error(error.message)
   process.exitCode = 1

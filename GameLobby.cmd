@@ -2,7 +2,10 @@
 setlocal DisableDelayedExpansion
 cd /d "%~dp0" || goto failed
 call :find_app
-if defined app goto play
+if defined app (
+  echo Opening the saved app. After a source change, use Update GameLobby.cmd.
+  goto play
+)
 
 echo Building the desktop app for the first time. This can take a few minutes.
 call npm run setup:desktop -- --play

@@ -14,7 +14,9 @@ Do not collect request bodies, headers, raw WebSocket frames, player data or cli
 
 ## Prepare a matching release
 
-Use the project's supported Node version, at least 22.19. From the GameLobby root, use `npm run build` for the reviewed games, then `npm run package:relay` for that same build. The second command prints the full catalog revision and creates a fresh directory under `relay/out/`. The desktop must use that exact release. A separate rebuild can change the revision.
+[Get both source folders](../README.md#build-from-source). For Arena, run `npm run setup:desktop` in the GameLobby root, then `npm run package:relay` there without rebuilding. Setup installs the development dependencies, builds Arena and the lobby, and packages the desktop. The Windows play shortcuts install dependencies only in a temporary directory.
+
+`npm run package:relay` prints the full catalog revision and creates a fresh directory under `relay/out/`. Use the desktop packaged from the same `dist/`. A separate rebuild can change the revision.
 
 The operator needs only the new directory, containing `relay.mjs`, `catalog.json`, `routes.json` and `site/`. Keep its contents together and read-only while running. The host, worker and game authority modules stay on the desktop. Never point a general static server at a build directory.
 

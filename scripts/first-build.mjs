@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, lstatSync, statSync } from 'node:fs'
-import { cp, mkdir, mkdtemp, readdir, realpath, rename, rm } from 'node:fs/promises'
+import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs'
+import fs, { cp, mkdir, mkdtemp, readdir, realpath, rm, rmdir } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 
@@ -31,38 +31,87 @@ async function snapshot(source, target, excludeParties = false) {
   }
 }
 
-// Another launch may have finished first. Use its complete copy and never
-// replace a directory that is already here, even if it is empty.
-function installed(output, desktop) {
-  if (!existsSync(output)) return false
-  const files = !desktop ? ['server.mjs', 'catalog.json', 'routes.json', 'worker.mjs'] : process.platform === 'darwin'
+const desktopPath = join('desktop', 'out', `GameLobby-${process.platform}-${process.arch}`)
+
+function installed(root, relative) {
+  const output = join(root, relative)
+  const info = lstatSync(output, { throwIfNoEntry: false })
+  if (!info) return false
+  if (info.isSymbolicLink() || realpathSync.native(output) !== output) {
+    throw new Error('Expected a local build folder at ' + output)
+  }
+  const files = relative === 'dist' ? ['server.mjs', 'catalog.json', 'routes.json', 'worker.mjs'] : process.platform === 'darwin'
     ? ['GameLobby.app/Contents/MacOS/GameLobby', 'GameLobby.app/Contents/Resources/app.asar']
     : [process.platform === 'win32' ? 'GameLobby.exe' : 'GameLobby', 'resources/app.asar']
   if (files.every(name => statSync(join(output, name), { throwIfNoEntry: false })?.isFile())) return true
   throw new Error('Incomplete existing folder at ' + output + '. Rename it as a backup and launch again.')
 }
 
-async function publish(source, output, desktop) {
-  if (!installed(source, desktop)) throw new Error('Missing build in ' + source)
-  await mkdir(dirname(output), { recursive: true })
-  if (await realpath(dirname(output)) !== dirname(output)) throw new Error('Expected a local output directory')
-  for (let attempt = 0; !installed(output, desktop); attempt++) {
+async function localFolder(path) {
+  const info = lstatSync(path, { throwIfNoEntry: false })
+  if (!info) {
+    await localFolder(dirname(path))
+    await mkdir(path)
+  } else if (info.isSymbolicLink() || !info.isDirectory() || await realpath(path) !== path) {
+    throw new Error('Expected a local output directory at ' + path)
+  }
+}
+
+async function move(from, to) {
+  await localFolder(dirname(to))
+  for (let attempt = 0; ; attempt++) {
+    if (lstatSync(to, { throwIfNoEntry: false })) throw new Error('Refusing to overwrite ' + to)
     try {
-      await rename(source, output)
-      return
+      return await fs.rename(from, to)
     } catch (error) {
       // A file scanner can briefly hold the new executable open on Windows.
-      if (installed(output, desktop)) return
       if (attempt >= 16 || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code)) throw error
       await wait(250)
     }
   }
 }
 
-export async function firstBuild(lobby, arena, desktop, build) {
-  const relative = desktop ? join('desktop', 'out', `GameLobby-${process.platform}-${process.arch}`) : 'dist'
-  const output = join(lobby, relative)
-  if (installed(output, desktop)) return
+function saved(lobby) {
+  // The Windows shortcut can also find a copy built by a different Node
+  // architecture. Avoid reporting success while it could still open that copy.
+  if (process.platform === 'win32') {
+    for (const arch of ['x64', 'arm64', 'ia32']) {
+      const other = join(lobby, 'desktop', 'out', 'GameLobby-win32-' + arch)
+      if (arch !== process.arch && lstatSync(other, { throwIfNoEntry: false })) {
+        throw new Error('Move the other Windows build to a backup folder before updating: ' + other)
+      }
+    }
+  }
+  return [desktopPath, 'dist'].filter(path => installed(lobby, path))
+}
+
+async function replace(lobby, app, outputs, audit) {
+  if (saved(lobby).join() !== outputs.join()) throw new Error('Saved builds changed during setup. Try again.')
+  // Keep the old builds outside the temporary tree, including on interruption.
+  const backup = await mkdtemp(join(audit, 'previous-'))
+  console.log('Keeping previous files in ' + backup)
+  const undo = []
+  async function transfer(from, to, path) {
+    const source = join(from, path), target = join(to, path)
+    await move(source, target)
+    undo.push(() => move(target, source))
+  }
+  try {
+    for (const path of outputs) await transfer(lobby, backup, path)
+    for (const path of outputs) await transfer(app, lobby, path)
+  } catch (error) {
+    const errors = []
+    for (const restore of undo.reverse()) {
+      try { await restore() } catch (failure) { errors.push(failure.message) }
+    }
+    if (errors.length) {
+      throw new Error([error.message, ...errors, 'Check the previous files in ' + backup].join('\n'))
+    }
+    throw new Error('Could not update. The previous builds are in place. Close the app and LAN host.\n' + error.message)
+  }
+}
+
+async function stage(lobby, arena, outputs, build, update) {
   const audit = join(lobby, '.audit')
   await mkdir(audit, { recursive: true })
   if (await realpath(audit) !== audit) throw new Error('Expected a local staging directory')
@@ -72,10 +121,40 @@ export async function firstBuild(lobby, arena, desktop, build) {
     const game = join(work, 'gamelobby-arena')
     await snapshot(lobby, app, true)
     await snapshot(arena, game)
-    await build(app, game)
-    await publish(join(app, relative), output, desktop)
-    console.log('Ready in ' + output)
+    await build(app, game, outputs.includes(desktopPath))
+    for (const path of outputs) {
+      if (!installed(app, path)) throw new Error('Missing build in ' + join(app, path))
+    }
+    // Serialize only the short swap so two launches cannot interleave their moves.
+    const lock = join(audit, 'saving')
+    try {
+      await mkdir(lock)
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error
+      throw new Error('Another setup is saving builds. If it stopped, check .audit/previous-* before removing ' + lock)
+    }
+    try {
+      if (update) await replace(lobby, app, outputs, audit)
+      else {
+        const [path] = outputs
+        if (!installed(lobby, path)) await move(join(app, path), join(lobby, path))
+      }
+    } finally {
+      await rmdir(lock)
+    }
+    for (const path of outputs) console.log('Ready in ' + join(lobby, path))
   } finally {
     if (dirname(await realpath(work)) === audit) await rm(work, { recursive: true, force: true, maxRetries: 5 })
   }
+}
+
+export async function firstBuild(lobby, arena, desktop, build) {
+  const path = desktop ? desktopPath : 'dist'
+  if (!installed(lobby, path)) await stage(lobby, arena, [path], build, false)
+}
+
+export async function updateSaved(lobby, arena, build) {
+  const outputs = saved(lobby)
+  if (!outputs.length) throw new Error('No saved copy for this computer. Use a play shortcut first.')
+  await stage(lobby, arena, outputs, build, true)
 }

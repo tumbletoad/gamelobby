@@ -9,6 +9,7 @@
   "scripts": {
     "setup": "node scripts/check.mjs",
     "setup:desktop": "node scripts/check.mjs --desktop",
+    "update:play": "node scripts/check.mjs --update",
     "check": "tsc --noEmit",
     "create:game": "node --import tsx scripts/create-game.mjs",
     "check:game": "node --import tsx scripts/check-game.mjs",

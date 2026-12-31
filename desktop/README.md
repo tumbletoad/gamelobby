@@ -6,7 +6,9 @@ An Electron window around the lobby. It runs the lobby server on the player's ow
 
 Start with [Build from source](../README.md#build-from-source). It names the tools you need and puts Arena's checkout beside this one. With both in place, `npm run setup:desktop` in the repository root tests and builds the two projects and packages this app.
 
-Once the root has a build, work from here:
+For a quick update on Windows, follow [the play shortcut instructions](../README.md#build-from-source). The shortcuts build in a temporary directory, so a fresh checkout still needs its development dependencies.
+
+For development, run `npm run setup` or `npm run setup:desktop` at the root before these commands. The packaging tools need the root dependencies as well as `dist/`.
 
 ```sh
 cd desktop
