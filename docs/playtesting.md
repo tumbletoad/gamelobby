@@ -36,11 +36,23 @@ Omit `--expect-timer` for the standard package. Repeat with `--internet` to chec
 | Interrupt one connection briefly during play. | The guest recovers the same seat. No second avatar appears. The host can keep playing. |
 | Finish the match and choose Rematch. | Players agree on winner, scores and team totals. The lobby keeps the same party. With storage available, the browser fetches no package files on rematch. |
 | Change to Heliostat. Play to the end. | The lobby replaces team choices and pump rules with individual scoring. Only the new map downloads. Watch a contested beam and check that scores change as the rules describe. |
-| Open History. Turn recording off, play again and clear the game files. | Completed rounds appear once. The opt-out sticks. Clearing downloads leaves settings and past results intact. |
+| In a fresh browser profile, play a round. Turn off recording in History, reload, play again and clear the game files. | Only the first result appears. Clearing downloads leaves settings and past results intact. |
+| In a fresh desktop profile, play once, turn on recording in History, then play again. Restart the app on another port. | Only the second result appears. The name, key bindings and recording choice survive the restart. |
+| Turn off recording and clear history in the desktop app. Restart on the original port. | No old rounds return. Current settings stay in place and recording stays off. |
 
 In another run, change maps during the download. The old map should stop, leaving verified files intact. The game core should finish without repeating a request. Leaving the party or choosing Cancel should stop that transfer. The browser should show how much of the new choice is missing and wait for **Download now** or **Launch**. Try the core-only download in Settings too. It should leave only the selected map to fetch.
 
 Repeat with different players hosting. Try solo practice, an odd number of players and a full room. Try keyboard-only lobby navigation, dark appearance, a narrow window and 200% zoom. Ask a first-time player to describe the objective, the team of the nearest player and why the last death happened before explaining any of them.
+
+### Check a graphics failure safely
+
+On a working test machine, run `npm run test:app -- --only=graphics`. The [test game](../tests/packages/fixture.ts) reports a simulated graphics failure through the SDK. It never needs a real driver timeout.
+
+- During loading, everyone returns to the party. Only the affected player sees the graphics warning.
+- During play, the others keep playing. The affected player can stay for the result or leave.
+- On the next launch, the affected guest must agree before the game opens. Check that nobody else receives device details.
+
+If a display actually freezes or a driver resets, stop testing on that machine. Record the time and time zone, build, map, client, rendering API and which other graphics jobs were active. Keep system logs private. Check for other reports with the same timestamp or dump name before counting incidents.
 
 ### Optional private relay
 

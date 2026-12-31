@@ -1,6 +1,10 @@
 # Private playtest boundaries
 
-Only run builds you and your friends trust. Anyone who can reach a direct host can create a room. A link is an invitation, and anyone you forward it to can try to join. Use a nickname. The service keeps parties and scores in memory. The app can remember your name, settings and verified game files locally. The local **History** page records your last 50 completed rounds by default. You can turn off recording or clear those results.
+Only run builds you and your friends trust. Anyone who can reach a direct host can create a room. A link is an invitation, and anyone you forward it to can try to join. Use a nickname. The service keeps parties and scores in memory. GameLobby can save your name, preferences and verified game files on this device.
+
+**History** can keep up to 50 completed rounds locally. In the desktop app, turn on **Keep a history** to save future results. This starts off even if a previous version saved rounds automatically. In a browser, recording starts on and each site keeps its own history. Turning recording off keeps past results. When results are visible, choose **Clear history** to delete them.
+
+Earlier desktop versions kept data separately for each local port. Old results or settings can appear when the app returns to a port it used before. **Clear history** also removes data left on other ports, including settings the app has yet to import. Your current desktop settings stay in place.
 
 ## Before opening a party
 

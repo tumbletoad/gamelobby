@@ -20,7 +20,9 @@ While your friends gather, select **Download now** in the browser party to save 
 2. To invite friends on the same private network, turn on **Open to your network** in the desktop app and select **Copy link**. The host can choose **Change map**. When the library includes several games, the button reads **Change game or map**. The host sets the match rules. Everyone chooses their own team and preferences.
 3. Select **Launch**. Browsers fetch any missing files for the game and the chosen map. Once everyone is ready, play starts together. For your first solo game keep the default bots.
 4. Click the game to capture the mouse. If your browser refuses, press Enter to use the free mouse controls. Move with WASD, jump with Space, slide with Left Shift, fire with the mouse, use the Ram with E and throw a charge with G. Hold Tab for standings. Press Escape for the lobby bar and **Preferences**. See [Arena's controls](https://github.com/tumbletoad/gamelobby-arena/tree/playtest/second-edition#controls).
-5. After the round, compare scores, choose **Rematch** or pick another map. **History** keeps your last 50 completed rounds on this device. You can turn it off or clear it. **Settings → Downloads** lets you clear game files.
+5. After the round, compare scores, choose **Rematch** or pick another map.
+
+To save results in the desktop app, open **History** and turn on **Keep a history**. In a browser this starts on for each site. You can keep up to 50 completed rounds on this device. **Clear history** removes the results. **Settings → Downloads** clears downloaded game files separately.
 
 Keep the host running. One simulation worker per match handles all players. Party leadership can transfer if a player leaves. If the computer running the service shuts down, its rooms disappear.
 
@@ -52,6 +54,8 @@ Play shortcuts and updates type-check both projects and verify the host, simulat
 **To update a saved build**, close the app and stop the LAN host with Ctrl+C. Get the latest commits in both checkouts. Double-click **Update GameLobby.cmd** or run `npm run update:play` in `gamelobby/`. This rebuilds whichever copies you have from both local commits, keeps the old ones in `.audit/previous-*` and leaves your development dependencies alone.
 
 If you use ZIPs, extract both into fresh sibling folders and use the normal play shortcuts there.
+
+To compare two desktop copies, open **Settings** and check the seven characters after **build**. This is a short version of the ID for the lobby and its game files. The app checks the full ID when joining. If they differ, a friend can still open the invitation in a browser.
 
 For development, close tools using these dependencies before running setup. Setup installs the locked tools and platform binaries without running dependency install scripts. It tests both projects, builds Arena and packages the lobby.
 
