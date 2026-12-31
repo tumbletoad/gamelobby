@@ -50,7 +50,11 @@ export function Results({ state, result: { match, scores, teamScores, stats, com
   const row = (player: Contender) => (
     <tr role="row" key={player.id} class={player.id === state.selfId ? 'self' : ''}>
       <th role="rowheader" scope="row" title={player.name}><div><span>{player.name}</span>{player.bot && <small> bot</small>}</div></th>
-      {columns.map(column => <td role="cell" key={column.id} data-label={column.label}>{statText(stats?.[player.id]?.[column.id] ?? 0, column.format)}</td>)}
+      {columns.map(({ id, label, format }) => {
+        const value = stats?.[player.id]?.[id]
+        return <td role="cell" key={id} data-label={label}>{value === undefined
+          ? <><span aria-hidden="true">–</span><span class="heard">Not reported</span></> : statText(value, format)}</td>
+      })}
       <td role="cell"><b>{scores[player.id] ?? 0}</b></td>
     </tr>
   )

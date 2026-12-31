@@ -989,6 +989,7 @@ img {
 
 /* Still there for a screen reader, which counts the columns. */
 .stacked :is(thead, td:empty),
+.heard,
 .loading > .heard {
   position: absolute;
   width: 1px;

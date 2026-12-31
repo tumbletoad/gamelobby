@@ -31,11 +31,15 @@ export function roundOf(catalog: Catalog, { match, winner, scores, stats, practi
   const game = findGame(catalog, match.gameId)
   const map = findMap(catalog, match)
   if (!self || !game || !map) return null
-  const own = stats?.[selfId]
+  const own = stats?.[selfId] ?? {}
   return {
     at, game: game.name, map: map.name, score: scores[selfId] ?? 0,
     outcome: practice ? 'practice' : winner === null ? 'draw' : winner === selfId || winner === self.team ? 'won' : 'lost',
-    stats: own ? statColumns(game, map).map(({ id, label, format }) => kept({ label, value: own[id] ?? 0, format })) : []
+    // A game may leave out what does not apply, such as the time of someone who never finished. That is no zero.
+    stats: statColumns(game, map).flatMap(({ id, label, format }) => {
+      const value = own[id]
+      return value === undefined ? [] : [kept({ label, value, format })]
+    })
   }
 }
 

@@ -283,6 +283,10 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await heading(guest, 'You win').waitFor()
     await heading(host, 'River wins').waitFor()
     assert.deepEqual(await host.locator('.scores tbody tr').first().locator('th, td').allTextContents(), ['River', '2', '2'])
+    // This game reports nothing about whoever lost. That is no zero.
+    const taps = host.getByRole('row', { name: /Morgan/ }).getByRole('cell', { name: 'Not reported', exact: true })
+    assert.equal(await taps.count(), 1)
+    assert.deepEqual(await taps.locator('span').evaluateAll(parts => parts.map(part => [part.ariaHidden, part.getBoundingClientRect().width > 2])), [['true', true], [null, false]])
     // Each device keeps its own result, and nothing about anyone else.
     const rows = (page: Page) => page.locator('.rounds li')
     for (const [page, outcome, score] of [[host, 'Lost', '0'], [guest, 'Won', '2']] as const) {
@@ -2177,6 +2181,36 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     for (let i = 0; i < 2; i++) await game(host).locator('#tap').click()
     await host.locator('.scores').waitFor()
     assert.deepEqual((await cells())[1], ['Sun', '', '', '4'])
+
+    // One player finished without a time, and one has a real zero. Each number stays in its own column.
+    const context = await browser.newContext()
+    const page = await context.newPage()
+    page.setDefaultTimeout(8000)
+    page.on('pageerror', error => { failed = true; console.error('FAIL  totals', error.message) })
+    await page.routeWebSocket('**/ws*', socket => {
+      const server = socket.connectToServer()
+      server.onMessage(message => {
+        const event = typeof message === 'string' ? JSON.parse(message) : null
+        const result = event?.room?.result
+        if (result) result.stats = Object.fromEntries(result.match.players.map(({ id, name }: { id: string; name: string }) => [id, name === 'Dirk' ? { bonus: 0 } : { taps: 3 }]))
+        socket.send(event ? JSON.stringify(event) : message)
+      })
+    })
+    await page.goto(await host.getByLabel('Invite link').inputValue())
+    await page.getByLabel('Your name').fill('Dirk')
+    await button(page, 'Join party').click()
+    await heading(page, "Bram's party").waitFor()
+    await host.locator('.board').getByRole('radio', { name: 'Players' }).check()
+    await host.locator('.board .name', { hasText: 'Dirk' }).waitFor()
+    await button(host, 'Rematch').click()
+    await Promise.all([playing(host), playing(page)])
+    for (let i = 0; i < 2; i++) await game(host).locator('#tap').click()
+    await page.locator('.scores').waitFor()
+    const own = (name: string) => page.getByRole('row', { name }).getByRole('cell').evaluateAll(cells => cells.map(cell => cell.textContent))
+    assert.deepEqual((await own('Dirk')).slice(0, 2), ['–Not reported', '0'])
+    assert.deepEqual((await own('Bram')).slice(0, 2), ['3', '–Not reported'])
+    await button(page, 'History').click()
+    assert.equal(await page.locator('.rounds li p').innerText(), 'Bonus 0')
   },
 
   /** After a graphics problem no game starts on that device until its player agrees. Nobody else hears why. */

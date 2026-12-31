@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
+import type { Catalog } from '../../sdk/catalog'
 import { validName, type Result } from '../../shared/protocol'
 import { addRound, clearRounds, keepHistory, keepsHistory, loadRounds, roundOf } from '../../web/rounds'
+import { readNotice } from '../../web/network/validate'
 import { statText } from '../../web/rules'
 import { fitName, loadProfile, saveProfile } from '../../web/profile'
 import { catalog } from './fixtures'
@@ -44,7 +46,7 @@ test('tells the outcome from the player\'s side', () => {
 
 test('keeps only the agreed fields', () => {
   assert.deepEqual(seen({ winner: 'ebb' }), { at: 1000, game: 'Arena', map: 'Sluice', outcome: 'won', score: 7,
-    stats: [{ label: 'Kills', value: 7 }, { label: 'Deaths', value: 2 }, { label: 'Damage', value: 0 },
+    stats: [{ label: 'Kills', value: 7 }, { label: 'Deaths', value: 2 },
       { label: 'Accuracy', value: 34, format: 'percent' }, { label: 'Winch turns', value: 4 }] })
 })
 
@@ -73,6 +75,36 @@ test('counts whole characters, also those that take two places', () => {
   // An older version could keep half a character. No host takes that.
   assert.equal(fits('Ada' + half), 'Ada|')
   assert.ok(validName(fitName(('a' + dice).slice(0, 24))[0]))
+})
+
+test('leaves out what the game did not report, and keeps a zero that it did', () => {
+  const kept = (a?: Record<string, number>) => seen({ stats: a ? { a } : {} })!.stats.map(({ label, value }) => [label, value])
+  assert.deepEqual(kept({ kills: 0, accuracy: 0, turns: 0 }), [['Kills', 0], ['Accuracy', 0], ['Winch turns', 0]])
+  assert.deepEqual(kept({ deaths: 2 }), [['Deaths', 2]])
+  assert.deepEqual([kept({}), kept(), seen({ stats: undefined })!.stats], [[], [], []])
+  // A round saved before this keeps the zero it was written with. Nothing can tell what it meant.
+  const old = { ...seen({})!, stats: [{ label: 'Seconds', value: 0 }] }
+  addRound(old)
+  assert.deepEqual(loadRounds(), [old])
+})
+
+test('a gap in the columns of a large party stays a gap', () => {
+  const stat = (id: string) => ({ id, label: id })
+  const { teamScoreLabel: _, ...course } = catalog.games[0]!.maps[0]!
+  const map = { ...course, teams: [], settings: [], stats: [stat('jumps')] }
+  const game = { ...catalog.games[0]!, playerSettings: [], settings: [], stats: [stat('laps'), stat('time')], maps: [map] }
+  const large: Catalog = { protocolVersion: 2, revision: 'large', games: [game] }
+  const [first, second] = ['1', '2'].map(n => '00000000-0000-4000-8000-00000000000' + n) as [string, string]
+  const party = { hostId: first, gameId: game.id, mapId: map.id, gameSettings: [], mapSettings: [],
+    players: [first, second].map((id, n) => ({ id, name: 'Racer ' + n, team: null, settings: [] })) }
+  const room = { ...party, code: 'ABCDEFGH', phase: 'lobby', match: null, scores: {}, teamScores: {}, ready: [], disconnected: [], startedAt: null, note: '',
+    ping: { [first]: null, [second]: null }, result: { match: { ...party, id: second }, scores: { [first]: 3, [second]: 2 }, teamScores: {}, winner: first,
+      stats: { [first]: [3, 74.2, 0], [second]: [2, null, null] } } }
+  const notice = readNotice(large, JSON.stringify({ type: 'columns', selfId: second, room }))
+  assert.ok(notice?.type === 'state')
+  const kept = (id: string) => roundOf(large, notice.room.result!, id, 1)!.stats
+  assert.deepEqual(kept(second), [{ label: 'laps', value: 2 }])
+  assert.deepEqual(kept(first), [{ label: 'laps', value: 3 }, { label: 'time', value: 74.2 }, { label: 'jumps', value: 0 }])
 })
 
 test('keeps a percentage, and rounds from before there were any', () => {
