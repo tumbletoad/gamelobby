@@ -1,4 +1,4 @@
-import type { Catalog, ComputerPlayer, Game, InputMethod, Player, Selection, Setting, Stat } from '../sdk/index'
+import { accepts, type Catalog, type ComputerPlayer, type Game, type InputMethod, type Player, type Selection, type Setting, type Stat } from '../sdk/index'
 import type { LoadingReport, Room } from '../shared/protocol'
 import type { LoadFailure } from './frame'
 
@@ -6,6 +6,28 @@ export { launchBlocker } from '../shared/protocol'
 
 export type GameMap = Game['maps'][number]
 export type Contender = ComputerPlayer & { bot?: true }
+
+export type NumberField = Extract<Setting, { kind: 'number' }>
+
+/** Decimal places, also of a number that is written as 1e-7. */
+function places(value: number): number {
+  const [digits = '', exponent = '0'] = String(value).split('e')
+  return Math.max(0, (digits.split('.')[1] ?? '').length - Number(exponent))
+}
+
+/** The nearest value a setting accepts. Undefined when there is none to be found, so nothing else leaves the page. */
+export function snap(field: NumberField, value: number): number | undefined {
+  const { min, max, step } = field
+  if (value <= min) return min
+  if (value >= max) return max
+  const near = min + Math.round((value - min) / step) * step
+  // Without the noise of a sum like 0.1 + 0.2. JavaScript writes no more than a hundred places.
+  const digits = Math.max(places(min), places(step))
+  const plain = digits > 100 ? near : Number(near.toFixed(digits))
+  // A last step may lie a hair beyond the largest value.
+  if (plain >= max) return max
+  return [plain, near, value].find(number => accepts(field, number))
+}
 
 /** Everyone in a match. Bots score and win, but never hold a seat in the party. */
 export function contenders(players: Player[], bots: ComputerPlayer[] = []): Contender[] {

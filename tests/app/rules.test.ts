@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Room } from '../../shared/protocol'
-import type { Game } from '../../sdk/index'
-import { company, loadAdvice, openingMap, partySizes, pausedAdvice, seatCap, stoppedAdvice, stagePercent, stageText, unevenTeams, type GameMap } from '../../web/rules'
+import { accepts, type Game } from '../../sdk/index'
+import { company, loadAdvice, openingMap, partySizes, pausedAdvice, seatCap, snap, stoppedAdvice, stagePercent, stageText, unevenTeams, type GameMap } from '../../web/rules'
 import { catalog } from './fixtures'
 
 const game = catalog.games[0]!
@@ -206,4 +206,29 @@ test('players who chose their own teams can move first', () => {
 test('without a rule that fills the teams, only people count', () => {
   assert.equal(say([4, 3], { map: humans, bots: 6 }), 'Uneven teams: Ebb 4, Flood 3.')
   assert.equal(say([3, 1], { map: humans, bots: 6 }), 'Uneven teams: Ebb 3, Flood 1. You can join Flood.')
+})
+
+test('a number moves on the steps of its setting, however small they are', () => {
+  type Range = [min: number, max: number, step: number]
+  const field = ([min, max, step]: Range) => ({ id: 'fine', kind: 'number', label: 'Fine', min, max, step, default: min }) as const
+  const fine: Range = [0, 0.000001, 1e-7], raised: Range = [1e-7, 0.000001, 1e-7]
+  for (const [range, wanted, next] of [
+    // An arrow, a value in between, and one beyond either end.
+    [fine, 1e-7 + 1e-7, 2e-7], [fine, 2.6e-7, 3e-7], [fine, 9, 0.000001], [fine, -9, 0], [fine, 9e-7 + 1e-7, 0.000001],
+    [raised, 0, 1e-7], [raised, 1e-7 + 1e-7, 2e-7], [raised, 9, 0.000001],
+    [[0, 1, 0.1], 0.1 + 0.2, 0.3], [[0, 1, 0.1], 0.26, 0.3], [[-3.2e-6, 0, 1.6e-6], -1.7e-6, -1.6e-6], [[352.5, 353, 0.25], 352.6, 352.5],
+    [[1, 9, 2], 4.2, 5], [[0, 0.19999999999999998, 0.1], 0.19, 0.19999999999999998], [[0, 1e-150, 1e-151], 2.2e-151, 2e-151]
+  ] as const) {
+    assert.ok(accepts(field(range as Range), range[1]), `${range} is a range a game can have`)
+    assert.equal(snap(field(range as Range), wanted), next, `${wanted} in ${range}`)
+    assert.ok(accepts(field(range as Range), next))
+  }
+  for (const [min, step] of [[0, 1e-8], [1e-7, 1.5e-7], [0.1, 0.001], [-3.2e-6, 1e-7], [50_000, 0.001], [7, 3]] as const) {
+    const range = field([min, Number((min + 100 * step).toFixed(10)), step])
+    for (let n = 0; n <= 100; n++) {
+      const value = Number((min + n * step).toFixed(10))
+      assert.ok(accepts(range, value))
+      assert.equal(snap(range, value), value, `${value} from ${min} by ${step}`)
+    }
+  }
 })

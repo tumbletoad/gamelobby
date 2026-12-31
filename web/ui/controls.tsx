@@ -1,7 +1,7 @@
 import type { ComponentChildren } from 'preact'
 import { useRef, useState } from 'preact/hooks'
-import type { Setting, Settings, Value } from '../../sdk/index'
-import type { Cap } from '../rules'
+import { accepts, type Setting, type Settings, type Value } from '../../sdk/index'
+import { snap, type Cap, type NumberField } from '../rules'
 import { fitName, namePlaces } from '../profile'
 import { Icon, type IconName } from './icons'
 import { keyName, KeyInput, sharedWith } from './keys'
@@ -95,14 +95,6 @@ export function Segments<T extends string>({ name, legend, value, options, onCha
   )
 }
 
-type NumberField = Extract<Setting, { kind: 'number' }>
-
-function snap({ min, max, step }: NumberField, value: number): number {
-  const decimals = Math.max(...[min, step].map(n => (String(n).split('.')[1] ?? '').length))
-  const steps = Math.min(Math.round((value - min) / step), Math.floor((max - min) / step + 1e-9))
-  return Number((min + Math.max(0, steps) * step).toFixed(decimals))
-}
-
 function NumberInput({ field, value, id, describedBy, onChange }:
   { field: NumberField; value: number; id: string; describedBy?: string; onChange: (value: number) => void }) {
   const [draft, setDraft] = useState<string | null>(null)
@@ -111,8 +103,9 @@ function NumberInput({ field, value, id, describedBy, onChange }:
   function commit(steps = 0) {
     setDraft(null)
     const typed = shown.trim() ? Number(shown.replace(',', '.')) : NaN
-    const next = snap(field, (Number.isFinite(typed) ? typed : value) + steps * field.step)
-    if (next !== value) onChange(next)
+    const wanted = Number.isFinite(typed) ? typed : value
+    const next = !steps && accepts(field, wanted) ? wanted : snap(field, wanted + steps * field.step)
+    if (next !== undefined && next !== value) onChange(next)
   }
   return (
     <span class="number">

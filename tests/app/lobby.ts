@@ -33,6 +33,9 @@ Object.assign(crew, { name: 'Crew', maps: [['wide', 'Wide', 8, 'bots'], ['cabin'
 crew.settings.push({ id: 'bots', label: 'Fill with bots up to', kind: 'number', default: 3, min: 0, max: 8, step: 1 },
   { id: 'pairs', label: 'Fill by four up to', kind: 'number', default: 0, min: 0, max: 8, step: 4 })
 await stage(join(out, 'caps'), [await makeFixture(join(out, 'games/crew'), crew)])
+// Numbers far from zero, and numbers written with an exponent.
+trio.settings.push({ id: 'depth', label: 'Depth', kind: 'number', default: 1000000, min: 1000000, max: 1000000.01, step: 0.001 },
+  { id: 'grain', label: 'Grain', kind: 'number', default: 1e-7, min: 1e-7, max: 1e-6, step: 1e-7 })
 await stage(join(out, 'sizes'), [games[0]!, await makeFixture(join(out, 'games/trio'), trio)])
 let browser: Browser
 const running = new Set<ChildProcess>()
@@ -518,6 +521,15 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await volume.waitFor({ state: 'detached' })
     await keysInGame()
     await button(host, 'Preferences').click()
+    await volume.fill('0.34')
+    await volume.press('Enter')
+    await game(host).locator('body[data-local*="0.3"]').waitFor()
+    assert.equal(await volume.inputValue(), '0.3', 'a value in between settles on a step')
+    await volume.press('ArrowUp')
+    await game(host).locator('body[data-local*="0.4"]').waitFor()
+    await volume.fill('0.3000000001')
+    await volume.press('Enter')
+    await game(host).locator('body[data-local*="0.3000000001"]').waitFor()
     await volume.fill('0,8')
     await volume.press('Enter')
     await game(host).locator('body[data-local*="0.8"]').waitFor()
@@ -1207,6 +1219,42 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await app.getByRole('alert').filter({ hasText: 'This party is no longer there.' }).waitFor({ timeout: 40_000 })
     assert.equal(await app.getByText(runs).count(), 0)
     assert.equal(await button(app, 'Join').isEnabled(), true)
+  },
+
+  /** The arrow keys reach every value of a range and stop at its ends. What the friend sees went through the server. */
+  async ranges() {
+    const { create, close } = await serve(4, 'sizes')
+    try {
+      const host = await create('Pim', 'Trio'), guest = await invite(host, 'Zoë')
+      for (const [name, values] of [
+        ['Depth', Array.from({ length: 11 }, (_, n) => Number((1000000 + n / 1000).toFixed(3)))],
+        ['Grain', Array.from({ length: 10 }, (_, n) => Number(`${n + 1}e-7`))]
+      ] as const) {
+        const field = host.getByRole('spinbutton', { name })
+        const shows = async (value: number) => {
+          await guest.locator('.setting', { hasText: name }).getByText(String(value), { exact: true }).waitFor()
+          await field.and(host.locator(`[aria-valuenow="${value}"]`)).waitFor()
+          assert.equal(await field.inputValue(), String(value))
+        }
+        await shows(values[0]!)
+        await field.focus()
+        for (const value of values.slice(1)) { await field.press('ArrowUp'); await shows(value) }
+        await field.press('ArrowUp')
+        await shows(values.at(-1)!)
+        for (const value of values.slice(0, -1).reverse()) { await field.press('ArrowDown'); await shows(value) }
+        await field.press('ArrowDown')
+        await field.press('Tab')
+        await shows(values[0]!)
+        await field.fill(String(values[4]! + (values[5]! - values[4]!) * 0.7))
+        await field.press('Enter')
+        await shows(values[5]!)
+        await field.fill('0')
+        await field.press('Tab')
+        await shows(values[0]!)
+      }
+    } finally {
+      await close()
+    }
   },
 
   /** Another game opens on a map that everyone in the party can play. Planning for more friends stays possible. */
