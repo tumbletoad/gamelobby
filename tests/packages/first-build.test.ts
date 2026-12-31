@@ -199,6 +199,48 @@ test('update replaces only the saved copies and keeps their predecessors', async
   }
 })
 
+test('an update rebuilds an installed Windows timer until the player opts out', {
+  skip: process.platform !== 'win32'
+}, async t => {
+  const { app, arena, read, refresh } = await savedCopies(t)
+  const timer = join(desktop, resources, 'gamelobby-timer.exe')
+  await writeOutputs(app, 'old', true)
+  await writeFile(join(app, timer), 'old helper')
+  const generate = async (root: string, game: string, pack: boolean, withTimer: boolean) => {
+    assert.equal(withTimer, true)
+    assert.equal(existsSync(join(root, timer)), false)
+    await refresh(true)(root, game, pack)
+  }
+  await assert.rejects(updateSaved(app, arena, generate), /missing.*timer/i)
+  assert.deepEqual(await Promise.all([read(host), read(bundle), read(timer)]), ['old', 'old', 'old helper'])
+  await updateSaved(app, arena, async (root: string, game: string, pack: boolean, withTimer: boolean) => {
+    await generate(root, game, pack, withTimer)
+    await writeFile(join(root, timer), 'compiled now')
+  })
+  assert.equal(await read(timer), 'compiled now')
+  await updateSaved(app, arena, async (root: string, game: string, pack: boolean, withTimer: boolean) => {
+    assert.equal(withTimer, false)
+    await refresh(true)(root, game, pack)
+  }, { withoutTimer: true })
+  assert.equal(existsSync(join(app, timer)), false)
+  const backups = await readdir(join(app, '.audit'))
+  assert.deepEqual((await Promise.all(backups.map(dir => read(join('.audit', dir, timer))))).sort(), ['compiled now', 'old helper'])
+})
+
+test('a change of timer during an update keeps the newer desktop in place', {
+  skip: process.platform !== 'win32'
+}, async t => {
+  const { app, arena, read, refresh } = await savedCopies(t)
+  await writeOutputs(app, 'old', true)
+  const timer = join(desktop, resources, 'gamelobby-timer.exe')
+  await assert.rejects(updateSaved(app, arena, async (root: string, game: string, pack: boolean, withTimer: boolean) => {
+    assert.equal(withTimer, false)
+    await refresh(true)(root, game, pack)
+    await writeFile(join(app, timer), 'fresh install')
+  }), /changed during setup/i)
+  assert.deepEqual(await Promise.all([read(host), read(bundle), read(timer)]), ['old', 'old', 'fresh install'])
+})
+
 test('update validates both outputs before swapping and rolls back a failed move', async t => {
   const { app, arena, read, refresh } = await savedCopies(t)
   await writeOutputs(app, 'old', true)

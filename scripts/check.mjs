@@ -32,7 +32,7 @@ async function run(cwd, ...args) {
   if (code !== 0) throw new Error(`npm ${args.join(' ')} failed in ${cwd}`)
 }
 
-async function build(app, game, desktopBuild) {
+async function build(app, game, desktopBuild, withTimer = false) {
   checkEdition(app, game)
   for (const project of [game, app]) {
     await run(project, 'ci', '--no-fund', '--no-audit')
@@ -42,14 +42,22 @@ async function build(app, game, desktopBuild) {
   if (desktopBuild) {
     const desktop = join(app, 'desktop')
     await run(desktop, 'ci', '--no-fund', '--no-audit')
-    await run(desktop, 'run', 'package')
+    if (withTimer) {
+      console.log('Rebuilding the Windows timer.')
+      try {
+        await run(desktop, 'run', 'package', '--', '--with-timer')
+      } catch (error) {
+        throw new Error(error.message + '\nTo use the standard clock instead, run npm run update:play -- --without-timer')
+      }
+    } else await run(desktop, 'run', 'package')
   }
 }
 
 try {
   if (!existsSync(arena)) throw new Error('GameLobby needs a folder named gamelobby-arena beside gamelobby. ' + guide)
-  if (process.argv.includes('--update')) await updateSaved(lobby, arena, build)
-  else if (process.argv.includes('--play')) await firstBuild(lobby, arena, withDesktop, build)
+  if (process.argv.includes('--update')) {
+    await updateSaved(lobby, arena, build, { withoutTimer: process.argv.includes('--without-timer') })
+  } else if (process.argv.includes('--play')) await firstBuild(lobby, arena, withDesktop, build)
   else await build(lobby, arena, withDesktop)
 } catch (error) {
   console.error(error.message)

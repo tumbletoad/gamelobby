@@ -87,8 +87,15 @@ function saved(lobby) {
   return [desktopPath, 'dist'].filter(path => installed(lobby, path))
 }
 
-async function replace(lobby, app, outputs, audit) {
-  if (saved(lobby).join() !== outputs.join()) throw new Error('Saved builds changed during setup. Try again.')
+function hasTimer(lobby, outputs) {
+  return process.platform === 'win32' && outputs.includes(desktopPath)
+    && existsSync(join(lobby, desktopPath, 'resources', 'gamelobby-timer.exe'))
+}
+
+async function replace(lobby, app, outputs, audit, previousTimer) {
+  if (saved(lobby).join() !== outputs.join() || hasTimer(lobby, outputs) !== previousTimer) {
+    throw new Error('Saved builds changed during setup. Try again.')
+  }
   // Keep the old builds outside the temporary tree, including on interruption.
   const backup = await mkdtemp(join(audit, 'previous-'))
   console.log('Keeping previous files in ' + backup)
@@ -113,7 +120,9 @@ async function replace(lobby, app, outputs, audit) {
   }
 }
 
-async function stage(lobby, arena, outputs, build, update) {
+async function stage(lobby, arena, outputs, build, update, withoutTimer = false) {
+  const previousTimer = update && hasTimer(lobby, outputs)
+  const withTimer = previousTimer && !withoutTimer
   const audit = join(lobby, '.audit')
   await mkdir(audit, { recursive: true })
   if (await realpath(audit) !== audit) throw new Error('Expected a local staging directory')
@@ -123,7 +132,10 @@ async function stage(lobby, arena, outputs, build, update) {
     const game = join(work, 'gamelobby-arena')
     await snapshot(lobby, app, true)
     await snapshot(arena, game)
-    await build(app, game, outputs.includes(desktopPath))
+    // Recompile an optional Windows timer and its receipt from these sources.
+    // The previous executable only tells us which package the player chose.
+    await build(app, game, outputs.includes(desktopPath), withTimer)
+    if (withTimer && !hasTimer(app, outputs)) throw new Error('Missing Windows timer in the new build.')
     for (const path of outputs) {
       if (!installed(app, path)) throw new Error('Missing build in ' + join(app, path))
     }
@@ -137,7 +149,7 @@ async function stage(lobby, arena, outputs, build, update) {
         releaseApp = await claim('app', desktop)
       }
       if (outputs.includes('dist')) releaseHost = claimBuild(join(lobby, 'dist'), 'build')
-      if (update) await replace(lobby, app, outputs, audit)
+      if (update) await replace(lobby, app, outputs, audit, previousTimer)
       else {
         const [path] = outputs
         if (!installed(lobby, path)) await move(join(app, path), join(lobby, path))
@@ -156,8 +168,8 @@ export async function firstBuild(lobby, arena, desktop, build) {
   if (!installed(lobby, path)) await stage(lobby, arena, [path], build, false)
 }
 
-export async function updateSaved(lobby, arena, build) {
+export async function updateSaved(lobby, arena, build, { withoutTimer = false } = {}) {
   const outputs = saved(lobby)
   if (!outputs.length) throw new Error('No saved copy for this computer. Use a play shortcut first.')
-  await stage(lobby, arena, outputs, build, true)
+  await stage(lobby, arena, outputs, build, true, withoutTimer)
 }

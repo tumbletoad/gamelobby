@@ -31,7 +31,9 @@ npm run package -- --with-timer
 npm run test:timer            # check such a package
 ```
 
-This needs 64-bit Windows, the C++ x64 tools of Visual Studio or its Build Tools, and a Windows SDK. Nothing is downloaded, and no other command here needs a compiler.
+This needs 64-bit Windows, the C++ x64 tools of Visual Studio or its Build Tools, and a Windows SDK. The build uses your local tools. Ordinary packages need no compiler.
+
+When you update a copy with the timer, **Update GameLobby.cmd** compiles the helper again from the new sources. If compilation fails, the previous copies stay in place. To switch to the standard clock, run `npm run update:play -- --without-timer` from the GameLobby root.
 
 - **What it gives.** In our tests on one computer, with two players and four bots, 99 percent of the updates arrived within about 17 ms of the one before. With JavaScript timers that was 31 ms.
 - **What it costs.** In the same tests the host used 1 to 5 percent more of one processor core for a running round. The program itself takes about 0.5 MB of private memory.
