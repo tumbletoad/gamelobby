@@ -169,18 +169,84 @@ async function rehearse() {
     return link
   }
   async function invite(name) {
-    const seat = await visit(browser, await copyLink(), name, { driver, viewport: { width: 1280, height: 800 } })
+    const link = await copyLink()
+    const seat = await visit(browser, link, name, { driver, viewport: { width: 1280, height: 800 } })
     const { page } = seat
     assert.equal(new URL(page.url()).hash, '')
     assert.equal(await page.getByRole('button', { name: 'Create party' }).count(), 0)
     assert.equal((await internet(host)).guests.length, 0)
     await page.getByText(/operator can see names/).waitFor()
+    // Keep an actual invitation open through two refused attempts. The small
+    // test game can run solo until we end it, with no change to anyone's clock.
+    const refused = new Set()
+    const attempts = []
+    const admission = response => new URL(response.url()).pathname === '/admit'
+    function record(response) {
+      if (admission(response)) attempts.push(response.status())
+    }
+    function checkSocket(socket) {
+      socket.on('framereceived', ({ payload }) => {
+        if (typeof payload !== 'string') return
+        const event = JSON.parse(payload)
+        if (event.type === 'error' && event.code === 'in-progress') refused.add(socket)
+      })
+    }
+    if (values.fixture) {
+      page.on('response', record)
+      page.on('websocket', checkSocket)
+      await button(host, 'Launch').click()
+      await playing(host)
+      assert.equal(room.phase, 'playing')
+    }
     await button(page, 'Join party').click()
+    if (values.fixture) {
+      const waiting = page.getByRole('status').filter({ hasText: 'A round is in progress.' })
+      await waiting.waitFor()
+      await until('second refusal during the round', () => refused.size >= 2)
+      page.off('websocket', checkSocket)
+      assert.deepEqual(attempts, [200, 200])
+      await waiting.waitFor()
+      assert.equal(room.players.length, 1)
+      assert.equal(room.phase, 'playing')
+      assert.equal(seat.files.length, 0)
+      assert.equal(seat.room(), undefined)
+      const sharing = await internet(host)
+      assert.equal(sharing.links.length, 1)
+      assert.equal(sharing.guests.length, 0)
+      await button(host, 'End match').click()
+      await button(host, 'End for everyone?').click()
+      await button(host, 'Launch').waitFor()
+    }
     await page.getByRole('heading', { name: "Morgan's party" }).waitFor()
     await host.locator('.board .name', { hasText: name }).waitFor()
     await until('one remote seat', async () => (await internet(host)).guests.length === 1)
     assert.equal((await internet(host)).links.length, 0)
     assert.equal(seat.files.length, 0)
+    if (values.fixture) {
+      page.off('response', record)
+      assert.deepEqual(attempts, [200, 200, 200])
+      assert.equal(seat.room().code, room.code)
+      assert.equal(room.players.length, 2)
+      // Only seating the guest should spend the link. Try it without any cookies.
+      const other = await browser.newPage()
+      other.on('pageerror', e => errors.push(e.message))
+      try {
+        await other.goto(link)
+        await other.getByLabel('Your name').fill('Jules')
+        const [refusal] = await Promise.all([other.waitForResponse(admission), button(other, 'Join party').click()])
+        assert.equal(refusal.status(), 409)
+        const reply = await refusal.json()
+        assert.equal(reply.ok, false)
+        assert.equal(reply.reason, 'used')
+        await other.getByRole('heading', { name: 'Ask for a new link' }).waitFor()
+        assert.equal((await other.context().cookies()).length, 0)
+      } finally {
+        await other.close()
+      }
+      assert.equal(room.players.length, 2)
+      assert.equal((await internet(host)).guests.length, 1)
+      console.log('PASS  A guest waited through a round, joined automatically and used the link exactly once.')
+    }
     return seat
   }
 

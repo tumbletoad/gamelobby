@@ -60,6 +60,8 @@ If a display actually freezes or a driver resets, stop testing on that machine. 
 
 Use a fresh build for the rehearsal. The operator package checks the compiled host, worker, relay and staged game modules against the release. A change to one of them requires a rebuild. The test desktop pins the temporary certificate in its own copy of the utility. Test the final packaged app separately.
 
+In the small game, start a round before the guest presses **Join party**. Leave the waiting screen open. End the round and check that the guest joins the same party without another click. The link should disappear from the list of unused invitations. The automated test checks that two separate attempts during play leave one player and one unused link. Once the guest joins, it opens the link in a fresh browser session and checks that GameLobby refuses it as used.
+
 Leave LAN sharing off. Compare the host and guest results, renew sharing during a party, and stop it during a rematch. The rehearsal adds a second browser over the host’s loopback address. Only the internet guest should disconnect. The direct guest should still be able to move and receive updates in the same match, then return to the party with the host. This exercises the direct connection without opening a network listener to other devices.
 
 Check the separate case of a guest opening an invitation and waiting until after Stop to press Join. An outdated tab should refresh before spending a valid invitation. Restarting the operator ends the sharing session. A page refresh after joining loses that seat's credentials.

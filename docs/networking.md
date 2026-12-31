@@ -41,6 +41,8 @@ The host computer runs one trusted simulation worker per active match. Changing 
 | Playing | Start the worker and keep the original scoring roster even if a player leaves. No late joins. | Send the first board from tick 1. Output during construction is ignored. Trust only the seat identity supplied to `input` and validate every player command. Decide what an unattended player does and how to restore a returning player. |
 | Back in the party | Show a valid result or explain an interruption. Keep the remaining players together. | Finish once. Release resources in `dispose`. Leave the next map to GameLobby. |
 
+A new guest who tries to join during a round receives `in-progress`. GameLobby tries again while the invitation stays open and valid. This guest has no seat yet and receives no game traffic. Players who reconnect in time keep their original seats.
+
 While loading, fresh progress from any seat or a new ready seat renews a two-minute idle timer. There is also a ten-minute deadline for the whole launch. A game reporting 100% still has to call `ready()`. A player leaving during loading cancels the launch.
 
 After a connection loss, keep the page open. The page retries for up to 15 seconds from its own detection. The host holds the seat for 15 seconds from its detection. Both windows must still be open. A refresh discards the seat credentials. In play, a permanent departure ends the match if too few players remain. Otherwise the game must be able to continue without fresh input from that seat.

@@ -8,7 +8,9 @@ The first game is [Arena](https://github.com/tumbletoad/gamelobby-arena/tree/pla
 
 ## Join a friend
 
-Open the invitation in a desktop browser, choose a nickname and select **Join party**. For a local network invitation you can also paste the link into **Join a friend** in a matching desktop build. A one-use internet invitation opens in a browser. Use it within ten minutes and keep that tab open.
+Open the invitation in a desktop browser, choose a nickname and select **Join party**. For a local network invitation you can also paste the link into **Join a friend** in a matching desktop build. A one-use internet invitation opens in a browser and lasts at most ten minutes.
+
+If GameLobby says a round is underway, leave the invitation open. It will try again for you. Waiting keeps your link unused, but someone else can still take the last place. If the link expires, ask your friend for a new one. After you join, keep the tab open. Refreshing it loses your seat.
 
 After each match you return to the same party. Every map brings its own rules, teams and objectives. Your controls stay with you when the map changes.
 
@@ -108,8 +110,8 @@ Stop the browser host before rebuilding. If Arena or the [SDK](sdk/index.ts) cha
 | `npm run test:app` | Live lobby flows, settings, invitations, recovery, local history, confirmations and slow loading |
 | `npm run test:network` | Browser transport interruption, resumption, host transfer and a background tab |
 | `npm run test:relay` | Two guests, release changes and reconnection over a temporary local HTTPS relay |
-| `npm run test:internet -- --fixture` | Desktop host and Chrome through the relay, including a one-use invitation, renewal, rematch, release change and stop |
-| `npm run test:internet` | The same sequence with a full Arena round from the staged build |
+| `npm run test:internet -- --fixture` | Desktop and Chrome through the relay, including a guest who waits for a round to finish, renewal, rematch, release change and stop |
+| `npm run test:internet` | Invitation, full Arena round, renewal and recovery with the staged build |
 | `npm run test:packages` | Two games, separate maps, interrupted downloads, a browser restart and a map update that keeps the rest cached |
 | `npm run test:browser` | Two Chrome sessions, the host confirming guest movement after Go, a live key change and a visit to every map that fits the party |
 | `npm run test:browser -- --full --capture` | Finish Heliostat, compare results, try a rematch and save screenshots under `.audit/screens/` |
