@@ -48,7 +48,9 @@ Repeat with different players hosting. Try solo practice, an odd number of playe
 
 Use a fresh build for the rehearsal. The operator package checks the compiled host, worker, relay and staged game modules against the release. A change to one of them requires a rebuild. The test desktop pins the temporary certificate in its own copy of the utility. Test the final packaged app separately.
 
-Leave LAN sharing off. Compare the host and guest results, renew sharing during a party, and stop it during a rematch. The host should keep playing. Check the separate case of a guest opening an invitation and waiting until after Stop to press Join. An outdated tab should refresh before spending a valid invitation. Restarting the operator ends the sharing session. A page refresh after joining loses that seat's credentials.
+Leave LAN sharing off. Compare the host and guest results, renew sharing during a party, and stop it during a rematch. The rehearsal adds a second browser over the host’s loopback address. Only the internet guest should disconnect. The direct guest should still be able to move and receive updates in the same match, then return to the party with the host. This exercises the direct connection without opening a network listener to other devices.
+
+Check the separate case of a guest opening an invitation and waiting until after Stop to press Join. An outdated tab should refresh before spending a valid invitation. Restarting the operator ends the sharing session. A page refresh after joining loses that seat's credentials.
 
 ## Measure the slowest player
 
