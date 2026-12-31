@@ -30,6 +30,7 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
   let phase: Room['phase'] | undefined
   let deadline = 0
   let attempts = 0
+  let lastChance: 'waiting' | 'used' | undefined
   let retry: ReturnType<typeof setTimeout> | undefined
   let lastMessage = performance.now()
   // Absorb a short render hitch without forwarding unbounded high-refresh input.
@@ -41,15 +42,20 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
     if (!event.persisted) stop()
   }
 
+  function releaseSeat() {
+    if (paired && socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'leave' }))
+  }
+
   function stop(reason?: string, cause?: 'internet-expired' | 'internet-stopped') {
     if (closed) return
     closed = true
     clearTimeout(retry)
     clearInterval(watchdog)
-    if (typeof window !== 'undefined') window.removeEventListener('pagehide', pageHidden)
-    if (paired && socket?.readyState === WebSocket.OPEN && reason === undefined) {
-      socket.send(JSON.stringify({ type: 'leave' }))
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pagehide', pageHidden)
+      window.removeEventListener('online', online)
     }
+    if (reason === undefined) releaseSeat()
     socket?.close()
     socket = undefined
     token = undefined
@@ -94,7 +100,12 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
       handlers.onReconnecting?.()
     }
     if (now >= deadline) return stop(lost)
-    retry = setTimeout(open, Math.min(150 * 2 ** attempts++, 2000, deadline - now))
+    // An unsuccessful extra attempt leaves the original timer in place.
+    if (lastChance === 'used') return
+    const remaining = deadline - now
+    const delay = Math.min(150 * 2 ** attempts++, 2000, remaining)
+    if (delay === remaining) lastChance = 'waiting'
+    retry = setTimeout(open, delay)
   }
 
   function receive(data: unknown, read: ReturnType<typeof noticeReader>) {
@@ -140,6 +151,8 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
     if (resumed) {
       deadline = 0
       attempts = 0
+      lastChance = undefined
+      clearTimeout(retry)
       if (pending) send(pending)
     }
     handlers.onEvent(event)
@@ -148,8 +161,16 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
     if (resumed && !closed) handlers.onOpen()
   }
 
+  // Only try an online hint when backoff reaches the deadline. Keep the
+  // original timer and never interrupt a handshake.
+  function online() {
+    if (closed || socket || lastChance !== 'waiting') return
+    lastChance = 'used'
+    open()
+  }
+
   function open() {
-    if (closed) return
+    if (closed || socket) return
     if (admission !== undefined && !guest) return stop('This invitation is no longer valid. Ask for a new link.')
     if (deadline && performance.now() >= deadline) return stop(lost)
     paired = false
@@ -198,10 +219,17 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
   // A black-holed route can leave a WebSocket apparently open for minutes.
   const watchdog = setInterval(() => {
     const now = performance.now()
-    if (deadline && now >= deadline) stop(lost)
-    else if (socket && now - lastMessage > (deadline ? 3000 : 10_000)) recover()
+    if (deadline && now >= deadline) {
+      // The host may have resumed the seat but its reply never reached us.
+      if (lastChance === 'used') releaseSeat()
+      return stop(lost)
+    }
+    if (socket && now - lastMessage > (deadline ? 3000 : 10_000)) recover()
   }, 1000)
-  if (typeof window !== 'undefined') window.addEventListener('pagehide', pageHidden)
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pagehide', pageHidden)
+    window.addEventListener('online', online)
+  }
   queueMicrotask(open)
   return { send, close: () => stop() }
 }
