@@ -5,6 +5,7 @@ import type { Resolved } from '../bridge.ts'
 import { guardContents, guardSession } from './guard.ts'
 import { createInternet, newLocalKey, readPublisher, readSetup } from './internet.ts'
 import { createHandover, parseInvite, revision } from './invite.ts'
+import { createSaved } from './saved.ts'
 import { createLobby } from './server.ts'
 import { createSharing } from './sharing.ts'
 import { statusPage } from './status.ts'
@@ -31,6 +32,7 @@ function run() {
     ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]) : null)
 
   const setup = readSetup(join(app.getPath('userData'), 'internet.json'))
+  const saved = createSaved(app.getPath('userData'), () => session.defaultSession.clearStorageData({ storages: ['localstorage'] }))
   const window = createWindow(setup ? ['--internet'] : [])
   const { win } = window
   const page = win.webContents
@@ -87,6 +89,18 @@ function run() {
       return action(value)
     })
   }
+  /** The page waits for the answer, so there always is one. */
+  function answer(channel: string, action: (...values: unknown[]) => unknown) {
+    ipcMain.on(channel, (event, ...values) => {
+      let result: unknown = null
+      try {
+        if (trusted(event)) result = action(...values)
+      } catch (error) {
+        console.error(error)
+      }
+      event.returnValue = result
+    })
+  }
   function text(value: unknown): string {
     if (typeof value !== 'string' || value.length > 4096) throw new TypeError('Expected a short text.')
     return value
@@ -107,6 +121,10 @@ function run() {
   handle('leave-host', leave)
   handle('open-invite', browser.open)
   handle('copy', value => clipboard.writeText(text(value)))
+  answer('saved', saved.read)
+  answer('save', (changes, takesOlder) => saved.write(changes, takesOlder === true))
+  answer('keep-history', saved.keepHistory)
+  handle('clear-history', saved.clearHistory)
   ipcMain.on('set-theme', (event, theme) => {
     if (trusted(event) && window.isTheme(theme)) window.setTheme(theme)
   })
@@ -137,6 +155,9 @@ function run() {
   app.on('second-instance', window.show)
   app.on('activate', window.show)
   app.on('window-all-closed', () => app.quit())
-  app.on('will-quit', lobby.stop)
+  app.on('will-quit', () => {
+    saved.quit()
+    lobby.stop()
+  })
   lobby.start()
 }

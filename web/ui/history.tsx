@@ -28,6 +28,8 @@ export function History({ lobby, state: { rounds, recording, desktop, problem } 
             <h2>Rounds</h2>
             <Confirm kind="quiet" ask="Clear all?" onConfirm={lobby.clearRounds}>Clear history</Confirm>
           </header>
+          {/* It cannot see whether there are any. */}
+          {desktop && <p class="note">Clearing also removes settings from earlier versions that this app has not taken over yet.</p>}
           <ul class="rounds">
             {rounds.map(round => (
               <li key={round.at}>

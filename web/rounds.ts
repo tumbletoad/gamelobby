@@ -1,6 +1,7 @@
 import { statColumns, statLimit, type Catalog, type Stat } from '../sdk/catalog'
 import type { Result } from '../shared/protocol'
 import { findGame, findMap } from './rules'
+import { offKey, store, type Changes, type Store } from './store'
 
 const outcomes = ['won', 'lost', 'draw', 'practice'] as const
 
@@ -21,7 +22,6 @@ const kept = ({ label, value, format }: Kept): Kept => format === 'percent' ? { 
 // Every round is an entry of its own, and so is the choice to keep none. Windows of one browser
 // never write back what they read, so a round, a deletion and a choice cannot undo each other.
 const prefix = 'gamelobby.round.'
-const offKey = 'gamelobby.history-off'
 const limit = 50
 // As the game manifest allows them, in whole characters. Some take two places in a string.
 const labelLimit = 80
@@ -39,24 +39,28 @@ export function roundOf(catalog: Catalog, { match, winner, scores, stats, practi
   }
 }
 
-const keys = () => Object.keys(localStorage).filter(key => key.startsWith(prefix))
+export const roundKeys = (from: Store = store) => from.keys().filter(key => key.startsWith(prefix))
 
 /** Whether a storage event concerns the history. Without a key everything was cleared. */
 export const isHistory = (key: string | null) => key === null || key === offKey || key.startsWith(prefix)
 
 // Storage can be blocked, edited or written by another version. Keep only what this version would write itself.
-function stored(names = keys()): { key: string; round: Round }[] {
+type Entry = { key: string; round: Round }
+export function stored(from: Store = store, names = roundKeys(from)): Entry[] {
   return names.flatMap(key => {
-    const text = localStorage.getItem(key) ?? ''
+    const text = from.get(key) ?? ''
     const round = readRound(text)
     return round && JSON.stringify(round) === text ? [{ key, round }] : []
-  }).sort((a, b) => b.round.at - a.round.at).slice(0, limit)
+  })
 }
+
+export const newest = (rounds: Entry[]) => rounds.sort((a, b) => b.round.at - a.round.at).slice(0, limit)
+export const drop = (keys: string[]): Changes => Object.fromEntries(keys.map(key => [key, null]))
 
 /** Newest first. */
 export function loadRounds(): Round[] {
   try {
-    return stored().map(({ round }) => round)
+    return newest(stored()).map(({ round }) => round)
   } catch {
     return []
   }
@@ -79,11 +83,12 @@ function readRound(text: string): Round | null {
 /** False when it was not kept. */
 export function addRound({ at, game, map, outcome, score, stats }: Round): boolean {
   try {
-    localStorage.setItem(prefix + at + '.' + Math.random().toString(36).slice(2), JSON.stringify({ at, game, map, outcome, score, stats }))
+    store.change({ [prefix + at + '.' + Math.random().toString(36).slice(2)]: JSON.stringify({ at, game, map, outcome, score, stats }) })
     // Only what this look found may go. Another window can add a round meanwhile.
-    const seen = keys()
-    const kept = new Set(stored(seen).map(({ key }) => key))
-    for (const key of seen) if (!kept.has(key)) localStorage.removeItem(key)
+    const seen = roundKeys()
+    const kept = new Set(newest(stored(store, seen)).map(({ key }) => key))
+    const surplus = seen.filter(key => !kept.has(key))
+    if (surplus.length) store.change(drop(surplus))
     return true
   } catch {
     return false
@@ -93,7 +98,7 @@ export function addRound({ at, game, map, outcome, score, stats }: Round): boole
 /** False when some rounds are still there. */
 export function clearRounds(): boolean {
   try {
-    for (const key of keys()) localStorage.removeItem(key)
+    store.change(drop(roundKeys()))
     return true
   } catch {
     return false
@@ -102,7 +107,7 @@ export function clearRounds(): boolean {
 
 export function keepsHistory(): boolean {
   try {
-    return localStorage.getItem(offKey) === null
+    return store.history()
   } catch {
     return false
   }
@@ -111,8 +116,7 @@ export function keepsHistory(): boolean {
 /** False when the choice was not saved. */
 export function keepHistory(on: boolean): boolean {
   try {
-    if (on) localStorage.removeItem(offKey)
-    else localStorage.setItem(offKey, '1')
+    store.keepHistory(on)
     return true
   } catch {
     return false

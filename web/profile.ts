@@ -1,4 +1,5 @@
 import { accepts, defaults, type Setting, type Settings } from '../sdk/index'
+import { store, type Store } from './store'
 
 export type Theme = 'system' | 'light' | 'dark'
 
@@ -10,7 +11,7 @@ export interface Profile {
   games: Record<string, { player?: Settings; local?: Settings }>
 }
 
-const key = 'gamelobby.profile'
+export const profileKey = 'gamelobby.profile'
 /** As many characters as a party takes. Some take two places in a string, and half of one is no character. */
 const nameLimit = 24
 export const namePlaces = 2 * nameLimit
@@ -24,9 +25,9 @@ export function fitName(text: string, cursor = text.length): [string, string] {
 const blank: Profile = { name: '', theme: 'system', fullscreen: true, games: {} }
 
 // Storage can be blocked or hold an older shape. The profile is a convenience, so start fresh.
-export function loadProfile(): Profile {
+export function loadProfile(from: Store = store): Profile {
   try {
-    const { name, theme, fullscreen, games } = JSON.parse(localStorage.getItem(key) ?? '{}')
+    const { name, theme, fullscreen, games } = JSON.parse(from.get(profileKey) ?? '{}')
     return {
       name: typeof name === 'string' ? fitName(name)[0] : '',
       theme: theme === 'light' || theme === 'dark' ? theme : 'system',
@@ -41,7 +42,7 @@ export function loadProfile(): Profile {
 /** Changes what is stored now, which another window may have written. False when it was not kept. */
 export function saveProfile(change: (profile: Profile) => Profile): boolean {
   try {
-    localStorage.setItem(key, JSON.stringify(change(loadProfile())))
+    store.change({ [profileKey]: JSON.stringify(change(loadProfile())) })
     return true
   } catch {
     return false

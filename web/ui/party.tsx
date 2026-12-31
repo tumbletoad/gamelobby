@@ -65,7 +65,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
               {room.result && <Segments name="view" legend="Show" value={view} onChange={setView}
                 options={[{ value: 'result', label: 'Last round' }, { value: 'players', label: 'Players' }]} />}
             </header>
-            {result ? <Results state={state} result={result} />
+            {result ? <><Results state={state} result={result} />{state.offer === result.match.id && <p class="note">Open History to save future results on this computer.</p>}</>
               : <Roster lobby={lobby} room={room} map={map} selfId={selfId} online={online} remote={state.internet?.guests} />}
           </section>
         </div>

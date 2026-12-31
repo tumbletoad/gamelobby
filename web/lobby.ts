@@ -8,6 +8,8 @@ import { clearPackageCache, saveCore } from './packages'
 import { mountGame, type LoadFailure } from './frame'
 import { fitSettings, loadProfile, saveProfile, type Profile } from './profile'
 import { addRound, clearRounds, isHistory, keepHistory, keepsHistory, loadRounds, roundOf, type Round } from './rounds'
+import { takeOlder } from './older'
+import { app, store, toldKey } from './store'
 import { codeIn, findGame, findMap, guestLink, loadAdvice, passLink, readInvitation } from './rules'
 
 export type Page = 'games' | 'party' | 'history' | 'settings'
@@ -19,6 +21,8 @@ export interface State {
   /** Finished rounds on this device, newest first. */
   rounds: Round[]
   recording: boolean
+  /** The match that gave a new player of the app a first result, without a history to keep it. */
+  offer: string
   /** This browser refused to save something, and the player has not dismissed that yet. */
   unsaved: boolean
   link: 'offline' | 'connecting' | 'online' | 'reconnecting'
@@ -105,6 +109,9 @@ function keepPause(gameId: string) {
   try { gameId ? sessionStorage.setItem(pauseKey, gameId) : sessionStorage.removeItem(pauseKey) } catch { /* The page still knows. */ }
 }
 
+const historyOff = 'History is off. You can turn it on in History.'
+const unreadable = 'Some of what was saved on this computer could not be read.'
+
 /** Long enough for the host to answer. After that its word counts. */
 const editWindow = 2000
 const reloadWindow = 5000
@@ -156,9 +163,10 @@ export class Lobby {
     const invited = guest ? '' : codeIn(location.hash)
     // A relay takes one-use links only. Anything else in its address means nothing.
     if (guest && location.hash || broken) history.replaceState(null, '', location.pathname)
+    const older = takeOlder()
     this.state = {
       catalog, page: 'games', profile: loadProfile(), rounds: loadRounds(), recording: keepsHistory(), unsaved: false, link: 'offline', room: null, selfId: '', invited, waiting: false, pasted: '',
-      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : '', progress: 0, preparation: null, saving: null, cores: [], ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', internet: null, created: false, guest, elsewhere: ''
+      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : app?.trouble ? unreadable : older ? historyOff : '', offer: '', progress: 0, preparation: null, saving: null, cores: [], ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', internet: null, created: false, guest, elsewhere: ''
     }
     window.addEventListener('hashchange', () => {
       const { room } = this.state
@@ -255,8 +263,9 @@ export class Lobby {
     if (kept && !on) this.warned = false
     // Without a saved choice, off is the one that holds.
     this.optedOut = !kept && (this.optedOut || !on)
-    this.set({ recording: !this.optedOut && keepsHistory(), problem: kept ? ''
-      : on ? 'The history could not be switched on, because this browser refuses to save it.'
+    this.told()
+    this.set({ recording: !this.optedOut && keepsHistory(), offer: '', problem: kept ? ''
+      : on ? `The history could not be switched on, because this ${app ? 'computer' : 'browser'} refuses to save it.`
       : 'This choice could not be saved. The history stays off until you close this window.' })
   }
 
@@ -316,9 +325,20 @@ export class Lobby {
     this.windows.postMessage(null)
   }
 
-  readonly clearRounds = () => {
-    if (clearRounds()) this.set({ rounds: [], problem: '' })
-    else this.set({ rounds: loadRounds(), problem: 'The history could not be cleared. It is still on this device.' })
+  readonly clearRounds = async () => {
+    const cleared = app ? await app.clearHistory() : clearRounds()
+    // The app's cleaning takes this along, and it is no history.
+    if (app) keepPause(this.state.paused)
+    const rounds = loadRounds()
+    this.set({ rounds, problem: cleared ? '' : !app || rounds.length ? 'The history could not be cleared. It is still on this device.'
+      : 'Older copies of the history could not be removed yet. GameLobby tries again when it starts.' })
+  }
+
+  /** The app records only after a choice, so it says once where that is. */
+  private told(): boolean {
+    if (!app || store.get(toldKey)) return true
+    try { store.change({ [toldKey]: '1' }) } catch { /* The next result says it again. */ }
+    return false
   }
 
   /** False when no host would accept the name. */
@@ -596,7 +616,7 @@ export class Lobby {
     if (!result || result.match.id !== this.played) return
     this.played = ''
     // Another window may have switched the history off a moment ago.
-    if (this.optedOut || !keepsHistory()) return
+    if (this.optedOut || !keepsHistory()) return this.set({ offer: this.told() ? '' : result.match.id })
     const round = roundOf(this.state.catalog, result, this.state.selfId, Date.now())
     if (!round) return
     const kept = addRound(round)

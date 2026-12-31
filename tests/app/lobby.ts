@@ -1768,6 +1768,118 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     assert.equal(await one.getByLabel('Your name').inputValue(), 'Fenna', 'each window keeps its own name')
   },
 
+  /** The app keeps things itself and records only after a choice. The real file has tests of its own, so this page plays its part. */
+  async remembers({ base }) {
+    const context = await browser.newContext()
+    await context.addInitScript('globalThis.__name = value => value')
+    await context.addInitScript(() => {
+      type Kept = { entries: Record<string, string>; history: boolean; older: boolean; trouble: boolean; refuse?: boolean; partly?: boolean }
+      if (window !== top) return
+      const read = (): Kept => JSON.parse(sessionStorage.getItem('app') ?? '{"entries":{},"history":false,"older":true,"trouble":false}')
+      const keep = (patch: Partial<Kept>) => sessionStorage.setItem('app', JSON.stringify({ ...read(), ...patch }))
+      Object.assign(window, { read, keep, gamelobby: {
+        platform: 'win32', version: 'test', sharing: async () => ({ on: false, addresses: [], port: null, error: null }), onSharing: () => () => {},
+        setTheme() {}, setPlaying() {}, leaveHost: async () => {},
+        saved: {
+          read,
+          write(changes: Record<string, string | null>, older: boolean) {
+            const { entries, history, refuse } = read()
+            if (refuse) return false
+            for (const [key, text] of Object.entries(changes)) {
+              if (text === null) delete entries[key]
+              else if (key.startsWith('gamelobby.round.') && !history && !older) return false
+              else entries[key] = text
+            }
+            keep({ entries, ...older && { older: false } })
+            return true
+          },
+          keepHistory(on: boolean) { const { refuse } = read(); keep({ history: on && !refuse }); return !refuse },
+          async clearHistory() {
+            const { entries, partly } = read()
+            keep({ entries: Object.fromEntries(Object.entries(entries).filter(([key]) => !key.startsWith('gamelobby.round.'))), older: false })
+            return !partly
+          }
+        }
+      } })
+    })
+    const page = await context.newPage()
+    page.setDefaultTimeout(8000)
+    page.on('pageerror', error => { failed = true; console.error('FAIL  remembers', error.message) })
+    const app = (patch?: object) => page.evaluate(patch => {
+      const main = window as unknown as { read(): { entries: Record<string, string>; history: boolean }; keep(patch: object): void }
+      if (patch) main.keep(patch)
+      return main.read()
+    }, patch)
+    const offer = page.getByText('Open History to save future results on this computer.')
+    const off = page.getByRole('alert').filter({ hasText: 'History is off. You can turn it on in History.' })
+    const record = page.getByRole('switch', { name: 'Keep a history' })
+    const rounds = page.locator('.rounds li')
+    const round = async () => {
+      await page.getByRole('button', { name: /^(Launch|Rematch)$/ }).click()
+      await playing(page)
+      for (let tap = 0; tap < 3; tap++) await game(page).getByText('Tap').click()
+      await button(page, 'Rematch').waitFor()
+    }
+    await page.goto(base)
+    await page.getByLabel('Your name').fill('Noor')
+    assert.equal(await page.getByRole('alert').count(), 0, 'a new player gets no message')
+    assert.equal(await page.evaluate(() => Object.keys(localStorage).length), 0, 'nothing goes to the address of the page')
+    await page.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+    await round()
+    await offer.waitFor()
+    // It belongs to that result, not to the next party's.
+    await button(page, 'Leave').click()
+    await button(page, 'Leave the party?').click()
+    await page.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+    assert.equal(await offer.count(), 0)
+    await round()
+    assert.equal(await offer.count(), 0, 'it is said once')
+    await button(page, 'History').click()
+    assert.deepEqual([await record.isChecked(), await rounds.count()], [false, 0])
+    await record.check()
+    await page.locator('.rail .party').click()
+    await round()
+    assert.equal(await offer.count(), 0)
+    await button(page, 'History').click()
+    await rounds.waitFor()
+    await page.getByText('Clearing also removes settings from earlier versions').waitFor()
+
+    // The app does not answer as it should. Off holds, and the page says that it was not saved.
+    await app({ refuse: true })
+    await record.click()
+    await page.getByRole('alert').filter({ hasText: 'stays off until you close' }).waitFor()
+    assert.equal(await record.isChecked(), false)
+    await record.click()
+    await page.getByRole('alert').filter({ hasText: 'this computer refuses to save it' }).waitFor()
+    assert.equal(await record.isChecked(), false)
+    await app({ refuse: false, partly: true })
+    await button(page, 'Clear history').click()
+    await button(page, 'Clear all?').click()
+    await page.getByRole('alert').filter({ hasText: 'could not be removed yet' }).waitFor()
+    assert.equal(await rounds.count(), 0)
+
+    // An earlier version left things under this address. They come along, but they are no choice.
+    const last = { at: 1000, game: 'Relay', map: 'Old map', outcome: 'won', score: 7, stats: [] }
+    await page.evaluate(last => {
+      localStorage.setItem('gamelobby.round.1000.a', JSON.stringify(last))
+      localStorage.setItem('gamelobby.profile', JSON.stringify({ name: 'Old name', theme: 'dark', games: {} }))
+    }, last)
+    await app({ entries: {}, history: false, older: true })
+    await page.reload()
+    await off.waitFor()
+    assert.equal(await page.getByLabel('Your name').inputValue(), 'Old name')
+    assert.equal(await page.evaluate(() => Object.keys(localStorage).length), 0)
+    await button(page, 'History').click()
+    await rounds.filter({ hasText: 'Old map' }).waitFor()
+    assert.equal(await record.isChecked(), false)
+    await page.reload()
+    await page.locator('h1').waitFor()
+    assert.equal(await off.count(), 0, 'and it is said once')
+    await app({ trouble: true })
+    await page.reload()
+    await page.getByRole('alert').filter({ hasText: 'could not be read' }).waitFor()
+  },
+
   /** A player who was away when the round began has nothing to remember. */
   async absent({ create }) {
     const host = await create('Pim')

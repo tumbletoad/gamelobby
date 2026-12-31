@@ -77,7 +77,7 @@ const scores = { p0: 14, p1: 19, p2: 7, p3: 11 }
 const stats = Object.fromEntries(Object.entries(scores).map(([id, n]) => [id, { kills: n, deaths: 20 - n, damage: n * 137, accuracy: 20 + n, turns: n % 5, held: n * 9 }]))
 
 const alone: State = {
-  catalog, page: 'games', link: 'offline', room: null, selfId: '', invited: '', waiting: false, pasted: '', inviteUrl: '', hosting: false, problem: '', progress: 0, preparation: null, saving: null, interrupted: null, paused: '', held: false,
+  catalog, page: 'games', link: 'offline', room: null, selfId: '', invited: '', waiting: false, pasted: '', inviteUrl: '', hosting: false, problem: '', offer: '', progress: 0, preparation: null, saving: null, interrupted: null, paused: '', held: false,
   profile: { name: 'Morgan', theme: 'light', fullscreen: true, games: {} }, rounds: [], recording: true, unsaved: false, cores: [], ready: '', files: 0, desktop: null, sharing: null, network: '',
   internet: null, created: false, guest: null, elsewhere: ''
 }

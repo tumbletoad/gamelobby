@@ -12,6 +12,10 @@ export type Resolved =
 export type Internet = InternetState & { operator: string }
 export type Publisher = { code: string; playerId: string }
 
+export type Entries = Record<string, string>
+/** What the app remembers. Older says that the page may bring what its own address still holds. Trouble says that something was unreadable. */
+export type Saved = { entries: Entries; history: boolean; older: boolean; trouble: boolean }
+
 export interface DesktopBridge {
   platform: 'win32' | 'darwin' | 'linux'
   version: string
@@ -36,6 +40,15 @@ export interface DesktopBridge {
   /** Opens the last invitation in the system browser, only on a press and only if its host answered with another build. False if nothing opened. */
   openInvite(): Promise<boolean>
   copy(text: string): Promise<void>
+  /** Kept by the app, whatever port the page is on. These answer at once, so a page that closes knows what was kept. Null when the app does not answer. */
+  saved: {
+    read(): Saved | null
+    /** Null removes an entry. False when nothing was changed. */
+    write(changes: Record<string, string | null>, takesOlder?: boolean): boolean
+    keepHistory(on: boolean): boolean
+    /** Also what earlier versions left behind under other ports. False when some may still be there. */
+    clearHistory(): Promise<boolean>
+  }
   setTheme(theme: Theme): void
   setPlaying(playing: boolean, fullscreen: boolean): void
 }

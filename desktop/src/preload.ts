@@ -27,6 +27,12 @@ const bridge: DesktopBridge = {
   // Only right after a press. The page cannot reach this copy of the check.
   openInvite: async () => navigator.userActivation.isActive && ipcRenderer.invoke('open-invite'),
   copy: text => ipcRenderer.invoke('copy', text),
+  saved: {
+    read: () => ipcRenderer.sendSync('saved'),
+    write: (changes, takesOlder = false) => ipcRenderer.sendSync('save', changes, takesOlder) === true,
+    keepHistory: on => ipcRenderer.sendSync('keep-history', on) === true,
+    clearHistory: () => ipcRenderer.invoke('clear-history')
+  },
   setTheme: theme => ipcRenderer.send('set-theme', theme),
   setPlaying: (playing, fullscreen) => ipcRenderer.send('set-playing', playing, fullscreen)
 }
