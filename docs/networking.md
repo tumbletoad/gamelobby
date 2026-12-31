@@ -45,6 +45,12 @@ While loading, fresh progress from any seat or a new ready seat renews a two-min
 
 After a connection loss, keep the page open. The page retries for up to 15 seconds from its own detection. The host holds the seat for 15 seconds from its detection. Both windows must still be open. A refresh discards the seat credentials. In play, a permanent departure ends the match if too few players remain. Otherwise the game must be able to continue without fresh input from that seat.
 
+### When a player stops sending input
+
+A live connection tells you the lobby is reachable. Someone can lose their game frame, stay in the party and receive the result without sending another command. The simulation can go the rest of the round without a `disconnect` for that seat.
+
+Make progress depend on the simulation clock. Release held actions after a bounded gap. In a turn-based game, skip a missed turn when its time runs out. In a race, set a finish deadline even if nobody crosses the line. End the match once everyone finishes or the deadline passes. Mark unfinished players in the game and leave their finish times out of the results. A reconnect should restore the current state without replaying an action already applied.
+
 ## Delivery and limits
 
 The [integration guide](integration.md#write-the-host-simulation) describes the SDK calls. The following limits apply to the current build.
