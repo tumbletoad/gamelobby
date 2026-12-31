@@ -42,9 +42,12 @@ function stray(error: unknown) {
 }
 process.on('uncaughtException', stray)
 process.on('unhandledRejection', stray)
-// Only for an end that skips the clean-up below. After that one, nothing is left to do here.
+/** The clean-up below has begun to remove the files. */
+let removing = false
+// Only for an end that skips that clean-up. After it, nothing is left to do here.
 process.on('exit', () => {
   for (const service of servers) service.kill('SIGKILL')
+  if (removing) return
   try {
     rmSync(out, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   } catch (error) {
@@ -77,6 +80,13 @@ async function attempt(what: string, work: () => Promise<unknown>) {
   }
 }
 
+const endings = new WeakMap<object, Promise<void>>()
+/** Ends a window or a server once. Whoever asks again waits for the same end, also after it took too long. */
+function end(handle: object, work: () => Promise<void>) {
+  const ending = endings.get(handle) ?? work()
+  endings.set(handle, ending)
+  return ending
+}
 let closed: Promise<void> | undefined
 const closeBrowser = () => closed ??= browser?.close()
 
@@ -88,22 +98,22 @@ function newContext(options?: BrowserContextOptions) {
   return made
 }
 
-async function stop(service: ChildProcess) {
+const stop = (service: ChildProcess) => end(service, async () => {
   // Without a number it never started.
   if (!servers.has(service) || !service.pid) return
   const ended = once(service, 'exit')
   service.kill()
   await ended
-}
+})
 
 /** Closes what a scenario opened. This also reaches a window that arrives meanwhile. */
 async function release() {
-  for (const made of contexts) await attempt('Closing a window', async () => {
+  for (const made of contexts) await attempt('Closing a window', () => end(made, async () => {
     // Whoever asked for a window that never came has heard why.
     const context = await made.catch(() => null)
     await context?.close()
     contexts.delete(made)
-  })
+  }))
   if (browser?.isConnected()) await attempt('Looking for other windows', async () => assert.equal(browser.contexts().length, 0, 'open them with newContext'))
   for (const service of servers) await attempt('Stopping a server', () => stop(service))
 }
@@ -1287,6 +1297,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await hold()
     await finish()
     const { revision } = await (await fetch(new URL('catalog.json', base))).json() as { revision: string }
+    proceed()
     const others = await Promise.all(Array.from({ length: 6 }, async (_, i) => {
       const socket = new WebSocket(base.replace('http', 'ws') + 'ws?revision=' + revision)
       await once(socket, 'open')
@@ -2760,14 +2771,14 @@ async function check(name: string) {
   failed = false
   try {
     await scenarios[name]!(await serve())
-    proceed()
   } catch (error) {
     failed = true
     console.error('ERROR', name, error)
   }
   await release()
-  // An error that is there already still counts.
+  // An error that is there already still counts, and so does a stop during the clean-up.
   await turn()
+  if (halt || !browser.isConnected()) failed = true
   if (failed) bad.push(name)
   console.log(failed ? 'FAIL ' : 'PASS ', name)
 }
@@ -2792,6 +2803,7 @@ failed = !!halt
 if (halt) console.error('STOP ', halt, 'Not run:', chosen.slice(next).join(', ') || 'none')
 await release()
 await attempt('Closing the browser', async () => closeBrowser())
+removing = true
 await attempt('Removing the files', () => rm(out, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
 await turn()
 process.exit(signalled ? 128 + constants.signals[signalled] : failed || bad.length ? 1 : 0)
