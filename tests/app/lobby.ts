@@ -19,7 +19,7 @@ const orbit = join(out, 'games/orbit/game.json'), manifest = JSON.parse(await re
 manifest.settings.push({ id: 'crew', label: 'Fill teams', kind: 'toggle', default: false },
   { id: 'bots', label: 'Fill with bots up to', kind: 'number', default: 3, min: 0, max: 8, step: 1 })
 manifest.maps[0].fill = 'bots'
-Object.assign(manifest.maps[1], { minPlayers: 2, teamBalance: { target: 'equal', fill: 'crew' }, teamScoreLabel: 'Bells' })
+Object.assign(manifest.maps[1], { minPlayers: 2, teamBalance: { target: 'equal', fill: 'crew' }, teamScoreLabel: 'Points' })
 await writeFile(orbit, JSON.stringify(manifest))
 await stage(join(out, 'dist'), games)
 // A friend with fewer games.
@@ -1689,7 +1689,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     for (let i = 0; i < 2; i++) await game(host).locator('#tap').click()
     await host.locator('.scores').waitFor()
     const cells = () => host.locator('.scores tr', { hasText: /Player|Sun|Bram/ }).evaluateAll(rows => rows.map(row => [...row.children].map(cell => cell.textContent)))
-    const expected = [['Player', 'Taps', 'Bonus', 'Score'], ['Sun', 'Bells 4'], ['Bram', '2', '2', '4']]
+    const expected = [['Player', 'Taps', 'Bonus', 'Score'], ['Sun', 'Points 4'], ['Bram', '2', '2', '4']]
     assert.deepEqual(await cells(), expected)
     await chooseMap(host, 'Relay', 1)
     await heading(host, 'Relay').first().waitFor()
