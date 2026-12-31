@@ -34,6 +34,9 @@ jobs:
           node node_modules/typescript/bin/tsc --noEmit
 
   party:
+    outputs:
+      linux: ${{ steps.catalog.outputs.Linux }}
+      windows: ${{ steps.catalog.outputs.Windows }}
     strategy:
       fail-fast: false
       matrix:
@@ -82,3 +85,27 @@ jobs:
           npm ci --ignore-scripts --include=dev --include=optional
           npm run package -- --with-timer
           npm run test:archive -- --with-timer
+      - name: Record the catalog revision
+        id: catalog
+        working-directory: gamelobby
+        run: |
+          revision=$(node -p "require('./dist/catalog.json').revision")
+          [[ "$revision" =~ ^[A-Za-z0-9_-]{64}$ ]]
+          echo "$RUNNER_OS=$revision" | tee -a "$GITHUB_OUTPUT"
+
+  compatibility:
+    needs: party
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 2
+    steps:
+      - name: Check that Linux and Windows produced the same catalog revision
+        env:
+          LINUX: ${{ needs.party.outputs.linux }}
+          WINDOWS: ${{ needs.party.outputs.windows }}
+        shell: bash
+        run: |
+          if [[ -z "$LINUX" || "$LINUX" != "$WINDOWS" ]]; then
+            echo "Missing or mismatched catalog revisions. Check the two build logs."
+            exit 1
+          fi
