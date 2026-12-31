@@ -25,7 +25,7 @@ export function History({ lobby, state: { rounds, recording, cleared, desktop, p
           <div class="setting">
             <div>
               <div>Data from earlier versions</div>
-              <p>Clears results that earlier versions may have left on this computer, and any of their settings the app hasn't imported yet.</p>
+              <p>Clears results that earlier versions may have left in this app, and any of their settings it hasn't imported yet.</p>
             </div>
             <Confirm kind="quiet" ask="Clear old data?" onConfirm={lobby.clearRounds}>Clear old data</Confirm>
           </div>

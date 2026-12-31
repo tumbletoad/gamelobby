@@ -1914,7 +1914,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await old.waitFor()
     assert.equal((await app()).clears, 1)
     // The next message has to come from the next failure.
-    await button(page, 'Dismiss').click()
+    await page.getByRole('alert').filter({ hasText: 'could not be removed yet' }).getByRole('button', { name: 'Dismiss' }).click()
     assert.equal(await page.getByRole('alert').count(), 0)
     await again()
     await page.getByRole('alert').filter({ hasText: 'could not be removed yet' }).waitFor()
@@ -1923,7 +1923,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await again()
     await gone.waitFor()
     // The warning about settings stays beside the button, and one answer clears once.
-    assert.equal(await page.getByText('any of their settings the app hasn\'t imported yet').count(), 1)
+    assert.equal(await page.getByText('any of their settings it hasn\'t imported yet').count(), 1)
     await button(page, 'Clear old data').click()
     await button(page, 'Clear old data?').waitFor()
     assert.equal((await app()).clears, 3)
