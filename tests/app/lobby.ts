@@ -96,6 +96,30 @@ async function playing(page: Page) {
 // Safari on a Mac passes over buttons unless Option is held.
 const tabKey = engine === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab'
 
+/** Plays the part of someone who only has a keyboard. */
+function keyboard(page: Page) {
+  const press = async (...keys: string[]) => { for (const key of keys) await page.keyboard.press(key) }
+  /** The name of whatever has the focus. Empty when nothing has. */
+  const place = () => page.evaluate(() => {
+    const at = document.activeElement
+    if (!at || at === document.body) return ''
+    return (at.getAttribute('aria-label') || at.getAttribute('placeholder') || at.textContent || at.id).trim()
+  })
+  async function reach(name: string, key = tabKey) {
+    const passed: string[] = []
+    for (let i = 0; i < 60; i++) {
+      const at = await place()
+      if (at === name) return
+      passed.push(at)
+      await press(key)
+    }
+    assert.fail(`${key} never reached ${name}, only ${[...new Set(passed)].join(', ')}`)
+  }
+  /** The menu comes before the page and the bar before the game. Firefox does not come round again after the last control. */
+  const back = (name: string) => reach(name, tabKey.replace('Tab', 'Shift+Tab'))
+  return { page, press, place, reach, back }
+}
+
 /** A friend with other games is out of reach for the app, and one press away in a browser. */
 async function joinOtherBuild(base: string, friend: Host) {
   const host = await friend.create('Morgan')
@@ -930,6 +954,173 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     }
   },
 
+  /** Friends who come during a round get in when it is over. They can look around or stop waiting,
+   *  and learn that the party filled up or left. */
+  async late({ base, create }) {
+    const runs = 'A round is in progress. We’ll try again when it ends.'
+    const host = await create('Pim')
+    const link = await host.getByLabel('Invite link').inputValue()
+    const launch = async () => {
+      await host.getByRole('button', { name: /^(Launch|Rematch)$/ }).click()
+      await playing(host)
+    }
+    const finish = async () => {
+      await button(host, 'End match').click()
+      await button(host, 'End for everyone?').click()
+      await heading(host, 'Your party').waitFor()
+    }
+    const row = (name: string) => host.locator('.board .name', { hasText: name })
+    const place = (page: Page) => page.evaluate(() => document.activeElement?.matches(':disabled') ? 'off' : document.activeElement?.textContent)
+    await launch()
+
+    const zoe = await visit('Zoë', link), kai = await visit('Kai', link)
+    for (const page of [zoe, kai]) {
+      await button(page, 'Join party').press('Enter')
+      await page.getByRole('status').filter({ hasText: runs }).waitFor()
+      assert.equal(await place(page), 'You are invited', 'the keyboard has a place while the button is off')
+      await page.locator('.status').getByText('Waiting to join').waitFor()
+      assert.equal(await button(page, 'Waiting').isDisabled(), true)
+      assert.equal(await page.getByRole('alert').count(), 0)
+    }
+    // The desktop app takes a pasted link. It stands on its own files, so this page plays its part.
+    const context = await browser.newContext()
+    await context.addInitScript('globalThis.__name = value => value')
+    await context.addInitScript(() => {
+      const left = { count: 0 }
+      const main = Object.assign(window, { left, asked: 0, hold: null as Promise<void> | null })
+      Object.assign(window, { gamelobby: {
+        platform: 'win32', version: 'test', sharing: async () => ({ on: false, addresses: [], port: null, error: null }), onSharing: () => () => {},
+        setTheme() {}, setPlaying() {}, leaveHost: async () => { left.count++ },
+        async resolveInvite(text: string) {
+          main.asked++
+          await main.hold
+          return { ok: true, socketUrl: location.origin.replace('http', 'ws') + '/ws', code: text.slice(-8) }
+        }
+      } })
+    })
+    const app = await context.newPage()
+    app.setDefaultTimeout(8000)
+    app.on('pageerror', error => { failed = true; console.error('FAIL  late', error.message) })
+    await app.goto(base)
+    await app.getByLabel('Your name').fill('Noor')
+    // Another name for the same address, so the app treats it as a friend's computer.
+    const elsewhere = link.replace('127.0.0.1', 'localhost')
+    assert.notEqual(elsewhere, link)
+    await app.getByLabel('Join a friend').fill(elsewhere)
+    await button(app, 'Join').click()
+    await app.getByRole('status').filter({ hasText: runs }).waitFor()
+
+    // The notice stays put while the page asks again.
+    await zoe.evaluate(() => {
+      const seen = Object.assign(window, { changes: 0 })
+      new MutationObserver(list => {
+        // An empty text that stays empty is no change.
+        seen.changes += list.filter(({ type, target, oldValue }) => type === 'childList' || oldValue !== target.nodeValue).length
+      }).observe(document.body, { childList: true, subtree: true, characterDataOldValue: true })
+    })
+    await zoe.waitForTimeout(4500)
+    assert.equal(await zoe.evaluate(() => (window as unknown as { changes: number }).changes), 0, 'nothing flickers or repeats itself')
+    // Another name needs another press on Join. Another page does not end the wait.
+    await zoe.getByLabel('Your name').fill('Zoët')
+    await button(zoe, 'Join party').waitFor()
+    assert.equal(await zoe.getByText(runs).count(), 0)
+    await zoe.waitForTimeout(2500)
+    await zoe.locator('.status').getByText('Not in a party').waitFor()
+    await zoe.getByLabel('Your name').fill('Zoëtje')
+    await zoe.getByLabel('Your name').press('Enter')
+    await zoe.getByRole('status').filter({ hasText: runs }).waitFor()
+    await button(app, 'History').click()
+    await heading(app, 'History').waitFor()
+    await app.locator('.rail .games').click()
+    await app.getByRole('status').filter({ hasText: runs }).waitFor()
+    assert.equal(await app.getByLabel('Join a friend').inputValue(), elsewhere, 'the link is still there')
+    await button(app, 'History').click()
+    await button(kai, 'Not now').press('Enter')
+    await heading(kai, 'Games').waitFor()
+    assert.equal(await place(kai), 'Games')
+    // Back to the first page says no as well.
+    await kai.evaluate(hash => { location.hash = hash }, new URL(link).hash)
+    await button(kai, 'Join party').click()
+    await kai.getByRole('status').filter({ hasText: runs }).waitFor()
+    await kai.goBack()
+    await heading(kai, 'Games').waitFor()
+    await kai.locator('.status').getByText('Not in a party').waitFor()
+
+    await finish()
+    for (const page of [zoe, app]) await heading(page, "Pim's party").waitFor()
+    await Promise.all([row('Zoëtje').waitFor(), row('Noor').waitFor()])
+    await host.waitForTimeout(2500)
+    assert.equal(await host.locator('.board .name').count(), 3, 'whoever stopped waiting stays out, and nobody joins twice')
+    assert.equal(await heading(kai, 'Games').count(), 1)
+
+    // Stop waiting, also while the app is asking again.
+    await button(app, 'Leave').click()
+    await button(app, 'Leave the party?').click()
+    await row('Noor').waitFor({ state: 'detached' })
+    await launch()
+    await app.getByLabel('Join a friend').fill(elsewhere)
+    await button(app, 'Join').click()
+    const left = () => app.evaluate(() => (window as unknown as { left: { count: number } }).left.count)
+    /** Gives the number of checks so far, also one that is held. */
+    const hold = () => app.evaluate(() => {
+      const main = window as unknown as { asked: number; hold: Promise<void> | null; release(): void }
+      main.hold = new Promise(done => { main.release = () => { main.hold = null; done() } })
+      return main.asked
+    })
+    const release = () => app.evaluate(() => (window as unknown as { release(): void }).release())
+    await app.getByRole('status').filter({ hasText: runs }).waitFor()
+    const asked = await hold()
+    await app.waitForFunction(asked => (window as unknown as { asked: number }).asked > asked, asked)
+    const before = await left()
+    await button(app, 'Stop waiting').click()
+    assert.equal(await app.evaluate(() => document.activeElement?.id), 'invitation')
+    assert.equal(await left(), before + 1, 'the app lets go of the other computer')
+    await release()
+    await app.waitForTimeout(2500)
+    await app.locator('.status').getByText('Not in a party').waitFor()
+    assert.equal(await left(), before + 1, 'and asks no more')
+    // The first letter of another name in Settings ends the wait too.
+    await button(app, 'Join').click()
+    await app.getByRole('status').filter({ hasText: runs }).waitFor()
+    await button(app, 'Settings').click()
+    await app.getByLabel('Your name').fill('Noortje')
+    await app.locator('.status').getByText('Not in a party').waitFor()
+    await app.locator('.rail .games').click()
+
+    // Others take the last places while this friend waits. The press on Join is used up then.
+    await button(app, 'Join').click()
+    await app.getByRole('status').filter({ hasText: runs }).waitFor()
+    await hold()
+    await finish()
+    const { revision } = await (await fetch(new URL('catalog.json', base))).json() as { revision: string }
+    const others = await Promise.all(Array.from({ length: 6 }, async (_, i) => {
+      const socket = new WebSocket(base.replace('http', 'ws') + 'ws?revision=' + revision)
+      await once(socket, 'open')
+      socket.send(JSON.stringify({ type: 'join', name: 'Other ' + i, code: link.slice(-8) }))
+      return socket
+    }))
+    await row('Other 5').waitFor()
+    await button(app, 'History').click()
+    await host.waitForFunction(() => document.querySelectorAll('.board .name').length === 8)
+    await release()
+    await app.getByRole('alert').filter({ hasText: 'This party is full.' }).waitFor()
+    assert.equal(await app.getByLabel('Join a friend').inputValue(), elsewhere)
+    assert.equal(await button(app, 'Join').isEnabled(), true)
+    for (const socket of others) socket.send('{"type":"leave"}')
+    await host.waitForFunction(() => document.querySelectorAll('.board .name').length === 2)
+    await app.waitForTimeout(2500)
+    await app.locator('.status').getByText('Not in a party').waitFor()
+
+    // The party is gone before the round ends.
+    await launch()
+    await button(app, 'Join').click()
+    await app.getByRole('status').filter({ hasText: runs }).waitFor()
+    for (const page of [zoe, host]) await page.context().close()
+    await app.getByRole('alert').filter({ hasText: 'This party is no longer there.' }).waitFor({ timeout: 40_000 })
+    assert.equal(await app.getByText(runs).count(), 0)
+    assert.equal(await button(app, 'Join').isEnabled(), true)
+  },
+
   /** Another game opens on a map that everyone in the party can play. Planning for more friends stays possible. */
   async sizes() {
     const { create, close } = await serve(4, 'sizes')
@@ -950,6 +1141,10 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await card('Trio').getByText('2 to 4 players').waitFor()
       await card('Trio').getByRole('button', { name: 'Choose game' }).click()
       await on('Circle')
+      // The list of maps belongs to the game the party plays.
+      await games()
+      await heading(host, 'Maps in Trio').waitFor()
+      await host.locator('.rail .party').click()
       assert.equal(await button(host, 'Launch').isEnabled(), true)
 
       // The pair is still there to choose. Its button says what is wrong, also to a screen reader.
@@ -1620,7 +1815,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await guest.reload()
     await heading(guest, 'You are invited').waitFor()
     await button(guest, 'Join party').click()
-    await guest.getByRole('alert').filter({ hasText: 'A round is still going.' }).waitFor()
+    await guest.getByRole('status').filter({ hasText: 'A round is in progress.' }).waitFor()
     await button(host, 'End match').focus()
     await host.keyboard.press('Space')
     await button(host, 'End for everyone?').waitFor()
@@ -1629,7 +1824,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await host.waitForTimeout(2200)
     await host.keyboard.up('Space')
     await heading(host, 'Your party').waitFor()
-    await button(guest, 'Join party').click()
+    // The page kept asking, so nobody has to press Join again.
     await heading(guest, "Ada's party").waitFor()
     await guest.reload()
     assert.equal(asked.length, 3, 'nothing asks between rounds')
@@ -1975,18 +2170,83 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     assert.match(await tap.textContent() ?? '', /Space/)
   },
 
+  /** Friends join, look around, finish a round, play again and leave. Nobody has a mouse. */
+  async handsfree({ base, open }) {
+    const host = keyboard(await open()), page = host.page
+    await page.locator('#player-name:focus').waitFor()
+    await page.keyboard.type('Bo')
+    await host.reach('Create party')
+    await host.press('Enter')
+    await heading(page, 'Your party').waitFor()
+    const link = await page.getByLabel('Invite link').inputValue()
+
+    // One friend opens the link, the other one pastes it on the first page.
+    const zoe = keyboard(await open('', link)), kai = keyboard(await open('', base))
+    await zoe.page.locator('#player-name:focus').waitFor()
+    await zoe.page.keyboard.type('Zoë')
+    await zoe.press('Enter')
+    await kai.page.locator('#player-name:focus').waitFor()
+    await kai.page.keyboard.type('Kai')
+    await kai.reach('Invitation link')
+    await kai.page.keyboard.insertText(link)
+    await kai.press('Enter')
+    for (const { page, place } of [zoe, kai]) {
+      await heading(page, "Bo's party").waitFor()
+      assert.equal(await place(), "Bo's party", 'reading starts at the party')
+    }
+    await page.locator('.board .name', { hasText: 'Kai' }).waitFor()
+
+    // Looking at another page and back. The keyboard stays on the button that did it.
+    await kai.back('History')
+    await kai.press('Enter')
+    await heading(kai.page, 'History').waitFor()
+    await kai.page.locator('.rail .history:focus').waitFor()
+    await kai.back('Party3')
+    await kai.press('Enter')
+    await heading(kai.page, "Bo's party").waitFor()
+    await kai.page.locator('.rail .party:focus').waitFor()
+
+    const all = [host, zoe, kai]
+    async function round(start: string) {
+      await host.reach(start)
+      await host.press('Enter')
+      await Promise.all(all.map(({ page }) => playing(page)))
+      for (const { page } of all) await page.waitForFunction(() => document.activeElement?.tagName === 'IFRAME')
+    }
+    async function back() {
+      await heading(page, 'Your party').waitFor()
+      for (const { page } of [zoe, kai]) await heading(page, "Bo's party").waitFor()
+      for (const { page, place } of all) assert.equal(await place(), await page.locator('h1').innerText(), 'the keyboard is back at the party')
+    }
+    await round('Launch')
+    // The keys belong to the game straight away. Its first button scores.
+    await zoe.press(tabKey)
+    for (let i = 1; i <= 3; i++) {
+      await zoe.press('Enter')
+      if (i < 3) await game(zoe.page).locator(`body[data-score="${i}"]`).waitFor()
+    }
+    await back()
+    await heading(page, 'Zoë wins').waitFor()
+
+    await round('Rematch')
+    await host.back('End match')
+    await host.press('Enter')
+    await button(page, 'End for everyone?').waitFor()
+    await host.press('Enter')
+    await back()
+
+    await kai.reach('Leave')
+    await kai.press('Enter')
+    await button(kai.page, 'Leave the party?').waitFor()
+    await kai.press('Enter')
+    await heading(kai.page, 'Games').waitFor()
+    assert.notEqual(await kai.place(), '', 'the keyboard has a place on the first page')
+    await page.locator('.board .name', { hasText: 'Kai' }).waitFor({ state: 'detached' })
+  },
+
   /** From a cold start to a running match without a mouse. */
   async keyboard({ open }) {
-    const page = await open()
-    const press = async (...keys: string[]) => { for (const key of keys) await page.keyboard.press(key) }
-    async function reach(name: string) {
-      for (let i = 0; i < 60; i++) {
-        const focused = await page.evaluate(() => document.activeElement?.getAttribute('aria-label') || document.activeElement?.textContent)
-        if (focused?.trim() === name) return
-        await press(tabKey)
-      }
-      assert.fail(`Tab never reached ${name}`)
-    }
+    const page = await open(), { press, reach } = keyboard(page)
     await page.locator('#player-name:focus').waitFor()
     await page.keyboard.type('Bo')
     await reach('Create party')

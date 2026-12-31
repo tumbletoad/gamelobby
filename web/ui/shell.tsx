@@ -56,11 +56,11 @@ export function Unsaved({ lobby }: { lobby: Lobby }) {
   )
 }
 
-function Status({ state: { link, room, selfId, hosting, sharing, internet } }: { state: State }) {
+function Status({ state: { link, waiting, room, selfId, hosting, sharing, internet } }: { state: State }) {
   const open = [sharing?.on && 'your network', internet?.state === 'on' && 'the internet'].filter(Boolean).join(' and ')
   const connection = {
     offline: 'Not in a party',
-    connecting: 'Connecting',
+    connecting: waiting ? 'Waiting to join' : 'Connecting',
     reconnecting: 'Connection lost. Trying again',
     online: !hosting ? 'Connected' : open ? `Hosting on this computer, open to ${open}` : 'Hosting on this computer'
   }[link]

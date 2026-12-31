@@ -6,20 +6,20 @@ import { inputCaution, megabytes, openingMap, partySizes, playedWith, tooSmall, 
 import { Button, Facts, Notice } from './controls'
 import { disclosure } from './internet'
 
+const roundRuns = 'A round is in progress. We’ll try again when it ends.'
 const count = (n: number, one: string) => `${n} ${n === 1 ? one : one + 's'}`
 
 export const players = (map: GameMap) => partySizes([map])
 
 export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
-  const { catalog: { games }, profile, problem, link, room, invited, guest, elsewhere } = state
-  const [chosen, setChosen] = useState(games[0]?.id)
-  const [invitation, setInvitation] = useState('')
+  const { catalog: { games }, profile, problem, link, room, invited, waiting, pasted, guest, elsewhere } = state
+  const [chosen, setChosen] = useState(room?.gameId ?? games[0]?.id)
   const [nameless, setNameless] = useState(false)
   const nameField = useRef<HTMLInputElement>(null)
   const invitationField = useRef<HTMLInputElement>(null)
   const mapsTitle = useRef<HTMLHeadingElement>(null)
   const game = games.find(({ id }) => id === chosen) ?? games[0]
-  const busy = link === 'connecting' || (!!room && link !== 'online')
+  const busy = link === 'connecting' || link === 'reconnecting'
 
   function named(action: () => void) {
     const missing = !validName(profile.name.trim())
@@ -31,6 +31,10 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
     if (await lobby.openInvite()) return
     invitationField.current?.focus()
     invitationField.current?.select()
+  }
+  function stopWaiting() {
+    lobby.withdraw()
+    invitationField.current?.focus()
   }
   const create = (gameId: string, mapId: string) => room
     ? (lobby.send({ type: 'select', gameId, mapId }), lobby.show('party'))
@@ -70,10 +74,11 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
       <h1 tabIndex={-1}>You are invited</h1>
       <p id={guest ? 'guest-notice' : undefined} class="lead">A friend asked you to join their party.{guest && ' ' + disclosure(guest.host)}</p>
       {problem && <Notice text={problem} />}
+      {waiting && <Notice text={roundRuns} mistake={false} />}
       {caution && <Notice text={caution} mistake={false} />}
       {name}
       <div class="row">
-        <Button kind="primary" disabled={busy}>{busy ? 'Joining' : 'Join party'}</Button>
+        <Button kind="primary" disabled={busy}>{waiting ? 'Waiting' : busy ? 'Joining' : 'Join party'}</Button>
         {!guest && <Button kind="quiet" onClick={lobby.forgetInvitation}>Not now</Button>}
       </div>
     </form></div>
@@ -85,15 +90,16 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
       {problem && <Notice text={problem} onClose={lobby.dismiss}>
         {elsewhere && problem === otherBuild(elsewhere) && <Button onClick={() => void openInvite()}>Open in browser</Button>}
       </Notice>}
+      {waiting && <Notice text={roundRuns} mistake={false}><Button onClick={stopWaiting}>Stop waiting</Button></Notice>}
       {!room && (
         <div class="entrance">
           {name}
-          <form class="entry" onSubmit={event => { event.preventDefault(); named(() => void lobby.join(invitation)) }}>
+          <form class="entry" onSubmit={event => { event.preventDefault(); named(() => void lobby.join(pasted)) }}>
             <label for="invitation">Join a friend</label>
             <div class="row">
               <input id="invitation" ref={invitationField} class="field" autocomplete="off" spellcheck={false} placeholder="Invitation link"
-                value={invitation} onInput={event => { setInvitation(event.currentTarget.value); lobby.withdraw() }} />
-              <Button disabled={busy || !invitation.trim()}>Join</Button>
+                value={pasted} onInput={event => lobby.paste(event.currentTarget.value)} />
+              <Button disabled={busy || !pasted.trim()}>Join</Button>
             </div>
           </form>
         </div>

@@ -11,7 +11,7 @@ export function Name({ lobby, name }: { lobby: Lobby; name: string }) {
   return (
     <div class="setting">
       <div><label for="own-name">Your name</label></div>
-      <input id="own-name" class="field" maxLength={24} autocomplete="nickname" spellcheck={false} defaultValue={name}
+      <input id="own-name" class="field" maxLength={24} autocomplete="nickname" spellcheck={false} defaultValue={name} onInput={lobby.renaming}
         onKeyDown={event => event.key === 'Enter' && event.currentTarget.blur()}
         onBlur={event => {
           const next = event.currentTarget.value.trim()

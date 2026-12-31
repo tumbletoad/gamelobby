@@ -77,7 +77,7 @@ const scores = { p0: 14, p1: 19, p2: 7, p3: 11 }
 const stats = Object.fromEntries(Object.entries(scores).map(([id, n]) => [id, { kills: n, deaths: 20 - n, damage: n * 137, accuracy: 20 + n, turns: n % 5, held: n * 9 }]))
 
 const alone: State = {
-  catalog, page: 'games', link: 'offline', room: null, selfId: '', invited: '', inviteUrl: '', hosting: false, problem: '', progress: 0, preparation: null, saving: null, interrupted: null, paused: '', held: false,
+  catalog, page: 'games', link: 'offline', room: null, selfId: '', invited: '', waiting: false, pasted: '', inviteUrl: '', hosting: false, problem: '', progress: 0, preparation: null, saving: null, interrupted: null, paused: '', held: false,
   profile: { name: 'Morgan', theme: 'light', fullscreen: true, games: {} }, rounds: [], recording: true, unsaved: false, cores: [], ready: '', files: 0, desktop: null, sharing: null, network: '',
   internet: null, created: false, guest: null, elsewhere: ''
 }
@@ -150,6 +150,8 @@ export const states: Record<string, State> = {
   'games-sizes': inParty({ ...room(3, 'heliostat'), mapId: 'circuit-2' }, { catalog: sizes, page: 'games' }),
   newcomer: { ...alone, profile: { ...alone.profile, name: '' }, problem: 'No answer from 192.168.1.20:4200. Check that you are on the same network and that your friend is still sharing.' },
   invited: { ...alone, invited: 'QK7MX2RD', profile: { ...alone.profile, name: '' } },
+  'invited-waiting': { ...alone, link: 'connecting', invited: 'QK7MX2RD', waiting: true },
+  'games-waiting': { ...alone, link: 'connecting', waiting: true, pasted: 'http://192.168.1.20:4200/#join=QK7MX2RD', desktop },
   settings: { ...alone, page: 'settings', desktop, sharing: { on: false, addresses: [], port: null, error: null } },
   'settings-saving': { ...alone, page: 'settings', catalog: shelf, saving: { gameId: 'arena', party: false, progress: 0.42, state: 'busy' } },
   'settings-failed': { ...alone, cores: ['arena'], page: 'settings', catalog: shelf, saving: { gameId: 'circuit', party: false, progress: 0, state: 'failed' } },

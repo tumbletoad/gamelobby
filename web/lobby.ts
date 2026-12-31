@@ -26,6 +26,10 @@ export interface State {
   selfId: string
   /** The code this page was opened with. */
   invited: string
+  /** The party is still playing a round. This page tries to join when it ends. */
+  waiting: boolean
+  /** The invitation in the field on the first page. */
+  pasted: string
   inviteUrl: string
   /** The party runs on this computer, through the desktop app. */
   hosting: boolean
@@ -75,8 +79,11 @@ const refusals = {
 /** What helps someone who could not enter. The host's own words serve for the rest. */
 const entryProblems: Partial<Record<Extract<Event, { type: 'error' }>['code'], string>> = {
   'room-not-found': 'This party is no longer there. Ask the host for a new link.',
+  'room-full': 'This party is full.',
   'in-progress': 'A round is still going. Join again when it is over.'
 }
+/** How long a friend who came during a round waits before asking again. */
+const askAgain = 2000
 /** The app cannot join this friend. A browser can, because it plays with the friend's own files. */
 export const otherBuild = (host: string) =>
   `Your friend has a different GameLobby build or game library. You can join this party in your browser, at ${host}.`
@@ -117,6 +124,9 @@ export class Lobby {
   private attempt = 0
   /** The attempt whose invitation the app is still checking. */
   private checking = -1
+  /** What the player pressed Join with, until there is a seat or an end. The host hears nothing else, also when it is asked again. */
+  private entry?: { text: string; name: string; edited: boolean }
+  private again?: ReturnType<typeof setTimeout>
   private leaving = false
   private slow?: ReturnType<typeof setTimeout>
   /** The match this device started playing and has not seen end. */
@@ -144,7 +154,7 @@ export class Lobby {
     // A relay takes one-use links only. Anything else in its address means nothing.
     if (guest && location.hash || broken) history.replaceState(null, '', location.pathname)
     this.state = {
-      catalog, page: 'games', profile: loadProfile(), rounds: loadRounds(), recording: keepsHistory(), unsaved: false, link: 'offline', room: null, selfId: '', invited,
+      catalog, page: 'games', profile: loadProfile(), rounds: loadRounds(), recording: keepsHistory(), unsaved: false, link: 'offline', room: null, selfId: '', invited, waiting: false, pasted: '',
       inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : '', progress: 0, preparation: null, saving: null, cores: [], ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', internet: null, created: false, guest, elsewhere: ''
     }
     window.addEventListener('hashchange', () => {
@@ -167,11 +177,15 @@ export class Lobby {
         return
       }
       const code = codeIn(location.hash)
+      // Back to the first page. That ends an invitation without a seat, also while it waits.
+      if (!code && !room && this.state.invited) return this.leave()
       if (!code || code === this.state.room?.code) return
       this.leave()
       history.replaceState(null, '', `#join=${code}`)
       this.set({ invited: code })
     })
+    // A browser may keep this page for Back. It comes back at rest.
+    window.addEventListener('pagehide', () => this.withdraw())
     // Another window of this browser. Its name and choices stay its own, but the history is one and the same.
     window.addEventListener('storage', ({ key }) => {
       if (isHistory(key)) this.set({ rounds: loadRounds(), recording: !this.optedOut && keepsHistory() })
@@ -192,16 +206,22 @@ export class Lobby {
   }
 
   readonly show = (page: Page) => {
-    this.withdraw()
+    this.moveOn()
     this.set({ page, problem: '' })
   }
   readonly dismiss = () => {
-    this.withdraw()
+    this.moveOn()
     this.set({ problem: '' })
   }
   readonly forgetInvitation = () => this.leave()
 
+  /** Another name needs another press on Join, from the first letter on. An answer that is on its way still counts, because a one-use link may be spent. */
+  readonly renaming = () => {
+    if (this.state.waiting) this.withdraw()
+    else if (this.entry) this.entry.edited = true
+  }
   readonly remember = (patch: Partial<Profile>) => {
+    if (patch.name !== undefined) this.renaming()
     this.change(profile => ({ ...profile, ...patch }))
     if (patch.theme) this.state.desktop?.setTheme(patch.theme)
   }
@@ -357,30 +377,42 @@ export class Lobby {
 
   readonly create = (gameId: string, mapId: string) => {
     const name = this.state.profile.name.trim()
+    this.entry = undefined
     this.hostOrigin = location.origin
     this.connect({ type: 'create', name, gameId, mapId, settings: this.stored(gameId, 'player') })
   }
 
   readonly join = async (text: string) => {
-    const { profile: { name }, desktop } = this.state
+    if (this.entry) return
+    const { profile, desktop } = this.state
     if (guestLink(URL.parse(text.trim())?.hash ?? '')) return this.set({ problem: 'Open this link in your browser. It works once.' })
     const invitation = readInvitation(text)
     if (!invitation) return this.set({ problem: 'That is not an invitation. Paste the whole link.' })
     const { code, link } = invitation
     // A code alone does not say which computer hosts the party.
     if (desktop && !link) return this.set({ problem: 'A code alone is not enough here. Paste the whole link.' })
+    // A browser opens the friend's own lobby. The app stays on its own files and only connects there.
+    if (!desktop && link && link.origin !== location.origin) return location.assign(link)
+    this.entry = { text, name: profile.name.trim(), edited: false }
+    return this.approach(this.entry)
+  }
+
+  private async approach({ text, name }: { text: string; name: string }) {
+    const { desktop } = this.state
+    const { code, link } = readInvitation(text)!
     let url: string | undefined
     const attempt = ++this.attempt
     this.hostOrigin = location.origin
-    if (link && link.origin !== location.origin) {
-      // A browser opens the friend's own lobby. The app stays on its own files and only connects there.
-      if (!desktop) return location.assign(link)
+    if (desktop && link && link.origin !== location.origin) {
       this.set({ link: 'connecting', problem: '', elsewhere: '' })
       this.checking = attempt
+      // The way to the host opens anew with a good answer only, also when this one was fine a moment ago.
+      void desktop.leaveHost()
       const host = await desktop.resolveInvite(text).catch(() => ({ ok: false, reason: 'invalid' } as const))
       if (attempt !== this.attempt) return
       this.checking = -1
-      if (!host.ok) return this.set({ link: 'offline', elsewhere: host.reason === 'version' ? link.host : '', problem: {
+      // The offer to open a browser is on the first page.
+      if (!host.ok) return this.refuse({ page: 'games', elsewhere: host.reason === 'version' ? link.host : '', problem: {
         invalid: 'That link does not lead to a party.',
         unreachable: `No answer from ${link.host}. Check that you are on the same network and that your friend is still sharing.`,
         version: otherBuild(link.host)
@@ -388,16 +420,43 @@ export class Lobby {
       url = host.socketUrl
       this.hostOrigin = link.origin
     }
-    this.connect({ type: 'join', name: name.trim(), code }, { url })
+    this.connect({ type: 'join', name, code }, { url })
   }
 
-  /** Ends the check of an invitation, and the offer to open it in a browser. The player changed the link or went elsewhere,
-   *  so the app neither joins it nor talks about it, however late the answer comes. */
-  readonly withdraw = () => {
-    if (!this.state.elsewhere && this.checking !== this.attempt) return
+  private refuse(patch: Partial<State>) {
+    this.entry = undefined
+    this.set({ link: 'offline', waiting: false, ...patch })
+  }
+
+  /** The round has no place for a friend who comes late, the party has. A link over the internet has its own limits, so there the player asks again. */
+  private waitForRound(entry: { text: string; name: string }) {
+    this.connection = undefined
     this.attempt++
+    this.set({ link: 'connecting', waiting: true })
+    clearTimeout(this.again)
+    this.again = setTimeout(() => void this.approach(entry), askAgain)
+  }
+
+  readonly paste = (pasted: string) => {
+    this.withdraw()
+    this.set({ pasted })
+  }
+
+  /** Another page ends the check of an invitation. Someone who waits for a round may look around meanwhile. */
+  private moveOn() {
+    if (this.state.elsewhere || !this.state.waiting && this.checking === this.attempt) this.withdraw()
+  }
+
+  /** Ends whatever an invitation started: its check, a join without a seat yet, the wait for a round and the offer to open it in a browser.
+   *  The app neither joins it nor talks about it, however late the answer comes. */
+  readonly withdraw = () => {
+    if (!this.state.elsewhere && !this.entry) return
+    this.attempt++
+    clearTimeout(this.again)
+    this.connection?.close()
+    this.connection = undefined
     void this.state.desktop?.leaveHost()
-    this.set({ link: 'offline', elsewhere: '', problem: '' })
+    this.refuse({ elsewhere: '', problem: '' })
   }
 
   /** Opens the invitation the app could not join. False if no browser came. */
@@ -481,6 +540,7 @@ export class Lobby {
     if (event.type === 'data') return this.frame?.deliver(event)
     if (event.type === 'error') {
       this.launching = 'no'
+      if (!this.state.room && event.code === 'in-progress' && this.entry && !this.entry.edited) return this.waitForRound(this.entry)
       if (!this.state.room) return this.end(entryProblems[event.code] ?? event.message)
       if (event.code === 'removed') return this.end(event.message)
       if (event.code === 'bad-name') this.remember({ name: this.self()?.name ?? '' })
@@ -490,6 +550,7 @@ export class Lobby {
     const before = this.confirmed
     const entered = !before
     this.confirmed = room
+    this.entry = undefined
     if (before?.gameId !== room.gameId || before.mapId !== room.mapId || room.phase !== 'lobby') this.edits.clear()
     if (before?.gameId !== room.gameId || room.phase !== 'lobby') this.synced = false
     const { guest } = this.state
@@ -499,7 +560,7 @@ export class Lobby {
     const playing = room.phase !== 'lobby'
     this.set({ selfId })
     this.set({
-      room: this.edited(room), link: 'online', invited: '', guest: guest && { ...guest, used: true }, inviteUrl: this.inviteUrl(room.code),
+      room: this.edited(room), link: 'online', invited: '', waiting: false, pasted: '', guest: guest && { ...guest, used: true }, inviteUrl: this.inviteUrl(room.code),
       problem: before?.phase === 'loading' && !playing && this.failure && this.failure !== 'graphics' && before.mapId === room.mapId && before.gameId === room.gameId ? this.whyUnable(before.gameId, this.failure)
         : entered || before.phase !== room.phase ? '' : this.state.problem,
       ...(entered || (playing && before.phase === 'lobby') ? { page: 'party' as const } : {})
@@ -617,6 +678,8 @@ export class Lobby {
 
   private end(problem: string) {
     this.attempt++
+    clearTimeout(this.again)
+    this.entry = undefined
     this.launching = 'no'
     this.connection = undefined
     this.confirmed = null
@@ -629,7 +692,7 @@ export class Lobby {
     // Keep a failed invitation in view so the player can try it again.
     const code = problem ? codeIn(location.hash) : ''
     if (!code) history.replaceState(null, '', location.pathname)
-    this.set({ link: 'offline', room: null, held: false, selfId: '', invited: code, page: 'games', network: '', problem })
+    this.set({ link: 'offline', room: null, held: false, selfId: '', invited: code, waiting: false, page: 'games', network: '', problem })
   }
 
   private setSharingState(sharing: Sharing) {
