@@ -28,6 +28,6 @@ const command = !folder ? [electron, join(work, 'app')]
 
 const only = process.argv.slice(2).filter(a => !a.startsWith('--'))
 const files = (await readdir(join(root, 'tests'))).filter(f => f.endsWith('.test.mjs') && (!only.length || only.some(o => f.startsWith(o))))
-const tests = spawn(process.execPath, ['--test', '--test-timeout=60000', ...files.map(f => join(root, 'tests', f))],
+const tests = spawn(process.execPath, ['--test', '--test-concurrency=3', '--test-timeout=60000', ...files.map(f => join(root, 'tests', f))],
   { stdio: 'inherit', env: { ...process.env, GAMELOBBY_COMMAND: JSON.stringify(command), GAMELOBBY_TIMER: withTimer ? '1' : '' } })
 tests.once('exit', code => { process.exitCode = code ?? 1 })
