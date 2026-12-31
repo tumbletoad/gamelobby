@@ -52,6 +52,8 @@ Leave LAN sharing off. Compare the host and guest results, renew sharing during 
 
 Check the separate case of a guest opening an invitation and waiting until after Stop to press Join. An outdated tab should refresh before spending a valid invitation. Restarting the operator ends the sharing session. A page refresh after joining loses that seat's credentials.
 
+For an occasional test of both deadlines, run `npm run test:internet -- --full-lease` with Arena. Allow three hours and five minutes on an awake machine. The host renews from the party after 61 minutes. An unused link should still expire after ten minutes, while the seated guest can finish another map beyond the original two hours. During the final rematch, sharing expires. Only the guest leaves. The host returns to the party and invites a replacement. This test gives its temporary certificate four hours to cover that last connection. It uses the normal clocks and sharing limits.
+
 ## Measure the slowest player
 
 Measure from opening the lobby or invitation through the first controllable frame. Record time spent waiting for human decisions separately. Include the countdown. Our target is under 30 seconds. Keep failures in the report. Record a cold launch, a rematch, a different map and launches after saving just the core or the whole selection in advance. List actual transferred bytes as well as decoded package sizes.

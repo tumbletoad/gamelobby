@@ -2,7 +2,7 @@
 // Only this private utility and this browser instance trust the disposable certificate.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, X509Certificate } from 'node:crypto'
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, unlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -17,12 +17,16 @@ import { makeFixture } from '../packages/fixture.ts'
 import { disposableTLS } from '../relay/tls.ts'
 import { utilityForTest } from '../relay/utility.ts'
 import { arena } from './arena.mjs'
+import { playThroughExpiry } from './expiry.mjs'
 import { startOperator } from './operator.mjs'
 import { button, exercise, scoreTable, visit, changeMap } from './seat.mjs'
 
 const { values } = parseArgs({ options: {
-  dist: { type: 'string', default: 'dist' }, fixture: { type: 'boolean' }
+  dist: { type: 'string', default: 'dist' }, fixture: { type: 'boolean' },
+  'full-lease': { type: 'boolean' }
 } })
+const full = values['full-lease']
+if (full && values.fixture) throw Error('--full-lease needs the built Arena. Omit --fixture.')
 const root = await realpath(tmpdir())
 const work = await mkdtemp(join(root, 'gamelobby-internet-'))
 const dist = values.fixture ? join(work, 'site') : resolve(values.dist)
@@ -105,7 +109,9 @@ async function afterUpdate(link, host) {
 
 async function rehearse() {
   const electron = createRequire(resolve('desktop/package.json'))('electron')
-  const { certificate, privateKey, spki } = await disposableTLS()
+  const { certificate, privateKey, spki } = await disposableTLS(full ? 4 : 1)
+  const expires = Date.parse(new X509Certificate(certificate).validTo)
+  if (full) assert.ok(expires > Date.now() + 190 * 60_000, 'Certificate must cover the last invitation')
   await prepare(certificate)
   checkInterrupted()
   relay = await startOperator(work, operator, key, certificate, privateKey)
@@ -149,9 +155,11 @@ async function rehearse() {
   }
   assert.equal((await internet(host)).state, 'off')
   assert.equal((await host.evaluate(() => window.gamelobby.sharing())).on, false)
-  const driver = values.fixture ? undefined : (await arena(dist)).driver
+  const source = values.fixture ? undefined : await arena(dist)
+  const driver = source?.driver
 
   async function copyLink() {
+    assert.ok(Date.now() < expires, 'Test certificate expired before opening sharing')
     await toggle(host).check()
     await button(host, 'Copy one-use link').click()
     await button(host, 'Copied').waitFor()
@@ -178,10 +186,14 @@ async function rehearse() {
 
   const guest = await invite('River')
   const before = await internet(host)
-  // The UI's Renew action appears in the final hour. Exercise the same bridge without moving a clock.
-  await host.evaluate(() => window.gamelobby.internet.renew())
-  await until('lease renewal', async () => (await internet(host)).until > before.until)
-  console.log('PASS  A one-use invitation joined a browser without opening LAN sharing. Renewal kept the guest.')
+  if (full) {
+    console.log('The full sharing test runs for about three hours. Keep this machine awake.')
+  } else {
+    // The UI's Renew action appears in the final hour. Exercise the same bridge without moving a clock.
+    await host.evaluate(() => window.gamelobby.internet.renew())
+    await until('lease renewal', async () => (await internet(host)).until > before.until)
+    console.log('PASS  A one-use invitation joined a browser without opening LAN sharing. Renewal kept the guest.')
+  }
   await button(host, 'Launch').click()
   if (values.fixture) {
     const tap = guest.page.frameLocator('iframe').locator('body[data-started=true] #tap')
@@ -197,52 +209,61 @@ async function rehearse() {
   assert.deepEqual(room.result, guest.room().result)
   assert.deepEqual(guest.errors, [])
   assert.ok(guest.files.length)
-  guest.files.length = 0
   console.log('PASS  Both saw the same result and returned to their party.')
-  // A direct guest takes the same route as a LAN friend, entirely on loopback.
-  // Removing the relay must leave that player's existing match usable.
-  const home = new URL(host.url()).origin
-  assert.match(home, /^http:\/\/127\.0\.0\.1:\d+$/)
-  const direct = await visit(browser, home + '/#join=' + room.code, 'Rowan',
-    { driver, viewport: { width: 1280, height: 800 } })
-  await host.getByRole('radio', { name: 'Players', exact: true }).check()
-  await button(direct.page, 'Join party').click()
-  await direct.page.getByRole('heading', { name: "Morgan's party" }).waitFor()
-  await host.locator('.board .name', { hasText: direct.name }).waitFor()
-  assert.equal((await internet(host)).guests.length, 1)
-  assert.equal((await host.evaluate(() => window.gamelobby.sharing())).on, false)
-  await button(host, 'Rematch').click()
-  await Promise.all([playing(host), playing(guest.page), playing(direct.page)])
-  assert.deepEqual(guest.files, [])
-  assert.ok(direct.files.length)
-  const match = room.match.id
-  assert.equal(direct.room().match.id, match)
-  assert.equal(guest.room().match.id, match)
-  assert.equal(room.match.players.length, 3)
-  await button(host, 'Preferences').click()
-  await button(host, 'Stop internet sharing').click()
-  await button(host, 'Disconnect 1 friend?').click()
-  await guest.page.getByRole('heading', { name: 'Ask for a new link' }).waitFor()
-  assert.equal((await internet(host)).state, 'off')
-  assert.equal(room.phase, 'playing')
-  assert.equal(await host.locator('iframe').count(), 1)
-  await button(host, 'Close').click()
-  await until('direct guest remains', () => direct.room().players.length === 2)
-  assert.equal(direct.room().match.id, match)
-  if (values.fixture) {
-    const frame = direct.page.frameLocator('iframe')
-    await frame.locator('body[data-started=true] #tap').click()
-    await frame.locator('body[data-score="1"]').waitFor()
-  } else await exercise(direct, await direct.entered('heliostat'))
-  await button(host, 'End match').click()
-  await button(host, 'End for everyone?').click()
-  await button(host, 'Launch').waitFor()
-  await direct.page.getByRole('heading', { name: "Morgan's party" }).waitFor()
-  assert.equal(direct.room().phase, 'lobby')
-  assert.equal(await direct.page.locator('iframe').count(), 0)
-  assert.equal(direct.room().code, room.code)
-  assert.deepEqual(direct.errors, [])
-  console.log('PASS  The relay guest reused both packages. The direct guest kept playing after sharing stopped.')
+
+  let direct
+  if (full) {
+    await playThroughExpiry({
+      host, browser, guest, room: () => room, internet, copyLink, until, before, game: source.game
+    })
+  } else {
+    guest.files.length = 0
+    // A direct guest takes the same route as a LAN friend, entirely on loopback.
+    // Removing the relay must leave that player's existing match usable.
+    const home = new URL(host.url()).origin
+    assert.match(home, /^http:\/\/127\.0\.0\.1:\d+$/)
+    direct = await visit(browser, home + '/#join=' + room.code, 'Rowan',
+      { driver, viewport: { width: 1280, height: 800 } })
+    await host.getByRole('radio', { name: 'Players', exact: true }).check()
+    await button(direct.page, 'Join party').click()
+    await direct.page.getByRole('heading', { name: "Morgan's party" }).waitFor()
+    await host.locator('.board .name', { hasText: direct.name }).waitFor()
+    assert.equal((await internet(host)).guests.length, 1)
+    assert.equal((await host.evaluate(() => window.gamelobby.sharing())).on, false)
+    await button(host, 'Rematch').click()
+    await Promise.all([playing(host), playing(guest.page), playing(direct.page)])
+    assert.deepEqual(guest.files, [])
+    assert.ok(direct.files.length)
+    const match = room.match.id
+    assert.equal(direct.room().match.id, match)
+    assert.equal(guest.room().match.id, match)
+    assert.equal(room.match.players.length, 3)
+    await button(host, 'Preferences').click()
+    await button(host, 'Stop internet sharing').click()
+    await button(host, 'Disconnect 1 friend?').click()
+    await guest.page.getByRole('heading', { name: 'Ask for a new link' }).waitFor()
+    assert.equal((await internet(host)).state, 'off')
+    assert.equal(room.phase, 'playing')
+    assert.equal(await host.locator('iframe').count(), 1)
+    await button(host, 'Close').click()
+    await until('direct guest remains', () => direct.room().players.length === 2)
+    assert.equal(direct.room().match.id, match)
+    if (values.fixture) {
+      const frame = direct.page.frameLocator('iframe')
+      await frame.locator('body[data-started=true] #tap').click()
+      await frame.locator('body[data-score="1"]').waitFor()
+    } else await exercise(direct, await direct.entered('heliostat'))
+    await button(host, 'End match').click()
+    await button(host, 'End for everyone?').click()
+    await button(host, 'Launch').waitFor()
+    await direct.page.getByRole('heading', { name: "Morgan's party" }).waitFor()
+    assert.equal(direct.room().phase, 'lobby')
+    assert.equal(await direct.page.locator('iframe').count(), 0)
+    assert.equal(direct.room().code, room.code)
+    assert.deepEqual(direct.errors, [])
+    console.log('PASS  The relay guest reused both packages. The direct guest kept playing after sharing stopped.')
+  }
+
   const replacement = await afterUpdate(await copyLink(), host)
   await until('replacement joined', async () => (await internet(host)).guests.length === 1)
   // Someone else has opened the invitation in time, but has yet to join.
@@ -263,7 +284,7 @@ async function rehearse() {
   assert.equal((await internet(host)).guests.length, 0)
   assert.deepEqual(errors, [])
   assert.deepEqual(guest.errors, [])
-  assert.deepEqual(direct.errors, [])
+  if (direct) assert.deepEqual(direct.errors, [])
   console.log('PASS  A late guest saw that the host stopped sharing. No public listener or system trust change.')
 }
 

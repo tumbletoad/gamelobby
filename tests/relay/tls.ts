@@ -14,10 +14,11 @@ const pem = (label: string, body: Buffer) =>
   Buffer.from(`-----BEGIN ${label}-----\n${body.toString('base64').replace(/.{64}(?=.)/g, '$&\n')}\n-----END ${label}-----\n`)
 
 /**
- * A fresh self-signed certificate for https://127.0.0.1, valid for an hour. The key exists in memory only.
+ * A fresh self-signed certificate for https://127.0.0.1, valid for one hour by default.
+ * The full desktop test needs four hours for its last connection. Keep its key in the disposable folder.
  * Trust it with `ca: certificate` in one Node client, or by `spki` in one disposable browser.
  */
-export async function disposableTLS() {
+export async function disposableTLS(hours: 1 | 4 = 1) {
   const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
   const publicInfo = publicKey.export({ type: 'spki', format: 'der' })
   const algorithm = sequence(oid('2a8648ce3d040302')) // ecdsa-with-SHA256
@@ -27,7 +28,7 @@ export async function disposableTLS() {
   const body = sequence(
     der(0xa0, der(0x02, Buffer.from([2]))), // X.509 version 3
     der(0x02, Buffer.from([1]), randomBytes(15)),
-    algorithm, name, sequence(time(now - 60_000), time(now + 3_600_000)), name, publicInfo,
+    algorithm, name, sequence(time(now - 60_000), time(now + hours * 3_600_000)), name, publicInfo,
     der(0xa3, sequence(loopback)))
   const signature = der(0x03, Buffer.from([0]), sign('sha256', body, privateKey))
   return {
