@@ -12,7 +12,7 @@ For development, run `npm run setup` or `npm run setup:desktop` at the root befo
 
 ```sh
 cd desktop
-npm ci
+npm ci --ignore-scripts --include=dev --include=optional
 npm start             # run from source
 npm run package       # runnable folder in out/, or the one after -- --out
 npm test              # drive the real app
@@ -42,7 +42,7 @@ When you update a copy with the timer, **Update GameLobby.cmd** compiles the hel
 
 ### What the tests need
 
-The tests need no lobby build and no Arena. They use `playwright-core` and `ws` from the root `node_modules`, so run `npm ci` there first, and their own small lobby in `tests/lobby`. On Windows they also need [PowerShell 7](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell-on-windows) (`pwsh`). The Windows PowerShell that comes with the system is not enough. There they run on a private desktop, so no window appears and nothing takes focus. Elsewhere the window stays hidden and the fullscreen test is skipped. Everything listens on 127.0.0.1.
+The tests need no lobby build and no Arena. They use `playwright-core` and `ws` from the root `node_modules`, so run `npm ci --ignore-scripts --include=dev --include=optional` there first, and their own small lobby in `tests/lobby`. On Windows they also need [PowerShell 7](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell-on-windows) (`pwsh`). The Windows PowerShell that comes with the system is not enough. There they run on a private desktop, so no window appears and nothing takes focus. Elsewhere the window stays hidden and the fullscreen test is skipped. Everything listens on 127.0.0.1.
 
 ### Environment variables
 
