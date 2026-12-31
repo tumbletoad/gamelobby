@@ -150,6 +150,7 @@ export const states: Record<string, State> = {
   'games-sizes': inParty({ ...room(3, 'heliostat'), mapId: 'circuit-2' }, { catalog: sizes, page: 'games' }),
   newcomer: { ...alone, profile: { ...alone.profile, name: '' }, problem: 'No answer from 192.168.1.20:4200. Check that you are on the same network and that your friend is still sharing.' },
   invited: { ...alone, invited: 'QK7MX2RD', profile: { ...alone.profile, name: '' } },
+  'guest-waiting': { ...alone, link: 'connecting', waiting: true, guest: { host: internet.operator, used: false } },
   'invited-waiting': { ...alone, link: 'connecting', invited: 'QK7MX2RD', waiting: true },
   'games-waiting': { ...alone, link: 'connecting', waiting: true, pasted: 'http://192.168.1.20:4200/#join=QK7MX2RD', desktop },
   settings: { ...alone, page: 'settings', desktop, sharing: { on: false, addresses: [], port: null, error: null } },

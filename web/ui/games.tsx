@@ -34,7 +34,7 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
   }
   function stopWaiting() {
     lobby.withdraw()
-    invitationField.current?.focus()
+    ;(guest ? nameField : invitationField).current?.focus()
   }
   const create = (gameId: string, mapId: string) => room
     ? (lobby.send({ type: 'select', gameId, mapId }), lobby.show('party'))
@@ -80,6 +80,7 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
       <div class="row">
         <Button kind="primary" disabled={busy}>{waiting ? 'Waiting' : busy ? 'Joining' : 'Join party'}</Button>
         {!guest && <Button kind="quiet" onClick={lobby.forgetInvitation}>Not now</Button>}
+        {guest && waiting && <Button kind="quiet" onClick={stopWaiting}>Stop waiting</Button>}
       </div>
     </form></div>
   )

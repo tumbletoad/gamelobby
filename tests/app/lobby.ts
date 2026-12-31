@@ -1347,13 +1347,20 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     const sent: string[] = []
     const asked: string[] = []
     let line: WebSocketRoute | undefined
+    // Every admission has a ticket and a key of its own, and a ticket works once.
+    const issued: string[] = [], spent: string[] = []
+    const grant = () => {
+      const next = String(issued.length).padStart(42, '0')
+      issued.push(next + 't')
+      return { ok: true, code, revision, ticket: next + 't', key: next + 'k' }
+    }
     await page.route(relay + '/**', async route => {
       const { pathname } = new URL(route.request().url())
       asked.push(pathname)
       if (pathname === '/admit') {
         assert.deepEqual(route.request().postDataJSON(), { invite: expected, revision })
         sent.push(expected)
-        const reply = answer
+        const reply = 'code' in answer ? grant() : answer
         await verdict
         admitted = 'code' in reply
         return route.fulfill({ json: reply }).catch(() => {}) // Its page may be gone.
@@ -1373,7 +1380,12 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       let room: WebSocket | undefined
       socket.onMessage(message => {
         if (room) return room.send(message)
-        assert.deepEqual(JSON.parse(String(message)), { type: 'ticket', ticket: secret('t') })
+        const { type, ticket } = JSON.parse(String(message))
+        if (type !== 'ticket' || ticket !== issued.at(-1) || spent.includes(ticket)) {
+          failed = true
+          console.error('FAIL  guest', 'came back with an old ticket')
+        }
+        spent.push(ticket)
         room = new WebSocket(base.replace('http', 'ws') + 'ws?revision=' + revision)
         room.on('open', () => socket.send('{"type":"paired"}'))
         room.on('message', (data: Buffer, binary) => socket.send(binary ? data : String(data)))
@@ -1415,13 +1427,27 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     answer = { ok: true, code, revision, ticket: secret('t'), key: secret('k') }
     await button(host, 'Launch').click()
     await playing(host)
+    const waits = page.getByRole('status').filter({ hasText: 'A round is in progress. We’ll try again when it ends.' })
+    const catalogs = () => asked.filter(path => path === '/catalog.json').length
+    await join.press('Enter')
+    await waits.waitFor()
+    await page.locator('.status').getByText('Waiting to join').waitFor()
+    assert.equal(await button(page, 'Waiting').isDisabled(), true)
+    assert.equal(await active(), 'H1', 'the keyboard has a place while the button is off')
+    await button(page, 'Stop waiting').press('Enter')
+    assert.equal(await active(), 'player-name')
+    const tries = sent.length
+    await page.waitForTimeout(5500)
+    assert.equal(sent.length, tries, 'nothing is asked after stopping')
+    const lists = catalogs()
     await join.click()
-    await page.getByRole('alert').filter({ hasText: 'A round is still going.' }).waitFor()
+    await waits.waitFor()
+    for (let i = 0; i < 80 && spent.length < tries + 1; i++) await page.waitForTimeout(100)
+    assert.deepEqual([sent.length, spent.length, catalogs()], [tries + 2, tries + 1, lists + 2], 'once more by itself, with everything new')
     await button(host, 'End match').click()
     await button(host, 'End for everyone?').click()
     await heading(host, 'Your party').waitFor()
-    await join.click()
-    await heading(page, "Jip's party").waitFor()
+    await heading(page, "Jip's party").waitFor({ timeout: 15_000 })
     await host.locator('.board .name', { hasText: 'Lot' }).waitFor()
     assert.equal(await page.getByText('Invite', { exact: false }).count(), 0, 'a guest cannot pass the party on')
     await page.evaluate(() => { location.hash = '#join=AAAABBBB' })

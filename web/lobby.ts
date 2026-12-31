@@ -67,6 +67,8 @@ export interface State {
 }
 
 type Connection = ReturnType<typeof connectRoom>
+/** The text is empty for the one-use link this page was opened with. */
+type Entry = { text: string; name: string; edited: boolean; tries: number }
 type Edit = { scope: 'game' | 'map' | 'player'; id: string; value: Value; until: number }
 
 const refusals = {
@@ -82,8 +84,9 @@ const entryProblems: Partial<Record<Extract<Event, { type: 'error' }>['code'], s
   'room-full': 'This party is full.',
   'in-progress': 'A round is still going. Join again when it is over.'
 }
-/** How long a friend who came during a round waits before asking again. */
-const askAgain = 2000
+/** Milliseconds before a friend who came during a round asks again. Through a relay the last try needs a few seconds to let go of
+ *  the link, and many guests can come from one place. So there the pause is longer, grows, and differs between pages. */
+const askAgain = (tries: number, relay: boolean) => relay ? Math.min(4000 * 2 ** tries, 16_000) * (1 + Math.random() / 4) : 2000
 /** The app cannot join this friend. A browser can, because it plays with the friend's own files. */
 export const otherBuild = (host: string) =>
   `Your friend has a different GameLobby build or game library. You can join this party in your browser, at ${host}.`
@@ -125,7 +128,7 @@ export class Lobby {
   /** The attempt whose invitation the app is still checking. */
   private checking = -1
   /** What the player pressed Join with, until there is a seat or an end. The host hears nothing else, also when it is asked again. */
-  private entry?: { text: string; name: string; edited: boolean }
+  private entry?: Entry
   private again?: ReturnType<typeof setTimeout>
   private leaving = false
   private slow?: ReturnType<typeof setTimeout>
@@ -393,11 +396,11 @@ export class Lobby {
     if (desktop && !link) return this.set({ problem: 'A code alone is not enough here. Paste the whole link.' })
     // A browser opens the friend's own lobby. The app stays on its own files and only connects there.
     if (!desktop && link && link.origin !== location.origin) return location.assign(link)
-    this.entry = { text, name: profile.name.trim(), edited: false }
+    this.entry = { text, name: profile.name.trim(), edited: false, tries: 0 }
     return this.approach(this.entry)
   }
 
-  private async approach({ text, name }: { text: string; name: string }) {
+  private async approach({ text, name }: Entry) {
     const { desktop } = this.state
     const { code, link } = readInvitation(text)!
     let url: string | undefined
@@ -428,13 +431,13 @@ export class Lobby {
     this.set({ link: 'offline', waiting: false, ...patch })
   }
 
-  /** The round has no place for a friend who comes late, the party has. A link over the internet has its own limits, so there the player asks again. */
-  private waitForRound(entry: { text: string; name: string }) {
+  /** The round has no place for a friend who comes late, the party has. A one-use link stays good, and every try with it is a new admission. */
+  private waitForRound(entry: Entry) {
     this.connection = undefined
     this.attempt++
     this.set({ link: 'connecting', waiting: true })
     clearTimeout(this.again)
-    this.again = setTimeout(() => void this.approach(entry), askAgain)
+    this.again = setTimeout(() => void (this.state.guest ? this.present(entry) : this.approach(entry)), askAgain(entry.tries++, !!this.state.guest))
   }
 
   readonly paste = (pasted: string) => {
@@ -489,6 +492,12 @@ export class Lobby {
   /** Joins with a one-use link. The relay shows its games only after it accepts the link, which stays good until there is a seat. */
   readonly enter = async () => {
     if (this.leaving && this.state.link === 'offline') return this.reload()
+    if (this.entry || this.replaced()) return
+    this.entry = { text: '', name: this.state.profile.name.trim(), edited: false, tries: 0 }
+    return this.present(this.entry)
+  }
+
+  private async present({ name }: Entry) {
     if (this.replaced()) return
     const attempt = ++this.attempt
     this.connection?.close()
@@ -500,13 +509,13 @@ export class Lobby {
       if (answer.reason === 'version') return this.restart(this.link!, true)
       const { guest } = this.state
       const over = answer.reason === 'used' || answer.reason === 'expired'
-      return this.set({ link: 'offline', problem: refusals[answer.reason], guest: guest && { ...guest, used: over } })
+      return this.refuse({ problem: refusals[answer.reason], guest: guest && { ...guest, used: over } })
     }
     const found = await fetchCatalog().catch(() => null)
     if (attempt !== this.attempt || this.replaced()) return
-    if (!found?.catalog.revision) return this.set({ link: 'offline', problem: refusals.offline })
+    if (!found?.catalog.revision) return this.refuse({ problem: refusals.offline })
     this.set({ catalog: found.catalog })
-    this.connect({ type: 'join', name: this.state.profile.name.trim(), code: answer.code }, { admission: answer.admission })
+    this.connect({ type: 'join', name, code: answer.code }, { admission: answer.admission })
   }
 
   private connect(entry: Command, route: Exclude<Parameters<typeof connectRoom>[2], string> = {}) {
