@@ -149,7 +149,10 @@ export function accepts(field: Setting, value: unknown): value is Value {
       }
       const steps = (value - field.min) / field.step
       if (!Number.isFinite(steps)) return false
-      return Math.abs(Math.round(steps) - steps) < 1e-8 || onDecimalStep(field.min, field.step, value)
+      const nearest = Math.round(steps)
+      // A tiny step can round to a different decimal when added to a large minimum.
+      return Math.abs(nearest - steps) < 1e-8 || field.min + nearest * field.step === value ||
+        onDecimalStep(field.min, field.step, value)
     }
   }
 }

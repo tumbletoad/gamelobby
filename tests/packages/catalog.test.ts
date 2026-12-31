@@ -135,6 +135,17 @@ test('decimal steps still work when the minimum is large compared to the step', 
   }
 })
 
+test('a rounded JavaScript step can be the only way to express a legal offset', () => {
+  const field = { kind: 'number' as const, label: 'Offset', id: 'offset', min: 100_000_000,
+    max: 100000000.00000015, step: 1.5e-8, default: 100_000_000 }
+  const points = Array.from({ length: 11 }, (_, i) => field.min + i * field.step)
+  assert.equal(new Set(points).size, points.length)
+  for (const point of points) {
+    assert.equal(accepts(field, point), true, String(point))
+  }
+  assert.equal(accepts({ ...field, step: 3e-8 }, points[1]), false)
+})
+
 test('malformed numeric bounds and steps are refused before any conversion', () => {
   const field = { kind: 'number' as const, label: 'Gain', id: 'gain', min: 0, max: 1, step: 0.1, default: 0 }
   for (const part of ['min', 'max', 'step']) {
