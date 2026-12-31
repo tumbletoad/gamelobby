@@ -85,7 +85,8 @@ export function publish(party: Party, owner: Member, capacity: number, ended: ()
       },
       revoke() {
         if (!slots.delete(slot)) return
-        if (pending) pending.terminate()
+        // The publisher may already be sending the reason sharing ended.
+        if (pending?.readyState === WebSocket.OPEN) pending.terminate()
         if (guest) {
           guest.peer?.close(4002)
           party.remove(guest)

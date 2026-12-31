@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { connect as forward, createServer } from 'node:net'
+import { connect as forward, createServer, type Socket } from 'node:net'
 import { test, type TestContext } from 'node:test'
 import { WebSocket, WebSocketServer } from 'ws'
+import { sharingExpired, sharingStopped } from '../../relay/wire.ts'
 import type { GuestSlot } from '../../server/rooms.ts'
 import { catalog, Client, service, state } from '../rooms/support.ts'
 
@@ -34,6 +35,7 @@ async function pipes(t: TestContext) {
   return async (slot: GuestSlot, resume = false, expect = true) => {
     const incoming = once(server, 'connection')
     const pipe = new WebSocket('ws://127.0.0.1:' + address.port)
+    const stream = new Promise<Socket>(resolve => pipe.once('upgrade', response => resolve(response.socket)))
     pipe.on('error', () => pipe.terminate())
     await once(pipe, 'open')
     const [guest] = await incoming
@@ -41,7 +43,7 @@ async function pipes(t: TestContext) {
     const seated: string[] = []
     assert.equal(slot.attach(pipe, resume, id => seated.push(id)), expect)
     if (!expect) pipe.terminate()
-    return { client, seated, pipe }
+    return { client, seated, pipe, stream: await stream }
   }
 }
 
@@ -102,6 +104,33 @@ test('a LAN guest forwarded through loopback cannot publish its own party', asyn
     guest.send({ type: 'leave' })
     await once(socket, 'close')
   }
+})
+
+test('revoking a pending join preserves the queued reason for ending sharing', async t => {
+  const { share, code } = await fixture(t)
+  const open = await pipes(t)
+  const received = []
+  for (const reason of [sharingStopped, sharingExpired]) {
+    let revoked = 0
+    const active = share()!
+    const slot = active.offer(() => { revoked++ })!
+    const { client, pipe, stream, seated } = await open(slot)
+    const closed = once(client.socket, 'close')
+    // Keep the publisher's close frame in the write buffer through revocation.
+    stream.cork()
+    pipe.close(reason)
+    assert(stream.writableLength > 0)
+    active.close()
+    active.close()
+    assert.equal(revoked, 1)
+    assert(!active.eligible() && !active.offer(noop))
+    client.send({ type: 'join', name: 'Late', code })
+    stream.uncork()
+    received.push((await closed)[0])
+    assert.deepEqual(seated, [])
+    await open(slot, false, false)
+  }
+  assert.deepEqual(received, [sharingStopped, sharingExpired])
 })
 
 test('one slot admits only its party, retries a rejected join and reconnects only its own seat', async t => {

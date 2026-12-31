@@ -180,7 +180,9 @@ function publish(setup: Setup, code: string, revision: string, party: Publicatio
       if (offers.has(slot)) send({ type: 'release', slot, pair })
     })
     pipe.once('open', () => {
-      if (!live() || !offers.has(slot) || !offer.gate.attach(pipe, resume, id => {
+      // If the lease just expired, live() has already closed this pipe with that reason.
+      if (!live()) return
+      if (!offers.has(slot) || !offer.gate.attach(pipe, resume, id => {
         clearTimeout(timeout)
         clearTimeout(offer.timer)
         delete offer.candidate

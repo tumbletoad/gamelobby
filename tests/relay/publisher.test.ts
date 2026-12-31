@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
+import { WebSocket } from 'ws'
 import { linkMs, parseAdmission, sharingExpired, sharingStopped } from '../../relay/wire.ts'
 import { play, state, type Client } from '../rooms/support.ts'
 import { fresh, revision, setup } from './support.ts'
@@ -159,6 +160,24 @@ test('a late renewal ends expired sharing and reports why without ending local p
   assert.equal(stopped.until, null)
   assert.equal(stopped.error, 'expired')
   assert.equal((await owner.state('playing')).match?.id, match)
+})
+
+test('a pending pipe can report expiry even when the lease ends as it opens', async t => {
+  const { live, connectRemote, pub } = await share(t)
+  const closing: Promise<unknown[]>[] = []
+  const emit = WebSocket.prototype.emit
+  t.mock.method(WebSocket.prototype, 'emit', function (this: WebSocket, event: string | symbol, ...args: unknown[]) {
+    const deliver = () => Reflect.apply(emit, this, [event, ...args])
+    if (event !== 'open' || !this.url?.endsWith('/pipe')) return deliver()
+    closing.push(once(this, 'close'))
+    // The operator has accepted the pipe. Only the desktop sees the late deadline here.
+    const now = t.mock.method(Date, 'now', () => live.until! + 1)
+    try { return deliver() } finally { now.mock.restore() }
+  })
+  const guest = await connectRemote()
+  assert.equal((await pub.next('off')).error, 'expired')
+  assert.deepEqual((await Promise.all(closing)).map(([code]) => code), [sharingExpired])
+  assert.equal(guest.token, '')
 })
 
 test('operator loss interrupts the guest while direct players keep their match', async t => {
