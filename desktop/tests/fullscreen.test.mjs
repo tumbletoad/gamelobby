@@ -44,8 +44,7 @@ test('a match takes the whole window', { skip: !windows }, async t => {
   // Closing in fullscreen keeps the size the window had before.
   await play(true, true)
   await until('fullscreen', full)
-  await app.close()
-  await app.exited
+  await app.quit()
   const { bounds } = JSON.parse(await readFile(join(app.data, 'window.json'), 'utf8'))
   assert.deepEqual([bounds.width, bounds.height], [1200, 800])
 })

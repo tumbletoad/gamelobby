@@ -51,8 +51,7 @@ test('recovers from crashes, then explains and restarts on request', async t => 
   assert.equal(await served(page), true)
   // Quitting takes the server along.
   pid = lobbyProcess(app.pid)
-  await app.close()
-  await app.exited
+  await app.quit()
   await until('the server to stop', () => !alive(pid))
 })
 

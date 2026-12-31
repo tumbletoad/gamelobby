@@ -103,8 +103,7 @@ test('a second start hands over to the first', async () => {
 })
 
 test('remembers the window and theme', async () => {
-  await app.close()
-  await app.exited
+  await app.quit()
   const saved = JSON.parse(await readFile(join(app.data, 'window.json'), 'utf8'))
   assert.equal(saved.theme, 'dark')
   assert.equal(saved.maximized, false)
