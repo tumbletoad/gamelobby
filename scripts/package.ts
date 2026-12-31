@@ -3,7 +3,7 @@ import { lstat, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Script } from 'node:vm'
 import { matchesGameBuild } from '../sdk/build.mjs'
-import { packageLimit, type Game } from '../sdk/catalog'
+import { packageLimit, type Game, type GameDefinition } from '../sdk/catalog'
 import { fileURL, playURL, type Resource } from '../shared/package'
 import { validateGame } from './manifest'
 import { digest, Site } from './site'
@@ -88,8 +88,8 @@ async function pack(site: Site, base: string, loadLast: Map<string, boolean>, by
 
 // Verify what we staged, even if a game build was replaced partway through.
 // An engine using its own protocol adapter can register without this SDK.
-async function verifyReceipt(dir: string, id: string, required: boolean, scripts: Record<string, string>) {
-  const hint = 'Rebuild ' + id + ' with the current GameLobby SDK.'
+async function verifyReceipt(dir: string, source: GameDefinition, required: boolean, scripts: Record<string, string>) {
+  const hint = 'Rebuild ' + source.id + ' with the current GameLobby SDK.'
   let stamp: Buffer
   try {
     stamp = await file(join(dir, 'gamelobby.json'), 128_000, 'Unexpected SDK receipt size')
@@ -97,7 +97,9 @@ async function verifyReceipt(dir: string, id: string, required: boolean, scripts
     if (!required && (error as NodeJS.ErrnoException).code === 'ENOENT') return
     throw new Error(hint, { cause: error })
   }
-  if (!await matchesGameBuild(stamp.toString('utf8'), scripts)) throw new Error(hint)
+  if (!await matchesGameBuild(stamp.toString('utf8'), scripts, source)) {
+    throw new Error(hint + ' The SDK, game.json or the compiled game files differ from the build receipt.')
+  }
 }
 
 export async function packageGame(site: Site, root: string, expectedId: string, sdk = false) {
@@ -141,7 +143,7 @@ export async function packageGame(site: Site, root: string, expectedId: string, 
   const authority = await file(join(dir, 'authority.mjs'), Infinity)
   await validateAuthority(authority, game.id)
   scripts['authority.mjs'] = digest(authority)
-  await verifyReceipt(dir, expectedId, sdk || !!source.loadLast, scripts)
+  await verifyReceipt(dir, source, sdk || !!source.loadLast, scripts)
   revision.push(scripts['authority.mjs'])
   return { game, authority, core: core.files, files: [...files], revision: digest(JSON.stringify([game, revision])) }
 }

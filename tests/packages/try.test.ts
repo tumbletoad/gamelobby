@@ -17,7 +17,6 @@ test('a private test host checks every game before listening', { timeout: 60_000
   const folder = join(work, 'My Game')
   const dist = resolve('dist')
   const prior = await stat(dist).then(s => s.ino, () => undefined)
-  const finish = await beginGameBuild()
   const run = (...args: string[]) => {
     let output = ''
     const child = spawn(process.execPath, ['--import', 'tsx', 'tests/play/try-game.mjs', folder, ...args], {
@@ -46,6 +45,7 @@ test('a private test host checks every game before listening', { timeout: 60_000
   first.maps.pop() // Only the second game will offer Double.
   first.maps[0].minPlayers = 2
   await makeFixture(folder, first)
+  const finish = await beginGameBuild(folder)
   const entry = join(folder, 'dist', 'index.html')
   const markup = await readFile(entry)
   await rm(entry)
@@ -63,8 +63,8 @@ test('a private test host checks every game before listening', { timeout: 60_000
   await rejected(/--trust-game/, '--trust-game=signal', second)
   await rejected(/Duplicate game ID: signal/, '--trust-game=signal', folder, '--trust-game=signal')
   await rejected(/game folder containing game\.json/, '--trust-game=signal', second, '--trust-game=orbit')
-  const complete = await beginGameBuild()
   await makeFixture(second, 'orbit')
+  const complete = await beginGameBuild(second)
   await rejected(/Rebuild orbit with the current GameLobby SDK/, '--trust-game=signal', second, '--trust-game=orbit')
   await complete(join(second, 'dist'))
   await rejected(/Wrong game for comet/, '--trust-game=signal', second, '--trust-game=comet')

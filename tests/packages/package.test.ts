@@ -60,7 +60,7 @@ test('loading a folder last requires the current SDK and changes the release, ne
   }
   await declare(['media'])
   await assert.rejects(packageIt(), /Rebuild signal/)
-  const finish = await beginGameBuild()
+  const finish = await beginGameBuild(dirname(dist))
   await finish(dist)
   const prepared = await packageIt()
   assert.notEqual(prepared.revision, original.revision)
@@ -78,6 +78,7 @@ test('loading a folder last requires the current SDK and changes the release, ne
   await mkdir(join(dist, 'maps/relay/sound'))
   await writeFile(join(dist, 'maps/relay/sound/test.bin'), 'tone')
   await declare(['sound'])
+  await (await beginGameBuild(dirname(dist)))(dist)
   const mapOnly = await packageIt()
   assert.deepEqual(mapOnly.core, original.core)
   assert.equal(mapOnly.game.maps[0].bytes, original.game.maps[0].bytes + 4)
@@ -109,12 +110,37 @@ test('revisions include sidecars and private authority code, and repeat builds a
   assert.notEqual((await packageIt()).revision, second.revision)
 })
 
+test('a change in game.json cannot silently rename a team from under a compiled game', async t => {
+  const { dist, packageIt } = await setup(t)
+  const root = dirname(dist)
+  const path = join(root, 'game.json')
+  const game = JSON.parse(await readFile(path, 'utf8'))
+  const finish = await beginGameBuild(root)
+  await finish(dist)
+  const original = await packageIt(true)
+
+  await writeFile(path, JSON.stringify(game, null, 2).replaceAll('\n', '\r\n'))
+  assert.equal((await packageIt(true)).revision, original.revision)
+
+  const team = game.maps.find((map: { teams: unknown[] }) => map.teams.length).teams[0]
+  team.name = 'Gold'
+  await writeFile(path, JSON.stringify(game))
+  await assert.rejects(finish(dist), /game\.json changed during the build/)
+  await assert.rejects(packageIt(true), /Rebuild signal.*game\.json/)
+  await assert.rejects(packageIt(), /Rebuild signal.*game\.json/)
+
+  await (await beginGameBuild(root))(dist)
+  const updated = await packageIt(true)
+  assert.notEqual(updated.revision, original.revision)
+  assert.ok(updated.game.maps.some(map => map.teams.some(team => team.name === 'Gold')))
+})
+
 test('a bundled game must match the SDK and the actual scripts used for its release', async t => {
   const { dist, packageIt } = await setup(t)
   const receipt = join(dist, 'gamelobby.json')
   const original = await packageIt()
   await assert.rejects(packageIt(true), /Rebuild signal/)
-  const finish = await beginGameBuild()
+  const finish = await beginGameBuild(dirname(dist))
   await finish(dist)
   const first = await readFile(receipt, 'utf8')
   assert.equal((await packageIt(true)).revision, original.revision, 'the receipt stays out of player downloads')
@@ -127,12 +153,12 @@ test('a bundled game must match the SDK and the actual scripts used for its rele
   const connect = join(sdk, 'connect.ts')
   await writeFile(connect, (await readFile(connect, 'utf8')).replace(/\r?\n/g, '\r\n'))
   const other: typeof import('../../sdk/build.mjs') = await import(pathToFileURL(join(sdk, 'build.mjs')).href)
-  const again = await other.beginGameBuild()
+  const again = await other.beginGameBuild(dirname(dist))
   await again(dist)
   assert.equal(await readFile(receipt, 'utf8'), first)
   await appendFile(connect, '\nexport const newer = true\n')
   await assert.rejects(again(dist), /changed during the build/)
-  await (await other.beginGameBuild())(dist)
+  await (await other.beginGameBuild(dirname(dist)))(dist)
   await assert.rejects(packageIt(true), /Rebuild signal/)
   await finish(dist)
   for (const entry of ['core.js', 'maps/double.js', 'authority.mjs']) {

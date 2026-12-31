@@ -180,8 +180,8 @@ const engine = process.env.BROWSER || 'chromium'
 const files = []
 let service, browser
 try {
-  const finish = await beginGameBuild()
   const companion = await makeFixture(join(work, 'signal'))
+  const finish = await beginGameBuild(companion.root)
   await finish(join(companion.root, 'dist'))
   await stage(out, [
     { root: resolve('examples/first-touch'), id: 'first-touch', sdk: true },

@@ -187,7 +187,7 @@ await buildGame() // Write the core, maps, assets and host module into dist.
 await finish('dist')
 ```
 
-The helper writes `dist/gamelobby.json`. GameLobby checks that the SDK and the actual scripts still match that build. Rebuild the game first and GameLobby second after changing the SDK. The receipt only catches build mistakes. You still need to review the code. An independent implementation can omit the receipt and `sdk` flag when it leaves out `loadLast`.
+If your build generates `game.json`, finish writing it before calling `beginGameBuild`. Run the build from the folder containing `game.json` or pass that folder to `beginGameBuild(root)`. The helper writes `dist/gamelobby.json`. GameLobby compares the current SDK, parsed declaration and bundled scripts with that receipt. If you change a team name, a setting or another value in `game.json`, rebuild the game and then GameLobby. Do the same after an SDK change. Formatting and line endings alone do not require a rebuild. The receipt only catches build mistakes. You still need to review the code. An independent implementation can omit the receipt and `sdk` flag when it leaves out `loadLast`.
 
 The package provides TypeScript source. Use a bundler that resolves [package imports](https://www.typescriptlang.org/docs/handbook/modules/reference.html#packagejson-imports-and-self-name-imports), such as esbuild. For the browser, TypeScript's `module: "ESNext"`, `moduleResolution: "Bundler"`, `target: "ES2022"` and the `ES2022` and `DOM` libraries work with strict checking. The simulation can use `import type { AuthorityFactory, Match, Scores } from 'gamelobby-sdk/authority'` without a DOM library. A [compilation test](../tests/packages/sdk.test.ts) exercises both imports in an independent project.
 

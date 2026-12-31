@@ -35,8 +35,8 @@ test('a creator can check just a manifest before writing the game', async t => {
 
 test('the creator report counts the same bytes across a map change without running the host module', async t => {
   const { root, check } = await gameFolder(t)
-  const finish = await beginGameBuild()
   await makeFixture(root)
+  const finish = await beginGameBuild(root)
   const dist = join(root, 'dist')
   const relay = join(dist, 'maps/relay')
   const double = join(dist, 'maps/double')
@@ -78,6 +78,6 @@ test('unlisted folders and map scripts get a specific diagnostic', async t => {
   assert.equal(json.warnings.length, 2)
   assert.ok(json.warnings.some((w: string) => w.includes('maps/realy/')))
   await copyFile(join(dir, 'maps/relay.js'), join(dir, 'maps/stale.js'))
-  await (await beginGameBuild())(dir)
+  await (await beginGameBuild(root))(dir)
   await assert.rejects(check('--sdk'), /maps\/stale\.js/)
 })

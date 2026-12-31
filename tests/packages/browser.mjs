@@ -389,7 +389,7 @@ async function upgrade(signal, orbit) {
   assert.deepEqual(visited.splice(0), [fileURL(onlyOrbit)], 'only the other game’s unique file should transfer')
   await waitForFile(original.core[1].digest, true)
 
-  const finish = await beginGameBuild()
+  const finish = await beginGameBuild(signal.root)
   const dist = join(signal.root, 'dist')
   await appendFile(join(dist, 'maps/double.js'), '\n;document.body.dataset.edition = "two"')
   await finish(dist)
@@ -583,8 +583,8 @@ async function exercise(url, secure) {
 }
 
 try {
-  const finish = await beginGameBuild()
   const signal = await makeFixture(join(temp, 'signal'), 'signal', ['media'])
+  const finish = await beginGameBuild(signal.root)
   await finish(join(signal.root, 'dist'))
   const orbit = await makeFixture(join(temp, 'orbit'), 'orbit')
   await stage(out, [{ ...signal, sdk: true }, orbit])
