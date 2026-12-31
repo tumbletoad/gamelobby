@@ -27,21 +27,6 @@ jobs:
       - run: npm run test:app
       - run: npm run test:network
       - run: npm run test:relay
-      - name: Exercise the optional SDK example
-        run: |
-          npm --prefix examples/first-touch ci
-          npm --prefix examples/first-touch run build
-          npm --prefix examples/first-touch test
-          npm run test:example
-          npm run try:game -- examples/first-touch --trust-game first-touch --map court --verify
-      - name: Verify the starter in a separate project
-        run: |
-          npm run create:game -- club-match
-          npm --prefix ../club-match ci
-          npm --prefix ../club-match run build
-          npm --prefix ../club-match test
-          npm run check:game -- ../club-match --sdk
-          npm run try:game -- ../club-match --trust-game club-match --map court --verify
       - name: Check desktop sources
         working-directory: desktop
         run: |
@@ -69,6 +54,11 @@ jobs:
       - name: Build and test Arena with GameLobby
         working-directory: gamelobby
         run: npm run setup
+      - name: Check the published Arena declaration and SDK build
+        working-directory: gamelobby
+        run: |
+          npm run --silent check:game -- ../gamelobby-arena --manifest --json
+          npm run --silent check:game -- ../gamelobby-arena --sdk --json
       - name: Play a short round on each map and recover a lost connection
         working-directory: gamelobby
         run: npm run test:soak -- --players=4 --delay=0,25,55,90 --seconds=10

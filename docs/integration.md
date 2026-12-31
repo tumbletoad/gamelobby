@@ -226,7 +226,7 @@ If the party launches during a matching download, the lobby reuses completed fil
 
 ## Write the host simulation
 
-See [Choose what travels between players](networking.md) for two working examples, the rules for joining and reconnecting, and the limits on each connection.
+See [Choose what travels between players](networking.md) for Arena's approach to prediction, the rules for joining and reconnecting, and the limits on each connection.
 
 Export `createAuthority(match, output)` from `authority.mjs`. Its return type is [Authority](../sdk/authority.ts). The party leader controls the launch. The host process runs gameplay for every player, including the leader. A browser may lose focus without becoming the match clock.
 
