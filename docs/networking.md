@@ -63,7 +63,11 @@ Even an empty socket queue can hide a busy simulation. The [worker queues](../se
 
 The [room protocol](../shared/protocol.ts) is internal to GameLobby. Games receive only their own payload. The transport prefixes each binary message with the 16 bytes of the match UUID. The receiver checks the size and current match before passing it on.
 
-A full party notice sets a new `base` during loading or play. Roster, connection and phase changes trigger a full notice. Returning to the party clears the base. Compact notices replace whole columns for that base. Never add their values to the previous columns.
+Most party updates are complete `state` messages. When a full table would exceed the 256 KiB frame budget, the [encoder](../server/room/state.ts) sends `columns` instead. It uses field order from the catalog, with zero-based indices for choices. A result always uses the game and map played, even after the host switches games. Each statistics row follows that map’s declared columns. A missing statistic is `null` and zero is a value.
+
+In a large room the host applies edits immediately and can combine several roster or preference changes into one broadcast. A player joining or returning gets a complete copy straight away. Launch, play and final results go out immediately.
+
+During loading and play each full broadcast sets a new `base` for the whole party. While a new roster is pending, the host holds back indexed updates. A private welcome can arrive without a base. Returning to the party clears it. The following updates replace whole columns for that base. Never add their values to the previous columns.
 
 - `loading` sends progress and ping by current party order, plus a list of ready player indices in readiness order.
 - `live` sends ping by current party order, scores by frozen player order followed by computer players, and team scores by map team order. A missing value is `null`. Zero is a score.

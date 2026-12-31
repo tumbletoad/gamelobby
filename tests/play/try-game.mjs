@@ -47,7 +47,8 @@ async function tryGame() {
   try {
     // Each folder needs an explicit ID. Check all of them before listening.
     // Never edit the regular release or take a registration from a link.
-    const { games: [game] } = await stageReviewed(out, registrations)
+    const catalog = await stageReviewed(out, registrations)
+    const [game] = catalog.games
     const index = values.map === undefined ? 0 : game.maps.findIndex(map => map.id === values.map)
     if (index < 0) throw new Error('Unknown map. Choose ' + game.maps.map(m => m.id).join(', '))
     const map = game.maps[index]
@@ -68,7 +69,7 @@ async function tryGame() {
       browser.once('disconnected', finish)
       if (interrupted()) return
       if (values.verify) {
-        const checked = await Promise.race([verifyGame(browser, server, game, index, count), done])
+        const checked = await Promise.race([verifyGame(browser, server, catalog, index, count), done])
         if (!interrupted()) console.log('PASS', checked)
         return
       }

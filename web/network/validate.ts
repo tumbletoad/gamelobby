@@ -1,4 +1,4 @@
-import { validSettings, type Catalog, type Game, type MapDefinition } from '../../sdk/catalog'
+import { statColumns, validSettings, type Setting, type Catalog, type Game, type MapDefinition } from '../../sdk/catalog'
 import {
   partyLimit, record, scoreRoster, stateLimit, tokenPattern, validName, validPercent, validResult, validRoundInfo, validScores,
   type ErrorEvent, type Match, type Notice, type Player, type Result, type Room, type Settings, type StateNotice
@@ -114,6 +114,50 @@ function column(keys: { id: string }[], values: unknown, keepNull = false) {
   return Object.fromEntries(keys.flatMap(({ id }, i) => keepNull || values[i] !== null ? [[id, values[i]]] : []))
 }
 
+function settings(fields: Setting[], values: unknown) {
+  if (!Array.isArray(values) || values.length !== fields.length) return null
+  return Object.fromEntries(fields.map((field, i) => {
+    const value = values[i]
+    if (field.kind !== 'choice') return [field.id, value]
+    return [field.id, Number.isInteger(value) ? field.options[value]?.value : undefined]
+  }))
+}
+
+// Expand only the received JSON, before ordinary state validation. Neither the
+// catalog nor the preceding notice supplies any of the player's selections.
+function expand(catalog: Catalog, room: unknown) {
+  function roster(selection: unknown) {
+    if (!record(selection)) return
+    const game = catalog.games.find(g => g.id === selection.gameId)
+    const map = game?.maps.find(m => m.id === selection.mapId)
+    const { players } = selection
+    if (!game || !map || !Array.isArray(players) || players.length > partyLimit(catalog)) return
+    selection.gameSettings = settings(game.settings, selection.gameSettings)
+    selection.mapSettings = settings(map.settings, selection.mapSettings)
+    for (const player of players) {
+      if (!record(player)) return
+      player.settings = settings(game.playerSettings, player.settings)
+    }
+    return statColumns(game, map)
+  }
+
+  if (!record(room) || !roster(room) || (room.match !== null && !roster(room.match))) return false
+  if (room.result === null) return true
+  if (!record(room.result)) return false
+  const columns = roster(room.result.match)
+  if (!columns) return false
+  const rows = room.result.stats
+  if (rows !== undefined) {
+    if (!record(rows) || Object.keys(rows).length > partyLimit(catalog)) return false
+    for (const [id, row] of Object.entries(rows)) {
+      const scores = column(columns, row)
+      if (!scores) return false
+      rows[id] = scores
+    }
+  }
+  return true
+}
+
 /** A desktop guest may connect to another person's server. Validate before touching UI or game state. */
 export function readNotice(catalog: Catalog, text: string, base?: StateNotice): Notice | null {
   if (text.length > stateLimit || utf8.encode(text).length > stateLimit) return null
@@ -133,7 +177,9 @@ export function readNotice(catalog: Catalog, text: string, base?: StateNotice): 
         return { type: 'error', code: value.code as ErrorEvent['code'], message: value.message }
       }
       break
+    case 'columns':
     case 'state':
+      if (value.type === 'columns' && !expand(catalog, value.room)) return null
       if (typeof value.selfId === 'string' && validRoom(catalog, value.room, value.selfId)) {
         if (value.base === undefined) return { type: 'state', selfId: value.selfId, room: value.room }
         if (value.room.match && typeof value.base === 'string' && uuid.test(value.base)) {

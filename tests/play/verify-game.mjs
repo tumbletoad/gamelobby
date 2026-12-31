@@ -4,10 +4,11 @@ import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURL, playURL } from '../../shared/package.ts'
 import { loadingLimitMs } from '../../shared/protocol.ts'
+import { noticeReader } from '../../web/network/validate.ts'
 import { openParty } from './party.mjs'
 import { button, scoreTable } from './seat.mjs'
 
-async function observe(page, name) {
+async function observe(page, name, catalog) {
   const seat = { page, name, files: [], rounds: [], connections: 0 }
   const problem = message => { seat.error ??= new Error(name + ' — ' + message) }
   page.on('pageerror', e => problem(e.message))
@@ -22,13 +23,16 @@ async function observe(page, name) {
   })
   // Forward traffic untouched. Only look at lobby notices, never game packets.
   await page.routeWebSocket('**/ws?*', client => {
+    const read = noticeReader(catalog)
     const host = client.connectToServer()
     const connection = ++seat.connections
     seat.drop = () => Promise.all([client.close(), host.close()])
     host.onMessage(packet => {
       client.send(packet)
       if (typeof packet !== 'string') return
-      const { type, selfId, room, message } = JSON.parse(packet)
+      const notice = read(packet)
+      if (!notice) return problem('Invalid lobby notice.')
+      const { type, selfId, room, message } = notice
       if (type === 'error') problem(message)
       if (type !== 'state') return
       if (seat.id && (seat.id !== selfId || seat.code !== room.code)) problem('Changed player or party.')
@@ -61,7 +65,8 @@ async function observe(page, name) {
   return seat
 }
 
-export async function verifyGame(browser, { base, closures }, game, index, count) {
+export async function verifyGame(browser, { base, closures }, catalog, index, count) {
+  const [game] = catalog.games
   const map = game.maps[index]
   const inventory = await fetch(new URL(playURL(game.id, map.id) + 'package.json', base))
   if (!inventory.ok) throw new Error('Missing package list for ' + map.name)
@@ -69,7 +74,7 @@ export async function verifyGame(browser, { base, closures }, game, index, count
   const cold = [...new Set([...core, ...files].filter(f => f.bytes).map(f => fileURL(f.digest)))].sort()
   const seats = []
   const [host] = await openParty(browser, base, index, count, async (page, name) => {
-    seats.push(await observe(page, name))
+    seats.push(await observe(page, name, catalog))
   })
   function check() {
     for (const seat of seats) {

@@ -5,12 +5,13 @@ import {
   readPacket, reconnectWindow, scoreRoster, validName, validResult, validRoundInfo, validScores, type Control,
   type ErrorEvent, type LiveNotice, type LoadingNotice, type LoadingReport, type Notice, type Room, type Scores, type Settings
 } from '../../shared/protocol'
+import { stateEncoder } from './state'
 import { resultDetail } from './diagnostic'
 import type { Dispatch, Host } from './host'
 import type { Report } from './simulation'
 
 export interface Peer {
-  write(message: Notice | LiveNotice | LoadingNotice | Uint8Array): void
+  write(message: Notice | LiveNotice | LoadingNotice | Uint8Array, serializedState?: string): void
   close(code: number): void
   rtt: number | null
 }
@@ -52,6 +53,8 @@ export class Party {
   private dispatch?: Dispatch
   private header?: Uint8Array
   private base?: string
+  private pending?: NodeJS.Timeout
+  private nextUpdate = 0
 
   constructor(code: string, hostId: string, private readonly catalog: Catalog,
               private selected: Choice, private readonly host: Host) {
@@ -63,16 +66,39 @@ export class Party {
     }
   }
 
+  // A party can restore thousands of settings or reconnect as a group.
+  // Change the room immediately. Combine large displays for existing players,
+  // but give a joining or returning player a complete state on this turn.
+  private publishChanges(arriving?: Member) {
+    const delay = this.nextUpdate - performance.now()
+    if (delay <= 0) return this.broadcast()
+    this.pending ??= setTimeout(() => this.broadcast(), Math.ceil(delay))
+    if (arriving?.peer) {
+      const selfId = arriving.id
+      const state = stateEncoder(this.catalog, this.room)
+      arriving.peer.write({ type: 'state', selfId, room: this.room }, state.message(selfId))
+    }
+  }
+
   private broadcast() {
+    clearTimeout(this.pending)
+    this.pending = undefined
     // This state already carries any queued loading updates.
     this.cancelLoadingNotice()
     // A reconnect, departure or any other structural change gets a new reference.
     this.base = this.room.match ? randomUUID() : undefined
-    for (const [selfId, { peer }] of this.members) peer?.write({ type: 'state', selfId, room: this.room, base: this.base })
+    const encode = stateEncoder(this.catalog, this.room, this.base)
+    this.nextUpdate = performance.now() + encode.interval
+    for (const [selfId, { peer }] of this.members) {
+      peer?.write({ type: 'state', selfId, room: this.room, base: this.base }, encode.message(selfId))
+    }
   }
 
   private broadcastLoading() {
     if (!this.base || this.room.phase !== 'loading') return this.broadcast()
+    // A queued roster change makes the old indices unsafe. Its full state
+    // will include the latest progress and readiness.
+    if (this.pending) return
     this.cancelLoadingNotice()
     const { players, ready, loading, ping } = this.room
     const message: LoadingNotice = {
@@ -88,6 +114,7 @@ export class Party {
     if (this.room.phase === 'loading') return this.broadcastLoading()
     const { match, players, ping, scores, teamScores } = this.room
     if (!this.base || !match || this.room.phase !== 'playing') return this.broadcast()
+    if (this.pending) return // Wait for the new player order before using indices.
     // A player can leave a running match and still have a score. A computer
     // has a place on the scoreboard but never a connection.
     const column = (values: Scores, keys: { id: string }[]) =>
@@ -110,7 +137,10 @@ export class Party {
       this.room.ping[id] = current
       changed = true
     }
-    if (changed) this.broadcastLive()
+    if (changed) {
+      if (this.room.phase === 'lobby') this.publishChanges()
+      else this.broadcastLive()
+    }
   }
 
   add(member: Member, name: string, saved?: Settings) {
@@ -126,7 +156,7 @@ export class Party {
     players.push({ id: member.id, name, team, settings })
     this.room.ping[member.id] = null
     this.members.set(member.id, member)
-    this.broadcast()
+    this.publishChanges(member)
   }
 
   lost(member: Member) {
@@ -136,7 +166,7 @@ export class Party {
     this.room.disconnected.push(id)
     this.dispatch?.({ type: 'disconnect', id })
     member.expiry = setTimeout(() => this.remove(member), reconnectWindow)
-    this.broadcast()
+    this.publishChanges()
   }
 
   resume(member: Member, peer: Peer) {
@@ -151,8 +181,11 @@ export class Party {
     this.room.ping[id] = null
     this.room.disconnected = this.room.disconnected.filter(p => p !== id)
     this.dispatch?.({ type: 'reconnect', id })
-    if (this.room.phase === 'loading') this.tryStart()
-    this.broadcast()
+    if (this.room.phase === 'loading') {
+      this.tryStart()
+      if (!this.room.match) return this.broadcast()
+    }
+    this.publishChanges(member)
   }
 
   remove(member: Member) {
@@ -163,6 +196,7 @@ export class Party {
     clearTimeout(member.expiry)
     member.peer = undefined
     const room = this.room
+    const phase = room.phase
     room.players = room.players.filter(p => p.id !== id)
     room.disconnected = room.disconnected.filter(p => p !== id)
     room.ready = room.ready.filter(p => p !== id)
@@ -179,10 +213,12 @@ export class Party {
       if (room.players.length < this.selected.map.minPlayers) this.reset('Too few players remain to continue.')
       else if (peer) this.dispatch?.({ type: 'disconnect', id })
     }
-    this.broadcast()
+    if (phase !== room.phase) return this.broadcast()
+    this.publishChanges()
   }
 
   dispose() {
+    clearTimeout(this.pending)
     this.stopMatch()
     for (const member of this.members.values()) clearTimeout(member.expiry)
   }
@@ -382,20 +418,23 @@ export class Party {
         if (!field || !accepts(field, command.value)) return error('Choose a valid setting.')
         if (settings[field.id] === command.value) return
         settings[field.id] = command.value
-        break
+        this.publishChanges()
+        return
       }
       case 'rename': {
         const name = command.name.trim()
         if (!validName(name)) return badName
         if (player.name === name) return
         player.name = name
-        break
+        this.publishChanges()
+        return
       }
       case 'team':
         if (!map.teams.some(t => t.id === command.team)) return error('Choose a team on this map.')
         if (player.team === command.team) return
         player.team = command.team
-        break
+        this.publishChanges()
+        return
       case 'remove': {
         const member = this.members.get(command.playerId)
         if (!member || member.id === id) return error('Choose another player in this room.')

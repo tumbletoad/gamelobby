@@ -54,7 +54,7 @@ export function link(socket: WebSocket): Peer {
   const peer: Peer = {
     rtt: null,
     close(code) { socket.close(code) },
-    write(message) {
+    write(message, serializedState) {
       if (socket.readyState !== WebSocket.OPEN) return
       if (socket.bufferedAmount > 512 * 1024) return socket.terminate()
       if (message instanceof Uint8Array) {
@@ -62,7 +62,7 @@ export function link(socket: WebSocket): Peer {
         if (socket.bufferedAmount > 32 * 1024) return
         socket.send(message)
       } else {
-        const text = JSON.stringify(message)
+        const text = message.type === 'state' && serializedState !== undefined ? serializedState : JSON.stringify(message)
         if (Buffer.byteLength(text) > stateLimit) return socket.close(1009)
         socket.send(text)
       }
