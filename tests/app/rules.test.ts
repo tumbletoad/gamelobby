@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Room } from '../../shared/protocol'
 import type { Game } from '../../sdk/index'
-import { company, loadAdvice, openingMap, partySizes, pausedAdvice, stoppedAdvice, stagePercent, stageText, unevenTeams, type GameMap } from '../../web/rules'
+import { company, loadAdvice, openingMap, partySizes, pausedAdvice, seatCap, stoppedAdvice, stagePercent, stageText, unevenTeams, type GameMap } from '../../web/rules'
 import { catalog } from './fixtures'
 
 const game = catalog.games[0]!
@@ -62,6 +62,26 @@ test('bots join up to the number a game asks for, people included', () => {
   const { fill, ...silent } = free
   assert.equal(join([1], 6, silent), 0, 'a map that says nothing about bots promises nothing')
   assert.equal(join([1], 6, humans), 0)
+})
+
+test('the setting for bots never shows more players than the map holds', () => {
+  const free = game.maps[1]!, six = { ...free, maxPlayers: 6 }
+  const steps = (min: number, max: number, step: number): Game =>
+    ({ ...game, settings: [{ id: 'bots', label: 'Bots', kind: 'number', default: min, min, max, step }] })
+  const show = (of: Game, map: GameMap) => { const cap = seatCap(of, map); return cap && [cap.field.max, cap.seats] }
+  assert.deepEqual(show(steps(0, 8, 1), six), [6, 6])
+  assert.deepEqual(show(steps(0, 8, 2), six), [6, 6])
+  assert.deepEqual(show(steps(0, 8, 1), { ...sluice, maxPlayers: 6 }), [6, 6], 'also when it evens out teams')
+  assert.equal(show(steps(0, 8, 1), free), undefined, 'a map with room for all of them')
+  assert.equal(show(steps(0, 4, 1), six), undefined)
+  // Six is no choice here, so the control keeps the choices it has.
+  assert.deepEqual(show(steps(0, 8, 4), six), [8, 6])
+  assert.deepEqual(show(steps(7, 8, 1), six), [8, 6])
+  // Only what a map names counts, and only a number.
+  const { fill, ...silent } = six
+  assert.equal(show(steps(0, 8, 1), silent), undefined)
+  assert.equal(show(steps(0, 8, 1), { ...humans, maxPlayers: 6 }), undefined)
+  assert.equal(show({ ...game, settings: [{ id: 'bots', label: 'Bots', kind: 'toggle', default: false }] }, six), undefined)
 })
 
 test('bots also even out teams, above the number when needed', () => {

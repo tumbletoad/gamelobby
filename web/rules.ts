@@ -1,4 +1,4 @@
-import type { Catalog, ComputerPlayer, Game, InputMethod, Player, Selection, Stat } from '../sdk/index'
+import type { Catalog, ComputerPlayer, Game, InputMethod, Player, Selection, Setting, Stat } from '../sdk/index'
 import type { LoadingReport, Room } from '../shared/protocol'
 import type { LoadFailure } from './frame'
 
@@ -56,10 +56,26 @@ export function inputCaution(game: Game | undefined): string {
   return `${game.name} needs a ${playedWith(game)}. This device may not have one.`
 }
 
-/** The game setting that brings bots to this map and the number it asks for now. At 0 nobody joins. */
-function filling({ gameSettings }: Room, game: Game, map: GameMap) {
+/** The game setting that brings bots to this map. */
+function fillRule(game: Game, map: GameMap) {
   const id = map.teams.length ? map.teamBalance?.fill : map.fill
-  const rule = game.settings.find(setting => setting.id === id)
+  return game.settings.find(setting => setting.id === id)
+}
+
+export type Cap = { field: Setting & { kind: 'number' }; seats: number }
+
+/** How the setting for bots looks on a map with fewer seats than it can ask for. The room keeps the host's number for larger maps.
+ *  When the seats are not a number the setting can take, the field stays as it is. */
+export function seatCap(game: Game, map: GameMap): Cap | undefined {
+  const rule = fillRule(game, map), seats = map.maxPlayers
+  if (rule?.kind !== 'number' || rule.max <= seats) return
+  const fits = seats >= rule.min && (seats - rule.min) % rule.step === 0
+  return { field: fits ? { ...rule, max: seats } : rule, seats }
+}
+
+/** The number the setting for bots asks for now. At 0 nobody joins. */
+function filling({ gameSettings }: Room, game: Game, map: GameMap) {
+  const rule = fillRule(game, map)
   return { rule, minimum: rule ? Number(gameSettings[rule.id] ?? rule.default) : 0 }
 }
 

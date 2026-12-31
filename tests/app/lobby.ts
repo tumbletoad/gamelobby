@@ -27,6 +27,12 @@ await stage(join(out, 'other'), games.slice(0, 1))
 // Three maps in the order a game may list them. Only the last one suits three players.
 const trio = definition('trio'), relay = trio.maps[0]!
 Object.assign(trio, { name: 'Trio', maps: [['pair', 'Pair', 2], ['square', 'Square', 4], ['circle', 'Circle', 3]].map(([id, name, size]) => ({ ...relay, id, name, minPlayers: size, maxPlayers: size })) })
+// A map with fewer seats than the game can fill. On the last one the seats are not a number its setting can take.
+const crew = definition('crew')
+Object.assign(crew, { name: 'Crew', maps: [['wide', 'Wide', 8, 'bots'], ['cabin', 'Cabin', 6, 'bots'], ['raft', 'Raft', 6, 'pairs']].map(([id, name, size, fill]) => ({ ...relay, id, name, maxPlayers: size, fill })) })
+crew.settings.push({ id: 'bots', label: 'Fill with bots up to', kind: 'number', default: 3, min: 0, max: 8, step: 1 },
+  { id: 'pairs', label: 'Fill by four up to', kind: 'number', default: 0, min: 0, max: 8, step: 4 })
+await stage(join(out, 'caps'), [await makeFixture(join(out, 'games/crew'), crew)])
 await stage(join(out, 'sizes'), [games[0]!, await makeFixture(join(out, 'games/trio'), trio)])
 let browser: Browser
 const running = new Set<ChildProcess>()
@@ -79,7 +85,7 @@ async function invite(host: Page, name: string) {
   return page
 }
 async function chooseMap(host: Page, name: string, index = 0) {
-  await button(host, 'Change game or map').click()
+  await button(host, /^Change (game or )?map$/).click()
   await host.getByRole('dialog').locator('.choice', { hasText: name }).nth(index).click()
   await button(host, 'Use this map').click()
 }
@@ -352,6 +358,68 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await chooseMap(host, 'Double', 1)
     await line(host, 'Needs 1 more player.')
     assert.equal(await host.locator('.launch').getByText(/bot/).count(), 0)
+  },
+
+  /** A smaller map shows fewer bots and forgets nothing. The host's number is back on the next map that holds it. */
+  async caps() {
+    const { create, close } = await serve(4, 'caps')
+    try {
+      const host = await create('Kit', 'Crew'), guest = await invite(host, 'Ash')
+      const line = (page: Page, text: string) => page.locator('.launch').getByText(text, { exact: true }).waitFor()
+      const setting = (page: Page, label = 'Fill with bots up to') => page.locator('.setting', { hasText: label })
+      const number = (label?: string) => setting(host, label).getByRole('spinbutton')
+      const shows = async (value: string, hint = true, label?: string) => {
+        await host.waitForFunction(([id, value]) => (document.getElementById(id!) as HTMLInputElement | null)?.value === value, [await number(label).getAttribute('id'), value])
+        assert.equal(await setting(host, label).getByText('Up to 6 players on this map.').count(), hint ? 1 : 0)
+      }
+      const set = async (value: string) => { await number().fill(value); await number().press('Enter') }
+      const go = async (name: string) => {
+        await chooseMap(host, name)
+        await host.locator('.stage h2', { hasText: name }).waitFor()
+      }
+      await set('8')
+      await line(host, 'Ready to launch. 6 bots will join.')
+      await shows('8', false)
+
+      await go('Cabin')
+      await line(host, 'Ready to launch. 4 bots will join.')
+      await shows('6')
+      assert.equal(await number().getAttribute('aria-valuemax'), '6')
+      assert.equal(await setting(host).locator('input[type=range]').getAttribute('max'), '6')
+      const about = await number().getAttribute('aria-describedby')
+      assert.equal(await host.locator('#' + about).innerText(), 'Up to 6 players on this map.')
+      await line(guest, 'Waiting for Kit to launch. 4 bots will join.')
+      assert.equal(await setting(guest).locator('.value').innerText(), '6')
+      // Going through the field changes nothing, and neither does asking for more than fits.
+      await number().focus()
+      await number().press('ArrowUp')
+      await number().press('Tab')
+      await set('8')
+      await shows('6')
+      await go('Wide')
+      await line(host, 'Ready to launch. 6 bots will join.')
+      await shows('8', false)
+
+      // A number the host picks there is a new choice.
+      await go('Cabin')
+      await shows('6')
+      await number().press('ArrowDown')
+      await line(host, 'Ready to launch. 3 bots will join.')
+      await shows('5')
+      await go('Wide')
+      await line(host, 'Ready to launch. 3 bots will join.')
+      await shows('5', false)
+
+      const pairs = 'Fill by four up to'
+      await number(pairs).fill('8')
+      await number(pairs).press('Enter')
+      await go('Raft')
+      await line(host, 'Ready to launch. 4 bots will join.')
+      await shows('8', true, pairs)
+      assert.equal(await setting(host).getByText('on this map').count(), 0, 'only the setting this map names')
+    } finally {
+      await close()
+    }
   },
 
   async teams({ create }) {

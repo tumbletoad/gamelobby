@@ -1,6 +1,7 @@
 import type { ComponentChildren } from 'preact'
 import { useRef, useState } from 'preact/hooks'
 import type { Setting, Settings, Value } from '../../sdk/index'
+import type { Cap } from '../rules'
 import { Icon, type IconName } from './icons'
 import { keyName, KeyInput, sharedWith } from './keys'
 
@@ -144,8 +145,8 @@ function Control({ field, value, id, describedBy, onChange }:
 }
 
 /** One look for every setting of every game. Without onChange it reads as plain values. */
-export function Fields({ scope, title, fields, values, onChange }: {
-  scope: string; title: string; fields: Setting[]; values: Settings
+export function Fields({ scope, title, fields, values, cap, onChange }: {
+  scope: string; title: string; fields: Setting[]; values: Settings; cap?: Cap
   onChange?: (id: string, value: Value) => void
 }) {
   if (!fields.length) return null
@@ -160,16 +161,21 @@ export function Fields({ scope, title, fields, values, onChange }: {
           </button>
         )}
       </header>
-      {fields.map(field => {
-        const id = `${scope}-${field.id}`
-        const about = field.description ? `${id}-about` : undefined
-        const value = values[field.id] ?? field.default
+      {fields.map(declared => {
+        const id = `${scope}-${declared.id}`
+        const limit = cap?.field.id === declared.id ? cap : undefined
+        const field = limit?.field ?? declared
+        const about = [field.description && `${id}_about`, limit && `${id}_seats`].filter(Boolean).join(' ') || undefined
+        const held = values[field.id] ?? field.default
+        // The room keeps a higher number for a larger map. Only a change by the host replaces it.
+        const value = limit ? Math.min(Number(held), limit.field.max) : held
         const clash = field.kind === 'key' ? sharedWith(fields, values, field) : []
         return (
           <div class="setting" key={field.id}>
             <div>
               {onChange ? <label for={id}>{field.label}</label> : <span>{field.label}</span>}
-              {about && <p id={about}>{field.description}</p>}
+              {field.description && <p id={`${id}_about`}>{field.description}</p>}
+              {limit && <p id={`${id}_seats`}>Up to {limit.seats} {limit.seats === 1 ? 'player' : 'players'} on this map.</p>}
               {clash.length > 0 && <p class="mistake">Same key as {clash.join(' and ')}</p>}
             </div>
             {onChange

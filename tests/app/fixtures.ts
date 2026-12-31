@@ -171,6 +171,7 @@ export const states: Record<string, State> = {
   'party-uneven-problem': inParty(odd, { problem: 'That map is not available any more. Choose another one.' }),
   'party-full': inParty(room(8, 'sluice', { disconnected: ['p4'], note: 'Kit left. The round was interrupted.' })),
   'party-guest': inParty(team, { selfId: 'p1' }),
+  'party-few-seats': inParty(room(2, 'heliostat', { mapId: 'cabin', gameSettings: { ...defaults(game.settings), bots: 8 } }), { catalog: { ...catalog, games: [{ ...game, maps: [...game.maps, { ...game.maps[1]!, id: 'cabin', name: 'Cabin', maxPlayers: 6 }] }] } }),
   'party-one-bot': inParty(room(5, 'heliostat', { hostId: 'p4' })),
   'party-no-bots': inParty(room(1, 'heliostat', { gameSettings: { ...defaults(game.settings), bots: 0 } }), hosting),
   'party-uneven-filled': inParty({ ...room(6), players: people(6).map((player, n) => ({ ...player, team: n ? 'ebb' : 'flood' })) }, hosting),

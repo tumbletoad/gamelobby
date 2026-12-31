@@ -3,7 +3,7 @@ import type { Player, Team } from '../../sdk/index'
 import type { Room } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
 import { fitSettings } from '../profile'
-import { company, findGame, findMap, inputCaution, launchBlocker, pausedAdvice, unevenTeams, type GameMap } from '../rules'
+import { company, findGame, findMap, inputCaution, launchBlocker, pausedAdvice, seatCap, unevenTeams, type GameMap } from '../rules'
 import { Confirm } from './confirm'
 import { Button, DeviceFields, Facts, Fields, Notice, Segments, Switch } from './controls'
 import { PartyDownload } from './downloads'
@@ -271,7 +271,7 @@ function Setup({ lobby, state, room, map, isHost, online }:
         <>
           <Fields scope="map" title={map.name} fields={map.settings} values={room.mapSettings}
             onChange={editable ? (id, value) => lobby.configure('map', id, value) : undefined} />
-          <Fields scope="game" title="Every map" fields={game.settings} values={room.gameSettings}
+          <Fields scope="game" title="Every map" fields={game.settings} values={room.gameSettings} cap={seatCap(game, map)}
             onChange={editable ? (id, value) => lobby.configure('game', id, value) : undefined} />
           {!map.settings.length && !game.settings.length && <p class="note">This map has no options.</p>}
         </>
