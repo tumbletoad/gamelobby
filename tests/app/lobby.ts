@@ -5,7 +5,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { Browser, Page, WebSocketRoute } from 'playwright-core'
+import type { Browser, Locator, Page, WebSocketRoute } from 'playwright-core'
 import { WebSocket } from 'ws'
 import { stage } from '../../scripts/stage'
 import { definition, makeFixture } from '../packages/fixture'
@@ -76,6 +76,13 @@ async function visit(name: string, url: string) {
   if (name) await page.getByLabel('Your name').fill(name)
   return page
 }
+/** What an input method does to a field, up to a step or up to its end. */
+const compose = (field: Locator, value: string, cursor: number, done: boolean) => field.evaluate((field: HTMLInputElement, [value, cursor, done]) => {
+  field.value = value
+  field.setSelectionRange(cursor, cursor)
+  field.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }))
+  if (done) field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+}, [value, cursor, done] as const)
 async function invite(host: Page, name: string) {
   const link = await host.getByLabel('Invite link').inputValue()
   const page = await visit(name, link)
@@ -1094,8 +1101,17 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     assert.equal(await zoe.getByText(runs).count(), 0)
     await zoe.waitForTimeout(2500)
     await zoe.locator('.status').getByText('Not in a party').waitFor()
-    await zoe.getByLabel('Your name').fill('Zoëtje')
+    const full = 'Zoë van de Overkant West'
+    await zoe.getByLabel('Your name').fill(full)
     await zoe.getByLabel('Your name').press('Enter')
+    await zoe.getByRole('status').filter({ hasText: runs }).waitFor()
+    // A letter that no longer fits changes no name.
+    await zoe.getByLabel('Your name').press('End')
+    await zoe.getByLabel('Your name').press('x')
+    assert.equal(await zoe.getByLabel('Your name').inputValue(), full)
+    await compose(zoe.getByLabel('Your name'), full.slice(0, 5) + 'にほ' + full.slice(5), 7, false)
+    await compose(zoe.getByLabel('Your name'), full.slice(0, 5) + '日本' + full.slice(5), 7, true)
+    assert.equal(await zoe.getByLabel('Your name').inputValue(), full)
     await zoe.getByRole('status').filter({ hasText: runs }).waitFor()
     await button(app, 'History').click()
     await heading(app, 'History').waitFor()
@@ -1116,7 +1132,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
 
     await finish()
     for (const page of [zoe, app]) await heading(page, "Pim's party").waitFor()
-    await Promise.all([row('Zoëtje').waitFor(), row('Noor').waitFor()])
+    await Promise.all([row(full).waitFor(), row('Noor').waitFor()])
     await host.waitForTimeout(2500)
     assert.equal(await host.locator('.board .name').count(), 3, 'whoever stopped waiting stays out, and nobody joins twice')
     assert.equal(await heading(kai, 'Games').count(), 1)
@@ -1953,6 +1969,65 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await own.press('Enter')
     await page.getByRole('alert').filter({ hasText: 'visible characters' }).waitFor()
     assert.equal(await own.inputValue(), 'Noor')
+
+    // A name has room for 24 characters, whatever they look like. The next one does not fit.
+    const dice = '🎲'.repeat(24)
+    for (const [typed, kept] of [[dice + '🎲', dice], ['a'.repeat(30), 'a'.repeat(24)], [dice, dice]] as const) {
+      await own.fill(typed)
+      assert.equal(await own.inputValue(), kept)
+    }
+    await own.evaluate((field: HTMLElement) => {
+      for (const last of [{ isComposing: true }, { keyCode: 229 }]) field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ...last }))
+    })
+    assert.ok(await own.evaluate((field: HTMLElement) => field === document.activeElement), 'an input method keeps its Enter')
+    await own.press('Enter')
+    await page.reload()
+    await page.locator('h1').waitFor()
+    const first = page.getByLabel('Your name')
+    assert.equal(await first.inputValue(), dice)
+    // Safari on a Mac selects the name with the focus, and End does not move the cursor there.
+    await first.evaluate((field: HTMLInputElement) => { field.focus(); field.setSelectionRange(field.value.length, field.value.length) })
+    await page.keyboard.insertText('🎲')
+    assert.equal(await first.inputValue(), dice)
+    // In the middle of a full name the new part gives way, and the cursor stays there.
+    const letters = 'abcdefghijklmnopqrstuvwx'
+    const middle = () => first.evaluate((field: HTMLInputElement) => field.setSelectionRange(3, 3))
+    const cursor = () => first.evaluate((field: HTMLInputElement) => field.selectionStart)
+    await first.fill(letters)
+    await middle()
+    await page.keyboard.insertText('🎲')
+    assert.deepEqual([await first.inputValue(), await cursor()], [letters, 3])
+    // An input method writes and rewrites text of its own. Nothing touches it before it is done.
+    await compose(first, 'abcにほdefghijklmnopqrstuvwx', 5, false)
+    await page.waitForTimeout(50)
+    assert.equal(await first.inputValue(), 'abcにほdefghijklmnopqrstuvwx')
+    await compose(first, 'abc日本defghijklmnopqrstuvwx', 5, true)
+    assert.deepEqual([await first.inputValue(), await cursor()], [letters, 3])
+    // Text that is dropped arrives selected.
+    await first.evaluate((field: HTMLInputElement) => {
+      field.value = 'abcXdefghijklmnopqrstuvwx'
+      field.setSelectionRange(3, 4)
+      field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromDrop' }))
+    })
+    assert.equal(await first.inputValue(), letters)
+    if (engine === 'chromium') {
+      const keyboard = await page.context().newCDPSession(page)
+      await first.fill(letters.slice(0, 23))
+      await middle()
+      for (const text of ['に', 'にほ', 'にほん']) {
+        await keyboard.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
+        assert.equal(await first.inputValue(), 'abc' + text + letters.slice(3, 23))
+      }
+      await keyboard.send('Input.insertText', { text: '日本' })
+      assert.deepEqual([await first.inputValue(), await cursor()], ['abc日' + letters.slice(3, 23), 4])
+    }
+    await first.fill('Ada')
+    await page.keyboard.insertText('🎲')
+    assert.equal(await first.inputValue(), 'Ada🎲')
+    await first.fill(dice)
+    await button(page, 'Create party').first().click()
+    await heading(page, 'Your party').waitFor()
+    assert.equal(await page.locator('.board .name').first().innerText(), dice)
 
     const host = await create('Sol')
     const guest = await invite(host, 'Jules')

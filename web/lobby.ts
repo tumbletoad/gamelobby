@@ -219,12 +219,16 @@ export class Lobby {
   readonly forgetInvitation = () => this.leave()
 
   /** Another name needs another press on Join, from the first letter on. An answer that is on its way still counts, because a one-use link may be spent. */
-  readonly renaming = () => {
+  readonly renaming = (name: string) => {
+    // A letter that found no room changed nothing.
+    if (name === this.state.profile.name) return
     if (this.state.waiting) this.withdraw()
     else if (this.entry) this.entry.edited = true
   }
   readonly remember = (patch: Partial<Profile>) => {
-    if (patch.name !== undefined) this.renaming()
+    // Another window may have saved a name since. One that stays the same here does not replace it.
+    if (patch.name === this.state.profile.name) return
+    if (patch.name !== undefined) this.renaming(patch.name)
     this.change(profile => ({ ...profile, ...patch }))
     if (patch.theme) this.state.desktop?.setTheme(patch.theme)
   }

@@ -23,7 +23,7 @@ const kept = ({ label, value, format }: Kept): Kept => format === 'percent' ? { 
 const prefix = 'gamelobby.round.'
 const offKey = 'gamelobby.history-off'
 const limit = 50
-// As the game manifest allows them.
+// As the game manifest allows them, in whole characters. Some take two places in a string.
 const labelLimit = 80
 
 export function roundOf(catalog: Catalog, { match, winner, scores, stats, practice }: Result, selfId: string, at: number): Round | null {
@@ -62,7 +62,7 @@ export function loadRounds(): Round[] {
   }
 }
 
-const labelled = (text: unknown) => typeof text === 'string' && text.length <= labelLimit
+const labelled = (text: unknown) => typeof text === 'string' && text.length <= 2 * labelLimit && [...text].length <= labelLimit
 
 function readRound(text: string): Round | null {
   try {

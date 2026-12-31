@@ -1,6 +1,6 @@
 import type { Lobby, State } from '../lobby'
 import { fitSettings, type Theme } from '../profile'
-import { DeviceFields, Fields, Notice, Segments, Switch } from './controls'
+import { DeviceFields, Fields, nameField, Notice, Segments, Switch } from './controls'
 import { Downloads } from './downloads'
 
 const themes: readonly { value: Theme; label: string }[] = [
@@ -11,8 +11,9 @@ export function Name({ lobby, name }: { lobby: Lobby; name: string }) {
   return (
     <div class="setting">
       <div><label for="own-name">Your name</label></div>
-      <input id="own-name" class="field" maxLength={24} autocomplete="nickname" spellcheck={false} defaultValue={name} onInput={lobby.renaming}
-        onKeyDown={event => event.key === 'Enter' && event.currentTarget.blur()}
+      <input id="own-name" defaultValue={name} {...nameField(lobby.renaming)}
+        // The Enter that ends a composition belongs to the input method. Safari reports it afterwards, with only this code to tell.
+        onKeyDown={event => event.key === 'Enter' && !event.isComposing && event.keyCode !== 229 && event.currentTarget.blur()}
         onBlur={event => {
           const next = event.currentTarget.value.trim()
           if (!next || next === name || !lobby.rename(next)) event.currentTarget.value = name

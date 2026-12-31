@@ -3,7 +3,7 @@ import type { Game } from '../../sdk/index'
 import { validName } from '../../shared/protocol'
 import { otherBuild, type Lobby, type State } from '../lobby'
 import { inputCaution, megabytes, openingMap, partySizes, playedWith, tooSmall, type GameMap } from '../rules'
-import { Button, Facts, Notice } from './controls'
+import { Button, Facts, nameField, Notice } from './controls'
 import { disclosure } from './internet'
 
 const roundRuns = 'A round is in progress. We’ll try again when it ends.'
@@ -15,7 +15,7 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
   const { catalog: { games }, profile, problem, link, room, invited, waiting, pasted, guest, elsewhere } = state
   const [chosen, setChosen] = useState(room?.gameId ?? games[0]?.id)
   const [nameless, setNameless] = useState(false)
-  const nameField = useRef<HTMLInputElement>(null)
+  const ownName = useRef<HTMLInputElement>(null)
   const invitationField = useRef<HTMLInputElement>(null)
   const mapsTitle = useRef<HTMLHeadingElement>(null)
   const game = games.find(({ id }) => id === chosen) ?? games[0]
@@ -24,7 +24,7 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
   function named(action: () => void) {
     const missing = !validName(profile.name.trim())
     setNameless(missing)
-    if (missing) nameField.current?.focus()
+    if (missing) ownName.current?.focus()
     else action()
   }
   async function openInvite() {
@@ -34,7 +34,7 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
   }
   function stopWaiting() {
     lobby.withdraw()
-    ;(guest ? nameField : invitationField).current?.focus()
+    ;(guest ? ownName : invitationField).current?.focus()
   }
   const create = (gameId: string, mapId: string) => room
     ? (lobby.send({ type: 'select', gameId, mapId }), lobby.show('party'))
@@ -52,9 +52,9 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
   const name = (
     <div class="entry">
       <label for="player-name">Your name</label>
-      <input id="player-name" ref={nameField} class="field" maxLength={24} data-start={invited || guest || !profile.name ? true : undefined} autocomplete="nickname" spellcheck={false}
-        value={profile.name} aria-invalid={nameless} aria-describedby={[nameless && 'name-missing', guest && !room && 'guest-notice'].filter(Boolean).join(' ') || undefined}
-        onInput={event => { setNameless(false); lobby.remember({ name: event.currentTarget.value }) }} />
+      <input id="player-name" ref={ownName} data-start={invited || guest || !profile.name ? true : undefined}
+        defaultValue={profile.name} aria-invalid={nameless} aria-describedby={[nameless && 'name-missing', guest && !room && 'guest-notice'].filter(Boolean).join(' ') || undefined}
+        {...nameField(name => { setNameless(false); lobby.remember({ name }) })} />
       {nameless && <p id="name-missing" class="mistake">Choose a name first.</p>}
     </div>
   )

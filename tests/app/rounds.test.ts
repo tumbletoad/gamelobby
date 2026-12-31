@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
-import type { Result } from '../../shared/protocol'
+import { validName, type Result } from '../../shared/protocol'
 import { addRound, clearRounds, keepHistory, keepsHistory, loadRounds, roundOf } from '../../web/rounds'
 import { statText } from '../../web/rules'
-import { loadProfile, saveProfile } from '../../web/profile'
+import { fitName, loadProfile, saveProfile } from '../../web/profile'
 import { catalog } from './fixtures'
 
 // Entries are plain properties and methods are not, as in a browser.
@@ -46,6 +46,33 @@ test('keeps only the agreed fields', () => {
   assert.deepEqual(seen({ winner: 'ebb' }), { at: 1000, game: 'Arena', map: 'Sluice', outcome: 'won', score: 7,
     stats: [{ label: 'Kills', value: 7 }, { label: 'Deaths', value: 2 }, { label: 'Damage', value: 0 },
       { label: 'Accuracy', value: 34, format: 'percent' }, { label: 'Winch turns', value: 4 }] })
+})
+
+test('counts whole characters, also those that take two places', () => {
+  const label = '🎲'.repeat(80), round = { ...seen({})!, game: label, map: label, stats: [{ label, value: 1 }] }
+  assert.equal(addRound(round), true)
+  assert.deepEqual(loadRounds(), [round])
+  for (const patch of [{ game: label + 'a' }, { map: 'a'.repeat(81) }, { stats: [{ label: label + '🎲', value: 1 }] }]) {
+    storage['gamelobby.round.1.long'] = JSON.stringify({ ...round, ...patch, at: 1 })
+    assert.deepEqual(loadRounds(), [round], 'longer than a manifest allows')
+  }
+
+  const dice = '🎲'.repeat(24), half = '🎲'[0]!
+  for (const name of [dice, 'a'.repeat(24), 'a' + '🎲'.repeat(23), 'Zoë']) {
+    saveProfile(profile => ({ ...profile, name }))
+    assert.equal(loadProfile().name, name)
+    assert.ok(validName(name))
+  }
+  const fits = (text: string, cursor?: number) => fitName(text, cursor).join('|')
+  assert.equal(fits(dice + '🎲'), dice + '|')
+  assert.equal(fits('a' + dice), 'a' + '🎲'.repeat(23) + '|')
+  assert.equal(fits('a'.repeat(30)), 'a'.repeat(24) + '|')
+  // The new part gives way, not the end of the name.
+  assert.equal(fits('ab🎲x' + 'c'.repeat(22), 5), 'ab|' + 'c'.repeat(22))
+  assert.equal(fits('ab' + 'c'.repeat(20), 2), 'ab|' + 'c'.repeat(20))
+  // An older version could keep half a character. No host takes that.
+  assert.equal(fits('Ada' + half), 'Ada|')
+  assert.ok(validName(fitName(('a' + dice).slice(0, 24))[0]))
 })
 
 test('keeps a percentage, and rounds from before there were any', () => {

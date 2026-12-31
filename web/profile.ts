@@ -11,6 +11,16 @@ export interface Profile {
 }
 
 const key = 'gamelobby.profile'
+/** As many characters as a party takes. Some take two places in a string, and half of one is no character. */
+const nameLimit = 24
+export const namePlaces = 2 * nameLimit
+const whole = (text: string) => [...text.slice(0, 2 * namePlaces)].filter(character => !/\p{Cs}/u.test(character))
+/** What fits of a name, with the cursor after the first part. As with maxlength, what does not fit is the end of what came in before the cursor. */
+export function fitName(text: string, cursor = text.length): [string, string] {
+  const before = whole(text.slice(0, cursor)), after = whole(text.slice(cursor)).slice(0, nameLimit)
+  return [before.slice(0, nameLimit - after.length).join(''), after.join('')]
+}
+
 const blank: Profile = { name: '', theme: 'system', fullscreen: true, games: {} }
 
 // Storage can be blocked or hold an older shape. The profile is a convenience, so start fresh.
@@ -18,7 +28,7 @@ export function loadProfile(): Profile {
   try {
     const { name, theme, fullscreen, games } = JSON.parse(localStorage.getItem(key) ?? '{}')
     return {
-      name: typeof name === 'string' ? name.slice(0, 24) : '',
+      name: typeof name === 'string' ? fitName(name)[0] : '',
       theme: theme === 'light' || theme === 'dark' ? theme : 'system',
       fullscreen: fullscreen !== false,
       games: games && typeof games === 'object' ? games : {}

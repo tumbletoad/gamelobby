@@ -2,6 +2,7 @@ import type { ComponentChildren } from 'preact'
 import { useRef, useState } from 'preact/hooks'
 import type { Setting, Settings, Value } from '../../sdk/index'
 import type { Cap } from '../rules'
+import { fitName, namePlaces } from '../profile'
 import { Icon, type IconName } from './icons'
 import { keyName, KeyInput, sharedWith } from './keys'
 
@@ -60,6 +61,23 @@ export function Switch({ id, checked, describedBy, onChange }:
   { id: string; checked: boolean; describedBy?: string; onChange: (on: boolean) => void }) {
   return <input id={id} type="checkbox" role="switch" class="switch" checked={checked} aria-describedby={describedBy}
     onChange={event => onChange(event.currentTarget.checked)} />
+}
+
+/** A field that takes what a name has room for. It counts whole characters, which maxlength does not.
+ *  While an input method composes, the text is not a name yet, and a change to it would end that. */
+export function nameField(changed: (name: string) => void) {
+  function settle({ currentTarget: field }: { currentTarget: HTMLInputElement }) {
+    const [before, after] = fitName(field.value, field.selectionEnd ?? undefined)
+    if (before + after !== field.value) {
+      field.value = before + after
+      field.setSelectionRange(before.length, before.length)
+    }
+    changed(field.value)
+  }
+  return {
+    class: 'field', maxLength: namePlaces, autocomplete: 'nickname', spellcheck: false, onCompositionEnd: settle,
+    onInput: (event: { currentTarget: HTMLInputElement; isComposing: boolean }) => { if (!event.isComposing) settle(event) }
+  } as const
 }
 
 export function Segments<T extends string>({ name, legend, value, options, onChange }:
