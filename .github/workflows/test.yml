@@ -27,13 +27,21 @@ jobs:
       - run: npm run test:app
       - run: npm run test:network
       - run: npm run test:relay
-      - name: Build and play both maps in the SDK tutorial
+      - name: Exercise the optional SDK example
         run: |
-          npm --prefix examples/bell-garden ci
-          npm --prefix examples/bell-garden run build
-          npm --prefix examples/bell-garden test
+          npm --prefix examples/first-touch ci
+          npm --prefix examples/first-touch run build
+          npm --prefix examples/first-touch test
           npm run test:example
-          npm run try:game -- examples/bell-garden --trust-game bell-garden --map eclipse --verify
+          npm run try:game -- examples/first-touch --trust-game first-touch --map court --verify
+      - name: Verify the starter in a separate project
+        run: |
+          npm run create:game -- club-match
+          npm --prefix ../club-match ci
+          npm --prefix ../club-match run build
+          npm --prefix ../club-match test
+          npm run check:game -- ../club-match --sdk
+          npm run try:game -- ../club-match --trust-game club-match --map court --verify
       - name: Check desktop sources
         working-directory: desktop
         run: |
@@ -51,7 +59,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: tumbletoad/gamelobby-arena
-          ref: 836efd6767fc6161e6462d33a301ff6f21c2d78d
+          ref: 9aebe2419f430155f3871089f7cffdc3b1af157f
           path: gamelobby-arena
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

@@ -2,7 +2,7 @@
 
 Protocol 2 is for reviewed games in a private playtest. Expect changes while Arena and the lobby evolve together.
 
-To try the SDK, [play Bell Garden](../examples/bell-garden/README.md) with two players and change what a missed bell costs. Its two maps share the player controls and drawing code. Each map supplies a layout, its own view and a different way to win. [Arena](https://github.com/tumbletoad/gamelobby-arena/tree/playtest/second-edition) shows how a larger game handles real-time movement, physics and audio.
+Start with the [SDK interfaces and source map](../sdk/README.md). Use the same checkout for the lobby and your game's SDK. The working reference is [Arena](https://github.com/tumbletoad/gamelobby-arena/tree/playtest/second-edition).
 
 ## What players choose
 
@@ -77,23 +77,17 @@ The first command prints a local address. Open it in your browser and create a p
 
 The second opens two independent Chrome windows and brings both into the same party. Each has a separate cache, preferences and history. **Player 1** chooses the settings and launches the match. Change a binding for Player 2, play to a result, then switch maps with the party still together. You can ask for one to four automatic players, up to the map’s capacity. Without `--map` the party starts on the first map. You can change it in the lobby.
 
-To check a build before inviting anyone, add `--verify`. For example, with Chrome installed and [Bell Garden](../examples/bell-garden/README.md#play-it) built, run this from GameLobby.
+Add `--verify` to check a built game before inviting anyone. With Chrome installed, run the following command from GameLobby.
 
 ```sh
-npm run try:game -- examples/bell-garden --trust-game bell-garden --map eclipse --verify
+npm run try:game -- ../gamelobby-arena --trust-game arena --map heliostat --verify
 ```
 
 This starts two players in headless Chrome. Use `--players` to choose another count within the map’s limits, up to four. It launches twice with the same party. Each player must receive the same match and load only the core and the chosen map. The second launch should reuse all the files. During the first round the check briefly cuts one guest’s connection and checks that they keep their seat. It reports when a solo or very short round skips this step.
 
 The host ends each round after a short check. If the game finishes by itself first, all players must receive the same result. The check waits for each simulation to exit, so an error in `dispose()` also fails the run. The command exits with a nonzero status on failure. Play a full round yourself to check controls, scoring and how the game feels.
 
-You can test a change of games in the same party. Build [Bell Garden](../examples/bell-garden/README.md#play-it) and Arena with the same SDK. Pair each folder with its own `--trust-game` ID, in order.
-
-```sh
-npm run try:game -- examples/bell-garden --trust-game bell-garden ../gamelobby-arena --trust-game arena --players 2 --map eclipse
-```
-
-The first game supplies the starting map. Finish Eclipse and select **Change game or map** in the party. Pick a map in Arena. The same two people should still be there, with Arena's controls and no bell settings. Return to Bell Garden to check that its controls still work.
+For a party with multiple games, append another folder and its own `--trust-game <id>`. The first game supplies the starting map. Finish a round, select **Change game or map** and pick the second game. Check that the same players are present and that the controls and settings belong to the selected game. Switch back to verify that each game kept its own preferences.
 
 The launcher checks the ID and SDK receipt of **every** named game before it starts a host. It uses a temporary build, listens only on this computer and ignores LAN settings. The regular library stays as it was. Press Ctrl+C to stop the host and remove the temporary build. With automatic players, closing all their windows also stops it. Restart the command after rebuilding a game.
 
@@ -101,13 +95,13 @@ The launcher checks the ID and SDK receipt of **every** named game before it sta
 
 After you test your game, you can make a host for your group without changing the usual library. **Only pack games whose host code you trust.** The host runs that code with your account's permissions. Read the [trust requirements](../SECURITY.md) first.
 
-Build each game with the SDK in this checkout. From GameLobby, name the folders and their expected IDs in the order you want players to see them. For example, after building [Bell Garden](../examples/bell-garden/README.md) and Arena, run
+Build each game with the SDK in this checkout. From GameLobby, name the folders and their expected IDs in the order you want players to see them. Here is a host with Arena alone.
 
 ```sh
-npm run pack:party -- examples/bell-garden --trust-game bell-garden ../gamelobby-arena --trust-game arena
+npm run pack:party -- ../gamelobby-arena --trust-game arena
 ```
 
-For just Bell Garden, leave out `../gamelobby-arena --trust-game arena`. Every game must pass the same checks as in `try:game`. Packing starts no server. Each run creates a new folder under `parties/` and prints two commands. Use the actual folder name in place of `party-ABC123`.
+To include another game, append its folder and `--trust-game <id>`. Every game must pass the same checks as in `try:game`. Packing starts no server. Each run creates a new folder under `parties/` and prints two commands. Use the actual folder name in place of `party-ABC123`.
 
 - Run `node parties/party-ABC123/play.mjs` to play on this computer.
 - For friends on a trusted local network, run `node parties/party-ABC123/play.mjs --lan`. Open the address for the network you share. Create a party and send the **Copy link** invitation. Keep the terminal open while you play. Press Ctrl+C to stop.
@@ -241,14 +235,5 @@ A lobby tab knows the revision of the script it loaded. Changing the host, a gam
 ## Verify the integration
 
 Run `npm test` and `npm run test:packages` in this repository. The latter builds two [test games](../tests/packages/fixture.ts), plays both in Chrome and verifies the real requests reaching the host. It checks same-party map changes, cache reuse, damaged files, live settings, scores and teardown.
-
-To check the tutorial from the GameLobby root, run `npm ci` once, then build and test the example. Two Chrome players finish a team game, rematch, switch to a race, change a key and reconnect.
-
-```sh
-npm --prefix examples/bell-garden ci
-npm --prefix examples/bell-garden run build
-npm --prefix examples/bell-garden test
-npm run test:example
-```
 
 Then [test your game](playtesting.md) with two devices. Include a cold start, a rematch, a different map and a player who drops out and returns.

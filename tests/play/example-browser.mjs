@@ -1,6 +1,6 @@
-// Play the tutorial using only its public controls, canvas description and the lobby.
+// Play the optional example using only its public controls, canvas description and the lobby.
 import assert from 'node:assert/strict'
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { chromium, firefox, webkit } from 'playwright-core'
@@ -12,28 +12,42 @@ import { host } from '../host.mjs'
 import { button, scoreTable } from './seat.mjs'
 import { openParty } from './party.mjs'
 
-const garden = page => page.frameLocator('iframe').locator('canvas[aria-label*=" of 6 is glowing."]')
-async function strike(page, { miss = false, key = 'Space', other } = {}) {
+const pitchCanvas = page => page.frameLocator('iframe').locator('canvas[aria-label*=" of 6."]')
+async function pass(page, { miss = false, key = 'Space', other, clickOn } = {}) {
   await page.bringToFront()
-  const canvas = garden(page)
+  const canvas = pitchCanvas(page)
   const read = async () => {
     const label = await canvas.getAttribute('aria-label')
-    const match = /^Bell ([1-6]) of 6 is glowing\. You are at bell ([1-6])\.$/.exec(label)
+    const match = /^Open player ([1-6]) of 6\. Aiming at ([1-6])\. Ball with ([1-6])\.$/.exec(label)
     assert.ok(match, label)
-    return { glowing: Number(match[1]), aim: Number(match[2]) }
+    return { target: Number(match[1]), aim: Number(match[2]) }
   }
-  const { glowing, aim } = await read()
-  const offset = (glowing - aim + (miss ? 1 : 0) + 6) % 6
-  for (let i = 0; i < Math.min(offset, 6 - offset); i++) {
-    await page.keyboard.press(offset <= 3 ? 'ArrowRight' : 'ArrowLeft')
+  const { target, aim } = await read()
+  const to = (target - 1 + (miss ? 1 : 0)) % 6
+  if (clickOn) {
+    const points = JSON.parse(await readFile('examples/first-touch/maps/' + clickOn + '/layout.json', 'utf8'))
+    const { width, height } = await canvas.boundingBox()
+    const scale = Math.min(width / 1100, height / 760)
+    const [x, y] = points[to]
+    const depth = 1 + y / 1500
+    // Hit the raised hand on a good pass and the shirt on a deliberate miss.
+    const [dx, dy] = miss ? [0, -80] : [58, -175]
+    await canvas.click({ position: {
+      x: width / 2 + (x + dx * depth) * scale, y: height / 2 + (y + dy * depth) * scale
+    } })
+  } else {
+    const offset = (to - (aim - 1) + 6) % 6
+    for (let i = 0; i < Math.min(offset, 6 - offset); i++) {
+      await page.keyboard.press(offset <= 3 ? 'ArrowRight' : 'ArrowLeft')
+    }
+    assert.equal((await read()).aim, to + 1)
+    await page.keyboard.press(key)
   }
-  assert.equal((await read()).aim, (aim - 1 + offset) % 6 + 1)
-  await page.keyboard.press(key)
   if (other) {
-    // Wait until both seats see the next turn. A late strike for a previous turn is ignored.
+    // Wait until both seats see the next turn. A late pass for a previous turn is ignored.
     await Promise.all([page, other].map(p => p.frameLocator('iframe')
-      .locator('canvas[aria-label*=" of 6 is glowing."]:not([aria-label^="Bell ' + glowing + ' of"])').waitFor()))
-    assert.notEqual((await read()).glowing, glowing)
+      .locator('canvas[aria-label$="Ball with ' + target + '."]').waitFor()))
+    assert.notEqual((await read()).target, target)
   }
 }
 
@@ -41,7 +55,7 @@ async function results(page, expected) {
   const table = scoreTable(page)
   await table.waitFor()
   assert.equal(await page.locator('iframe').count(), 0)
-  assert.deepEqual(await table.getByRole('columnheader').allTextContents(), ['Player', 'Rings', 'Misses', 'Score'])
+  assert.deepEqual(await table.getByRole('columnheader').allTextContents(), ['Player', 'Passes', 'Misses', 'Score'])
   for (const [name, values] of Object.entries(expected)) {
     const row = table.getByRole('row').filter({ has: page.getByRole('rowheader', { name, exact: true }) })
     assert.deepEqual(await row.getByRole('cell').allTextContents(), values)
@@ -72,12 +86,12 @@ async function play(browser, base, files) {
   })
   const players = [captain, guest]
   const invite = await captain.getByLabel('Invite link').inputValue()
-  const inventory = async id => (await fetch(base + 'play/bell-garden/' + id + '/package.json')).json()
-  const eclipse = await inventory('eclipse')
-  const courtyard = await inventory('courtyard')
+  const inventory = async id => (await fetch(base + 'play/first-touch/' + id + '/package.json')).json()
+  const court = await inventory('court')
+  const pitch = await inventory('pitch')
   const paths = resources => resources.map(f => fileURL(f.digest))
-  const cold = paths([...eclipse.core, ...eclipse.map])
-  assert.deepEqual(courtyard.core, eclipse.core)
+  const cold = paths([...court.core, ...court.map])
+  assert.deepEqual(pitch.core, court.core)
   assert.deepEqual(files, [], 'Choosing a map should not fetch its package')
 
   async function choose(map) {
@@ -93,7 +107,7 @@ async function play(browser, base, files) {
   }
   async function start(action, expected) {
     await button(captain, action).click()
-    await Promise.all(players.map(page => garden(page).waitFor()))
+    await Promise.all(players.map(page => pitchCanvas(page).waitFor()))
     assert.deepEqual(files.splice(0).sort(), [...expected, ...expected].sort())
   }
 
@@ -103,30 +117,30 @@ async function play(browser, base, files) {
   await marker.selectOption('diamond')
   await set('Round length', '5')
   await start('Launch', cold)
-  await strike(guest, { other: captain })
-  await strike(captain, { miss: true })
+  await pass(guest, { other: captain })
+  await pass(captain, { clickOn: 'court', miss: true })
   for (const page of players) await results(page, {
     'Player 1': ['0', '1', '-1'], 'Player 2': ['1', '0', '1'],
-    Dawn: ['', '', '-1'], Dusk: ['', '', '1']
+    Copper: ['', '', '-1'], Sky: ['', '', '1']
   })
   await start('Rematch', [])
   await button(captain, 'End match').click()
   await button(captain, 'End for everyone?').click()
-  await choose('Courtyard')
-  await set('Bells to win', '2')
-  await start('Launch', paths(courtyard.map).filter(path => !cold.includes(path)))
+  await choose('Club Pitch')
+  await set('Passes to win', '2')
+  await start('Launch', paths(pitch.map).filter(path => !cold.includes(path)))
 
   await button(guest, 'Preferences').click()
-  await guest.getByRole('button', { name: /^Ring:/ }).click()
+  await guest.getByRole('button', { name: /^Pass:/ }).click()
   await guest.keyboard.press('KeyJ')
   await button(guest, 'Close').click()
   // Firefox restores keyboard focus on the next task after closing a panel.
   await guest.waitForFunction(() => document.activeElement?.tagName === 'IFRAME')
-  await strike(guest, { key: 'KeyJ', other: captain })
+  await pass(guest, { key: 'KeyJ', other: captain })
   await drop()
   assert.ok(await Promise.race([resumed.promise, guest.waitForTimeout(10_000)]), 'A snapshot arrived on a new connection')
-  await strike(captain, { other: guest })
-  await strike(guest, { key: 'KeyJ' })
+  await pass(captain, { clickOn: 'pitch', other: guest })
+  await pass(guest, { key: 'KeyJ' })
   for (const page of players) await results(page, { 'Player 1': ['1', '0', '1'], 'Player 2': ['2', '0', '2'] })
   assert.deepEqual(files, [], 'The returning guest kept the current map')
 
@@ -148,14 +162,14 @@ async function play(browser, base, files) {
   const relay = await (await fetch(base + 'play/signal/relay/package.json')).json()
   const firstVisit = paths([...relay.core, ...relay.map])
   assert.deepEqual(files.splice(0).sort(), [...firstVisit, ...firstVisit].sort())
-  await choose('Courtyard')
+  await choose('Club Pitch')
   assert.equal(await captain.getByLabel('Invite link').inputValue(), invite)
   await personal()
   await marker.locator('option[value="diamond"]:checked').waitFor({ state: 'attached' })
-  assert.equal(await captain.getByRole('spinbutton', { name: 'Bells to win' }).inputValue(), '8')
+  assert.equal(await captain.getByRole('spinbutton', { name: 'Passes to win' }).inputValue(), '8')
   await start('Launch', [])
   await guest.waitForFunction(() => document.activeElement?.tagName === 'IFRAME')
-  await strike(guest, { key: 'KeyJ', other: captain })
+  await pass(guest, { key: 'KeyJ', other: captain })
   assert.deepEqual(errors, [])
 }
 
@@ -170,14 +184,14 @@ try {
   const companion = await makeFixture(join(work, 'signal'))
   await finish(join(companion.root, 'dist'))
   await stage(out, [
-    { root: resolve('examples/bell-garden'), id: 'bell-garden', sdk: true },
+    { root: resolve('examples/first-touch'), id: 'first-touch', sdk: true },
     { ...companion, sdk: true }
   ])
   service = await host(out, '127.0.0.1', url => files.push(url))
   browser = await { chromium, firefox, webkit }[engine].launch(engine === 'chromium'
     ? { channel: process.env.BROWSER_CHANNEL || 'chrome' } : {})
   await play(browser, service.base, files)
-  console.log('PASS ', engine, browser.version(), 'Bell Garden teams, rematch, race, new key, recovery and a change of games.')
+  console.log('PASS ', engine, browser.version(), 'First Touch keyboard and pointer, team match, rematch, race, new key, reconnect and game switch.')
 } finally {
   await browser?.close()
   await service?.close()

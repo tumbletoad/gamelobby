@@ -1,19 +1,14 @@
 # Choose what travels between players
 
-When two people strike a bell at the same instant, the game has to pick one winner. When a player turns to look behind them, waiting for another computer would make the controls feel slow. Decide what needs a ruling and what you can show immediately.
+Decide which actions need a ruling from the host and which the player can see immediately. A camera turn should feel instant. Two people reaching the same weapon need one decision about who gets it.
 
-The game uses [GameSession](../sdk/index.ts) in the browser and [Authority](../sdk/authority.ts) on the host. GameLobby handles invitations, player identity within a match, downloads, the connection and the results screen. Your game chooses the bytes, simulation and presentation. These examples share one transport. There is no network mode to set in the manifest.
+The game uses [GameSession](../sdk/index.ts) in the browser and [Authority](../sdk/authority.ts) on the host. GameLobby handles invitations, player identity within a match, downloads, the connection and the results screen. Your game chooses the bytes, simulation and presentation. The same connection supports different approaches within a game. Choose one for each action.
 
-## Two working examples
+## Pick a strategy for each action
 
-### Bell Garden · send a choice and the whole board
+### Resolve contested actions once
 
-1. The host shows bell 4 on turn 12. Both players send a turn number and a bell.
-2. The host accepts the first eligible correct strike for turn 12. It awards one point, chooses another bell and advances to turn 13.
-3. The second strike arrives with turn 12. The host ignores it. The slower player neither scores nor takes a penalty for missing.
-4. The host sends the new board. It repeats the board once a second during the round and sends an immediate copy to a returning player.
-
-See the [strike format](../examples/bell-garden/src/protocol.ts) and [host rules](../examples/bell-garden/src/authority.ts). This works because the board is small and a successful strike ends the turn. It favours the first message to arrive. A lost strike may need another press.
+Include the object ID and the version that the player saw in the request. If two people reach the same weapon, the host checks the pickup is available and the player is in range. After a successful pickup, invalidate that version. A late request for the old version cannot claim a later respawn. Send the outcome to both players.
 
 If a move spends something, give the request an ID that stays the same on retry. Suppose a builder orders a turret and loses the reply. The host should remember the decision for that seat and request, return it on retry and charge the builder once. One simple rule is to allow one purchase at a time per seat, in strict sequence. Keep the last accepted or rejected number and the reply. Repeat that reply for the same number, refuse older numbers and accept only the next number for a new decision. Retain the record across reconnects and discard it when the match ends.
 

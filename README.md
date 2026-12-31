@@ -76,11 +76,9 @@ WebGPU needs a [secure context](https://developer.mozilla.org/en-US/docs/Web/Sec
 
 ## Make a game
 
-Start with [Bell Garden](examples/bell-garden/README.md). Two players can race to ring the right bell or play on opposite teams against a clock. Both maps use the same GameLobby controls for setup, teams, key bindings and scores.
+Start with the [SDK and protocol](sdk/README.md). It links the [manifest schema](sdk/game.schema.json), [browser interface](sdk/index.ts) and [host interface](sdk/authority.ts) to the corresponding source in Arena. The [integration guide](docs/integration.md) covers packaging and the [networking guide](docs/networking.md) covers input and state updates.
 
-The [tutorial](examples/bell-garden/README.md#play-it) needs just the GameLobby checkout, Node.js, npm and Chrome. It opens a private party on your computer. You can try your own rule change without rebuilding Arena or adding the example to the library. Only run host code you wrote or reviewed.
-
-The [integration guide](docs/integration.md) covers the manifest, packaging and SDK. [Choosing what travels between players](docs/networking.md) walks through a contested bell strike and the movement of an Arena player.
+A game supplies a core and individual maps with their rules. GameLobby presents the setup and runs one selected map at a time. Use the local launcher to check your own game with two players before adding it to a library.
 
 ## Develop and test
 
@@ -92,7 +90,6 @@ Stop the browser host before rebuilding. If Arena or the [SDK](sdk/index.ts) cha
 | `npm run try:game -- ../gamelobby-arena --trust-game arena --players 2` | [Try your own SDK game](docs/integration.md#try-your-game-in-a-private-party) with two Chrome players on this computer |
 | `npm run pack:party -- ../gamelobby-arena --trust-game arena` | [Create a separate host](docs/integration.md#pack-a-party-for-friends) for a selection of games you trust |
 | `npm run try:game -- ../gamelobby-arena --trust-game arena --verify` | [Check two launches](docs/integration.md#try-your-game-in-a-private-party), a guest reconnect and file reuse in headless Chrome |
-| `npm run test:example` | [Build Bell Garden first](docs/integration.md#verify-the-integration), then play both maps in Chrome |
 | `npm test` | Schema, packaging, parties, simulation and networking |
 | `npm run test:app` | Live lobby flows, settings, invitations, recovery, local history, confirmations and slow loading |
 | `npm run test:network` | Browser transport interruption, resumption, host transfer and a background tab |
