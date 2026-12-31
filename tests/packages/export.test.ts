@@ -1,14 +1,35 @@
 import assert from 'node:assert/strict'
-import { appendFile, copyFile, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { appendFile, copyFile, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { gunzipSync } from 'node:zlib'
-import { stageDesktop, stageRelay } from '../../scripts/release'
+import { publishHost } from '../../scripts/publish'
+import { stageDesktop, stageRelay, verifyRelease } from '../../scripts/release'
 import { digest } from '../../scripts/site'
 import { releaseId, stage } from '../../scripts/stage'
 import type { Route } from '../../server/assets'
 import { makeFixture } from './fixture'
+
+test('a damaged worker cannot replace a working host', async t => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'gamelobby-publish-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const game = await makeFixture(join(root, 'game'))
+  const dist = join(root, 'dist')
+  const first = await publishHost(root, next => stage(next, [game]))
+
+  await appendFile(join(game.root, 'dist/authority.mjs'), '\n// New authority\n')
+  await assert.rejects(publishHost(root, async next => {
+    const staged = await stage(next, [game])
+    assert.notEqual(staged.revision, first.revision)
+    await appendFile(join(next, 'worker.mjs'), '\n')
+    return staged
+  }), /Rebuild GameLobby/)
+  assert.deepEqual(await verifyRelease(dist), first)
+  const updated = await publishHost(root, next => stage(next, [game]))
+  assert.notEqual(updated.revision, first.revision)
+  assert.deepEqual(await verifyRelease(dist), updated)
+})
 
 test('operator packaging requires the same relay, host, worker and game modules', async t => {
   const root = await mkdtemp(join(tmpdir(), 'gamelobby-matched-'))
@@ -19,6 +40,7 @@ test('operator packaging requires the same relay, host, worker and game modules'
   const path = join(dist, 'release.json')
   const manifest = await readFile(path, 'utf8')
   assert.equal(releaseId(manifest), catalog.revision)
+  assert.deepEqual(await verifyRelease(dist), catalog)
   const report: string[] = []
   assert.deepEqual(await stageRelay(out, dist, line => report.push(line)), catalog)
   assert.ok(report.some(line => line.includes(catalog.revision)))
@@ -44,6 +66,7 @@ test('operator packaging requires the same relay, host, worker and game modules'
   for (const module of ['server.mjs', 'worker.mjs', 'game-0.mjs', 'release.json']) {
     const saved = await readFile(join(dist, module))
     await appendFile(join(dist, module), '\n')
+    await assert.rejects(verifyRelease(dist), /Rebuild GameLobby/)
     await assert.rejects(stageRelay(join(root, 'different-' + module), dist), /Rebuild GameLobby/)
     await assert.rejects(stageDesktop(join(root, 'desktop-' + module), dist), /Rebuild GameLobby/)
     await writeFile(join(dist, module), saved)
@@ -147,12 +170,23 @@ test('the relay gets only the registered files from one complete release', async
   await assert.rejects(stageRelay(out, dist), /empty directory/)
 
   async function reject(name: string, match: RegExp) {
+    await assert.rejects(verifyRelease(dist), match)
     await assert.rejects(stageRelay(join(root, name), dist), match)
+    await assert.rejects(stageDesktop(join(root, 'desktop-' + name), dist), match)
   }
   await writeFile(join(dist, 'catalog.json'), JSON.stringify({ ...catalog, games: [{ ...catalog.games[0], name: 'Old' }] }))
   await reject('stale', /Different catalogs/)
   await writeFile(join(dist, 'catalog.json'), JSON.stringify(catalog))
   const manifest = join(dist, 'routes.json')
+  let change = 0
+  for (const path of ['/app.js', '/catalog.json']) {
+    const route = routes[path]
+    for (const edit of [{ type: 'text/plain' }, { immutable: true }, { hashes: [] }, { gzip: Number(route.gzip) }]) {
+      await writeFile(manifest, JSON.stringify({ ...routes, [path]: { ...route, ...edit } }))
+      await reject('metadata-' + ++change, /Invalid release route/)
+    }
+  }
+  await writeFile(manifest, JSON.stringify(routes))
   const app = routes['/app.js']
   const script = await readFile(join(dist, app.file))
   assert.ok((app.gzip ? gunzipSync(script) : script).toString('utf8')

@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { protocolVersion, type Catalog, type Game } from '../sdk/catalog'
 import type { Resource } from '../shared/package'
-import { digest, Site } from './site'
+import { derivedTypes, digest, Site } from './site'
 import { packageGame } from './package'
 
 const root = join(import.meta.dirname, '..')
@@ -44,7 +44,7 @@ export const releaseId = (manifest: string | Buffer) => digest(manifest).replace
 export async function packagingDigest() {
   const inputs = [
     'scripts/bootstrap.js', 'scripts/build.mjs', 'scripts/manifest.ts', 'scripts/package.ts',
-    'scripts/site.ts', 'scripts/stage.ts', 'shared/package.ts', 'sdk/authority.ts', 'sdk/build.mjs',
+    'scripts/publish.ts', 'scripts/site.ts', 'scripts/stage.ts', 'shared/package.ts', 'sdk/authority.ts', 'sdk/build.mjs',
     'sdk/catalog.ts', 'sdk/connect.ts', 'sdk/game.schema.json', 'sdk/index.ts', 'sdk/package.json'
   ]
   const parts = await Promise.all(inputs.map(async path => {
@@ -107,11 +107,11 @@ export async function stage(out: string, registrations: { id: string; root: stri
   })
   const revision = releaseId(release)
   await writeFile(join(out, 'release.json'), release)
-  await site.write('/app.js', 'text/javascript', application(revision, files))
+  await site.write('/app.js', derivedTypes['/app.js'], application(revision, files))
   const catalog: Catalog = { protocolVersion, revision, games }
   const bytes = JSON.stringify(catalog)
   await writeFile(join(out, 'catalog.json'), bytes)
-  await site.write('/catalog.json', 'application/json', bytes)
+  await site.write('/catalog.json', derivedTypes['/catalog.json'], bytes)
   await site.finish()
   return catalog
 }

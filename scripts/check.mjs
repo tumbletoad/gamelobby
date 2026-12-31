@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { firstBuild, updateSaved } from './first-build.mjs'
 
 const npm = process.env.npm_execpath
+const play = process.argv.includes('--play')
+const update = process.argv.includes('--update')
 const withDesktop = process.argv.includes('--desktop')
 const lobby = realpathSync.native(join(import.meta.dirname, '..'))
 const arena = join(lobby, '..', 'gamelobby-arena')
@@ -36,7 +38,9 @@ async function build(app, game, desktopBuild, withTimer = false) {
   checkEdition(app, game)
   for (const project of [game, app]) {
     await run(project, 'ci', '--no-fund', '--no-audit')
-    await run(project, 'test')
+    // The player build still type-checks and validates the finished package.
+    // Development setup and CI also run both repositories' test suites.
+    if (!play && !update) await run(project, 'test')
     await run(project, 'run', 'build')
   }
   if (desktopBuild) {
@@ -55,9 +59,9 @@ async function build(app, game, desktopBuild, withTimer = false) {
 
 try {
   if (!existsSync(arena)) throw new Error('GameLobby needs a folder named gamelobby-arena beside gamelobby. ' + guide)
-  if (process.argv.includes('--update')) {
+  if (update) {
     await updateSaved(lobby, arena, build, { withoutTimer: process.argv.includes('--without-timer') })
-  } else if (process.argv.includes('--play')) await firstBuild(lobby, arena, withDesktop, build)
+  } else if (play) await firstBuild(lobby, arena, withDesktop, build)
   else await build(lobby, arena, withDesktop)
 } catch (error) {
   console.error(error.message)

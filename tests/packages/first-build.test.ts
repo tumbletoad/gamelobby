@@ -30,7 +30,7 @@ async function writeOutputs(root: string, version: string, withDesktop: boolean)
   }
 }
 
-test('setup identifies missing or incompatible Arena sources before installing anything', async t => {
+async function setupSources(t: TestContext) {
   const parent = await realpath(await mkdtemp(join(tmpdir(), 'mixed editions ')))
   t.after(() => rm(parent, { recursive: true, force: true, maxRetries: 3 }))
   const app = join(parent, 'gamelobby'), arena = join(parent, 'gamelobby-arena')
@@ -44,6 +44,45 @@ test('setup identifies missing or incompatible Arena sources before installing a
   ]) {
     await copyFile(new URL('../../' + file, import.meta.url), join(app, file))
   }
+  return { parent, app, arena }
+}
+
+test('play and update build the two projects without running development suites', async t => {
+  const { parent, app, arena } = await setupSources(t)
+  await mkdir(arena)
+  const schema = JSON.parse(await readFile(join(app, 'sdk/game.schema.json'), 'utf8'))
+  await writeFile(join(arena, 'game.json'), JSON.stringify({ id: 'arena', protocolVersion: schema.properties.protocolVersion.const }))
+  const npm = join(parent, 'record.mjs')
+  const history = join(parent, 'commands')
+  await writeFile(npm, `
+    import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
+    import { basename } from 'node:path'
+    const project = basename(process.cwd())
+    const command = process.argv.slice(2).filter(arg => !arg.startsWith('-')).join(' ')
+    appendFileSync(new URL('./commands', import.meta.url), project + ' ' + command + '\\n')
+    if (command === 'run build' && project === 'gamelobby') {
+      mkdirSync('dist', { recursive: true })
+      for (const name of ['server.mjs', 'worker.mjs', 'catalog.json', 'routes.json']) writeFileSync('dist/' + name, 'fresh')
+    }
+  `)
+  async function check(args: string[]) {
+    await writeFile(history, '')
+    const result = spawnSync(process.execPath, ['scripts/check.mjs', ...args], {
+      cwd: app, windowsHide: true, encoding: 'utf8', env: { ...process.env, npm_execpath: npm }
+    })
+    assert.equal(result.status, 0, result.stderr)
+    return (await readFile(history, 'utf8')).split('\n').filter(Boolean)
+  }
+  const projects = ['gamelobby-arena', 'gamelobby']
+  const playback = projects.flatMap(name => [name + ' ci', name + ' run build'])
+  assert.deepEqual(await check(['--play']), playback)
+  assert.deepEqual(await check(['--play']), [])
+  assert.deepEqual(await check(['--update']), playback)
+  assert.deepEqual(await check([]), projects.flatMap(name => [name + ' ci', name + ' test', name + ' run build']))
+})
+
+test('setup identifies missing or incompatible Arena sources before installing anything', async t => {
+  const { parent, app, arena } = await setupSources(t)
   const npm = join(parent, 'fake npm.mjs')
   await writeFile(npm, "import { writeFileSync } from 'node:fs'; writeFileSync(new URL('./ran', import.meta.url), 'ran')")
   const check = (args: string[], expected: RegExp) => {
