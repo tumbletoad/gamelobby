@@ -95,9 +95,9 @@ test('follows the theme', async () => {
   await app.photo('dark.png')
 })
 
-test('a second start hands over to the first', async () => {
+test('a second start ends cleanly and leaves the first running', async () => {
   const second = await launch({ data: app.data })
-  await second.exited
+  assert.equal(await second.exited, 0)
   await second.stop(true)
   assert.equal(await page.evaluate(() => 1 + 1), 2)
 })

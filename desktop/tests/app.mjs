@@ -93,10 +93,10 @@ export async function launch({ env = {}, data } = {}) {
       await sleep(500)
     },
     targets: async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).filter(t => t.type === 'page'),
-    /** Ends it in any case, and tells how it ended. */
+    /** Ends it in any case, and tells how it ended. Once it has, its number may belong to another process. */
     async stop(keep = false) {
       await app.browser?.close().catch(() => {})
-      if (alive(pid)) {
+      if (!end && alive(pid)) {
         forced = true
         if (windows) try { execFileSync('taskkill', ['/F', '/T', '/PID', String(pid)], { stdio: 'ignore' }) } catch {}
         else host.kill('SIGKILL')

@@ -33,7 +33,7 @@ const data = await mkdtemp(join(out, 'data-'))
 const saved = join(data, 'saved.json'), consent = join(data, 'history-on')
 const faults = []
 
-/** Runs the app once and ends it as a player would. It must get this port, or with `elsewhere` one that no other run asks for. */
+/** Runs the app once and ends it as a player would. It must get this port, or with `elsewhere`, while both named ports are held, any other. */
 async function run(port, act, { folder = data, elsewhere = false } = {}) {
   const app = await launch({ data: folder, env: { GAMELOBBY_PORT: String(port) } })
   try {
@@ -108,23 +108,27 @@ try {
   assert.equal(JSON.parse(JSON.parse(await readFile(saved, 'utf8')).entries['gamelobby.profile']).games.signal.local.volume, 0.5)
   console.log('PASS  older data comes along, and is no choice')
 
-  // The usual port is taken, so the app falls back to any other.
-  const taken = await listen(usual)
-  await run(usual, async page => {
-    assert.equal(await page.getByLabel('Your name').inputValue(), 'Noor')
-    assert.equal((await history(page)).on, false)
-    await page.getByRole('switch', { name: 'Keep a history' }).check()
-  }, { elsewhere: true })
-  await run(usual, async page => {
-    assert.equal((await history(page)).on, true)
-    await page.locator('.rail .games').click()
-    await play(page)
-    assert.equal((await history(page)).rounds, 2)
-    await page.getByRole('switch', { name: 'Keep a history' }).uncheck()
-  }, { elsewhere: true })
-  await release(taken)
+  // Both named ports are taken, so the app falls back to any other, and any port it picks itself is another too.
+  const taken = []
+  try {
+    for (const port of [usual, other]) taken.push(await listen(port))
+    await run(usual, async page => {
+      assert.equal(await page.getByLabel('Your name').inputValue(), 'Noor')
+      assert.equal((await history(page)).on, false)
+      await page.getByRole('switch', { name: 'Keep a history' }).check()
+    }, { elsewhere: true })
+    await run(usual, async page => {
+      assert.equal((await history(page)).on, true)
+      await page.locator('.rail .games').click()
+      await play(page)
+      assert.equal((await history(page)).rounds, 2)
+      await page.getByRole('switch', { name: 'Keep a history' }).uncheck()
+    }, { elsewhere: true })
+    for (let n = 0; n < 2; n++) assert.deepEqual(await run(0, history, { elsewhere: true }), { on: false, rounds: 2 })
+  } finally {
+    await Promise.all(taken.map(release))
+  }
   assert.deepEqual(await run(usual, history), { on: false, rounds: 2 })
-  for (let n = 0; n < 2; n++) assert.deepEqual(await run(0, history, { elsewhere: true }), { on: false, rounds: 2 })
   console.log('PASS  choices hold on every port')
 
   // The other old port still has its round until somebody opens it or clears the history.
