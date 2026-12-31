@@ -2651,10 +2651,11 @@ async function check(name: string) {
 try {
   browser = await launch()
   // Three at a time, each with its own server and windows, also fit a small computer.
-  const queue = chosen.filter(name => name !== 'teams')
+  // Capturing the mouse needs the focus, which other windows would take. And when a mouse button goes down in one window
+  // while another one opens, Firefox can lose every later click in the new one.
+  const alone = ['first', 'teams'], queue = chosen.filter(name => !alone.includes(name))
   await Promise.all(Array.from({ length: 3 }, async () => { for (let name; name = queue.shift();) await check(name) }))
-  // Capturing the mouse needs the focus, which other windows would take.
-  if (chosen.includes('teams')) await check('teams')
+  for (const name of alone) if (chosen.includes(name)) await check(name)
 } finally {
   await browser!?.close()
   for (const service of running) service.kill()
