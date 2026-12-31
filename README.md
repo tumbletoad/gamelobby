@@ -103,16 +103,18 @@ Stop the browser host before rebuilding. If Arena or the [SDK](sdk/index.ts) cha
 | `npm run test:internet -- --fixture` | Desktop host and Chrome through the relay, including a one-use invitation, renewal, rematch, release change and stop |
 | `npm run test:internet` | The same sequence with a full Arena round from the staged build |
 | `npm run test:packages` | Two games, separate maps, interrupted downloads, a browser restart and a map update that keeps the rest cached |
-| `npm run test:browser` | Two Chrome sessions, the host confirming guest movement after Go, a live key change and a visit to every map |
+| `npm run test:browser` | Two Chrome sessions, the host confirming guest movement after Go, a live key change and a visit to every map that fits the party |
 | `npm run test:browser -- --full --capture` | Finish Heliostat, compare results, try a rematch and save screenshots under `.audit/screens/` |
-| `npm run test:browser -- --tour` | Play every map to the end at its shortest settings, compare the map's own statistics and rematch without downloading anything again |
+| `npm run test:browser -- --tour` | Play each compatible map to the end at its shortest settings, compare the map's own statistics and rematch without downloading anything again |
 | `npm run test:browser -- --four --delay` | Four seats with 45 ms of added delay each way on one guest |
 | `npm run test:browser -- --together --delay --mbps=100 --upload=50` | Three guests follow an invitation at once and share the host’s upload. Add `--ahead=10` to start downloading ten seconds before Launch. |
 | `npm run test:browser -- --http` | The plain HTTP rendering path on a local test hostname |
-| `npm run test:soak` | Four scripted Arena clients on real sockets, every map, lost connections and a change of leader |
+| `npm run test:soak` | Four scripted Arena clients on real sockets, each compatible map, lost connections and a change of leader |
 | `npm run test:soak -- --players=8 --rounds=6 --complete` | Play each match to its conclusion. Check the same results reach all eight players |
 | `npm run test:soak -- --players=8 --delay=45` | Add 45 ms both ways on every connection and measure the resulting latency, snapshot gaps and recovery |
 | `npm run test:soak -- --delay=0,25,55,90` | Put four players with different link delays in the same match and rotate the leader |
+
+Map rotations skip maps outside the party’s player range. Pass `--map=heliostat` to `test:soak` to exercise a particular map. A map you name must accept the requested number of players.
 
 The browser checks use an installed desktop Chrome. They start temporary loopback hosts. Both `test:internet` commands need dependencies installed in `desktop/`. On Windows they also need PowerShell 7 (`pwsh`). Their temporary certificates apply only to the test processes. They leave the system trust store and clipboard alone. Four game windows can put considerable load on one PC. Test with friends on separate devices before drawing conclusions about play over a real network.
 

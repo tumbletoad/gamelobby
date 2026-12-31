@@ -4,7 +4,7 @@ import { parseArgs } from 'node:util'
 import { setTimeout as wait } from 'node:timers/promises'
 import { chromium, firefox, webkit } from 'playwright-core'
 import { host } from './host.mjs'
-import { arena, matchBudgetMs, shortMatchRules } from './play/arena.mjs'
+import { arena, mapsForParty, matchBudgetMs, shortMatchRules } from './play/arena.mjs'
 import { visit, button, label, exercise, rebind, scoreTable, waitForGo, checkMovement, changeMap } from './play/seat.mjs'
 import { observeDownload, uploadLimit } from './play/upload.ts'
 import { fileURL } from '../shared/package.ts'
@@ -29,6 +29,7 @@ const captures = values.capture ? join('.audit', 'screens', engine + (values.htt
 const four = values.four || values.together
 const viewport = four ? { width: 992, height: 640 } : { width: 1280, height: 800 }
 const { driver, game } = await arena(resolve(values.dist))
+const maps = mapsForParty(game, four ? 4 : 2)
 if (captures) {
   const covers = [game.image, ...game.maps.map(m => m.image)]
   assert.equal(new Set(covers).size, covers.length, 'Give Arena and every map their own cover')
@@ -118,7 +119,7 @@ async function launch(map, action, expected) {
 try {
   assert.ok(!values.http || engine === 'chromium', 'The HTTP fixture uses Chromium host mapping')
   if (upload !== undefined) pipe = await uploadLimit(service.base, upload)
-  const plans = await Promise.all(game.maps.map(map => manifest(map.id)))
+  const plans = await Promise.all(maps.map(map => manifest(map.id)))
   const downloaded = new Set()
   for (const plan of plans) assert.deepEqual(plan.core, plans[0].core)
   browser = await { chromium, firefox, webkit }[engine].launch(engine === 'chromium' ? {
@@ -136,6 +137,7 @@ try {
   await page.locator('.game', { hasText: 'Arena' }).getByRole('button', { name: 'Create party' }).click()
   const link = await label(page, 'Invite link').inputValue()
   assert.match(link, /#join=[A-Z2-9]{8}$/)
+  if (leader.room().mapId !== maps[0].id) await choose(page, maps[0].name)
   const guestVisit = performance.now()
   const names = four ? ['River', 'Kit', 'Ash'] : ['River']
   async function joinGuest(name) {
@@ -155,7 +157,7 @@ try {
   console.log('Invitation to all players in the party:', Math.round(performance.now() - guestVisit), 'ms')
   assert.ok(party.every(s => s.files.length === 0), 'No game payloads while in the party')
   await leader.picture('party')
-  for (const [i, map] of game.maps.entries()) {
+  for (const [i, map] of maps.entries()) {
     if (leader.room().mapId !== map.id) await choose(page, map.name)
     const complete = values.tour || (values.full && map.id === 'heliostat')
     const fields = complete ? shortMatchRules(map) : []
@@ -243,6 +245,13 @@ try {
         const table = scoreTable(s.page)
         assert.deepEqual(await table.getByRole('columnheader').allTextContents(),
           ['Player', ...columns.map(column => column.label), 'Score'])
+        for (const team of map.teams) {
+          const row = table.getByRole('row').filter({ has: s.page.getByRole('rowheader', { name: team.name, exact: true }) })
+          const score = String(result.teamScores[team.id] ?? 0)
+          const expected = map.teamScoreLabel ? [map.teamScoreLabel + ' ' + score] : [...columns.map(() => ''), score]
+          assert.deepEqual(await row.getByRole('cell').allTextContents(), expected,
+            s.name + ' reading ' + team.name + ' on ' + map.id)
+        }
         // Check the numbers players actually see, including a zero accuracy.
         for (const { id, name } of match.players) {
           const row = table.getByRole('row').filter({ has: s.page.getByRole('rowheader', { name, exact: true }) })
@@ -265,7 +274,7 @@ try {
     assert.deepEqual(s.errors, [])
   }
   assert.equal(await label(page, 'Invite link').inputValue(), link)
-  console.log('PASS  Same invitation,', game.maps.length, 'map rulesets, verified cache and teardown')
+  console.log('PASS  Same invitation,', maps.length, 'map rulesets, verified cache and teardown')
 } catch (error) {
   for (const seat of party) {
     if (seat.page.isClosed()) continue

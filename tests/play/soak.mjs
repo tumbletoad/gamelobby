@@ -4,7 +4,7 @@ import { createConnection, createServer } from 'node:net'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
-import { arena, matchBudgetMs, shortMatchRules } from './arena.mjs'
+import { arena, mapsForParty, matchBudgetMs, shortMatchRules } from './arena.mjs'
 import { LiveInput } from './live.ts'
 import { host } from '../host.mjs'
 import { connectRoom } from '../../web/network.ts'
@@ -19,11 +19,11 @@ const { values } = parseArgs({ options: {
 } })
 const out = resolve(values.dist)
 const { catalog, game, driver: { createHeadlessClient, unpackInput } } = await arena(out)
-const maps = game.maps.filter(map => !values.map || map.id === values.map)
-assert.ok(maps.length, 'Unknown Arena map')
-const count = Number(values.players), rounds = Number(values.rounds ?? Math.max(2, maps.length)), seconds = Number(values.seconds)
-const delays = values.delay.split(',').map(d => /^\d+$/.test(d) ? Number(d) : NaN)
+const count = Number(values.players)
 assert.ok(Number.isInteger(count) && count >= 2 && count <= 8)
+const maps = mapsForParty(game, count, values.map)
+const rounds = Number(values.rounds ?? Math.max(2, maps.length)), seconds = Number(values.seconds)
+const delays = values.delay.split(',').map(d => /^\d+$/.test(d) ? Number(d) : NaN)
 assert.ok(Number.isInteger(rounds) && rounds >= 1)
 assert.ok(Number.isInteger(seconds) && seconds >= 6)
 assert.ok(delays.length === 1 || delays.length === count, 'Give one delay for everyone or one per player')
@@ -132,7 +132,7 @@ async function joinParty(number) {
   seat.socket = connectRoom(catalog, {
     onOpen() {
       if (seat.id) seat.recoveries++
-      else seat.socket.send(code ? { type: 'join', name, code } : { type: 'create', name, gameId: 'arena' })
+      else seat.socket.send(code ? { type: 'join', name, code } : { type: 'create', name, gameId: 'arena', mapId: maps[0].id })
     },
     onEvent(event) {
       if (event.type === 'error') return failed(new Error(name + ' ' + event.message))

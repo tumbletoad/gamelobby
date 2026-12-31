@@ -12,6 +12,23 @@ export async function arena(out) {
   return { catalog, game: catalog.games[index], driver }
 }
 
+/** A rotation belongs to one party. Never substitute another map for an explicit request. */
+export function mapsForParty(game, count, requested) {
+  const options = game.maps.filter(m => requested === undefined || m.id === requested)
+  assert.ok(options.length, 'Unknown Arena map ' + requested)
+  const maps = options.filter(m => count >= m.minPlayers && count <= m.maxPlayers)
+  if (requested !== undefined && !maps.length) {
+    const { name, minPlayers, maxPlayers } = options[0]
+    const range = minPlayers === maxPlayers ? 'exactly ' + minPlayers : minPlayers + '–' + maxPlayers
+    throw new Error(name + ' takes ' + range + ' players. Requested ' + count + '.')
+  }
+  assert.ok(maps.length, 'No Arena map supports ' + count + ' players')
+  for (const map of options) {
+    if (!maps.includes(map)) console.log('Skipping', map.name, 'for this party of', count)
+  }
+  return maps
+}
+
 /** Use the shortest published match settings without making the game clock run faster. */
 export function shortMatchRules(map) {
   const targets = new Set(['minutes', 'target', 'floods', 'rounds'])
