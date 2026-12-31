@@ -1913,11 +1913,12 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     const again = async () => { await button(page, 'Clear old data').click(); await button(page, 'Clear old data?').click() }
     await old.waitFor()
     assert.equal((await app()).clears, 1)
+    // The next message has to come from the next failure.
+    await button(page, 'Dismiss').click()
+    assert.equal(await page.getByRole('alert').count(), 0)
     await again()
-    await button(page, 'Clear old data').waitFor()
-    assert.equal((await app()).clears, 2)
     await page.getByRole('alert').filter({ hasText: 'could not be removed yet' }).waitFor()
-    assert.deepEqual([await old.count(), await gone.count()], [1, 0])
+    assert.deepEqual([await old.count(), await gone.count(), (await app()).clears], [1, 0, 2])
     await app({ partly: false })
     await again()
     await gone.waitFor()
