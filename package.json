@@ -18,7 +18,7 @@
     "build": "npm run check && node --import tsx scripts/build.mjs",
     "package:relay": "node --import tsx scripts/package-relay.mjs",
     "start": "node dist/server.mjs",
-    "test": "node --import tsx --test \"tests/**/*.test.ts\"",
+    "test": "node --import tsx --test --test-concurrency=3 \"tests/**/*.test.ts\"",
     "test:app": "node tests/app/check.mjs",
     "test:example": "node --import tsx --test tests/play/example-input.ts tests/play/example-starter.ts && node --import tsx tests/play/example-browser.mjs",
     "test:network": "node --import tsx tests/network/browser.ts",
