@@ -1,6 +1,7 @@
 import { flipFuses, FuseV1Options as Fuse, FuseVersion } from '@electron/fuses'
 import { packager } from '@electron/packager'
-import { readFile, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { buildApp, claim } from './build.mjs'
@@ -14,13 +15,16 @@ export async function pack(app, out, extraResource = []) {
   const electron = await installed('package.json')
   // The installed package names the right digest of every file, so a copy in the cache needs no network.
   const checksums = await installed('checksums.json')
+  // By default the packager starts by emptying one temporary folder that all its runs on a computer share.
+  const staging = await mkdtemp(join(tmpdir(), 'gl-'))
   const [folder] = await packager({
-    dir: app, out, overwrite: true, quiet: true, prune: false, asar: true, extraResource,
+    dir: app, out, tmpdir: staging, overwrite: true, quiet: true, prune: false, asar: true, extraResource,
     electronVersion: electron.version, download: { cacheRoot: join(root, 'build/cache'), checksums },
     icon: join(root, 'icon/icon'), appBundleId: 'io.github.tumbletoad.gamelobby',
     appCategoryType: 'public.app-category.games',
     win32metadata: { CompanyName: 'GameLobby', FileDescription: 'GameLobby' }
-  })
+  }).finally(() => rm(staging, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+    .catch(error => console.warn('Could not remove the temporary folder.', error)))
   const mac = process.platform === 'darwin'
   // The interface is English. The other languages only translate Chromium's own strings.
   if (!mac) for (const file of await readdir(join(folder, 'locales'))) {
