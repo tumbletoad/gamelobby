@@ -7,7 +7,7 @@ import { Notice, Switch } from './controls'
 const words: Record<Round['outcome'], string> = { won: 'Won', lost: 'Lost', draw: 'Draw', practice: 'Practice' }
 const when = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
 
-export function History({ lobby, state: { rounds, recording, desktop, problem } }: { lobby: Lobby; state: State }) {
+export function History({ lobby, state: { rounds, recording, cleared, desktop, problem } }: { lobby: Lobby; state: State }) {
   return (
     <div class="scroll"><div class="page narrow">
       <h1 tabIndex={-1}>History</h1>
@@ -21,15 +21,24 @@ export function History({ lobby, state: { rounds, recording, desktop, problem } 
           </div>
           <Switch id="record" checked={recording} onChange={lobby.keepHistory} />
         </div>
+        {desktop && !rounds.length && (
+          <div class="setting">
+            <div>
+              <div>Data from earlier versions</div>
+              <p>Clears results that earlier versions may have left on this computer, and any of their settings the app hasn't imported yet.</p>
+            </div>
+            <Confirm kind="quiet" ask="Clear old data?" onConfirm={lobby.clearRounds}>Clear old data</Confirm>
+          </div>
+        )}
       </section>
+      <p class="note" role="status">{desktop && cleared && 'History and old data are cleared.'}</p>
       {rounds.length ? (
         <section class="fields" aria-label="Rounds">
           <header>
             <h2>Rounds</h2>
             <Confirm kind="quiet" ask="Clear all?" onConfirm={lobby.clearRounds}>Clear history</Confirm>
           </header>
-          {/* It cannot see whether there are any. */}
-          {desktop && <p class="note">Clearing also removes settings from earlier versions that this app has not taken over yet.</p>}
+          {desktop && <p class="note">Clearing also removes any settings from earlier versions that the app hasn't imported yet.</p>}
           <ul class="rounds">
             {rounds.map(round => (
               <li key={round.at}>

@@ -13,7 +13,8 @@ const over = async (page, what) => { const b = await page.locator(what).bounding
 const END = 'button >> nth=0', state = page => page.evaluate(() => done.join() + ' | ' + document.querySelector('button').textContent)
 const ask = page => page.locator(END).click()
 const cases = {
-  'confirm': [async p => { await ask(p); await wait(100); await ask(p) }, 'END | *'],
+  'confirm': [async p => { await ask(p); await wait(100); await ask(p) }, 'END | End'],
+  'one more press asks again': [async p => { for (let i = 0; i < 3; i++) { await ask(p); await wait(150) } }, 'END | End for everyone, really?'],
   'own press past expiry': [async p => { await ask(p); await wait(2800); await p.mouse.down(); await wait(1700); await p.mouse.up(); await wait(300) }, 'END | End'],
   'neighbour past expiry': [async p => { await ask(p); await over(p, '#next'); await wait(2800); await p.mouse.down(); await wait(2800); await p.mouse.up(); await wait(300) }, 'next | End'],
   'space past expiry': [async p => { await ask(p); await p.locator(END).focus(); await wait(2800); await p.keyboard.down('Space'); await wait(1700); await p.keyboard.up('Space'); await wait(300) }, 'END | End'],
@@ -31,10 +32,10 @@ const cases = {
   'held enter': [async p => { await p.locator(END).focus(); for (let i = 0; i < 5; i++) await p.keyboard.down('Enter'); await p.keyboard.up('Enter') }, ' | End for everyone, really?'],
   'rest': [async p => { await ask(p); await wait(4300) }, ' | End'],
   'two quick taps': [async p => { await p.locator(END).tap(); await p.locator(END).tap(); await wait(200) }, ' | End for everyone, really?', true],
-  'quick taps, then a click without a pointer': [async p => { await p.locator(END).tap(); await p.locator(END).tap(); await wait(700); await p.evaluate(() => document.querySelector('button').click()) }, 'END | *', true],
+  'quick taps, then a click without a pointer': [async p => { await p.locator(END).tap(); await p.locator(END).tap(); await wait(700); await p.evaluate(() => document.querySelector('button').click()) }, 'END | End', true],
   'two quick taps elsewhere': [async p => { await p.locator(END).tap(); await p.locator('#title').tap(); await p.locator('#title').tap(); await wait(400) }, ' | End', true],
   'touch past expiry on a neighbour': [async p => { await p.locator(END).tap(); await wait(3900); await p.locator('#next').tap(); await wait(400) }, 'next | End', true],
-  'two calm taps': [async p => { await p.locator(END).tap(); await wait(700); await p.locator(END).tap(); await wait(200) }, 'END | *', true]
+  'two calm taps': [async p => { await p.locator(END).tap(); await wait(700); await p.locator(END).tap(); await wait(200) }, 'END | End', true]
 }
 let bad = 0
 async function run([name, [act, wanted, touch]]) {

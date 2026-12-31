@@ -1,7 +1,7 @@
 import { statColumns, statLimit, type Catalog, type Stat } from '../sdk/catalog'
 import type { Result } from '../shared/protocol'
 import { findGame, findMap } from './rules'
-import { offKey, store, type Changes, type Store } from './store'
+import { offKey, roundPrefix as prefix, store, type Changes, type Store } from './store'
 
 const outcomes = ['won', 'lost', 'draw', 'practice'] as const
 
@@ -21,7 +21,6 @@ const kept = ({ label, value, format }: Kept): Kept => format === 'percent' ? { 
 
 // Every round is an entry of its own, and so is the choice to keep none. Windows of one browser
 // never write back what they read, so a round, a deletion and a choice cannot undo each other.
-const prefix = 'gamelobby.round.'
 const limit = 50
 // As the game manifest allows them, in whole characters. Some take two places in a string.
 const labelLimit = 80

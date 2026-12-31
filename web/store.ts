@@ -14,6 +14,7 @@ export interface Store {
 
 export const offKey = 'gamelobby.history-off'
 export const toldKey = 'gamelobby.history-told'
+export const roundPrefix = 'gamelobby.round.'
 
 /** Shared by the windows of one browser, for this address only. Later entries go after earlier ones. */
 export const browser: Store = {
@@ -55,7 +56,9 @@ export function appStore(saved: DesktopBridge['saved']): Store & { older: boolea
     async clearHistory() {
       older = false
       const cleared = await saved.clearHistory().catch(() => false)
-      entries = new Map(Object.entries(saved.read()?.entries ?? {}))
+      const now = saved.read()
+      if (now) entries = new Map(Object.entries(now.entries))
+      else if (cleared) for (const key of [...entries.keys()]) if (key.startsWith(roundPrefix)) entries.delete(key)
       return cleared
     }
   }

@@ -7,6 +7,9 @@ import { createSaved } from '../src/saved.ts'
 
 const round = 'gamelobby.round.1.a', profile = 'gamelobby.profile'
 
+/** Lets a clear that began by itself come to its end. */
+const settled = () => new Promise(done => setImmediate(done))
+
 function place(t) {
   const folder = mkdtempSync(join(tmpdir(), 'gamelobby-saved-'))
   t.after(() => rmSync(folder, { recursive: true, force: true }))
@@ -51,6 +54,7 @@ test('takes older rounds along once, and none after a clear', async t => {
   assert.equal(at.cleared(), 2)
   assert.equal(next.read().older, false)
   assert.equal(next.write({ [round]: '{}' }, true), false)
+  await settled()
   at.onClear(async () => {})
   assert.equal(await next.clearHistory(), true)
   at.start()
@@ -61,7 +65,7 @@ test('never reads damage as a yes', t => {
   const at = place(t)
   const good = { version: 1, entries: { [profile]: '{}' } }
   for (const [text, entries, trouble, writes] of [
-    ['', {}, true, true], ['{', {}, true, true], ['[]', {}, true, true], ['{"version":1}', {}, true, true], ['x'.repeat(5 * 1024 * 1024), {}, true, true],
+    ['', {}, true, true], ['{', {}, true, true], ['[]', {}, true, true], ['{"version":1}', {}, true, true], ['x'.repeat(5 * 1024 * 1024), {}, true, false],
     [JSON.stringify({ ...good, history: true }), good.entries, false, true],
     [JSON.stringify({ version: 1, entries: { ...good.entries, other: 'x', [round]: 5 } }), good.entries, true, true],
     [JSON.stringify({ ...good, version: 2 }), {}, true, false]
@@ -121,4 +125,47 @@ test('says so when the disk refuses, keeps the old state and tries again', async
   writeFileSync(at.consent, 'on')
   app.quit()
   assert.equal(at.start().read().history, false)
+})
+
+test('cleans the browser under a file it cannot read, which stays', async t => {
+  const at = place(t), text = '{"version":2}'
+  writeFileSync(at.file, text)
+  const app = at.start()
+  assert.equal(await app.clearHistory(), false, 'the file may hold rounds')
+  assert.deepEqual([at.cleared(), readFileSync(at.file, 'utf8')], [1, text])
+})
+
+test('a clear that would happen again at the next start is not done', async t => {
+  const at = place(t), app = at.start(), block = at.file + '.new'
+  // The disk refuses once the browser is clean.
+  at.onClear(async () => { mkdirSync(join(block, 'x'), { recursive: true }) })
+  assert.equal(await app.clearHistory(), false)
+  assert.equal(JSON.parse(readFileSync(at.file, 'utf8')).clearing, true)
+  rmSync(block, { recursive: true })
+  at.onClear(async () => {})
+  assert.equal(await app.clearHistory(), true)
+  const cleared = at.cleared()
+  at.start()
+  assert.equal(at.cleared(), cleared)
+})
+
+test('two clears at once are one, and give one answer', async t => {
+  const at = place(t)
+  at.onClear(async () => { throw new Error('Busy') })
+  assert.equal(await at.start().clearHistory(), false)
+  for (const works of [true, false]) {
+    let settle
+    at.onClear(() => new Promise((done, fail) => { settle = works ? done : () => fail(new Error('Busy')) }))
+    // The start tries again by itself, and the player presses the button before it is done.
+    const app = at.start(), before = at.cleared()
+    // Not even a disk that refuses in between makes them differ.
+    mkdirSync(join(at.file + '.new', 'x'), { recursive: true })
+    const pressed = [app.clearHistory(), app.clearHistory()]
+    rmSync(at.file + '.new', { recursive: true })
+    assert.equal(at.cleared(), before)
+    settle()
+    assert.deepEqual(await Promise.all(pressed), [works, works])
+    at.onClear(async () => { throw new Error('Busy') })
+    if (works) await app.clearHistory()
+  }
 })

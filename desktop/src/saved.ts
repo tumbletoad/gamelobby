@@ -51,12 +51,14 @@ export function createSaved(folder: string, clearBrowser: () => Promise<void>) {
     const handle = openSync(file, 'r')
     let text = ''
     try {
-      if (fstatSync(handle).size <= fileLimit) text = readFileSync(handle, 'utf8')
+      // No version up to this one writes more, so it is not for this one to replace.
+      locked = fstatSync(handle).size > fileLimit
+      if (!locked) text = readFileSync(handle, 'utf8')
     } finally {
       closeSync(handle)
     }
     const found: unknown = parse(text)
-    locked = isRecord(found) && typeof found.version === 'number' && found.version > 1
+    locked ||= isRecord(found) && typeof found.version === 'number' && found.version > 1
     if (isRecord(found) && found.version === 1 && isRecord(found.entries)) {
       const all = Object.entries(found.entries)
       const good = all.filter((entry): entry is [string, string] => fits(...entry))
@@ -113,16 +115,18 @@ export function createSaved(folder: string, clearBrowser: () => Promise<void>) {
     return gone
   }
 
-  async function clearOlder(): Promise<boolean> {
+  let sweeping: Promise<boolean> | undefined
+  /** One at a time. Whoever asks meanwhile gets the same answer. */
+  const clearOlder = () => sweeping ??= sweep().finally(() => { sweeping = undefined })
+  async function sweep(): Promise<boolean> {
     try {
       await clearBrowser()
     } catch (error) {
       console.error('Could not clear the older storage.', error)
       return false
     }
-    // If this fails, the next start does it once more.
-    write(entries, false)
-    return true
+    // If this fails, the next start does it once more. That could take what an earlier version leaves until then.
+    return write(entries, false)
   }
   if (clearing) void clearOlder()
 
@@ -162,7 +166,11 @@ export function createSaved(folder: string, clearBrowser: () => Promise<void>) {
     /** False when some of it may still be there. */
     async clearHistory(): Promise<boolean> {
       older = false
-      return write(Object.fromEntries(Object.entries(entries).filter(([key]) => !isRound(key))), true) && await clearOlder()
+      // The start is at it already, and nothing here has to go first.
+      if (sweeping && !Object.keys(entries).some(isRound)) return sweeping
+      if (!write(Object.fromEntries(Object.entries(entries).filter(([key]) => !isRound(key))), true) && !locked) return false
+      // A file this version cannot read stays, and may hold rounds.
+      return clearOlder()
     },
     /** The last chance for a choice that could not be saved. */
     quit() { if (undecided) forget() }

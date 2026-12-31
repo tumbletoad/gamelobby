@@ -8,7 +8,7 @@ import { Preferences } from './preferences'
 import { Shell } from './shell'
 
 export function App({ lobby, state }: { lobby: Lobby; state: State }) {
-  const { room, page, profile, guest, waiting, invited } = state
+  const { room, page, profile, guest, waiting, invited, rounds } = state
   const inMatch = !!room?.match && room.phase !== 'lobby'
   // For a friend with a one-use link the same page has two faces.
   const shown = inMatch ? 'match' : guest && !room && page === 'games' ? `guest ${guest.used}` : page
@@ -31,7 +31,7 @@ export function App({ lobby, state }: { lobby: Lobby; state: State }) {
   useLayoutEffect(() => {
     const at = document.activeElement
     if (!at || at === document.body || at.matches(':disabled')) document.querySelector('h1')?.focus({ preventScroll: true })
-  }, [waiting, !!invited])
+  }, [waiting, !!invited, page === 'history' && !rounds.length])
 
   if (inMatch) return <MatchBar lobby={lobby} state={state} room={room} match={room.match!} />
   return (

@@ -57,6 +57,13 @@ async function play(page) {
   for (let tap = 0; tap < 3; tap++) await game.getByText('Tap').click()
   await button(page, 'Rematch').waitFor()
 }
+const old = page => page.getByText('Data from earlier versions')
+const clearOld = async page => {
+  await button(page, 'Clear old data').click()
+  await button(page, 'Clear old data?').click()
+  await page.getByText('History and old data are cleared.').waitFor()
+  assert.equal(await page.getByRole('alert').count(), 0)
+}
 const off = page => page.getByRole('alert').filter({ hasText: 'History is off. You can turn it on in History.' })
 
 try {
@@ -109,6 +116,7 @@ try {
     await page.evaluate(() => sessionStorage.setItem('gamelobby-paused', 'signal'))
     await page.reload()
     await button(page, 'History').click()
+    await page.getByText('Clearing also removes any settings from earlier versions').waitFor()
     await button(page, 'Clear history').click()
     await button(page, 'Clear all?').click()
     await page.locator('.rounds li').first().waitFor({ state: 'detached' })
@@ -121,6 +129,39 @@ try {
     assert.deepEqual(await history(page), { on: false, rounds: 0 })
   })
   console.log('PASS  a clear reaches the other ports')
+
+  // The first start after an update, on a port without older rounds. Another one still has them, and nobody plays first.
+  await run(other, page => page.evaluate(entry => { localStorage.setItem('gamelobby.round.7.a', entry); localStorage.setItem('gamelobby.profile', '{"name":"Old name"}') }, round(7)))
+  await rm(saved)
+  await run(usual, async page => {
+    await page.getByLabel('Your name').fill('Ada')
+    assert.deepEqual(await history(page), { on: false, rounds: 0 })
+    await page.getByRole('switch', { name: 'Keep a history' }).check()
+    await clearOld(page)
+  })
+  for (const port of [other, usual]) await run(port, async page => {
+    assert.deepEqual(await stored(page), {})
+    assert.equal(await page.getByLabel('Your name').inputValue(), 'Ada')
+    assert.deepEqual(await history(page), { on: true, rounds: 0 }, 'nothing came back, and the choice stays')
+    assert.equal(await old(page).count(), 1)
+  })
+  console.log('PASS  old data can go without a round in the list')
+
+  // An earlier version runs again after a clear, under another port. It leaves the app's own file alone, so nothing here can tell.
+  const before = await readFile(saved, 'utf8')
+  await run(other, page => page.evaluate(entry => { localStorage.setItem('gamelobby.round.8.a', entry); localStorage.setItem('gamelobby.profile', '{"name":"Old name"}') }, round(8)))
+  assert.equal(await readFile(saved, 'utf8'), before)
+  await run(usual, async page => {
+    assert.deepEqual(await history(page), { on: true, rounds: 0 })
+    await clearOld(page)
+  })
+  await run(other, async page => {
+    assert.deepEqual(await stored(page), {})
+    assert.equal(await page.getByLabel('Your name').inputValue(), 'Ada')
+    assert.deepEqual(await history(page), { on: true, rounds: 0 })
+  })
+  await run(usual, async page => { await history(page); await page.getByRole('switch', { name: 'Keep a history' }).uncheck() })
+  console.log('PASS  and once more after an earlier version ran again')
 
   // Damage and a missing file are no choice either.
   await writeFile(saved, '{"version":1,"ent')

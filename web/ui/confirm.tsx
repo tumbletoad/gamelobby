@@ -87,7 +87,14 @@ export function Confirm({ ask, onConfirm, children, icon, kind, label, disabled 
       onClick={event => {
         // Nobody read the question between the two clicks of a double-click, two quick taps, or while holding Enter.
         if (event.detail > 1) return
-        if (asking) return rushed.current ? undefined : open.current ? onConfirm() : setAsking(false)
+        if (asking) {
+          if (rushed.current) return
+          const answered = open.current
+          // One answer acts once, also when the button stays.
+          open.current = false
+          setAsking(false)
+          return answered ? onConfirm() : undefined
+        }
         button.current = event.currentTarget as HTMLElement
         withdraw()
         withdraw = () => { open.current = false; setAsking(false) }

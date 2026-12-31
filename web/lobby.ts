@@ -21,6 +21,8 @@ export interface State {
   /** Finished rounds on this device, newest first. */
   rounds: Round[]
   recording: boolean
+  /** The player just cleared the history here, and all of it went. */
+  cleared: boolean
   /** The match that gave a new player of the app a first result, without a history to keep it. */
   offer: string
   /** This browser refused to save something, and the player has not dismissed that yet. */
@@ -165,7 +167,7 @@ export class Lobby {
     if (guest && location.hash || broken) history.replaceState(null, '', location.pathname)
     const older = takeOlder()
     this.state = {
-      catalog, page: 'games', profile: loadProfile(), rounds: loadRounds(), recording: keepsHistory(), unsaved: false, link: 'offline', room: null, selfId: '', invited, waiting: false, pasted: '',
+      catalog, page: 'games', profile: loadProfile(), rounds: loadRounds(), recording: keepsHistory(), cleared: false, unsaved: false, link: 'offline', room: null, selfId: '', invited, waiting: false, pasted: '',
       inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : app?.trouble ? unreadable : older ? historyOff : '', offer: '', progress: 0, preparation: null, saving: null, cores: [], ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', internet: null, created: false, guest, elsewhere: ''
     }
     window.addEventListener('hashchange', () => {
@@ -218,7 +220,7 @@ export class Lobby {
 
   readonly show = (page: Page) => {
     this.moveOn()
-    this.set({ page, problem: '' })
+    this.set({ page, problem: '', cleared: false })
   }
   readonly dismiss = () => {
     this.moveOn()
@@ -330,8 +332,8 @@ export class Lobby {
     // The app's cleaning takes this along, and it is no history.
     if (app) keepPause(this.state.paused)
     const rounds = loadRounds()
-    this.set({ rounds, problem: cleared ? '' : !app || rounds.length ? 'The history could not be cleared. It is still on this device.'
-      : 'Older copies of the history could not be removed yet. GameLobby tries again when it starts.' })
+    this.set({ rounds, cleared, problem: cleared ? '' : !app || rounds.length ? 'The history could not be cleared. It is still on this device.'
+      : 'Some old data could not be removed yet. Try again, or restart GameLobby.' })
   }
 
   /** The app records only after a choice, so it says once where that is. */

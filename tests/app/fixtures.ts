@@ -78,7 +78,7 @@ const stats = Object.fromEntries(Object.entries(scores).map(([id, n]) => [id, { 
 
 const alone: State = {
   catalog, page: 'games', link: 'offline', room: null, selfId: '', invited: '', waiting: false, pasted: '', inviteUrl: '', hosting: false, problem: '', offer: '', progress: 0, preparation: null, saving: null, interrupted: null, paused: '', held: false,
-  profile: { name: 'Morgan', theme: 'light', fullscreen: true, games: {} }, rounds: [], recording: true, unsaved: false, cores: [], ready: '', files: 0, desktop: null, sharing: null, network: '',
+  profile: { name: 'Morgan', theme: 'light', fullscreen: true, games: {} }, rounds: [], recording: true, cleared: false, unsaved: false, cores: [], ready: '', files: 0, desktop: null, sharing: null, network: '',
   internet: null, created: false, guest: null, elsewhere: ''
 }
 const inParty = (value: Room, patch: Partial<State> = {}): State => ({
@@ -142,6 +142,7 @@ export const states: Record<string, State> = {
     stats: { ...stats, 'bot-0': { kills: 31, deaths: 4, accuracy: 41 } } } }),
   history: { ...alone, page: 'history', rounds },
   'history-empty': { ...alone, page: 'history', desktop, recording: false, unsaved: true },
+  'history-desktop': { ...alone, page: 'history', desktop, rounds },
   games: alone,
   'games-desktop': { ...alone, desktop },
   'games-other-build': { ...alone, desktop, elsewhere: '192.168.1.20:4201', problem: otherBuild('192.168.1.20:4201') },

@@ -1825,7 +1825,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     const context = await browser.newContext()
     await context.addInitScript('globalThis.__name = value => value')
     await context.addInitScript(() => {
-      type Kept = { entries: Record<string, string>; history: boolean; older: boolean; trouble: boolean; refuse?: boolean; partly?: boolean }
+      type Kept = { entries: Record<string, string>; history: boolean; older: boolean; trouble: boolean; refuse?: boolean; partly?: boolean; clears?: number }
       if (window !== top) return
       const read = (): Kept => JSON.parse(sessionStorage.getItem('app') ?? '{"entries":{},"history":false,"older":true,"trouble":false}')
       const keep = (patch: Partial<Kept>) => sessionStorage.setItem('app', JSON.stringify({ ...read(), ...patch }))
@@ -1847,8 +1847,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
           },
           keepHistory(on: boolean) { const { refuse } = read(); keep({ history: on && !refuse }); return !refuse },
           async clearHistory() {
-            const { entries, partly } = read()
-            keep({ entries: Object.fromEntries(Object.entries(entries).filter(([key]) => !key.startsWith('gamelobby.round.'))), older: false })
+            const { entries, partly, clears = 0 } = read()
+            keep({ entries: Object.fromEntries(Object.entries(entries).filter(([key]) => !key.startsWith('gamelobby.round.'))), older: false, clears: clears + 1 })
             return !partly
           }
         }
@@ -1858,14 +1858,14 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     page.setDefaultTimeout(8000)
     page.on('pageerror', error => { failed = true; console.error('FAIL  remembers', error.message) })
     const app = (patch?: object) => page.evaluate(patch => {
-      const main = window as unknown as { read(): { entries: Record<string, string>; history: boolean }; keep(patch: object): void }
+      const main = window as unknown as { read(): { entries: Record<string, string>; history: boolean; clears?: number }; keep(patch: object): void }
       if (patch) main.keep(patch)
       return main.read()
     }, patch)
     const offer = page.getByText('Open History to save future results on this computer.')
     const off = page.getByRole('alert').filter({ hasText: 'History is off. You can turn it on in History.' })
     const record = page.getByRole('switch', { name: 'Keep a history' })
-    const rounds = page.locator('.rounds li')
+    const rounds = page.locator('.rounds li'), old = page.getByText('Data from earlier versions'), gone = page.getByRole('status').filter({ hasText: 'History and old data are cleared.' })
     const round = async () => {
       await page.getByRole('button', { name: /^(Launch|Rematch)$/ }).click()
       await playing(page)
@@ -1887,14 +1887,14 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await round()
     assert.equal(await offer.count(), 0, 'it is said once')
     await button(page, 'History').click()
-    assert.deepEqual([await record.isChecked(), await rounds.count()], [false, 0])
+    assert.deepEqual([await record.isChecked(), await rounds.count(), await old.count(), await gone.count()], [false, 0, 1, 0])
     await record.check()
     await page.locator('.rail .party').click()
     await round()
     assert.equal(await offer.count(), 0)
     await button(page, 'History').click()
     await rounds.waitFor()
-    await page.getByText('Clearing also removes settings from earlier versions').waitFor()
+    assert.deepEqual([await old.count(), await page.getByText('Clearing also removes any settings from earlier versions').count()], [0, 1])
 
     // The app does not answer as it should. Off holds, and the page says that it was not saved.
     await app({ refuse: true })
@@ -1909,6 +1909,29 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(page, 'Clear all?').click()
     await page.getByRole('alert').filter({ hasText: 'could not be removed yet' }).waitFor()
     assert.equal(await rounds.count(), 0)
+    // The list is empty, but there is still a way to try again.
+    const again = async () => { await button(page, 'Clear old data').click(); await button(page, 'Clear old data?').click() }
+    await old.waitFor()
+    assert.equal((await app()).clears, 1)
+    await again()
+    await button(page, 'Clear old data').waitFor()
+    assert.equal((await app()).clears, 2)
+    await page.getByRole('alert').filter({ hasText: 'could not be removed yet' }).waitFor()
+    assert.deepEqual([await old.count(), await gone.count()], [1, 0])
+    await app({ partly: false })
+    await again()
+    await gone.waitFor()
+    // The warning about settings stays beside the button, and one answer clears once.
+    assert.equal(await page.getByText('any of their settings the app hasn\'t imported yet').count(), 1)
+    await button(page, 'Clear old data').click()
+    await button(page, 'Clear old data?').waitFor()
+    assert.equal((await app()).clears, 3)
+    assert.equal(await page.getByRole('alert').count(), 0)
+    assert.equal(await record.isChecked(), false)
+    // An earlier version can run again at any time, so the way stays.
+    await button(page, 'Games').click()
+    await button(page, 'History').click()
+    assert.deepEqual([await old.count(), await gone.count()], [1, 0])
 
     // An earlier version left things under this address. They come along, but they are no choice.
     const last = { at: 1000, game: 'Relay', map: 'Old map', outcome: 'won', score: 7, stats: [] }
@@ -1923,6 +1946,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     assert.equal(await page.evaluate(() => Object.keys(localStorage).length), 0)
     await button(page, 'History').click()
     await rounds.filter({ hasText: 'Old map' }).waitFor()
+    await page.getByText('Clearing also removes any settings from earlier versions').waitFor()
+    assert.equal(await old.count(), 0, 'one way to clear is enough')
     assert.equal(await record.isChecked(), false)
     await page.reload()
     await page.locator('h1').waitFor()

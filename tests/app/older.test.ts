@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -16,7 +16,7 @@ function computer(t: TestContext) {
   const ports = new Map<number, Map<string, string>>()
   const at = (port: number) => ports.get(port) ?? ports.set(port, new Map()).get(port)!
   return {
-    at,
+    at, folder,
     start(port: number) {
       const saved = createSaved(folder, async () => { for (const entries of ports.values()) entries.clear() })
       const app = appStore({ ...saved, write: (changes, older) => saved.write(changes, older) })
@@ -84,6 +84,36 @@ test('a clear reaches every port and nothing comes back', async t => {
   assert.equal(pc.at(4202).size, 0)
   for (const port of [4200, 4202]) assert.deepEqual(pc.start(port).rounds, [])
   assert.equal(pc.start(4200).app.history(), true, 'to clear is no choice about what comes next')
+})
+
+test('an older version that ran in between can be cleared, also when nothing could come along', async t => {
+  for (const fault of ['none', 'too long', 'full disk']) {
+    const pc = computer(t)
+    pc.start(4200)
+    pc.at(4202).set(...played(1))
+    if (fault === 'too long') pc.at(4202).set(...profile({ games: { arena: { local: { note: 'x'.repeat(70_000) } } } }))
+    const block = join(pc.folder, 'saved.json.new')
+    if (fault === 'full disk') mkdirSync(join(block, 'x'), { recursive: true })
+    const { app, rounds } = pc.start(4202)
+    assert.deepEqual(rounds, fault === 'none' ? [1] : [], fault)
+    if (fault === 'full disk') assert.equal(await app.clearHistory(), false)
+    rmSync(block, { recursive: true, force: true })
+    assert.equal(await app.clearHistory(), true)
+    assert.deepEqual([pc.at(4202).size, pc.start(4202).rounds], [0, []])
+  }
+})
+
+test('without an answer the page keeps what it knew', async () => {
+  const known = { entries: { 'gamelobby.profile': '{}' }, history: false, older: false, trouble: false }
+  const [round, text] = played(1), before = { ...known, entries: { ...known.entries, [round]: text } }
+  for (const [answers, cleared, rounds] of [
+    [[known, null], false, 0], [[known, null], true, 0], [[before, null], false, 1], [[before, null], true, 0], [[before, known], false, 0], [[before, known], true, 0]
+  ] as const) {
+    const left = [...answers]
+    const app = appStore({ read: () => left.shift() ?? null, write: () => true, keepHistory: () => true, clearHistory: async () => cleared })
+    assert.equal(await app.clearHistory(), cleared)
+    assert.deepEqual([app.get('gamelobby.profile'), stored(app).length], ['{}', rounds])
+  }
 })
 
 test('a new player hears nothing, and neither does someone who had switched it off', t => {
