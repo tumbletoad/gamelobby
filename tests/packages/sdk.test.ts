@@ -41,7 +41,7 @@ test('strict games can import the SDK without the lobby compiler settings or a D
   function check(file: string, module: ts.ModuleKind, moduleResolution: ts.ModuleResolutionKind, lib: string[]) {
     const program = ts.createProgram([file], {
       module, moduleResolution, target: ts.ScriptTarget.ES2022, lib, types: [],
-      strict: true, noEmit: true, verbatimModuleSyntax: true
+      strict: true, noUncheckedIndexedAccess: true, noEmit: true, verbatimModuleSyntax: true
     })
     const errors = ts.getPreEmitDiagnostics(program).map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n'))
     assert.deepEqual(errors, [])

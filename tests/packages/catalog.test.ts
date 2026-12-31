@@ -120,6 +120,32 @@ test('stepped settings accept decimal round-off but never silently round bad inp
   for (const v of [0.12, -1.1, 1.1, Infinity, NaN, '0', false, null]) assert.equal(accepts(field, v), false)
 })
 
+test('decimal steps still work when the minimum is large compared to the step', () => {
+  for (const [base, scale] of [[1_000_000_000, 1_000], [100_100_000, 1e8], [-100_100_000, 1e8]]) {
+    const field: Setting = { kind: 'number', label: 'Offset', id: 'offset', min: base / scale,
+      max: (base + 1000) / scale, step: 1 / scale, default: (base + 1) / scale }
+    const game = definition()
+    game.settings = [field]
+    assert.equal(validateGame(game), game)
+    for (let i = 0; i <= 1000; i++) {
+      const value = (base + i) / scale
+      assert.ok(validSettings([field], { offset: value }), String(value))
+      assert.equal(accepts(field, (base + i + 0.5) / scale), false)
+    }
+  }
+})
+
+test('malformed numeric bounds and steps are refused before any conversion', () => {
+  const field = { kind: 'number' as const, label: 'Gain', id: 'gain', min: 0, max: 1, step: 0.1, default: 0 }
+  for (const part of ['min', 'max', 'step']) {
+    for (const bad of [false, null, '1', NaN, Infinity, -Infinity, undefined]) {
+      assert.equal(accepts({ ...field, [part]: bad }, 0.25), false)
+      assert.equal(accepts({ ...field, [part]: bad }, 0), false)
+    }
+  }
+  for (const step of [0, -0.5]) assert.equal(accepts({ ...field, step }, 0), false)
+})
+
 test('games and maps may request percentages, never an arbitrary formatter', () => {
   const game = definition()
   game.stats = [{ id: 'accuracy', label: 'Accuracy', format: 'percent' }]

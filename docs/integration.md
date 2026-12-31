@@ -25,6 +25,8 @@ Tell players what they need before the first download. Set the game's optional `
 
 Each field has an ID, a plain text label and a default. Describe a toggle, a stepped number, a choice with named options or a local key binding. Use a short description when changing the value has a consequence people might miss. Key bindings use physical codes such as `KeyW` and `Mouse0`. Keep Escape free. Put the actions a newcomer needs first. The loading screen shows up to nine bindings. Players can open **Preferences** for the complete list.
 
+For a number, start at `min` and count in positive `step` increments. Both `max` and `default` must fall on a step. With `min: 0.1` and `step: 0.2`, `0.3` is valid and `0.4` is between steps. Keep adjacent values distinct as JavaScript numbers. In your own tools, check values with [`accepts`](../sdk/catalog.ts). An integer `min` and integer `step` require exact integer values.
+
 Declare shared result columns in `stats` and extra columns for one map in `maps[].stats`. Each entry has an `id` and a short `label`. For example, a racing game can report overtakes on every track and add gates cleared only on a slalom track. The game and the chosen map share a limit of 32 distinct IDs. Use only a few so the table is easy to read. The results and each player's history use the labels of the map just played, even after the host picks a different one.
 
 For a percentage, declare `{ "id": "accuracy", "label": "Accuracy", "format": "percent" }`. Send the number `34` for 34%. GameLobby adds the percent sign to the value in results and history. Leave out `format` to show a plain number.

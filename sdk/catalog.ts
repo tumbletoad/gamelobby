@@ -118,19 +118,38 @@ export function acceptsKey(value: unknown): value is string {
         'Home', 'End', 'PageUp', 'PageDown', 'Insert', 'Delete', 'IntlBackslash'].includes(value)
 }
 
+// Subtraction can lose most of the low digits in a range such as 1000000 to 1000001
+// by 0.001. On a near miss, compare the JSON decimals in a common integer unit.
+function onDecimalStep(min: number, step: number, value: number): boolean {
+  function decimal(n: number) {
+    const [digits = '', exponent = '0'] = String(n).split('e')
+    const [whole = '', fraction = ''] = digits.split('.')
+    return { units: BigInt(whole + fraction), power: Number(exponent) - fraction.length }
+  }
+  const start = decimal(min)
+  const increment = decimal(step)
+  const point = decimal(value)
+  const power = Math.min(start.power, increment.power, point.power)
+  const scaled = (d: typeof start) => d.units * 10n ** BigInt(d.power - power)
+  return (scaled(point) - scaled(start)) % scaled(increment) === 0n
+}
+
 export function accepts(field: Setting, value: unknown): value is Value {
   switch (field.kind) {
     case 'key': return acceptsKey(value)
     case 'toggle': return typeof value === 'boolean'
     case 'choice': return field.options.some(o => o.value === value)
     case 'number': {
+      if (!Number.isFinite(field.min) || !Number.isFinite(field.max) ||
+          !Number.isFinite(field.step) || field.step <= 0) return false
       if (typeof value !== 'number' || !Number.isFinite(value) || value < field.min || value > field.max) return false
       // A count just below six would otherwise pass and become five when used for a roster.
       if (Number.isInteger(field.min) && Number.isInteger(field.step)) {
         return Number.isInteger(value) && (value - field.min) % field.step === 0
       }
       const steps = (value - field.min) / field.step
-      return Math.abs(Math.round(steps) - steps) < 1e-8
+      if (!Number.isFinite(steps)) return false
+      return Math.abs(Math.round(steps) - steps) < 1e-8 || onDecimalStep(field.min, field.step, value)
     }
   }
 }
