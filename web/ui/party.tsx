@@ -36,6 +36,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
   const active = room.phase !== 'lobby'
   const editable = online && !active
   const seated = room.seats.includes(selfId)
+  const full = room.seats.length >= map.maxPlayers
   const blocker = online ? launchBlocker(room, map) : 'Connection lost. Your place is kept for a moment.'
   const { bots, alone } = company(room, game, map)
   const joining = blocker || !bots ? '' : bots === 1 ? ' 1 bot will join.' : ` ${bots} bots will join.`
@@ -44,7 +45,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
   const fits = room.seats.length >= map.minPlayers && room.seats.length <= map.maxPlayers
   const status = !online ? blocker
     : active ? room.phase === 'loading' ? 'The match is loading.' : 'Match in progress.'
-    : !seated && !isHost ? 'You are sitting out this round.'
+    : !seated && !isHost ? 'You are sitting out this round.' + (full ? ' All seats are taken.' : '')
     : blocker && (isHost || !fits) ? blocker
     : !seated ? 'Ready to launch. You will sit out this round.' + joining + shuffle
     : (isHost ? alone ? 'Ready to launch alone, without bots.' : 'Ready to launch.' : `Waiting for ${host?.name} to launch.`) + joining + shuffle
@@ -71,7 +72,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
               <div class="row actions">
                 {isHost && !active && <Button icon="swap" disabled={!online} onClick={() => setPicking(turn => turn + 1)}>{catalog.games.length > 1 ? 'Change game or map' : 'Change map'}</Button>}
                 {isHost && !active && askable(catalog).length > 0 && <Button kind="quiet" disabled={!online} onClick={() => { setTab('match'); setTimeout(showMode) }}>Change mode</Button>}
-                {!active && <Button kind="quiet" disabled={!online || !seated && room.seats.length >= map.maxPlayers}
+                {!active && <Button kind={seated ? 'quiet' : 'plain'} disabled={!online || !seated && full}
                   onClick={() => lobby.send({ type: 'seat', seated: !seated })}>{seated ? 'Sit out' : 'Take a seat'}</Button>}
                 <GuideButton lobby={lobby} state={state} game={game} map={map} />
                 {!state.desktop && <PartyDownload lobby={lobby} state={state} game={game} map={map} />}
@@ -100,8 +101,8 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
       <footer class="launch">
         <div class="state">
           {paused && (
-            <Notice text={pausedAdvice(findGame(catalog, paused)?.name ?? 'a game', !!state.desktop) + (isHost ? ' Launching starts them again.' : '')}>
-              {!isHost && <Button onClick={lobby.resume}>Allow games</Button>}
+            <Notice text={pausedAdvice(findGame(catalog, paused)?.name ?? 'a game', !!state.desktop) + (isHost && seated ? ' Launching starts them again.' : '')}>
+              {(!isHost || !seated) && <Button onClick={lobby.resume}>Allow games</Button>}
             </Notice>
           )}
           {problem ? <Notice text={problem} onClose={lobby.dismiss} /> : <p role="status">{status}</p>}
@@ -163,7 +164,7 @@ function Roster({ lobby, room, map, selfId, online, remote }: RosterProps) {
   const waiting = room.players.filter(player => !room.seats.includes(player.id))
   const own = players.find(player => player.id === selfId)
   // Open seats keep their rows, so a friend who joins never moves a control. Large maps show eight.
-  const seats = Math.max(players.length, Math.min(map.maxPlayers, 8))
+  const seats = room.phase === 'lobby' ? Math.max(players.length, Math.min(map.maxPlayers, 8)) : players.length
   const row = (player: Player | undefined, index: number) =>
     <Seat key={player?.id ?? index} player={player} lobby={lobby} room={room} selfId={selfId} online={online} remote={remote} />
   const fill = (seated: Player[], length: number) =>

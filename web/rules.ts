@@ -98,7 +98,7 @@ export function openingMap({ maps }: Game, party: number, current?: string): Gam
   return roomy.find(map => map.id === current) ?? roomy.find(map => map.minPlayers <= party) ?? roomy[0] ?? maps[0]
 }
 
-export const tooSmall = 'Too small for your party'
+export const tooSmall = 'Some friends will sit out'
 
 /** Every party size a game has a map for, such as "2 or 4 players". */
 export function partySizes(maps: Pick<GameMap, 'minPlayers' | 'maxPlayers'>[]): string {

@@ -2575,17 +2575,18 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await card('Trio').getByRole('button', { name: 'Back to your party' }).click()
       assert.equal(await button(host, 'Launch').isEnabled(), true)
 
-      // The pair is still there to choose. Its button says what is wrong, also to a screen reader.
+      // The host can choose Pair. Its button explains the effect, also to a screen reader.
       await maps()
       assert.equal(await button(map('Pair'), 'Choose Pair').evaluate(node => document.getElementById(node.getAttribute('aria-describedby')!)?.textContent),
-        '2 players, Individual Too small for your party')
-      assert.deepEqual(await host.locator('.map .mistake').allTextContents(), ['Too small for your party'])
+        '2 players, Individual Some friends will sit out')
+      assert.deepEqual(await host.locator('.map .mistake').allTextContents(), ['Some friends will sit out'])
       await button(map('Pair'), 'Choose Pair').click()
       await on('Pair')
       await host.getByText('2 of 2').waitFor()
       await heading(host, 'Sitting out').locator('..').getByText('Kai').waitFor()
       assert.equal(await button(host, 'Launch').isEnabled(), true)
       assert.equal(await button(guests[1]!, 'Take a seat').isDisabled(), true)
+      await guests[1]!.getByText('All seats are taken.', { exact: false }).waitFor()
       // The organizer can give up a place, run the round and bring everyone back.
       await button(host, 'Sit out').click()
       await button(guests[1]!, 'Take a seat').click()
@@ -2594,9 +2595,25 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await Promise.all(guests.map(playing))
       await host.getByText('Match in progress.').waitFor()
       assert.equal(await host.locator('iframe').count(), 0)
+      assert.equal(await host.evaluate(() => document.activeElement?.tagName), 'H1')
+      assert.equal(await host.locator('.board .open').count(), 0)
+      // The library stays available while waiting. The running game cannot change.
+      await maps()
+      assert.equal(await map('Square').isDisabled(), true)
+      assert.equal(await card('Trio').getByRole('button', { name: 'Choose game' }).isDisabled(), true)
+      await button(host, 'Settings').click()
+      await host.getByLabel('Your name').fill('Pim II')
+      await host.getByLabel('Your name').press('Enter')
+      await host.locator('#trio-player-badge').selectOption('mint')
+      await host.locator('.rail .party').click()
+      await heading(host, 'Sitting out').locator('..').getByText('Pim', { exact: true }).waitFor()
+      assert.equal(await host.getByRole('alert').count(), 0)
       await button(host, 'End match').click()
       await button(host, 'End for everyone?').click()
       await on('Pair')
+      await guests[0]!.locator('.board .name', { hasText: 'Pim II' }).waitFor()
+      assert.equal(await host.evaluate(() => document.activeElement?.tagName), 'H1')
+      assert.equal(await host.getByRole('alert').count(), 0)
       await button(guests[1]!, 'Sit out').click()
       await button(host, 'Take a seat').click()
       await heading(host, 'Sitting out').locator('..').getByText('Kai').waitFor()
@@ -2630,6 +2647,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await on('Circle')
       await button(host, 'Launch').click()
       await Promise.all([host, ...guests].map(playing))
+      assert.equal(JSON.parse((await game(host).locator('body').getAttribute('data-player'))!).badge, 'mint')
     } finally {
       await close()
     }

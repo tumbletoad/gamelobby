@@ -36,7 +36,7 @@ export function App({ lobby, state }: { lobby: Lobby; state: State }) {
   useLayoutEffect(() => {
     const at = document.activeElement
     if (!at || at === document.body || at.matches(':disabled')) document.querySelector('h1')?.focus({ preventScroll: true })
-  }, [waiting, !!invited, page === 'history' && !rounds.length])
+  }, [waiting, !!invited, room?.phase, page === 'history' && !rounds.length])
 
   // What the player has to do comes before what they read. Where the guide covers the question it makes way.
   const asked = inMatch && (interrupted || held), toQuestion = useRef(false)

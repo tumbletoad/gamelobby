@@ -19,7 +19,8 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
   const [asking, setAsking] = useState<(() => void) | null>(null)
   const search = useRef<HTMLInputElement>(null)
   const shelf: Shelf = { favorites: profile.favorites, kept, played: lastPlayed(state) }
-  const busy = link === 'connecting' || link === 'reconnecting'
+  const active = !!room && room.phase !== 'lobby'
+  const busy = active || link === 'connecting' || link === 'reconnecting'
   const tabs: { id: Tab; label: string; count?: number }[] = [
     { id: 'home', label: 'Home' },
     { id: 'favorites', label: 'Favorites', count: shelved(games, 'favorites', shelf).length },

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
 import type { Catalog } from '../../sdk/catalog'
-import { validName, type Result } from '../../shared/protocol'
+import { validName, type Command, type Result } from '../../shared/protocol'
+import { Lobby } from '../../web/lobby'
 import { addRound, clearRounds, keepHistory, keepsHistory, loadRounds, roundOf } from '../../web/rounds'
 import { readNotice } from '../../web/network/validate'
 import { statText } from '../../web/rules'
 import { fitName, found, loadProfile, saveProfile } from '../../web/profile'
-import { catalog, moded } from './fixtures'
+import { catalog, moded, states } from './fixtures'
 
 // Entries are plain properties and methods are not, as in a browser.
 const storage = Object.create({
@@ -16,6 +17,36 @@ const storage = Object.create({
 })
 Object.assign(globalThis, { localStorage: storage })
 beforeEach(() => { for (const key of Object.keys(storage)) delete storage[key] })
+
+test('a waiting organizer sends profile edits once on return and keeps device settings private', t => {
+  const { room, selfId } = states['party-organizer']!
+  assert.ok(room?.match && !room.seats.includes(selfId))
+  Object.assign(globalThis, { window: new EventTarget(), location: new URL('http://localhost/#join=' + room.code) })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'window')
+    Reflect.deleteProperty(globalThis, 'location')
+  })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const lobby = new Lobby(catalog, () => {})
+  t.after(() => lobby['windows'].close())
+  const sent: Command[] = []
+  t.mock.method(lobby, 'send', (command: Command) => { sent.push(command) })
+  lobby['receive']({ type: 'state', selfId, room })
+  lobby.rename('Organizer')
+  lobby.personalize('arena', 'suit', 'banded')
+  lobby.setLocal('arena', { volume: 50 })
+  lobby['receive']({ type: 'state', selfId, room })
+  assert.deepEqual(sent, [])
+  assert.equal(lobby.state.room?.players[0]?.settings.suit, 'plain')
+  const returned = { ...room, phase: 'lobby' as const, match: null, startedAt: null, ready: [] }
+  lobby['receive']({ type: 'state', selfId, room: returned })
+  lobby['receive']({ type: 'state', selfId, room: returned })
+  assert.deepEqual(sent, [
+    { type: 'rename', name: 'Organizer' },
+    { type: 'setting', scope: 'player', id: 'suit', value: 'banded' }
+  ])
+})
+
 /** Lets something happen while a method runs, as another window can. */
 async function during(name: 'getItem' | 'setItem' | 'removeItem', act: () => void, run: () => void) {
   const proto = Object.getPrototypeOf(storage), real = proto[name]

@@ -548,7 +548,9 @@ export class Party {
           const side = map.teams.findIndex(t => t.id === command.team)
           if (side < 0) return error('Choose a team on this map.')
           if (target.team === command.team) return
-          member.side = side
+          // A single co-op side is compulsory and says nothing about a
+          // player's preferred group on a competitive map.
+          if (map.teams.length > 1) member.side = side
           target.team = command.team
         } else if (seated) return
         else {
