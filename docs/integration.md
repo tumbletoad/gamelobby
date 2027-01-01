@@ -2,7 +2,7 @@
 
 Protocol 2 is for reviewed games in a private playtest. Expect changes while Arena and the lobby evolve together.
 
-Start with the [SDK interfaces and source map](../sdk/README.md). Use the same checkout for the lobby and your game's SDK. The working reference is [Arena](https://github.com/tumbletoad/gamelobby-arena/tree/playtest/second-edition).
+Start with the [SDK interfaces and source map](../sdk/README.md). Use the same checkout for the lobby and your game's SDK. The working reference is [Arena](https://github.com/tumbletoad/gamelobby-arena/tree/main).
 
 ## What players choose
 
@@ -34,7 +34,7 @@ GameLobby keeps the host’s preference with the party. If a map lacks that alte
 
 ### Describe the game
 
-Start with [the manifest schema](../sdk/game.schema.json) and [the TypeScript types](../sdk/catalog.ts). Put `game.json` in the game repository root. Give every game and map a stable ID, name, description and preview image. Each map declares its player limits, teams, display format and controls. Use an empty team list for individual play. Use `format` to describe the grouping, such as “Two teams”.
+Start with [the manifest schema](../sdk/game.schema.json) and [the TypeScript types](../sdk/catalog.ts). Put `game.json` in the game repository root. Give every game and map a stable ID, name, description and preview image. Each map declares its player limits, teams, display format and settings. Declare key bindings once in the game’s `localSettings`. Use an empty team list for individual play. Use `format` to describe the grouping, such as “Two teams”.
 
 | Field | Who changes it | Example | Sent to the match |
 | --- | --- | --- | --- |

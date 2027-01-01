@@ -9,7 +9,7 @@ const update = process.argv.includes('--update')
 const withDesktop = process.argv.includes('--desktop')
 const lobby = realpathSync.native(join(import.meta.dirname, '..'))
 const arena = join(lobby, '..', 'gamelobby-arena')
-const guide = 'Get both projects from playtest/second-edition. See Build from source in README.md.'
+const guide = 'Get the main branch of both projects. See Build from source in README.md.'
 
 // Check the files that will actually be built, before npm ci touches either project.
 function checkEdition(app, game) {

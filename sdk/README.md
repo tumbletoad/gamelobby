@@ -6,11 +6,11 @@ Protocol 2 is the current private playtest contract. Build against the SDK in th
 
 | Change | Read first | Working code in Arena |
 | --- | --- | --- |
-| Game ID, maps, teams, settings and statistics | [JSON Schema](game.schema.json), [types](catalog.ts), [validation](../scripts/manifest.ts) | [Game declaration](https://github.com/tumbletoad/gamelobby-arena/blob/playtest/second-edition/game.json) |
-| Files to deliver | [Package layout and limits](../docs/integration.md#build-the-files), [build helper](build.mjs) | [Build](https://github.com/tumbletoad/gamelobby-arena/blob/playtest/second-edition/tools/build.mjs) |
-| Browser entry and local controls | [GameSession](index.ts), [connection](connect.ts) | [Core entry](https://github.com/tumbletoad/gamelobby-arena/blob/playtest/second-edition/src/core.ts), [startup](https://github.com/tumbletoad/gamelobby-arena/blob/playtest/second-edition/src/client/game.ts), [cleanup](https://github.com/tumbletoad/gamelobby-arena/blob/playtest/second-edition/src/client/round.ts) |
-| A map with one or more modes | [MapDefinition](catalog.ts), [the match lifecycle](../docs/integration.md#run-one-round) | [Sluice](https://github.com/tumbletoad/gamelobby-arena/blob/playtest/second-edition/maps/sluice/index.ts) |
-| Player input, simulation and results | [AuthorityFactory](authority.ts), [delivery limits and reconnects](../docs/networking.md) | [Authority](https://github.com/tumbletoad/gamelobby-arena/blob/playtest/second-edition/src/authority.ts), [netcode](https://github.com/tumbletoad/gamelobby-arena/blob/playtest/second-edition/docs/netcode.md) |
+| Game ID, maps, teams, settings and statistics | [JSON Schema](game.schema.json), [types](catalog.ts), [validation](../scripts/manifest.ts) | [Game declaration](https://github.com/tumbletoad/gamelobby-arena/blob/main/game.json) |
+| Files to deliver | [Package layout and limits](../docs/integration.md#build-the-files), [build helper](build.mjs) | [Build](https://github.com/tumbletoad/gamelobby-arena/blob/main/tools/build.mjs) |
+| Browser entry and local controls | [GameSession](index.ts), [connection](connect.ts) | [Core entry](https://github.com/tumbletoad/gamelobby-arena/blob/main/src/core.ts), [startup](https://github.com/tumbletoad/gamelobby-arena/blob/main/src/client/game.ts), [cleanup](https://github.com/tumbletoad/gamelobby-arena/blob/main/src/client/round.ts) |
+| A map with one or more modes | [MapDefinition](catalog.ts), [the match lifecycle](../docs/integration.md#run-one-round) | [Sluice](https://github.com/tumbletoad/gamelobby-arena/blob/main/maps/sluice/index.ts) |
+| Player input, simulation and results | [AuthorityFactory](authority.ts), [delivery limits and reconnects](../docs/networking.md) | [Authority](https://github.com/tumbletoad/gamelobby-arena/blob/main/src/authority.ts), [netcode](https://github.com/tumbletoad/gamelobby-arena/blob/main/docs/netcode.md) |
 
 ## Build one match
 

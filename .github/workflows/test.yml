@@ -27,6 +27,12 @@ jobs:
       - run: npm run test:app
       - run: npm run test:network
       - run: npm run test:relay
+      - name: Check the optional SDK example
+        run: |
+          npm --prefix examples/first-touch ci --ignore-scripts --include=dev --include=optional
+          npm --prefix examples/first-touch run build
+          npm --prefix examples/first-touch test
+          npm run test:example
       - name: Check desktop sources
         working-directory: desktop
         run: |
@@ -60,7 +66,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: tumbletoad/gamelobby-arena
-          ref: 1d6be37414bfffe302e0b76cf5595a80d9a6024a
+          ref: 2b9f49cfe6f26c761eeb049a3f83bdcb1fb729cd
           path: gamelobby-arena
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

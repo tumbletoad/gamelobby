@@ -18,7 +18,7 @@ Arena runs 120 simulation steps a second. A player can turn the camera immediate
 
 When a snapshot comes back, the client can start from the confirmed position, replay unacknowledged controls and ease small visual corrections. Other players can be drawn from a short history of snapshots. It is easy to correct a position by a few centimetres. It is harder to take back a death. Prefer to wait for a ruling when the decision depends on information the player does not have.
 
-Read [Arena's network design](https://github.com/tumbletoad/gamelobby-arena/blob/playtest/second-edition/docs/netcode.md) for its limits on forecasting, rewind and input gaps. [Snapshot interpolation](https://gafferongames.com/post/snapshot_interpolation/) explains the trade between a steady picture and delay.
+Read [Arena's network design](https://github.com/tumbletoad/gamelobby-arena/blob/main/docs/netcode.md) for its limits on forecasting, rewind and input gaps. [Snapshot interpolation](https://gafferongames.com/post/snapshot_interpolation/) explains the trade between a steady picture and delay.
 
 ## Other games to try
 
