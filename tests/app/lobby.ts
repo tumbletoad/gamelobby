@@ -1405,6 +1405,41 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     }
   },
 
+  /** A guest chooses nothing on the page with the games, and still reads all of it with the keyboard alone. */
+  async browse() {
+    const { create, close } = await serve(4, 'other')
+    try {
+      const host = await create('Morgan'), guest = await invite(host, 'River')
+      // Too low for the page, and high enough to keep the launch bar and the tabs in their own place.
+      await guest.setViewportSize({ width: 700, height: 360 })
+      const maps = guest.getByRole('region', { name: 'Maps', exact: true }), last = maps.locator('.map').last(), title = heading(guest, 'Games')
+      const { back } = keyboard(guest)
+      await back('Games')
+      await guest.keyboard.press('Enter')
+      await title.waitFor()
+      assert.equal(await inView(last), false, 'the page has to scroll')
+      // Tab alone. In Safari that passes over buttons, and has to stop here.
+      for (let i = 0; i < 8 && !await maps.evaluate(node => node === document.activeElement); i++) await guest.keyboard.press('Tab')
+      assert.ok(await maps.evaluate(node => node === document.activeElement), 'Tab reaches the maps')
+      // The stop itself can already bring out the last map, in Safari only after the key. So the way down counts from the title.
+      await guest.waitForTimeout(400)
+      for (const [key, part, what] of [['PageUp', title, 'the title'], ['PageDown', last, 'the last map'], ['PageUp', title, 'the title']] as const) {
+        for (let i = 0; i < 8 && !await inView(part); i++) {
+          await guest.keyboard.press(key)
+          // Some browsers glide to where a key takes them.
+          await guest.waitForTimeout(400)
+        }
+        assert.ok(await inView(part), `${key} shows ${what}`)
+      }
+
+      // Whoever can choose has the maps themselves to go to.
+      await host.locator('.rail .games').click()
+      assert.equal(await host.getByRole('region', { name: 'Maps', exact: true }).getAttribute('tabindex'), null)
+    } finally {
+      await close()
+    }
+  },
+
   /** A computer with two processors has room for one game. The next party hears why it has to wait, and can start after that. */
   async crowded() {
     const { create, close } = await serve(2)
