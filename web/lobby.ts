@@ -48,6 +48,8 @@ export interface State {
   progress: number
   /** What the game measured of its own preparation, 0 to 1. Null until it reports anything. */
   preparation: number | null
+  /** Whether a game got the mouse without the system's acceleration, as it last said itself. */
+  raw: Record<string, boolean>
   /** A game the player asked to download ahead, or the one that did not finish. */
   saving: { gameId: string; mapId?: string; all?: string[]; party: boolean; progress: number; state: 'busy' | 'failed'; outdated?: boolean; /** Everything arrived, and this browser had no room to keep it all. */ full?: boolean } | null
   /** Games this browser holds completely, as far as it last could tell. */
@@ -180,7 +182,7 @@ export class Lobby {
     const older = takeOlder()
     this.state = {
       catalog, page: invited || guest ? 'party' : 'games', view: firstView, profile: loadProfile(), rounds: loadRounds(), recording: keepsHistory(), cleared: false, unsaved: false, link: 'offline', room: null, selfId: '', invited, waiting: false, pasted: '',
-      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : app?.trouble ? unreadable : older ? historyOff : '', offer: '', progress: 0, preparation: null, saving: null, cores: [], kept: {}, keptBytes: null, fleeting: false, ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', internet: null, created: false, guest, elsewhere: ''
+      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : app?.trouble ? unreadable : older ? historyOff : '', offer: '', progress: 0, preparation: null, raw: {}, saving: null, cores: [], kept: {}, keptBytes: null, fleeting: false, ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', internet: null, created: false, guest, elsewhere: ''
     }
     window.addEventListener('hashchange', () => {
       const { room } = this.state
@@ -735,6 +737,7 @@ export class Lobby {
         title: findMap(this.state.catalog, match)?.name,
         onProgress: progress => this.set({ progress }),
         onPreparation: preparation => this.set({ preparation }),
+        onInput: raw => this.set({ raw: { ...this.state.raw, [match.gameId]: raw } }),
         onLoadFailure: reason => {
           this.failure = reason
           if (reason === 'graphics') this.pause(match.gameId)

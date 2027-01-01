@@ -59,7 +59,7 @@ export function Preferences({ lobby, state }: { lobby: Lobby; state: State }) {
             values={fitSettings(game.playerSettings, profile.games[game.id]?.player)}
             onChange={(id, value) => lobby.personalize(game.id, 'player', id, value)} />
           <DeviceFields scope={`${game.id}-local`} title={`${game.name}: this device`} fields={game.localSettings}
-            values={lobby.localSettings(game.id)}
+            values={lobby.localSettings(game.id)} raw={state.raw[game.id]}
             onChange={(id, value) => lobby.personalize(game.id, 'local', id, value)} />
         </div>
       ))}

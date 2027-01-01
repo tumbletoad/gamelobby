@@ -52,7 +52,7 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
       {interrupted && (
         <main class="loading"><Notice text={stoppedAdvice(game?.name ?? 'The game', interrupted)} /></main>
       )}
-      {open && !interrupted && <Sheet lobby={lobby} sharing={sharing} unsaved={state.unsaved} gameId={match.gameId} fields={fields} onClose={close} />}
+      {open && !interrupted && <Sheet lobby={lobby} sharing={sharing} unsaved={state.unsaved} gameId={match.gameId} fields={fields} raw={state.raw[match.gameId]} onClose={close} />}
     </>
   )
 }
@@ -68,7 +68,7 @@ function Elapsed() {
   return <span class="elapsed" role="timer" aria-label="Time played">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</span>
 }
 
-function Sheet({ lobby, sharing, unsaved, gameId, fields, onClose }: { lobby: Lobby; sharing: Internet | null; unsaved: boolean; gameId: string; fields: Setting[]; onClose: () => void }) {
+function Sheet({ lobby, sharing, unsaved, gameId, fields, raw, onClose }: { lobby: Lobby; sharing: Internet | null; unsaved: boolean; gameId: string; fields: Setting[]; raw?: boolean; onClose: () => void }) {
   const sheet = useRef<HTMLElement>(null)
   useLayoutEffect(() => sheet.current?.focus(), [])
   // The controls for sharing leave when it ends. Whoever was on them stays in this panel.
@@ -78,7 +78,7 @@ function Sheet({ lobby, sharing, unsaved, gameId, fields, onClose }: { lobby: Lo
       {unsaved && <Unsaved lobby={lobby} />}
       <div>
         {sharing && <InternetSharing lobby={lobby} internet={sharing} />}
-        <DeviceFields scope="match" title="Preferences" fields={fields} values={lobby.localSettings(gameId)}
+        <DeviceFields scope="match" title="Preferences" fields={fields} values={lobby.localSettings(gameId)} raw={raw}
           onChange={(id, value) => lobby.personalize(gameId, 'local', id, value)} />
         <Button onClick={onClose}>Close</Button>
       </div>

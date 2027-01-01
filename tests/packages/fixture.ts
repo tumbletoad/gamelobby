@@ -19,7 +19,9 @@ export function definition(id = 'signal'): GameDefinition {
     ] }],
     localSettings: [
       { id: 'tap', label: 'Tap', kind: 'key', default: 'Space' },
-      { id: 'volume', label: 'Volume', kind: 'number', min: 0, max: 1, step: 0.1, default: 0.5 }
+      { id: 'volume', label: 'Volume', kind: 'number', min: 0, max: 1, step: 0.1, default: 0.5 },
+      { id: 'lean', label: 'Lean', kind: 'key', default: 'KeyL', hold: true },
+      { id: 'aim', label: 'Mouse sensitivity', kind: 'number', min: 0.1, max: 10, step: 0.05, default: 1.25, shared: 'sensitivity' }
     ],
     stats: [{ id: 'taps', label: 'Taps' }],
     maps: [structuredClone(map), { ...structuredClone(map), id: 'double', name: 'Double', image: 'double.png',

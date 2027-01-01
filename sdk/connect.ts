@@ -64,6 +64,7 @@ export function connect(): Promise<GameSession> {
             // Some games use failed as an error handler. Never forward the error or event.
             port.postMessage(reason === 'graphics' ? { type: 'failed', reason } : { type: 'failed' })
           },
+          input({ raw }) { port.postMessage({ type: 'input', raw }) },
           onStart: fn => { start = fn },
           send(value) {
             // Games often reuse a large scratch buffer. Only copy the visible

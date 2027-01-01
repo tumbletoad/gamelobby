@@ -44,6 +44,11 @@
       "minItems": 1,
       "maxItems": 5
     },
+    "controls": {
+      "description": "The set of controls this game starts from.",
+      "enum": [ "shooter", "racing", "strategy", "platformer", "sports" ]
+    },
+    "guide": { "$ref": "#/$defs/guide" },
     "settings": { "$ref": "#/$defs/settings" },
     "playerSettings": { "$ref": "#/$defs/settings" },
     "localSettings": {
@@ -61,7 +66,16 @@
               "label": { "$ref": "#/$defs/label" },
               "description": { "$ref": "#/$defs/description" },
               "kind": { "const": "key" },
-              "default": { "$ref": "#/$defs/choice" }
+              "default": { "$ref": "#/$defs/choice" },
+              "shared": {
+                "description": "What this binding does in any game.",
+                "enum": [
+                  "forward", "back", "left", "right", "jump", "crouch", "sprint", "fire", "alternate",
+                  "zoom", "reload", "melee", "grenade", "use", "next", "previous", "lastWeapon", "scoreboard",
+                  "weapon1", "weapon2", "weapon3", "weapon4", "weapon5", "weapon6", "weapon7", "weapon8", "weapon9"
+                ]
+              },
+              "hold": { "description": "The action lasts while the key is down. The wheel cannot be bound to it.", "const": true }
             }
           }
         ]
@@ -126,6 +140,49 @@
       "type": "string",
       "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\\.(?:webp|jpg|png)$"
     },
+    "guide": {
+      "description": "What a new player reads before the first round.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [ "title" ],
+        "anyOf": [ { "required": [ "text" ] }, { "required": [ "entries" ] } ],
+        "properties": {
+          "title": { "$ref": "#/$defs/label" },
+          "text": { "$ref": "#/$defs/description" },
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [ "name", "text" ],
+              "properties": {
+                "name": { "$ref": "#/$defs/label" },
+                "text": { "$ref": "#/$defs/description" },
+                "image": { "$ref": "#/$defs/image" },
+                "uses": {
+                  "description": "What a key does here. Each key is the ID of a local key setting.",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [ "key", "text" ],
+                    "properties": { "key": { "$ref": "#/$defs/id" }, "text": { "$ref": "#/$defs/description" } }
+                  },
+                  "minItems": 1,
+                  "maxItems": 8
+                }
+              }
+            },
+            "minItems": 1,
+            "maxItems": 32
+          }
+        }
+      },
+      "minItems": 1,
+      "maxItems": 16
+    },
     "playerCount": {
       "type": "integer",
       "minimum": 1,
@@ -153,6 +210,8 @@
         },
         "stats": { "$ref": "#/properties/stats" },
         "minutes": { "$ref": "#/$defs/minutes" },
+        "guide": { "$ref": "#/$defs/guide" },
+        "practice": { "description": "A place to try things alone, offered apart from the maps for a round.", "const": true },
         "minPlayers": { "$ref": "#/$defs/playerCount" },
         "maxPlayers": { "$ref": "#/$defs/playerCount" },
         "fill": {
@@ -227,7 +286,8 @@
               "label": { "$ref": "#/$defs/label" },
               "description": { "$ref": "#/$defs/description" },
               "kind": { "const": "toggle" },
-              "default": { "type": "boolean" }
+              "default": { "type": "boolean" },
+              "shared": { "description": "Local settings only.", "const": "invertY" }
             }
           },
           {
@@ -248,7 +308,8 @@
                   "required": [ "value", "label" ],
                   "properties": {
                     "value": { "$ref": "#/$defs/choice" },
-                    "label": { "$ref": "#/$defs/label" }
+                    "label": { "$ref": "#/$defs/label" },
+                    "description": { "$ref": "#/$defs/description" }
                   }
                 },
                 "minItems": 2,
@@ -272,7 +333,11 @@
                 "type": "number",
                 "exclusiveMinimum": 0
               },
-              "unit": { "$ref": "#/$defs/label" }
+              "unit": { "$ref": "#/$defs/label" },
+              "shared": {
+                "description": "Local settings only. Sensitivity 1 turns 0.022 degrees per mouse count, zoomSensitivity multiplies it while zoomed, and fieldOfView counts horizontal degrees on a 16:9 screen.",
+                "enum": [ "sensitivity", "zoomSensitivity", "fieldOfView" ]
+              }
             }
           }
         ]

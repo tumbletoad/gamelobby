@@ -19,6 +19,9 @@ export interface GameSession {
   /** Tell the local lobby when the game cannot recover a lost graphics device or context. */
   failed(reason: 'graphics'): void
   onStart(callback: () => void): void
+  /** Optional. After each mouse capture, say whether the browser granted movement without the system's acceleration.
+   *  Settings shows it beside the sensitivity. */
+  input(state: { raw: boolean }): void
   send(payload: Uint8Array): void
   onMessage(callback: (sender: 'server', payload: Uint8Array) => void): void
 }

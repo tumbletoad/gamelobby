@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { Ajv2020, type ErrorObject } from 'ajv/dist/2020.js'
-import { accepts, statColumns, statLimit, type GameDefinition, type ModeDefinition, type Setting } from '../sdk/catalog'
+import { accepts, statColumns, statLimit, type GameDefinition, type GuideSection, type ModeDefinition, type Setting } from '../sdk/catalog'
 
 const schema = JSON.parse(readFileSync(new URL('../sdk/game.schema.json', import.meta.url), 'utf8'))
 // Select the oneOf branch by kind so a malformed choice never gets a toggle's
@@ -59,6 +59,7 @@ function distinct(label: string, items: { id: string }[], path: string, existing
 function settings(fields: Setting[], path: string) {
   distinct('setting', fields, path)
   const keys = new Set<string>()
+  const purposes = new Set<string>()
   for (const [i, field] of fields.entries()) {
     const pointer = `${path}/${i}`
     const { id } = field
@@ -75,6 +76,10 @@ function settings(fields: Setting[], path: string) {
       throw new ManifestError(pointer + '/default', 'Invalid default for ' + id)
     }
     if (field.kind === 'key') unique(keys, field.default, 'key binding', pointer + '/default')
+    if (field.kind !== 'choice' && field.shared) {
+      if (path !== '/localSettings') throw new ManifestError(pointer + '/shared', 'belongs to a local setting')
+      unique(purposes, field.shared, 'shared setting', pointer + '/shared')
+    }
   }
 }
 
@@ -85,6 +90,18 @@ function playerCount(field: Setting | undefined) {
 
 function checkMinutes(minutes: [number, number] | undefined, path: string) {
   if (minutes && minutes[0] > minutes[1]) throw new ManifestError(path + '/minutes', 'must run from the shorter round to the longer one')
+}
+
+function checkGuide(source: GameDefinition, guide: GuideSection[] | undefined, path: string) {
+  for (const [i, { entries }] of (guide ?? []).entries()) {
+    for (const [j, { uses }] of (entries ?? []).entries()) {
+      for (const [k, { key }] of (uses ?? []).entries()) {
+        if (!source.localSettings.some(field => field.kind === 'key' && field.id === key)) {
+          throw new ManifestError(`${path}/guide/${i}/entries/${j}/uses/${k}/key`, 'must name a local key setting: ' + key)
+        }
+      }
+    }
+  }
 }
 
 function validateRules(source: GameDefinition, gameStats: Set<string>, rules: ModeDefinition,
@@ -131,6 +148,7 @@ export function validateGame(source: unknown): GameDefinition {
   if (source.released && new Date(source.released).toISOString().slice(0, 10) !== source.released) {
     throw new ManifestError('/released', 'must be a day that exists')
   }
+  checkGuide(source, source.guide, '')
   distinct('map', source.maps, '/maps')
   for (const group of ['settings', 'playerSettings', 'localSettings'] as const) {
     settings(source[group], '/' + group)
@@ -139,6 +157,8 @@ export function validateGame(source: unknown): GameDefinition {
   for (const [i, map] of source.maps.entries()) {
     const path = '/maps/' + i
     if (map.minPlayers > map.maxPlayers) throw new ManifestError(path, `Invalid player count for ${map.id}`)
+    checkGuide(source, map.guide, path)
+    if (map.practice && map.minPlayers > 1) throw new ManifestError(path + '/minPlayers', 'must be 1 for practice')
     validateRules(source, gameStats, map, map.maxPlayers, path)
     if (map.modes) {
       distinct('mode', map.modes, path + '/modes')
