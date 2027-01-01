@@ -1334,7 +1334,7 @@ progress:indeterminate::-moz-progress-bar {
 .choice {
   position: relative;
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto;
   align-items: center;
   gap: 14px;
   padding: 6px 14px 6px 8px;
@@ -2013,7 +2013,7 @@ kbd {
 
 @media (max-width: 860px) {
   .choice {
-    grid-template-columns: 64px minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
   }
 
   .choice span:last-child {
@@ -2239,18 +2239,51 @@ kbd {
   }
 
   .detail {
+    height: 44px;
+  }
+
+  #picker-title,
+  .detail > :is(.tag, h3, p:not([class])) {
+    display: none;
+  }
+}
+
+/* Room for two maps below the name of their game, and for one with everything there is to say about it. */
+@media (max-height: 320px) {
+  /* What this party cannot do on a map comes before its picture. */
+  .detail {
     display: flex;
     flex-direction: column;
-    height: 44px;
+  }
+
+  .detail > * {
+    flex: none;
   }
 
   .detail > :is(.note, .mistake) {
     order: -1;
   }
 
-  #picker-title,
-  .detail > :is(.tag, h3, p:not([class])) {
-    display: none;
+  .picker .list h3 {
+    padding-block: 2px;
+  }
+
+  .picker .list:has(h3) {
+    scroll-padding-top: 25px;
+  }
+
+  .choice {
+    padding-block: 3px;
+  }
+
+  .choice img {
+    width: 35px;
+    height: 24px;
+  }
+
+  .choice small {
+    display: inline-block;
+    margin-left: 6px;
   }
 }
 

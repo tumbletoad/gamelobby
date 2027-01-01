@@ -1120,6 +1120,70 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     }
   },
 
+  /** In the lowest window a map shows whole with everything there is to say about it, and two maps fit together. */
+  async remarks() {
+    const { create, close } = await serve(4, 'sizes')
+    try {
+      const host = await create('Pim', 'Trio')
+      for (const friend of ['Zoë', 'Kai']) await invite(host, friend)
+      // A scroll bar that lies over the edge for a while is then in front of what is whole there.
+      await host.addStyleTag({ content: '.picker :is(.list, .detail) { scrollbar-width: none }' })
+      // The first one that has Pair in it is a map for pairs.
+      await chooseMap(host, 'Pair', 1)
+      await host.getByText('Pair holds up to 2 players.').waitFor()
+      const dialog = host.getByRole('dialog'), rows = dialog.locator('.choice'), names = ['Relay', 'Double', 'Pair', 'Square', 'Circle']
+      const scrolled = () => dialog.locator('.list').evaluate(node => node.scrollTop)
+      for (const size of [{ width: 640, height: 240 }, { width: 520, height: 240 }, { width: 320, height: 240 }, { width: 320, height: 320 }, { width: 1280, height: 240 }]) {
+        const at = `in the list at ${size.width} x ${size.height}`
+        /** The map with the keyboard. */
+        const shows = async (index: number) => {
+          // Safari scrolls only after the key.
+          if (engine === 'webkit') await host.waitForTimeout(100)
+          const row = rows.nth(index)
+          assert.ok(await row.getByRole('radio').evaluate(node => node === document.activeElement), `${names[index]} has the keyboard ${at}`)
+          assert.ok(await inView(row), `${names[index]} shows whole ${at}`)
+        }
+        await host.setViewportSize(size)
+        await button(host, 'Change game or map').press('Enter')
+        await dialog.waitFor()
+        await shows(2)
+        const remarks = rows.nth(2).locator('small')
+        assert.deepEqual(await remarks.allTextContents(), ['Current', 'Too small for your party'])
+        for (const remark of await remarks.all()) assert.ok(await inView(remark), `${await remark.textContent()} shows ${at}`)
+        assert.ok(await inView(dialog.getByText('Your party has 3 players. This map holds 2.', { exact: true })), `the warning shows ${at}`)
+        for (const name of ['Cancel', 'Use this map']) assert.ok(await inView(button(host, name)), `${name} shows ${at}`)
+        for (const index of [3, 4]) {
+          await host.keyboard.press('ArrowDown')
+          await shows(index)
+        }
+        assert.ok(await inView(rows.nth(3)), `two maps fit together ${at}`)
+        for (const index of [3, 2, 1, 0]) {
+          await host.keyboard.press('ArrowUp')
+          await shows(index)
+        }
+        // The first map stands below the name of its game with nothing scrolled, and the next one is there already.
+        assert.equal(await scrolled(), 0, `the first map is at the top ${at}`)
+        assert.ok(await inView(dialog.getByRole('heading', { name: 'Signal', exact: true })), `the name of its game shows ${at}`)
+        await host.keyboard.press('ArrowDown')
+        await shows(1)
+        assert.equal(await scrolled(), 0, `nothing scrolls for a map that shows ${at}`)
+        // Past either end the list goes round. In Safari it stops there.
+        if (engine !== 'webkit') {
+          await host.keyboard.press('ArrowUp')
+          await host.keyboard.press('ArrowUp')
+          await shows(4)
+          await host.keyboard.press('ArrowDown')
+          await shows(0)
+        }
+        assert.equal(await scrolled(), 0, `the first map is at the top again ${at}`)
+        await host.keyboard.press('Escape')
+        await dialog.waitFor({ state: 'detached' })
+      }
+    } finally {
+      await close()
+    }
+  },
+
   /** A computer with two processors has room for one game. The next party hears why it has to wait, and can start after that. */
   async crowded() {
     const { create, close } = await serve(2)
