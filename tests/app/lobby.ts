@@ -733,14 +733,15 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     const { create, close } = await serve(4, 'modes')
     try {
       const host = await create('Morgan', 'Dash'), guest = await invite(host, 'River')
+      // After scrolling, Safari lays its scroll bar over the edge of the page for a while, and then finds the page itself in front of what is whole there. The bar takes no room, so nothing else changes without it.
+      if (engine === 'webkit') await host.addStyleTag({ content: '.content { scrollbar-width: none }' })
       /** How far the window, the content and the page are scrolled, across and down. */
       const moved = () => host.evaluate(() => [document.documentElement, ...document.querySelectorAll('.content, .scroll')].flatMap(node => [node.scrollLeft, node.scrollTop]))
       const still = [0, 0, 0, 0, 0, 0]
       const { reach, back } = keyboard(host)
       /**
        * Where the title of this page is, or else whatever has the keyboard, what is in front of its four sides, and how far everything is scrolled. A failure says it.
-       * Safari scrolls to what has the keyboard only after the key, and the title of a new page has been out of sight there for a reason still unknown.
-       * So Safari gets half a second to come to rest, and tells each change on the way with its time. What is wrong then still fails below. Other browsers have to be right at once.
+       * Safari scrolls to what has the keyboard only after the key, so it gets half a second to come to rest, and tells each change on the way with its time. What is wrong then still fails below. Other browsers have to be right at once.
        */
       async function rest(title = ''): Promise<string> {
         const quiet = engine !== 'webkit' ? 0 : title ? 500 : 60
