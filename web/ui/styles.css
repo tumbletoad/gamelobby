@@ -416,7 +416,9 @@ select.field {
   cursor: pointer;
 }
 
+/* It lies over the edge of the one beside it, and a press there belongs to that one. */
 .segments span {
+  pointer-events: none;
   display: block;
   margin: -1px;
   padding: 5px 14px;
@@ -2287,6 +2289,13 @@ kbd {
 
   .detail:has(> :is(.note, .mistake)) > .art {
     margin-top: 8px;
+  }
+}
+
+/* Room for five lines beside the list on what this party cannot do. With less, Page Down cuts the last one off at the bottom and then at the top. */
+@media (min-width: 521px) and (max-height: 320px) {
+  .detail > :is(.note, .mistake) {
+    line-height: 18px;
   }
 }
 
