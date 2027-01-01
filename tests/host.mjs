@@ -28,8 +28,19 @@ async function start(out, address, port, { names, onMessage, probe, forward }) {
   if (onMessage) service.on('message', onMessage)
   const exit = once(service, 'exit')
   let timer
+  let stopping = false
   function close() {
-    if (service.exitCode === null && !service.killed) service.kill()
+    if (!stopping && service.exitCode === null && service.signalCode === null) {
+      stopping = true
+      // On Windows kill() bypasses the host's exit handlers and leaves its build locked.
+      // Keep IPC open for in-flight reports. An already exiting host can close it first.
+      if (service.connected) service.send('close-test-host', () => {})
+      const fallback = setTimeout(() => {
+        if (service.exitCode === null && service.signalCode === null) service.kill()
+      }, 2000)
+      fallback.unref()
+      service.once('exit', () => clearTimeout(fallback))
+    }
     return exit
   }
   try {
