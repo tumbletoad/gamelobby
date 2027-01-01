@@ -2056,6 +2056,8 @@ kbd {
 
   .launch > .row {
     flex: 1 0 auto;
+    max-width: 100%;
+    flex-wrap: wrap;
     justify-content: flex-end;
   }
 
@@ -2170,6 +2172,18 @@ kbd {
     inset: auto 0 -5px;
     width: auto;
     height: 4px;
+  }
+}
+
+/* Keep the words and their focus rings inside the party on narrow screens. */
+@media (max-width: 360px) {
+  .launch > .row .button {
+    min-width: 0;
+    padding-inline: 8px;
+  }
+
+  .launch > .row .icon {
+    display: none;
   }
 }
 

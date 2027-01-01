@@ -920,6 +920,23 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         await chooseMap(host, 'Relay')
         await button(host, 'Rematch').waitFor()
       }
+
+      // System fonts on Linux can make the same three buttons wider than the whole row.
+      await host.setViewportSize({ width: 320, height: 240 })
+      await host.addStyleTag({ content: '.launch > .row .button { letter-spacing: 1.5px }' })
+      const actions = host.locator('.launch > .row .button')
+      assert.equal(await actions.count(), 3)
+      for (const confirming of [false, true]) {
+        if (confirming) await button(host, 'Leave').click()
+        for (const action of await actions.all()) {
+          const fits = await action.evaluate(node => {
+            const box = node.getBoundingClientRect(), content = node.closest('.content')!
+            const left = content.getBoundingClientRect().left + content.clientLeft
+            return box.left >= left + 4 && box.right <= left + content.clientWidth - 4
+          })
+          assert.ok(fits, `${await action.textContent()} and its focus ring fit with wide text`)
+        }
+      }
     } finally {
       await close()
     }
