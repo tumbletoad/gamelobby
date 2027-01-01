@@ -1,0 +1,62 @@
+# Local server directory
+
+The directory lists servers whose hosts opt in. Starting a party or sharing an invitation publishes nothing.
+This service runs separately from the invitation relay. It has no join route, game files, or simulation.
+
+## Local API
+
+[`listenDirectory({ catalog, approve })`](service.ts) takes the trusted catalog for one release.
+It listens on an unused HTTP port on `127.0.0.1` and returns `{ origin, close }`.
+Await `close()` to discard the listings and end open connections.
+
+The caller supplies `approve(bearer)`. It returns `undefined` for an unknown credential and the same
+`AbortSignal` for every request from one approved host. Give each host a separate signal.
+Abort the signal to revoke approval and remove its listing from subsequent results.
+The directory neither issues credentials nor connects to an account service.
+Use only synthetic approvals on this plain HTTP listener. The service does not enable cross-origin browser reads.
+
+[`listServers(origin, catalog, { gameId, modeId? }, signal?)`](../../web/network/directory.ts)
+returns `{ ok: true, servers }` for a successful query, including an empty array for no matches.
+On failure, `{ ok: false, reason }` distinguishes `unreachable`, `incompatible`, `invalid`, `busy`, and `cancelled`.
+The viewer checks the full catalog revision before accepting any rows, even an empty list.
+
+## HTTP contract
+
+| Request | Result |
+| --- | --- |
+| `GET /servers?gameId=example` | `200` with `{ revision, servers }` in publication order, across all modes |
+| `GET /servers?gameId=example&modeId=pairs` | Only servers running that alternative mode |
+| `POST /servers` | `201` with a new listing, one per approval |
+| `PUT /servers/{id}` | `200` with the replacement listing, keeping its ID and renewing its lease |
+| `DELETE /servers/{id}` | `204` after withdrawal |
+
+Reads require no credentials. Each write requires one `Authorization: Bearer` header with a 43-character base64url value.
+POST and PUT require a length-delimited `application/json` [publication](../../shared/directory.ts)
+with `public: true`, the full catalog `revision`, and a complete `server` object.
+Only a successful publication or replacement keeps a listing visible for the next 30 seconds.
+Refresh before expiry, even when nothing changes. Expired and withdrawn IDs cannot be renewed.
+
+The host selects `gameId`, `version`, `mapId`, and optionally `modeId` from the catalog.
+Omit `modeId` for the map default. The game version alone cannot establish release compatibility.
+The directory supplies a random public `id` and a display `name` derived from it.
+Neither grants access. The viewer owns ping. The directory accepts no free text or additional fields.
+
+| Host report | Meaning |
+| --- | --- |
+| `places` | Player capacity within the map's minimum and maximum |
+| `players` | Occupied player places, from zero to capacity |
+| `spectators` | Separate count from zero to 64 |
+| `password`, `accountsOnly` | Boolean access requirements |
+
+The directory checks ranges. It cannot verify attendance or enforce admission rules.
+Invalid requests return an empty error response. Missing approval returns `403`.
+A stale or foreign listing ID returns `404`. A duplicate publication or release mismatch returns `409`.
+
+The service allows 64 listings, 32 connections, and 20 requests per second with a burst of 100.
+Capacity and request limits return `429`. Write bodies have a 1 KiB limit. The viewer caps replies at 32 KiB.
+
+## Loopback checks
+
+From the repository root, run `node --import tsx --test "tests/directory/*.test.ts"`.
+The [tests](../../tests/directory/directory.test.ts) exercise the synthetic Example and Other games,
+including map defaults, the Pairs alternative, a release mismatch, revocation, and shutdown.
