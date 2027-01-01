@@ -1133,7 +1133,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       for (const width of [640, 520, 320]) {
         const at = `in Settings at ${width} x 240`
         await host.setViewportSize({ width, height: 240 })
-        await volume.focus()
+        // Safari brings a field that selects itself into view when Tab is let go, and a player gets there no other way. After the first size it still has the keyboard.
+        if (width === 640) await walk(tabKey, volume, at)
         const before = await host.locator('.content').evaluate(node => node.scrollTop)
         assert.ok(before > 100, `the field is far down ${at}, ${before}`)
         await refuse('setItem', true)
@@ -1152,7 +1153,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         assert.notEqual(await host.evaluate(() => document.activeElement?.tagName), 'BODY', `the keyboard keeps a place ${at}`)
         // Once something is saved, the next refusal is news again.
         await refuse('setItem', false)
-        await volume.press('ArrowDown')
+        await walk(tabKey, volume, at)
+        await host.keyboard.press('ArrowDown')
       }
 
       // The same beside a game, where the notice stands above the fields.
