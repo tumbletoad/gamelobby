@@ -5,7 +5,7 @@ import type { Lobby, State } from '../lobby'
 import { fitSettings } from '../profile'
 import { askable, company, fallback, findGame, findMap, inputCaution, launchBlocker, modeName, partyFields, pausedAdvice, seatCap, teamsAreDrawn, unevenTeams, type GameMap } from '../rules'
 import { Confirm } from './confirm'
-import { Button, DeviceFields, Facts, Fields, Notice, Segments, Switch } from './controls'
+import { Button, DeviceFields, Facts, Fields, Notice, Segments, selects, Switch } from './controls'
 import { PartyDownload } from './downloads'
 import { players as playerCount } from './games'
 import { InternetInvite, Renew, useEnding } from './internet'
@@ -235,8 +235,7 @@ function Invite({ lobby, state: { inviteUrl, hosting, sharing, network, internet
       )}
       {inviteUrl && (
         <div class="row">
-          <input ref={field} class="field" readOnly value={inviteUrl} aria-label="Invite link"
-            onFocus={event => event.currentTarget.select()} />
+          <input ref={field} class="field" readOnly value={inviteUrl} aria-label="Invite link" {...selects} />
           <Button icon={copied ? 'check' : 'copy'} class="copy" onClick={async () => {
             const own = ++attempt.current
             const done = await copy(field.current!, () => own === attempt.current)
