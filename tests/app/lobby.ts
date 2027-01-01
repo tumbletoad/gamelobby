@@ -1474,6 +1474,54 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     }
   },
 
+  /** A browser tells only after a moment that the list of maps closed. Whoever opens it again before that gets a new list, and the late news leaves it open. */
+  async reopens({ create }) {
+    const host = await create('Pim'), dialog = host.getByRole('dialog'), opener = button(host, 'Change game or map')
+    const double = dialog.locator('.choice', { hasText: 'Double' }).first()
+    /** Closes the list and presses its button in one go, so no browser can tell in between. Then it waits for the news and for what the page makes of it. */
+    const again = (how: 'close' | 'use') => host.evaluate(async how => {
+      const list = document.querySelector<HTMLDialogElement>('.picker')!, opener = document.querySelector<HTMLButtonElement>('.stage .actions button')!
+      // A browser may keep the news of a list that has left the page to itself.
+      const told = Promise.race([new Promise(done => list.addEventListener('close', done, { once: true })), new Promise(done => setTimeout(done, 1000))])
+      if (how === 'use') list.querySelector<HTMLButtonElement>('.primary')!.click()
+      else list.close()
+      const closed = !list.open
+      opener.click()
+      await told
+      // So that news comes here in every browser.
+      if (!list.isConnected) list.dispatchEvent(new Event('close'))
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+      return closed
+    }, how)
+    /** One list is open, at the map of the party when it opened, whatever was marked in the last one. */
+    async function isOpen(after: string) {
+      assert.equal(await dialog.count(), 1, `the list of maps is open again right after ${after}`)
+      assert.equal(await host.locator('.picker').count(), 1, `the last list is gone after ${after}`)
+      const radio = dialog.getByRole('radio').first()
+      assert.ok(await radio.isChecked() && await radio.evaluate(node => node === document.activeElement), `the list starts anew after ${after}`)
+    }
+
+    await openMaps(host, 'before closing it')
+    await double.click()
+    assert.ok(await double.getByRole('radio').isChecked())
+    assert.ok(await again('close'), 'the first list closed')
+    await isOpen('closing it')
+
+    await double.click()
+    assert.ok(await again('use'), 'the choice closed the list')
+    await isOpen('choosing a map')
+    // The choice counts, and the open list hears of it.
+    await double.getByText('Current', { exact: true }).waitFor()
+    await host.keyboard.press('Escape')
+    await mapsGone(host, 'Escape')
+    await host.locator('.stage h2', { hasText: 'Double' }).waitFor()
+    assert.ok(await opener.evaluate(node => node === document.activeElement), 'the keyboard is back on the button')
+    // It still opens and closes as ever.
+    await openMaps(host, 'once more')
+    await host.keyboard.press('Escape')
+    await mapsGone(host, 'the last Escape')
+  },
+
   /** A computer with two processors has room for one game. The next party hears why it has to wait, and can start after that. */
   async crowded() {
     const { create, close } = await serve(2)
