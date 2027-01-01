@@ -1,0 +1,85 @@
+import type { ComponentChildren } from 'preact'
+import type { Lobby, Page, State } from '../lobby'
+import { Button, Notice } from './controls'
+import { Icon, type IconName } from './icons'
+
+/** Seats around one table, the last one yours. The same drawing as desktop/icon/icon.svg. */
+export function Mark() {
+  return (
+    <svg class="mark" viewBox="0 0 16 16" aria-hidden="true">
+      <rect width="16" height="16" rx="3.5" fill="#12694a" />
+      <g fill="#eef1ef">
+        <rect x="5" y="5" width="6" height="6" rx="1.5" /><rect x="5" y="2" width="6" height="2" rx="1" />
+        <rect x="5" y="12" width="6" height="2" rx="1" /><rect x="2" y="5" width="2" height="6" rx="1" />
+      </g>
+      <rect x="12" y="5" width="2" height="6" rx="1" fill="#74cfa3" />
+    </svg>
+  )
+}
+
+const pages: readonly { page: Page; label: string; icon: IconName }[] = [
+  { page: 'games', label: 'Games', icon: 'games' },
+  { page: 'party', label: 'Party', icon: 'party' },
+  { page: 'history', label: 'History', icon: 'history' },
+  { page: 'settings', label: 'Settings', icon: 'settings' }
+]
+
+export function Shell({ lobby, state, children }: { lobby: Lobby; state: State; children: ComponentChildren }) {
+  const { room, page, unsaved } = state
+  return (
+    <div class="shell">
+      <header class="titlebar"><Mark /><span>GameLobby</span></header>
+      <nav class="rail" aria-label="Main">
+        {pages.map(item => (item.page !== 'party' || room) && (
+          <button key={item.page} type="button" class={item.page} aria-current={page === item.page ? 'page' : undefined}
+            onClick={() => lobby.show(item.page)}>
+            <Icon name={item.icon} /><span>{item.label}</span>
+            {item.page === 'party' && room && <b aria-label={`${room.players.length} in party`}>{room.players.length}</b>}
+          </button>
+        ))}
+      </nav>
+      <main class="content">
+        {unsaved && <Unsaved lobby={lobby} />}
+        {children}
+      </main>
+      <Status state={state} />
+    </div>
+  )
+}
+
+/** Stays until the player has seen it, on any page and beside a game. */
+export function Unsaved({ lobby }: { lobby: Lobby }) {
+  return (
+    <div class="unsaved">
+      <Notice text="Nothing can be saved on this device right now. Your choices hold until you close this window." onClose={lobby.dismissUnsaved} />
+    </div>
+  )
+}
+
+function Status({ state: { link, waiting, room, selfId, hosting, sharing, internet } }: { state: State }) {
+  const open = [sharing?.on && 'your network', internet?.state === 'on' && 'the internet'].filter(Boolean).join(' and ')
+  const connection = {
+    offline: 'Not in a party',
+    connecting: waiting ? 'Waiting to join' : 'Connecting',
+    reconnecting: 'Connection lost. Trying again',
+    online: !hosting ? 'Connected' : open ? `Hosting on this computer, open to ${open}` : 'Hosting on this computer'
+  }[link]
+  const ping = room?.ping[selfId]
+  return (
+    <footer class="status">
+      <span class={`link ${link}`} role="status">{connection}</span>
+      {link === 'online' && ping != null && <span class="delay">{Math.round(ping)} ms</span>}
+    </footer>
+  )
+}
+
+export function Stopped({ reason }: { reason: string }) {
+  return (
+    <main class="stopped">
+      <Mark />
+      <h1>GameLobby cannot start</h1>
+      <p>{reason}</p>
+      <Button kind="primary" onClick={() => location.reload()}>Try again</Button>
+    </main>
+  )
+}

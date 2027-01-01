@@ -1,0 +1,21 @@
+{
+  "name": "first-touch",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "check": "tsc",
+    "build": "tsc && node build.mjs",
+    "test": "node --test authority.test.mjs"
+  },
+  "dependencies": {
+    "gamelobby-sdk": "file:../../sdk"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  }
+}

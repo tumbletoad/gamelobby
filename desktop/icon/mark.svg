@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12" fill="currentColor" color="#12694a">
+  <title>GameLobby</title>
+  <rect x="3" y="3" width="6" height="6" rx="1.5"/>
+  <rect x="3" width="6" height="2" rx="1"/>
+  <rect x="3" y="10" width="6" height="2" rx="1"/>
+  <rect y="3" width="2" height="6" rx="1"/>
+  <rect x="10" y="3" width="2" height="6" rx="1"/>
+</svg>

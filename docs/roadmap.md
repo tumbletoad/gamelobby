@@ -4,17 +4,21 @@
 
 Get a group from one link to a shared result. Use Arena to expose network problems. Test the game from the guest seat. Check that the host and guest agree on damage, cover, pickups, deaths, and score. Play again in the same room.
 
-The first transport relays messages through the lobby over WebSockets. The host browser runs the simulation. This works behind a single HTTP endpoint but delayed packets can hold up later ones. Keep transport selection outside game code. Compare direct WebRTC and relayed data channels under jitter before changing the default.
+GameLobby owns the invitation, teams, settings and results in its own window or a browser. Try each map’s own rules first, then play the same ground as a free-for-all and in teams. Check that the party can carry a favourite mode and teammates into a different game or draw new teams for a rematch. Switch modes without a new download. When changing maps, fetch only missing files. Keep each player’s controls independent.
+
+The host runs a simulation worker for each match. Clients exchange inputs and snapshots over a WebSocket. A background browser tab should never slow the match for the rest of the party. Delayed packets can still hold up later ones. Compare other transports with real game traffic, including jitter, bursts of loss, connectivity and hosting costs. Keep transport selection outside game code.
+
+Verify LAN and [optional internet invitations](../relay/README.md) separately. The desktop runs the match on both paths. A private operator can provide a single release and forward traffic. Keep sharing explicit and allow the host to revoke it during a round.
 
 Test mixed connections, slow laptops and a host leaving. Aim for under thirty seconds from opening the link to playing, excluding time spent waiting for people. Count failed launches too. A successful test on one PC cannot establish this.
 
 ## 2. A friend brings a game
 
-Give invited creators a local test launcher with multiple player views. Let them validate their manifest, launch an unlisted test with friends, inspect messages and reproduce disconnects. Allow breaking protocol changes while the games can move together.
+Use the [SDK contract](../sdk/README.md) and [local launcher](integration.md#try-your-game-in-a-private-party). An invited creator should be able to check the game, try it from several seats and change games without losing the party. Then test a reviewed build with friends on separate devices. Give authors a way to inspect their own game messages and reproduce disconnects. Allow breaking protocol changes while the games can move together.
 
-Use [Command](https://github.com/tumbletoad/gamelobby-command) to test command ordering, deterministic replay and recovery. Use [Circuit](https://github.com/tumbletoad/gamelobby-circuit) to test steering prediction, item hits and photo finishes. Start each game's implementation separately when there is capacity to playtest it.
+[Command](https://github.com/tumbletoad/gamelobby-command) and [Circuit](https://github.com/tumbletoad/gamelobby-circuit) are early design sketches. A strategy prototype could test command ordering and replay. A racing prototype could test steering prediction and close finishes. Pick the network tests to suit each game once its rules take shape.
 
-A game declares which networking patterns it supports. Offer separate examples for real-time host snapshots, ordered commands and independent server authority. Document their limits so a developer or coding assistant can choose. Keep the party and result format common. Extend game statistics by game ID and schema version.
+A game declares which networking patterns it supports. Document the requirements and limits of real-time host snapshots, ordered commands and independent server authority so a developer or coding assistant can choose. Keep the party and result format common. Extend game statistics by game ID and schema version.
 
 ## 3. Open the catalog
 

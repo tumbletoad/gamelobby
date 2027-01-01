@@ -1,328 +1,330 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { createServer } from 'node:http'
-import { test, type TestContext } from 'node:test'
-import { WebSocket } from 'ws'
-import { attachRooms } from '../../server/rooms.ts'
-import type { Command, Event, Room } from '../../shared/protocol.ts'
+import { test } from 'node:test'
+import { loadingIdleMs, loadingLimitMs, reconnectWindow } from '../../shared/protocol.ts'
+import { lobby, play, launch, service, state } from './support.ts'
 
-interface Peer {
-  socket: WebSocket
-  id: string
-  send(command: Command): void
-  next(): Promise<Event>
-  drain(): Promise<Event[]>
-}
-
-async function service(t: TestContext) {
-  const server = createServer()
-  attachRooms(server)
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const address = server.address()
-  assert(address && typeof address === 'object')
-  const host = `127.0.0.1:${address.port}`
-  const sockets: WebSocket[] = []
-  t.after(async () => {
-    for (const socket of sockets) socket.terminate()
-    await new Promise<void>(resolve => server.close(() => resolve()))
-  })
-
-  async function connect(origin?: string): Promise<Peer> {
-    const socket = new WebSocket(`ws://${host}/ws`, { origin })
-    sockets.push(socket)
-    const events: Event[] = []
-    socket.on('message', raw => events.push(JSON.parse(raw.toString())))
-    await once(socket, 'open')
-    return {
-      socket,
-      id: '',
-      send(command: Command) { socket.send(JSON.stringify(command)) },
-      async next() {
-        if (!events.length) await once(socket, 'message', { signal: AbortSignal.timeout(5000) })
-        return events.shift()!
-      },
-      // The pong follows all responses to earlier commands on this connection.
-      async drain() {
-        const pong = once(socket, 'pong', { signal: AbortSignal.timeout(5000) })
-        socket.ping()
-        await pong
-        return events.splice(0)
-      },
-    }
-  }
-  return { connect, host }
-}
-
-async function state(players: Peer[], phase: Room['phase']) {
-  const rooms = await Promise.all(players.map(async player => {
-    const event = await player.next()
-    assert.equal(event.type, 'state')
-    assert.equal(event.room.phase, phase)
-    assert(event.selfId && event.room.players.some(p => p.id === event.selfId))
-    if (player.id) assert.equal(event.selfId, player.id)
-    player.id = event.selfId
-    return event.room
-  }))
-  for (const room of rooms) assert.deepEqual(room, rooms[0])
-  assert.deepEqual(rooms[0].players.map(p => p.id).sort(), players.map(p => p.id).sort())
-  return rooms[0]
-}
-
-async function rejected(player: Peer, command: Command) {
-  player.send(command)
-  const event = await player.next()
-  assert.equal(event.type, 'error')
-  assert(event.message)
-}
-
-async function lobby(t: TestContext, size = 2) {
-  const { connect } = await service(t)
-  const host = await connect()
-  host.send({ type: 'create', name: '  Host  ' })
-  const players = [host]
-  const room = await state(players, 'lobby')
-  assert.equal(room.hostId, host.id)
-  assert.equal(room.players[0].name, 'Host')
-  assert.equal(room.mode, 'ffa')
-  assert.match(room.code, /^[A-Z0-9]{8}$/)
-  for (let i = 1; i < size; i++) {
-    const guest = await connect()
-    guest.send({ type: 'join', name: `Guest ${i}`, code: room.code.toLowerCase() })
-    players.push(guest)
-    await state(players, 'lobby')
-  }
-  return { connect, host, players, code: room.code }
-}
-
-async function launch(players: Peer[]) {
-  players[0].send({ type: 'launch' })
-  const room = await state(players, 'loading')
-  assert(room.match?.id)
-  assert.equal(room.match.hostId, room.hostId)
-  assert.equal(room.match.mode, room.mode)
-  assert.deepEqual(room.match.players, room.players)
-  assert.deepEqual(room.ready, [])
-  assert.equal(room.startedAt, null)
-  return room.match.id
-}
-
-async function start(players: Peer[], matchId: string) {
-  const before = Date.now()
-  for (const [i, player] of players.entries()) {
-    player.send({ type: 'ready', matchId })
-    const last = i === players.length - 1
-    const room = await state(players, last ? 'playing' : 'loading')
-    assert.deepEqual(new Set(room.ready), new Set(players.slice(0, i + 1).map(p => p.id)))
-    if (last) assert(room.startedAt && room.startedAt >= before && room.startedAt <= Date.now())
-    else assert.equal(room.startedAt, null)
-  }
-}
-
-test('upgrades allow HTTP and HTTPS on this host and reject foreign origins', async t => {
-  const { connect, host } = await service(t)
-  await connect(`http://${host}`)
-  await connect(`https://${host}`)
-  for (const origin of ['null', 'https://other.invalid', 'http://127.0.0.1', `ftp://${host}`]) {
-    await assert.rejects(connect(origin))
-  }
-})
-
-test('invitations isolate parties, cap seating at eight and prevent duplicate membership', async t => {
-  const { connect, host, players, code } = await lobby(t, 8)
+test('invitations isolate parties, cap seating, reject repeated membership and late joins', async t => {
+  const { connect, leader, clients, code } = await lobby(t, 8)
   const outsider = await connect()
-  await rejected(outsider, { type: 'join', name: 'Extra', code: 'missing' })
-  await rejected(outsider, { type: 'join', name: 'Extra', code })
+  assert.equal(await outsider.rejected({ type: 'join', name: 'Extra', code: 'missing' }), 'room-not-found')
+  assert.equal(await outsider.rejected({ type: 'join', name: 'Extra', code }), 'room-full')
   outsider.send({ type: 'create', name: 'New host' })
-  const other = await state([outsider], 'lobby')
+  const other = await outsider.state('lobby')
   assert.notEqual(other.code, code)
-  await rejected(host, { type: 'join', name: 'Host', code: other.code })
-  await rejected(host, { type: 'create', name: 'Duplicate' })
-  await rejected(outsider, { type: 'launch' })
-  await launch(players)
+  await leader.rejected({ type: 'join', name: 'Host', code: other.code })
+  await leader.rejected({ type: 'create', name: 'Duplicate' })
+  await launch(clients)
+  const late = await connect()
+  assert.equal(await late.rejected({ type: 'join', name: 'Extra', code }), 'in-progress')
   assert.deepEqual(await outsider.drain(), [])
 })
 
-test('only the host selects mode and launches, and teams need both colors', async t => {
-  const { connect, host, players, code } = await lobby(t)
-  const guest = players[1]
-  await rejected(guest, { type: 'mode', mode: 'teams' })
-  await rejected(guest, { type: 'launch' })
-  host.send({ type: 'mode', mode: 'teams' })
-  const teams = await state(players, 'lobby')
-  assert.equal(teams.mode, 'teams')
-  assert.deepEqual(teams.players.map(p => p.team).sort(), ['blue', 'red'])
-  const hostTeam = teams.players.find(p => p.id === host.id)!.team!
-  guest.send({ type: 'team', team: hostTeam })
-  assert((await state(players, 'lobby')).players.every(p => p.team === hostTeam))
-  await rejected(host, { type: 'launch' })
-  guest.send({ type: 'team', team: hostTeam === 'red' ? 'blue' : 'red' })
-  const roster = (await state(players, 'lobby')).players
-  const matchId = await launch(players)
-  await rejected(await connect(), { type: 'join', code, name: 'Late' })
-  await rejected(guest, { type: 'team', team: hostTeam })
-  await rejected(host, { type: 'mode', mode: 'ffa' })
-  await rejected(guest, { type: 'return' })
-  await start(players, matchId)
-  host.send({ type: 'return' })
-  const returned = await state(players, 'lobby')
-  assert.deepEqual(returned.players, roster)
-  assert.equal(returned.match, null)
-})
-
-test('guests send only to host, host broadcasts only to guests and the server supplies sender', async t => {
-  const { host, players } = await lobby(t, 3)
-  const [, guest, other] = players
-  const matchId = await launch(players)
-  guest.send({ type: 'data', matchId, payload: 'early' })
-  assert.deepEqual(await guest.drain(), [])
-  await start(players, matchId)
-
-  const input = { type: 'data', matchId, payload: { thrust: 1 } }
-  guest.socket.send(JSON.stringify({ ...input, sender: other.id }))
-  assert.deepEqual(await host.next(), { ...input, sender: guest.id })
-  const snapshot = { type: 'data', matchId, payload: [1, 2, 3] } as const
-  host.send(snapshot)
-  for (const player of [guest, other]) {
-    assert.deepEqual(await player.next(), { ...snapshot, sender: host.id })
-  }
-  assert.deepEqual(await host.drain(), [])
-})
-
-test('only host scores count, rematches ignore old messages and return clears the match', async t => {
-  const { host, players } = await lobby(t)
-  const guest = players[1]
-  const matchId = await launch(players)
-  await start(players, matchId)
-  const scores = { [guest.id]: 1 }
-  guest.send({ type: 'update', matchId, scores })
-  guest.send({ type: 'finish', matchId, scores })
-  assert((await guest.drain()).every(event => event.type === 'error'))
-  await rejected(host, { type: 'finish', matchId, scores: { unknown: 1 } })
-  host.socket.send(`{"type":"finish","matchId":"${matchId}","scores":{"${guest.id}":1e999}}`)
-  assert.equal((await host.next()).type, 'error')
-  host.send({ type: 'update', matchId, scores })
-  assert.deepEqual((await state(players, 'playing')).scores, scores)
-  const final = { [host.id]: 2, [guest.id]: 1 }
-  host.send({ type: 'finish', matchId, scores: final })
-  assert.deepEqual((await state(players, 'results')).scores, final)
-
-  const rematch = await launch(players)
-  assert.notEqual(rematch, matchId)
-  guest.send({ type: 'ready', matchId })
-  assert.deepEqual(await guest.drain(), [])
-  await start(players, rematch)
-  host.send({ type: 'data', matchId, payload: 'stale' })
-  host.send({ type: 'update', matchId, scores })
-  host.send({ type: 'finish', matchId, scores })
-  assert.deepEqual(await host.drain(), [])
-  host.send({ type: 'finish', matchId: rematch, scores })
-  assert.deepEqual((await state(players, 'results')).scores, scores)
-  host.send({ type: 'return' })
-  const room = await state(players, 'lobby')
-  assert.equal(room.match, null)
-  assert.deepEqual(room.ready, [])
-  assert.deepEqual(room.scores, {})
-  assert.equal(room.startedAt, null)
-})
-
-test('losing the host during loading promotes a survivor and a mid-game exit aborts the round', async t => {
-  const { host, players, code } = await lobby(t, 3)
-  await launch(players)
-  host.socket.terminate()
-  const survivors = players.slice(1)
-  const room = await state(survivors, 'lobby')
-  assert.equal(room.code, code)
-  assert.equal(room.match, null)
-  assert(room.note)
-  if (survivors[0].id !== room.hostId) survivors.reverse()
-  assert.equal(survivors[0].id, room.hostId)
-  await start(survivors, await launch(survivors))
-  survivors[1].socket.close()
-  const remaining = await state([survivors[0]], 'lobby')
-  assert.equal(remaining.match, null)
-  assert.equal(remaining.hostId, room.hostId)
-  assert.equal(remaining.code, code)
-})
-
-test('a missing ready message times out the round but keeps the party together', async t => {
-  const { host, players } = await lobby(t)
-  t.mock.timers.enable({ apis: ['setTimeout'] })
-  const matchId = await launch(players)
-  host.send({ type: 'ready', matchId })
-  await state(players, 'loading')
-  host.send({ type: 'ready', matchId })
-  assert.deepEqual(await host.drain(), [])
-  t.mock.timers.tick(30_000)
-  t.mock.timers.reset()
-  const room = await state(players, 'lobby')
-  assert.equal(room.match, null)
-  assert(room.note)
-  assert.notEqual(await launch(players), matchId)
-})
-
-test('rejects malformed input, invalid names and oversized frames without losing the service', async t => {
+test('stored settings are fitted to the selected game and local preferences stay private', async t => {
   const { connect } = await service(t)
-  const peer = await connect()
-  const binary = Buffer.from('{"type":"create","name":"Binary"}')
-  for (const raw of ['{', 'null', '[]', '{"type":"state"}', '{"type":"join","code":7}', binary]) {
-    peer.socket.send(raw)
-    assert.equal((await peer.next()).type, 'error')
+  const leader = await connect()
+  await leader.rejected({ type: 'create', name: 'Test', gameId: 'made-up' })
+  await leader.rejected({ type: 'create', name: 'Test', mapId: 'race' })
+  leader.send({ type: 'create', name: 'One', gameId: 'example', mapId: 'sides', settings: { kit: 'swift', local: true } })
+  const { code } = await leader.state()
+  const guest = await connect()
+  guest.send({ type: 'join', name: 'Two', code, settings: { kit: 'obsolete', local: false } })
+  const { players } = await state([leader, guest], 'lobby')
+  assert.deepEqual(players.map(p => p.settings), [{ kit: 'swift' }, { kit: 'plain' }])
+  assert.deepEqual(players.map(p => p.team), ['sun', 'sea'])
+  assert(!JSON.stringify(players).includes('local'))
+})
+
+test('the host controls the selection, members control their own visible choices', async t => {
+  const { clients, leader } = await lobby(t)
+  const guest = clients[1]
+  await guest.rejected({ type: 'select', gameId: 'example', mapId: 'duel' })
+  await guest.rejected({ type: 'remove', playerId: leader.id })
+  await guest.rejected({ type: 'launch' })
+  await guest.rejected({ type: 'setting', scope: 'game', id: 'minutes', value: 4 })
+  await guest.rejected({ type: 'setting', scope: 'map', id: 'mist', value: false })
+  await guest.rejected({ type: 'setting', scope: 'player', id: 'local', value: false })
+  await leader.rejected({ type: 'setting', scope: 'player', id: 'kit', value: 'absent' })
+  for (const value of [0, 3.1, 11, '5', true]) {
+    await leader.rejected({ type: 'setting', scope: 'game', id: 'minutes', value })
   }
-  await rejected(peer, { type: 'create', name: '  ' })
-  await rejected(peer, { type: 'create', name: 'a'.repeat(25) })
-  const closed = once(peer.socket, 'close', { signal: AbortSignal.timeout(5000) })
-  peer.socket.send('x'.repeat(17 * 1024))
-  assert.equal((await closed)[0], 1009)
-  const fresh = await connect()
-  const name = '🌱'.repeat(24)
-  fresh.send({ type: 'create', name })
-  assert.equal((await state([fresh], 'lobby')).players[0].name, name)
+  await leader.rejected({ type: 'setting', scope: 'map', id: '__proto__', value: false })
+  await leader.rejected({ type: 'select', gameId: 'example', mapId: 'absent' })
+  leader.send({ type: 'setting', scope: 'game', id: 'minutes', value: 4.5 })
+  assert.deepEqual((await state(clients, 'lobby')).gameSettings, { minutes: 4.5 })
+  leader.send({ type: 'setting', scope: 'map', id: 'mist', value: false })
+  assert.deepEqual((await state(clients, 'lobby')).mapSettings, { mist: false })
+  guest.send({ type: 'setting', scope: 'player', id: 'kit', value: 'swift' })
+  await state(clients, 'lobby')
+  guest.send({ type: 'rename', name: '  Pilot  ' })
+  assert.equal((await state(clients, 'lobby')).players[1].name, 'Pilot')
+  leader.send({ type: 'select', gameId: 'example', mapId: 'sides' })
+  const room = await state(clients, 'lobby')
+  assert.deepEqual(room.players.map(p => p.settings), [{ kit: 'plain' }, { kit: 'swift' }])
+  assert.deepEqual(room.gameSettings, { minutes: 4.5 })
+  assert.deepEqual(room.mapSettings, { mist: true })
+  leader.send({ type: 'select', gameId: 'other', mapId: 'race' })
+  const next = await state(clients, 'lobby')
+  assert.deepEqual(next.players.map(p => p.settings), [{}, {}])
+  assert.deepEqual(next.gameSettings, {})
+  assert.deepEqual(next.players.map(p => p.team), [null, null])
 })
 
-test('a command flood disconnects only the sender', async t => {
-  const now = performance.now()
-  t.mock.method(performance, 'now', () => now)
-  const { host, players, code } = await lobby(t)
-  const guest = players[1]
-  const closed = once(guest.socket, 'close', { signal: AbortSignal.timeout(5000) })
-  for (let i = 0; i < 120; i++) guest.send({ type: 'ready', matchId: 'stale' })
-  assert.equal((await closed)[0], 1008)
-  assert.equal((await state([host], 'lobby')).code, code)
+test('launch validates capacity and team representation, including solo games with bots', async t => {
+  const { clients, leader } = await lobby(t, 3)
+  const [, guest, third] = clients
+  leader.send({ type: 'select', gameId: 'example', mapId: 'duel' })
+  await state(clients, 'lobby')
+  await leader.rejected({ type: 'launch' })
+  leader.send({ type: 'select', gameId: 'example', mapId: 'sides' })
+  assert.deepEqual((await state(clients, 'lobby')).players.map(p => p.team), ['sun', 'sea', 'sun'])
+  await guest.rejected({ type: 'team', team: 'other' })
+  guest.send({ type: 'team', team: 'sun' })
+  await state(clients, 'lobby')
+  await leader.rejected({ type: 'launch' })
+  guest.send({ type: 'team', team: 'sea' })
+  await state(clients, 'lobby')
+  const id = await launch(clients)
+  await leader.rejected({ type: 'select', gameId: 'example', mapId: 'solo' })
+  await guest.rejected({ type: 'rename', name: 'New' })
+  await guest.rejected({ type: 'team', team: 'sun' })
+  await guest.rejected({ type: 'return' })
+  await play(clients, id)
+  leader.send({ type: 'return' })
+  const back = await state(clients, 'lobby')
+  assert.equal(back.match, null)
+  assert.deepEqual(back.players.map(p => p.team), ['sun', 'sea', 'sun'])
+  third.send({ type: 'leave' })
+  await state([leader, guest], 'lobby')
+  guest.send({ type: 'leave' })
+  await leader.state('lobby')
+  await leader.rejected({ type: 'launch' })
+  leader.send({ type: 'select', gameId: 'example', mapId: 'bots' })
+  await leader.state('lobby')
+  await play([leader])
 })
 
-test('data limits use UTF-8 bytes and apply per sender, with a fresh allowance after one second', async t => {
-  const { host, players } = await lobby(t)
-  const guest = players[1]
-  const matchId = await launch(players)
-  await start(players, matchId)
-  const nested = '['.repeat(100) + '0' + ']'.repeat(100)
-  guest.socket.send(`{"type":"data","matchId":"${matchId}","payload":${nested}}`)
-  assert.equal((await guest.next()).type, 'error')
-  // Two JSON quote bytes plus 8,191 two-byte characters.
-  await rejected(guest, { type: 'data', matchId, payload: 'é'.repeat(8191) })
-  let now = performance.now()
-  t.mock.method(performance, 'now', () => now)
-  for (let i = 0; i < 61; i++) guest.send({ type: 'data', matchId, payload: i })
+test('readiness is idempotent and only the active loading game may report failure', async t => {
+  const { clients, leader, games } = await lobby(t)
+  const id = await launch(clients)
+  leader.send({ type: 'ready', matchId: id })
+  await state(clients, 'loading')
+  leader.send({ type: 'ready', matchId: id })
+  leader.send({ type: 'failed', matchId: 'stale' })
+  assert.deepEqual(await leader.drain(), [])
+  assert.equal(games.length, 0)
+  clients[1].send({ type: 'failed', matchId: id })
+  const back = await state(clients, 'lobby')
+  assert.equal(back.note, 'Guest 1 could not load the game.')
+  assert.equal(back.match, null)
+  const second = await launch(clients)
+  leader.send({ type: 'failed', matchId: second })
+  assert.equal((await state(clients, 'lobby')).note, 'Host could not load the game.')
+  const next = await play(clients)
+  assert.notEqual(next, id)
+  leader.send({ type: 'failed', matchId: next })
+  assert.deepEqual(await leader.drain(), [])
+  assert.equal(games.length, 1)
+})
+
+test('slow loading returns the same party to the room and cancels the old launch', async t => {
+  const { clients, leader, code } = await lobby(t)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const id = await launch(clients)
+  leader.send({ type: 'ready', matchId: id })
+  await state(clients, 'loading')
+  t.mock.timers.tick(loadingIdleMs)
+  t.mock.timers.reset()
+  const room = await state(clients, 'lobby')
+  assert.equal(room.code, code)
+  assert(room.note)
+  assert.deepEqual(room.ready, [])
+  assert.notEqual(await launch(clients), id)
+})
+
+test('loading reports belong to their sender, coalesce across players and never signal readiness', async t => {
+  const { clients, leader, games } = await lobby(t)
+  const guest = clients[1]
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const matchId = await launch(clients)
+  for (const type of ['progress', 'preparing'] as const) {
+    for (const percent of [-1, 101, 2.5, '4', null]) await guest.rejected(JSON.stringify({ type, matchId, percent }))
+    await guest.rejected(JSON.stringify({ type, percent: 40 }))
+  }
+  leader.send({ type: 'progress', matchId, percent: 0 })
+  guest.send({ type: 'progress', matchId, percent: 12 })
+  for (const c of clients) assert.deepEqual(await c.drain(), [])
+  // Later reports change the value, never the deadline of the first update.
+  t.mock.timers.tick(500)
+  guest.socket.send(JSON.stringify({ type: 'progress', matchId, percent: 100, playerId: leader.id }))
+  for (const c of clients) assert.deepEqual(await c.drain(), [])
+  t.mock.timers.tick(499)
+  for (const c of clients) assert.deepEqual(await c.drain(), [])
+  t.mock.timers.tick(1)
+  // Check what has already arrived, before the next periodic ping can send a room.
+  const first = await leader.drain()
+  assert.equal(first.length, 1)
+  const room = await guest.state('loading')
+  assert.deepEqual(first, [{ type: 'state', selfId: leader.id, room }])
+  assert.deepEqual(room.loading, {
+    [leader.id]: { step: 'download', percent: 0 }, [guest.id]: { step: 'download', percent: 100 }
+  })
+
+  leader.send({ type: 'preparing', matchId, percent: 100 })
+  guest.send({ type: 'preparing', matchId, percent: 0 })
+  guest.send({ type: 'progress', matchId, percent: 100 })
+  for (const c of clients) assert.deepEqual(await c.drain(), [])
+  t.mock.timers.tick(1000)
+  const preparing = await state(clients, 'loading')
+  assert.deepEqual(preparing.loading, {
+    [leader.id]: { step: 'prepare', percent: 100 }, [guest.id]: { step: 'prepare', percent: 0 }
+  })
+  assert.deepEqual(preparing.ready, [])
+  assert.equal(games.length, 0)
+  guest.send({ type: 'preparing', matchId, percent: 83 })
+  guest.send({ type: 'preparing', matchId, percent: 82 })
   assert.deepEqual(await guest.drain(), [])
-  assert.equal((await host.drain()).length, 60)
-  host.send({ type: 'data', matchId, payload: 'reply' })
-  assert.equal((await guest.next()).type, 'data')
-  now += 1001
-  guest.send({ type: 'data', matchId, payload: 62 })
-  assert.deepEqual(await host.next(), { type: 'data', matchId, sender: guest.id, payload: 62 })
+  leader.send({ type: 'ready', matchId })
+  assert.deepEqual((await state(clients, 'loading')).loading, { [guest.id]: { step: 'prepare', percent: 83 } })
+  leader.send({ type: 'preparing', matchId, percent: 100 })
+  leader.send({ type: 'progress', matchId, percent: 72 })
+  assert.deepEqual(await leader.drain(), [])
+  t.mock.timers.tick(1000)
+  for (const c of clients) assert.deepEqual(await c.drain(), [])
+  guest.send({ type: 'ready', matchId })
+  assert.equal((await state(clients, 'loading')).loading, undefined)
+  assert.equal((await state(clients, 'playing')).loading, undefined)
+  assert.equal(games.length, 1)
+  guest.send({ type: 'preparing', matchId, percent: 100 })
+  assert.deepEqual(await guest.drain(), [])
 })
 
-test('score updates are capped at two per second without blocking finish', async t => {
-  const { host, players } = await lobby(t)
-  const matchId = await launch(players)
-  await start(players, matchId)
-  const now = performance.now()
-  t.mock.method(performance, 'now', () => now)
-  for (const score of [1, 2, 3]) host.send({ type: 'update', matchId, scores: { [host.id]: score } })
-  host.send({ type: 'finish', matchId, scores: { [host.id]: 4 } })
-  for (const score of [1, 2, 4]) {
-    const room = await state(players, score === 4 ? 'results' : 'playing')
-    assert.equal(room.scores[host.id], score)
+test('a reconnect gets current loading reports and a retry gets none of them', async t => {
+  const { clients, leader, connect } = await lobby(t)
+  const guest = clients[1]
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const matchId = await launch(clients)
+  guest.send({ type: 'preparing', matchId, percent: 62 })
+  assert.deepEqual(await guest.drain(), [])
+  guest.socket.terminate()
+  const current = { [guest.id]: { step: 'prepare', percent: 62 } }
+  assert.deepEqual((await leader.state('loading')).loading, current)
+  const back = clients[1] = await connect()
+  back.send({ type: 'resume', token: guest.token })
+  assert.deepEqual((await state(clients, 'loading')).loading, current)
+  assert.equal(back.id, guest.id)
+  back.send({ type: 'preparing', matchId, percent: 78 })
+  back.send({ type: 'failed', matchId })
+  assert.equal((await state(clients, 'lobby')).loading, undefined)
+  const retry = await launch(clients)
+  back.send({ type: 'preparing', matchId, percent: 99 })
+  back.send({ type: 'progress', matchId, percent: 100 })
+  assert.deepEqual(await back.drain(), [])
+  t.mock.timers.tick(1000)
+  for (const c of clients) assert.deepEqual(await c.drain(), [])
+  await play(clients, retry)
+})
+
+test('only advancing milestones for unfinished seats refresh the loading idle timer', async t => {
+  const { clients, leader } = await lobby(t)
+  const guest = clients[1]
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const matchId = await launch(clients)
+  for (const [c, type, percent] of [[leader, 'progress', 86], [guest, 'progress', 1],
+    [leader, 'preparing', 0], [leader, 'preparing', 63]] as const) {
+    t.mock.timers.tick(loadingIdleMs - 1001)
+    c.send({ type, matchId, percent })
+    assert.deepEqual(await c.drain(), [])
+    t.mock.timers.tick(1000)
+    assert.equal((await state(clients, 'loading')).loading?.[c.id]?.percent, percent)
   }
+  t.mock.timers.tick(loadingIdleMs - 1001)
+  leader.send({ type: 'preparing', matchId, percent: 63 })
+  leader.send({ type: 'preparing', matchId, percent: 62 })
+  leader.send({ type: 'progress', matchId, percent: 99 })
+  leader.send({ type: 'preparing', matchId: 'stale', percent: 100 })
+  guest.send({ type: 'progress', matchId, percent: 1 })
+  for (const c of clients) assert.deepEqual(await c.drain(), [])
+  t.mock.timers.tick(1)
+  t.mock.timers.reset()
+  const room = await state(clients, 'lobby')
+  assert(room.note)
+  assert.equal(room.loading, undefined)
+})
+
+test('a ready seat cannot keep the party waiting with late loading reports', async t => {
+  const { clients, leader } = await lobby(t)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const matchId = await launch(clients)
+  leader.send({ type: 'ready', matchId })
+  assert.deepEqual((await state(clients, 'loading')).ready, [leader.id])
+  t.mock.timers.tick(loadingIdleMs - 1)
+  leader.send({ type: 'progress', matchId, percent: 100 })
+  leader.send({ type: 'preparing', matchId, percent: 100 })
+  leader.send({ type: 'ready', matchId })
+  assert.deepEqual(await leader.drain(), [])
+  t.mock.timers.tick(1)
+  t.mock.timers.reset()
+  const due = await leader.drain()
+  assert.equal(due.length, 1)
+  const room = await clients[1].state('lobby')
+  assert(room.note)
+  assert.deepEqual(due, [{ type: 'state', selfId: leader.id, room }])
+})
+
+test('even a moving progress bar cannot extend a launch past ten minutes', async t => {
+  const { clients, leader } = await lobby(t)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const matchId = await launch(clients)
+  for (let percent = 1; percent <= 9; percent++) {
+    t.mock.timers.tick(loadingLimitMs / 10 - 1000)
+    leader.send({ type: percent < 5 ? 'progress' : 'preparing', matchId, percent })
+    assert.deepEqual(await leader.drain(), [])
+    t.mock.timers.tick(1000)
+    assert.equal((await state(clients, 'loading')).loading?.[leader.id]?.percent, percent)
+  }
+  t.mock.timers.tick(loadingLimitMs / 10)
+  t.mock.timers.reset()
+  assert((await state(clients, 'lobby')).note)
+  await play(clients)
+})
+
+test('the host can remove a guest and the old seat cannot be reclaimed', async t => {
+  const { clients, leader, connect } = await lobby(t)
+  const guest = clients[1]
+  await leader.rejected({ type: 'remove', playerId: leader.id })
+  const closed = once(guest.socket, 'close')
+  leader.send({ type: 'remove', playerId: guest.id })
+  assert.deepEqual(await guest.next(), { type: 'error', code: 'removed', message: 'The host removed you from the room.' })
+  assert.equal((await closed)[0], 4002)
+  assert.equal((await leader.state()).players.length, 1)
+  await (await connect()).rejected({ type: 'resume', token: guest.token })
+})
+
+test('explicit departure promotes a surviving host and cancels an incomplete load', async t => {
+  const { clients, leader, code } = await lobby(t, 3)
+  await launch(clients)
+  leader.send({ type: 'leave' })
+  const room = await state(clients.slice(1), 'lobby')
+  assert.equal(room.code, code)
+  assert.equal(room.hostId, clients[1].id)
+  assert(room.note)
+  await play(clients.slice(1))
+})
+
+test('reconnect grace expires across return and the remaining player can launch again', async t => {
+  const { clients, leader, connect } = await lobby(t)
+  const guest = clients[1]
+  await play(clients)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  guest.socket.terminate()
+  assert.deepEqual((await leader.state('playing')).disconnected, [guest.id])
+  leader.send({ type: 'return' })
+  assert.deepEqual((await leader.state('lobby')).disconnected, [guest.id])
+  await leader.rejected({ type: 'launch' })
+  t.mock.timers.tick(reconnectWindow)
+  t.mock.timers.reset()
+  assert.deepEqual((await leader.state('lobby')).players.map(p => p.id), [leader.id])
+  await (await connect()).rejected({ type: 'resume', token: guest.token })
+  await play([leader])
 })

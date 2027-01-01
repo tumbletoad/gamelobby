@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { lanNetworks } from '../../shared/addresses.ts'
+import { createHandover, parseInvite } from '../src/invite.ts'
+import { choices, reach } from '../src/networks.ts'
+import { placement } from '../src/placement.ts'
+
+test('reads an invitation', () => {
+  assert.deepEqual(parseInvite(' http://192.168.1.20:4200/#join=ABCDEFGH\n'), { origin: 'http://192.168.1.20:4200', code: 'ABCDEFGH' })
+  assert.deepEqual(parseInvite('https://play.example/#join=abcd2345'), { origin: 'https://play.example', code: 'ABCD2345' })
+  assert.deepEqual(parseInvite('http://[fd00::1]:4200/#join=ABCDEFGH'), { origin: 'http://[fd00::1]:4200', code: 'ABCDEFGH' })
+})
+
+test('hands only the offered invitation to the browser, and says when none opened', async () => {
+  const opened = []
+  let fail = false
+  const browser = createHandover(async link => { opened.push(link); if (fail) throw new Error('No application is associated.') })
+  assert.equal(await browser.open('https://example.com/'), false)
+  browser.offer(parseInvite(' HTTP://Play.Example:80/#join=abcd2345\n'))
+  assert.equal(await browser.open('https://example.com/'), true)
+  fail = true
+  assert.equal(await browser.open(), false)
+  browser.offer(null)
+  assert.equal(await browser.open(), false)
+  assert.deepEqual(opened, ['http://play.example/#join=ABCD2345', 'http://play.example/#join=ABCD2345'])
+})
+
+test('refuses anything else', () => {
+  for (const text of [
+    '', 'ABCDEFGH', '192.168.1.20:4200/#join=ABCDEFGH', 'ftp://host/#join=ABCDEFGH', 'file:///c:/#join=ABCDEFGH',
+    'javascript:alert(1)#join=ABCDEFGH', 'ws://host/#join=ABCDEFGH', 'http://user@host/#join=ABCDEFGH', 'http://user:pw@host/#join=ABCDEFGH',
+    'http://host/', 'http://host/#join=', 'http://host/#join=ABCDEFG', 'http://host/#join=ABCDEFGHI', 'http://host/#join=ABCD-FGH',
+    'http://host/#join=ABCDEFGH&x=1', 'http://host/play/#join=ABCDEFGH', 'http://host/?a=1#join=ABCDEFGH',
+    'http://host:0/#join=ABCDEFGH', 'http://host:99999/#join=ABCDEFGH', 'http://0.0.0.0:4200/#join=ABCDEFGH',
+    'http://a b/#join=ABCDEFGH', 'see http://host/#join=ABCDEFGH', 'http://host/#join=ABCDEFGH' + ' '.repeat(600)
+  ]) assert.equal(parseInvite(text), null, text)
+})
+
+test('ranks real private networks before virtual adapters', () => {
+  const at = (address, mac = '9c:6b:00:11:22:33', internal = false) => ({ address, mac, internal, family: 'IPv4' })
+  assert.deepEqual(lanNetworks({
+    'vEthernet (WSL)': [at('172.28.0.1', '00:15:5d:aa:bb:cc')],
+    'Docker NAT': [at('192.168.65.1', '02:42:aa:bb:cc:dd')],
+    Tailscale: [at('100.101.102.103', '00:00:00:00:00:00')],
+    'Loopback Pseudo-Interface 1': [at('127.0.0.1', '00:00:00:00:00:00', true)],
+    'Ethernet 3': [at('169.254.10.1')],
+    Office: [at('10.0.0.8'), { address: 'fe80::1', mac: '9c:6b:00:11:22:33', internal: false, family: 'IPv6' }],
+    'Wi-Fi': [at('192.168.1.20')]
+  }).map(network => network.address), ['192.168.1.20', '10.0.0.8', '100.101.102.103', '192.168.65.1', '172.28.0.1'])
+})
+
+test('offers one address for each network, and a virtual adapter only when there is no ordinary network', () => {
+  const at = (name, kind, address, subnet) => ({ name, kind, address, subnet })
+  const wifi = at('Wi-Fi', 'network', '192.168.1.20', '192.168.1.0/24'), cable = at('Ethernet', 'network', '192.168.1.21', '192.168.1.0/24')
+  const dock = at('Dock', 'network', '10.0.0.5', '10.0.0.0/8'), tail = at('Tailscale', 'vpn', '100.101.102.103', '100.101.102.103/32')
+  const wsl = at('vEthernet (WSL)', 'virtual', '172.28.0.1', '172.28.0.0/20'), outside = at('vEthernet (External)', 'virtual', '192.168.1.30', '192.168.1.0/24')
+  assert.deepEqual(choices([]), [])
+  assert.deepEqual(choices([wifi, wsl]), [wifi])
+  assert.deepEqual(choices([wifi, cable]), [wifi])
+  assert.deepEqual(choices([wifi, cable, dock, tail, wsl]), [wifi, dock, tail])
+  assert.deepEqual(choices([outside]), [outside])
+  assert.deepEqual(choices([tail, outside, wsl]), [tail, outside, wsl], 'an external switch stays within reach behind a VPN')
+
+  assert.deepEqual(reach('0.0.0.0', [wifi, cable, wsl]), { addresses: [wifi.address, cable.address, wsl.address] }, 'one network leaves nothing to choose')
+  assert.deepEqual(reach('0.0.0.0', [wifi, tail]), { addresses: [wifi.address, tail.address], networks: [wifi, tail] })
+  assert.deepEqual(reach(tail.address, [wifi, tail]), { addresses: [tail.address] }, 'nothing listens on the other addresses')
+  assert.deepEqual(reach('fd00::1', [wifi]), { addresses: ['[fd00::1]'] })
+})
+
+test('restores a window only where it can be reached', () => {
+  const screens = [{ x: 0, y: 0, width: 1920, height: 1040 }, { x: 1920, y: 0, width: 1200, height: 1600 }]
+  const saved = { x: 2000, y: 40, width: 900, height: 700 }
+  assert.deepEqual(placement(saved, screens), saved)
+  assert.deepEqual(placement(saved, screens.slice(0, 1)), { width: 900, height: 700 })
+  assert.deepEqual(placement({ x: 10, y: 10, width: 50, height: 50 }, screens), { x: 10, y: 10, width: 720, height: 540 })
+  assert.deepEqual(placement({ x: 100, y: -500, width: 900, height: 700 }, screens), { width: 900, height: 700 })
+  for (const broken of [undefined, null, 'x', { x: 1 }, { x: 1.5, y: 0, width: 900, height: 700 }]) {
+    assert.deepEqual(placement(broken, screens), { width: 1200, height: 800 })
+  }
+})

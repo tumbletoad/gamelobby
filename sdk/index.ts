@@ -1,15 +1,26 @@
-export type Mode = 'ffa' | 'teams'
-export interface Player { id: string; name: string; team: 'red' | 'blue' | null }
-export interface Match { id: string; hostId: string; mode: Mode; players: Player[] }
-export interface Scores { [playerId: string]: number }
+import type { Match, Settings } from './catalog.ts'
+
+export * from '#catalog'
+export type { Authority, AuthorityFactory, AuthorityOutput, ComputerPlayer } from './authority.ts'
+
 export interface GameSession {
   selfId: string
   match: Match
+  localSettings: Settings
+  /** If preferences changed before registration, the callback runs once immediately with the latest settings. */
+  onLocalSettings(callback: (settings: Settings) => void): void
+  /** Read an asset relative to this game's core or the selected map. */
+  asset(pkg: 'core' | 'map', path: string): Promise<ArrayBuffer>
+  /** Optional. Report a fraction of real preparation work from 0 to 1. Only ready() admits the player. */
+  progress(fraction: number): void
   ready(): void
+  /** Abort loading for the party, or report a local interruption once play has started. */
+  failed(): void
+  /** Tell the local lobby when the game cannot recover a lost graphics device or context. */
+  failed(reason: 'graphics'): void
   onStart(callback: () => void): void
-  send(payload: unknown): void
-  onMessage(callback: (sender: string, payload: unknown) => void): void
-  update(scores: Scores): void
-  finish(scores: Scores): void
+  send(payload: Uint8Array): void
+  onMessage(callback: (sender: 'server', payload: Uint8Array) => void): void
 }
-export { connect } from './connect'
+
+export { connect } from '#connect'

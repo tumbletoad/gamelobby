@@ -1,0 +1,34 @@
+import { button, label, changeMap } from './seat.mjs'
+
+// A separate browser context gives each player a private name, cache and history.
+// Exercise the same party controls that a guest would, leaving Launch to the host.
+export async function openParty(browser, base, mapIndex, count, prepare) {
+  async function visit(url, name, action) {
+    const page = await browser.newPage({ viewport: null })
+    page.setDefaultTimeout(15_000)
+    await prepare?.(page, name)
+    await page.goto(url)
+    await label(page, 'Your name').fill(name)
+    await button(page, action).first().click()
+    await button(page, 'Leave').waitFor()
+    return page
+  }
+  const first = await visit(base, 'Player 1', 'Create party')
+  if (mapIndex > 0) {
+    await changeMap(first).click()
+    await first.getByRole('dialog').locator('.choice').nth(mapIndex).click()
+    await button(first, 'Use this map').click()
+  }
+  const invitation = new URL(first.url())
+  if (invitation.origin !== new URL(base).origin || !/^#join=[A-Z2-9]{8}$/.test(invitation.hash)) {
+    throw new Error('Expected an invitation on the test host')
+  }
+  const players = [first]
+  for (let i = 2; i <= count; i++) {
+    const name = 'Player ' + i
+    players.push(await visit(invitation.href, name, 'Join party'))
+    await first.locator('.board .name', { hasText: name }).waitFor()
+  }
+  await first.bringToFront()
+  return players
+}

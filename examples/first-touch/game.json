@@ -1,0 +1,54 @@
+{
+  "$schema": "../../sdk/game.schema.json",
+  "protocolVersion": 2,
+  "id": "first-touch",
+  "name": "First Touch",
+  "version": "0.1.0",
+  "genre": "Sports",
+  "description": "Spot the open player and pass before your friends do. Tap a player, or aim with the arrow keys and press Space.",
+  "image": "cover.png",
+  "inputs": ["keyboard", "pointer", "touch"],
+  "settings": [],
+  "playerSettings": [
+    {
+      "id": "marker", "label": "Marker", "kind": "choice", "default": "arrow",
+      "description": "The shape that shows who you are aiming at.",
+      "options": [
+        { "value": "arrow", "label": "Arrow" },
+        { "value": "diamond", "label": "Diamond" },
+        { "value": "round", "label": "Round" }
+      ]
+    }
+  ],
+  "localSettings": [
+    { "id": "previous", "label": "Previous player", "kind": "key", "default": "ArrowLeft" },
+    { "id": "next", "label": "Next player", "kind": "key", "default": "ArrowRight" },
+    { "id": "pass", "label": "Pass", "kind": "key", "default": "Space" }
+  ],
+  "stats": [
+    { "id": "passes", "label": "Passes" },
+    { "id": "misses", "label": "Misses" }
+  ],
+  "maps": [
+    {
+      "id": "pitch", "name": "Club Pitch", "format": "Solo or race", "image": "pitch.png",
+      "description": "Be first to reach the pass target. A miss costs you half a second. Play alone to practise.",
+      "minPlayers": 1, "maxPlayers": 4, "teams": [],
+      "settings": [
+        { "id": "goal", "label": "Passes to win", "kind": "number", "default": 8, "min": 2, "max": 20, "step": 1 }
+      ]
+    },
+    {
+      "id": "court", "name": "Street Court", "format": "Two teams", "image": "court.png",
+      "description": "Complete more passes than the other team before time runs out. A miss costs your team one point and you half a second.",
+      "minPlayers": 2, "maxPlayers": 4, "teamBalance": { "target": "equal" },
+      "teams": [
+        { "id": "copper", "name": "Copper", "color": "#ea7441" },
+        { "id": "sky", "name": "Sky", "color": "#5bbaff" }
+      ],
+      "settings": [
+        { "id": "seconds", "label": "Round length", "kind": "number", "default": 30, "min": 5, "max": 60, "step": 5, "unit": "s" }
+      ]
+    }
+  ]
+}

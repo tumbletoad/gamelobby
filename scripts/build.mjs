@@ -1,20 +1,11 @@
-import { build } from 'esbuild'
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { publishHost } from './publish.ts'
+import { stage } from './stage.ts'
 
-const shared = { bundle: true, minify: true, legalComments: 'eof' }
-await Promise.all([
-  build({ ...shared, entryPoints: ['web/main.ts'], outfile: 'dist/app.js', target: 'es2022', format: 'esm' }),
-  build({ ...shared, entryPoints: ['server/main.ts'], outfile: 'dist/server.mjs', platform: 'node',
-    format: 'esm', packages: 'external', target: 'node22' })
-])
-const arena = new URL('../../gamelobby-arena/', import.meta.url)
-const game = JSON.parse(await readFile(new URL('game.json', arena), 'utf8'))
-if (game.id !== 'arena' || game.protocolVersion !== 1 || game.entryPoint !== 'index.html') {
-  throw new Error('Expected the Arena protocol v1 build')
+// Only this build-time list can add code to the local game host.
+const games = [{ id: 'arena', root: resolve('../gamelobby-arena'), sdk: true }]
+const catalog = await publishHost('.', next => stage(next, games))
+for (const game of catalog.games) {
+  console.log(`${game.name} core: ${game.coreBytes} bytes`)
+  for (const map of game.maps) console.log(`  ${map.name}: ${map.bytes} bytes`)
 }
-await mkdir('dist/arena', { recursive: true })
-for (const name of ['index.html', 'game.js']) {
-  await copyFile(new URL('dist/' + name, arena), 'dist/arena/' + name)
-}
-const html = await readFile('web/index.html', 'utf8')
-await writeFile('dist/index.html', html.replace('data-arena="false"', 'data-arena="true"'))

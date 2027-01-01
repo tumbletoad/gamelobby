@@ -1,0 +1,3329 @@
+// Drives the real interface, server and sandbox with two sample games.
+// node --import tsx tests/app/lobby.ts [--only=party,keys] [--late-inventory]
+// --late-inventory holds the first guest list until play. Requires modeInventory in the selection.
+import assert from 'node:assert/strict'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { once } from 'node:events'
+import { rmSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { constants } from 'node:os'
+import { join } from 'node:path'
+import { setImmediate as turn } from 'node:timers/promises'
+import type { Browser, BrowserContext, BrowserContextOptions, Locator, Page, WebSocketRoute } from 'playwright-core'
+import { WebSocket } from 'ws'
+import { stage } from '../../scripts/stage'
+import { definition, makeFixture } from '../packages/fixture'
+import { checkWebKitPointer } from '../play/pointer.ts'
+import { teamBar, watchInventory } from './mode-inventory'
+import { engine, launch } from './browser.mjs'
+
+await mkdir('.audit', { recursive: true })
+const out = await mkdtemp('.audit/app-check-')
+let browser: Browser
+/** Whether the scenario, or what comes before and after them all, went wrong. */
+let failed = false
+/** Why nothing new may start. */
+let halt = ''
+let signalled: NodeJS.Signals | undefined
+/** Every server that has not ended. */
+const servers = new Set<ChildProcess>()
+/** Every window that is not closed, also one that is still on its way. */
+const contexts = new Set<Promise<BrowserContext>>()
+
+for (const signal of ['SIGHUP', 'SIGINT', 'SIGTERM'] as const) process.on(signal, () => {
+  signalled ??= signal
+  halt ||= signal
+  // The scenario cannot go on without it. The clean-up below waits for the same close and tells if it failed.
+  void closeBrowser()?.catch(() => {})
+})
+/** Something failed that nobody waited for. */
+function stray(error: unknown) {
+  failed = true
+  halt ||= 'An error came that nobody waited for.'
+  console.error('ERROR', error)
+}
+process.on('uncaughtException', stray)
+process.on('unhandledRejection', stray)
+/** The clean-up below has begun to remove the files. */
+let removing = false
+// Only for an end that skips that clean-up. After it, nothing is left to do here.
+process.on('exit', () => {
+  for (const service of servers) service.kill('SIGKILL')
+  if (removing) return
+  try {
+    rmSync(out, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  } catch (error) {
+    console.error('ERROR', error)
+  }
+})
+
+/** Whatever starts something asks this first. */
+function proceed() {
+  if (halt) throw new Error('Stopped: ' + halt)
+  if (!browser.isConnected()) throw new Error('The browser is gone.')
+}
+async function within<T>(work: Promise<T>, what: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<never>((_, fail) => { timer = setTimeout(() => fail(new Error(what + ' took too long.')), 20_000) })
+  try {
+    return await Promise.race([work, late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+/** One part of a clean-up. If it fails, the other parts still get their turn, but nothing new starts. */
+async function attempt(what: string, work: () => Promise<unknown>) {
+  try {
+    await within(work(), what)
+  } catch (error) {
+    failed = true
+    halt ||= 'A clean-up failed.'
+    console.error('ERROR', what, error)
+  }
+}
+
+const endings = new WeakMap<object, Promise<void>>()
+/** Ends a window or a server once. Whoever asks again waits for the same end, also after it took too long. */
+function end(handle: object, work: () => Promise<void>) {
+  const ending = endings.get(handle) ?? work()
+  endings.set(handle, ending)
+  return ending
+}
+let closed: Promise<void> | undefined
+const closeBrowser = () => closed ??= browser?.close()
+
+/** Every window belongs to the scenario that opened it. */
+function newContext(options?: BrowserContextOptions) {
+  proceed()
+  const made = browser.newContext(options)
+  contexts.add(made)
+  return made
+}
+
+const stop = (service: ChildProcess) => end(service, async () => {
+  // Without a number it never started.
+  if (!servers.has(service) || !service.pid) return
+  const ended = once(service, 'exit')
+  service.kill()
+  await ended
+})
+
+/** Closes what a scenario opened. This also reaches a window that arrives meanwhile. */
+async function release() {
+  for (const made of contexts) await attempt('Closing a window', () => end(made, async () => {
+    // Whoever asked for a window that never came has heard why.
+    const context = await made.catch(() => null)
+    await context?.close()
+    contexts.delete(made)
+  }))
+  if (browser?.isConnected()) await attempt('Looking for other windows', async () => assert.equal(browser.contexts().length, 0, 'open them with newContext'))
+  for (const service of servers) await attempt('Stopping a server', () => stop(service))
+}
+
+async function prepare() {
+  const games = await Promise.all(['signal', 'orbit'].map(id => makeFixture(join(out, 'games', id), id)))
+  const orbit = join(out, 'games/orbit/game.json'), manifest = JSON.parse(await readFile(orbit, 'utf8'))
+  manifest.settings.push({ id: 'crew', label: 'Fill teams', kind: 'toggle', default: false },
+    { id: 'bots', label: 'Fill with bots up to', kind: 'number', default: 3, min: 0, max: 8, step: 1 })
+  manifest.maps[0].fill = 'bots'
+  Object.assign(manifest.maps[1], { minPlayers: 2, teamBalance: { target: 'equal', fill: 'crew' }, teamScoreLabel: 'Points' })
+  await writeFile(orbit, JSON.stringify(manifest))
+  await stage(join(out, 'dist'), games)
+  // A friend with fewer games.
+  await stage(join(out, 'other'), games.slice(0, 1))
+  // Three maps in the order a game may list them. Only the last one suits three players.
+  const trio = definition('trio'), relay = trio.maps[0]!
+  Object.assign(trio, { name: 'Trio', maps: [['pair', 'Pair', 2], ['square', 'Square', 4], ['circle', 'Circle', 3]].map(([id, name, size]) => ({ ...relay, id, name, minPlayers: size, maxPlayers: size })) })
+  // A map with fewer seats than the game can fill. On the last one the seats are not a number its setting can take.
+  const crew = definition('crew')
+  Object.assign(crew, { name: 'Crew', maps: [['wide', 'Wide', 8, 'bots'], ['cabin', 'Cabin', 6, 'bots'], ['raft', 'Raft', 6, 'pairs']].map(([id, name, size, fill]) => ({ ...relay, id, name, maxPlayers: size, fill })) })
+  crew.settings.push({ id: 'bots', label: 'Fill with bots up to', kind: 'number', default: 3, min: 0, max: 8, step: 1 },
+    { id: 'pairs', label: 'Fill by four up to', kind: 'number', default: 0, min: 0, max: 8, step: 4 })
+  await stage(join(out, 'caps'), [await makeFixture(join(out, 'games/crew'), crew)])
+  // Two games that share a mode, each with sides of its own, and a map that does not have it.
+  const [dash, loop] = ['dash', 'loop'].map((id, index) => {
+    const teams = (index ? ['Red', 'Blue'] : ['Sun', 'Moon']).map((name, n) => ({ id: name.toLowerCase(), name, color: n ? '#215898' : '#b41c14' }))
+    const made = definition(id), goal = { ...relay.settings[0]!, default: 2 } as typeof relay.settings[number]
+    made.settings.push({ id: 'pace', label: 'Pace', kind: 'number', default: 1, min: 1, max: 9, step: 1 })
+    const pairs = { id: 'pairs', name: 'Team taps', description: 'Tap for your side.', format: 'Two teams', teams, settings: [goal] }
+    return Object.assign(made, { name: index ? 'Loop' : 'Dash', maps: [{ ...relay, modeName: 'Tap race', modes: [pairs] }, ...index ? [] : made.maps.slice(1)] })
+  })
+  await stage(join(out, 'modes'), [await makeFixture(join(out, 'games/dash'), dash), await makeFixture(join(out, 'games/loop'), loop)])
+  // Numbers far from zero, and numbers written with an exponent.
+  trio.settings.push({ id: 'depth', label: 'Depth', kind: 'number', default: 1000000, min: 1000000, max: 1000000.01, step: 0.001 },
+    { id: 'grain', label: 'Grain', kind: 'number', default: 1e-7, min: 1e-7, max: 1e-6, step: 1e-7 })
+  await stage(join(out, 'sizes'), [games[0]!, await makeFixture(join(out, 'games/trio'), trio)])
+}
+
+/** Every scenario has a server of its own. A server runs one game less than it has processors, so scenarios that share one
+ *  can take each other's place. It sees the same few processors here on every computer. */
+async function serve(processors = 4, edition = 'dist') {
+  proceed()
+  const few = `import os from 'node:os'; import { syncBuiltinESMExports } from 'node:module'; os.availableParallelism = () => ${processors}; syncBuiltinESMExports()`
+  const service = spawn(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(few), join(out, edition, 'server.mjs')], {
+    env: { ...process.env, HOST: '127.0.0.1', PORT: '0' }, stdio: ['ignore', 'pipe', 'inherit']
+  })
+  servers.add(service)
+  const ended = once(service, 'exit').then(() => { servers.delete(service) })
+  const [line] = await within(Promise.race([once(service.stdout, 'data'), ended.then(() => { throw new Error('The server exited') })]), 'Starting a server')
+  proceed()
+  const base = String(line).trim().split(/\s+/).at(-1)!
+  const open = (name = '', url = base) => visit(name, url)
+  async function create(name: string, gameName = 'Signal') {
+    const page = await open(name)
+    await page.locator('.game', { hasText: gameName }).getByRole('button', { name: 'Create party' }).click()
+    await heading(page, 'Your party').waitFor()
+    return page
+  }
+  return { base, open, create, close: () => attempt('Stopping a server', () => stop(service)) }
+}
+type Host = Awaited<ReturnType<typeof serve>>
+
+const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name, exact: true })
+const heading = (page: Page, name: string | RegExp) => page.getByRole('heading', { name, exact: true })
+const game = (page: Page) => page.frameLocator('iframe')
+
+/** Whether someone who looks at the window sees it up to all four sides, wherever the page is scrolled. */
+const inView = (part: Locator) => part.evaluate(node => {
+  const { left, top, right, bottom, width, height } = node.getBoundingClientRect(), x = left + width / 2, y = top + height / 2
+  return width > 0 && height > 0 && [[x, top + 1], [x, bottom - 1], [left + 1, y], [right - 1, y]]
+    .every(([x, y]) => node.contains(document.elementFromPoint(x!, y!)))
+})
+/** Whether its words stay within it. */
+const fits = (part: Locator) => part.evaluate(node => {
+  const range = document.createRange()
+  range.selectNodeContents(node)
+  const text = range.getBoundingClientRect(), box = node.getBoundingClientRect()
+  return text.width > 0 && text.left >= box.left - 1 && text.right <= box.right + 1 && text.top >= box.top - 1 && text.bottom <= box.bottom + 1
+})
+
+async function visit(name: string, url: string) {
+  const context = await newContext({ viewport: { width: 1280, height: 800 } })
+  if (engine === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  const page = await context.newPage()
+  page.setDefaultTimeout(8000)
+  page.on('pageerror', error => { failed = true; console.error('FAIL ', name, error.message) })
+  await page.goto(url)
+  await page.locator('h1').waitFor()
+  if (name) await page.getByLabel('Your name').fill(name)
+  return page
+}
+/** What an input method does to a field, up to a step or up to its end. */
+const compose = (field: Locator, value: string, cursor: number, done: boolean) => field.evaluate((field: HTMLInputElement, [value, cursor, done]) => {
+  field.value = value
+  field.setSelectionRange(cursor, cursor)
+  field.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }))
+  if (done) field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+}, [value, cursor, done] as const)
+async function invite(host: Page, name: string) {
+  const link = await host.getByLabel('Invite link').inputValue()
+  const page = await visit(name, link)
+  await button(page, 'Join party').click()
+  await heading(page, /'s party$/).waitFor()
+  await host.locator('.board .name', { hasText: name }).waitFor()
+  return page
+}
+async function chooseMap(host: Page, name: string, index = 0) {
+  await button(host, /^Change (game or )?map$/).click()
+  await host.getByRole('dialog').locator('.choice', { hasText: name }).nth(index).click()
+  await button(host, 'Use this map').click()
+}
+/** Waits for the game to start. Without it, what the page says instead is the reason. */
+async function playing(page: Page) {
+  try {
+    await game(page).locator('body[data-started="true"]').waitFor({ timeout: 15_000 })
+  } catch (cause) {
+    const shown = await page.locator('h1, .notice, [role=alert], .loading > .step, .loading li').allInnerTexts()
+    throw new Error('The game did not start. The page says: ' + shown.join(' | ').replaceAll('\n', ' '), { cause })
+  }
+}
+
+// Safari on a Mac passes over buttons unless Option is held.
+const tabKey = engine === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab'
+
+/** Plays the part of someone who only has a keyboard. */
+function keyboard(page: Page) {
+  const press = async (...keys: string[]) => { for (const key of keys) await page.keyboard.press(key) }
+  /** The name of whatever has the focus. Empty when nothing has. */
+  const place = () => page.evaluate(() => {
+    const at = document.activeElement
+    if (!at || at === document.body) return ''
+    return (at.getAttribute('aria-label') || at.getAttribute('placeholder') || at.textContent || at.id).trim()
+  })
+  async function reach(name: string, key = tabKey) {
+    const passed: string[] = []
+    for (let i = 0; i < 60; i++) {
+      const at = await place()
+      if (at === name) return
+      passed.push(at)
+      await press(key)
+    }
+    assert.fail(`${key} never reached ${name}, only ${[...new Set(passed)].join(', ')}`)
+  }
+  /** The menu comes before the page and the bar before the game. Firefox does not come round again after the last control. */
+  const back = (name: string) => reach(name, tabKey.replace('Tab', 'Shift+Tab'))
+  return { page, press, place, reach, back }
+}
+
+/** A friend with other games is out of reach for the app, and one press away in a browser. */
+async function joinOtherBuild(base: string, friend: Host) {
+  const host = await friend.create('Morgan')
+  const theirs = host.url(), at = new URL(theirs).host
+  const context = await newContext()
+  // Stands in for the app's main process. It compares the real builds and never opens a real browser.
+  await context.exposeFunction('revisionAt', (origin: string) =>
+    fetch(origin + '/catalog.json').then(async answer => (await answer.json() as { revision: string }).revision, () => ''))
+  await context.addInitScript('globalThis.__name = value => value')
+  await context.addInitScript(() => {
+    const main = Object.assign(window as unknown as { revisionAt(origin: string): Promise<string> },
+      { opened: [] as string[], fails: false, same: false, hold: null as Promise<void> | null })
+    let offer = '', attempt = 0
+    Object.assign(window, { gamelobby: {
+      platform: 'win32', version: 'test', sharing: async () => ({ on: false, addresses: [], port: null, error: null }),
+      onSharing: () => () => {}, setTheme() {}, setPlaying() {}, copy: async () => {},
+      leaveHost: async () => { attempt++; offer = '' },
+      async resolveInvite(text: string) {
+        const mine = ++attempt
+        offer = ''
+        const [own, other] = await Promise.all([main.revisionAt(location.origin), main.revisionAt(new URL(text).origin)])
+        await main.hold
+        if (main.same) return { ok: true, socketUrl: location.origin.replace('http', 'ws') + '/ws', code: 'ABCDEFGH' }
+        if (!other || own === other) return { ok: false, reason: 'unreachable' }
+        if (mine === attempt) offer = text
+        return { ok: false, reason: 'version' }
+      },
+      async openInvite() {
+        const link = offer
+        await main.hold
+        if (!link || main.fails) return false
+        main.opened.push(link)
+        return true
+      }
+    } })
+  })
+  const app = await context.newPage()
+  app.setDefaultTimeout(8000)
+  app.on('pageerror', error => { failed = true; console.error('FAIL  builds', error.message) })
+  await app.goto(base)
+  const field = app.getByLabel('Join a friend'), offer = button(app, 'Open in browser'), notice = app.getByRole('alert')
+  const opened = () => app.evaluate('opened')
+  const join = async (link: string) => { await field.fill(link); await button(app, 'Join').click() }
+  await app.getByLabel('Your name').fill('Noor')
+  await join(theirs)
+  await notice.filter({ hasText: `Your friend has a different GameLobby build or game library. You can join this party in your browser, at ${at}.` }).waitFor()
+  assert.deepEqual(await opened(), [], 'nothing opens by itself')
+  await offer.focus()
+  await app.keyboard.press('Enter')
+  await app.waitForFunction('opened.length')
+  assert.deepEqual(await opened(), [theirs])
+  assert.equal(await offer.count(), 1, 'the browser may have been closed, so it can be opened again')
+
+  // Another link, even half typed, ends the offer for this one.
+  await field.press('x')
+  await notice.waitFor({ state: 'detached' })
+  await join('http://localhost:1/#join=ABCDEFGH')
+  await notice.filter({ hasText: 'No answer from localhost:1.' }).waitFor()
+  assert.equal(await offer.count(), 0)
+  // Also when the answer is still on its way, whatever it is. The app does not join a link that is no longer there.
+  const hold = () => app.evaluate('hold = new Promise(done => { go = done }); 0')
+  const release = async () => { await app.evaluate('hold = null; go()'); await app.waitForTimeout(300) }
+  for (const [link, same] of [[theirs, false], ['http://localhost:1/#join=ABCDEFGH', false], [theirs, true]] as const) {
+    await app.evaluate(`same = ${same}`)
+    await hold()
+    await join(link)
+    await app.locator('form button:disabled').waitFor()
+    await field.press('x')
+    await app.locator('form button:enabled').waitFor()
+    await release()
+    assert.deepEqual([await notice.count(), await app.locator('h1').innerText()], [0, 'Games'])
+    // Whoever goes to another page hears nothing about it there, nor back on this one.
+    await hold()
+    await join(link)
+    await app.locator('form button:disabled').waitFor()
+    await button(app, 'Settings').click()
+    await release()
+    assert.deepEqual([await notice.count(), await app.locator('h1').innerText()], [0, 'Settings'])
+    await button(app, 'Games').click()
+    assert.deepEqual([await notice.count(), await app.locator('h1').innerText()], [0, 'Games'])
+  }
+  await app.evaluate('same = false')
+  // Turning the offer down ends it, and so does another page.
+  for (const refuse of [() => button(app, 'Dismiss').click(), () => button(app, 'Settings').click()]) {
+    await join(theirs)
+    await offer.waitFor()
+    await refuse()
+    await offer.waitFor({ state: 'detached' })
+    assert.equal(await app.evaluate('gamelobby.openInvite()'), false)
+  }
+  await button(app, 'Games').click()
+
+  // No browser comes. The link is selected, ready to copy.
+  await app.evaluate('fails = true')
+  await join(theirs)
+  await offer.waitFor()
+  await hold()
+  await offer.click()
+  await button(app, 'Dismiss').click()
+  await release()
+  assert.equal(await notice.count(), 0, 'a late failure does not bring the notice back')
+  await join(theirs)
+  await offer.click()
+  await notice.filter({ hasText: 'No browser opened. Copy the link and open it in one yourself.' }).waitFor()
+  assert.equal(await offer.count(), 0)
+  assert.equal(await app.evaluate("(({ id, value, selectionStart, selectionEnd }) => id === 'invitation' && value.slice(selectionStart, selectionEnd))(document.activeElement)"), theirs)
+  await field.press('x')
+  await notice.waitFor({ state: 'detached' })
+
+  // An ordinary browser plays with the host's own files.
+  const guest = await visit('Noor', (await opened() as string[])[0]!)
+  await button(guest, 'Join party').click()
+  await heading(guest, "Morgan's party").waitFor()
+  await host.locator('.board .name', { hasText: 'Noor' }).waitFor()
+  await button(host, 'Launch').click()
+  await Promise.all([playing(host), playing(guest)])
+}
+
+const scenarios: Record<string, (host: Host) => Promise<void>> = {
+  async party({ create }) {
+    const host = await create('Morgan')
+    await button(host, 'Copy link').click()
+    await button(host, 'Copied').waitFor()
+    if (engine === 'chromium') assert.equal(await host.evaluate(() => navigator.clipboard.readText()), await host.getByLabel('Invite link').inputValue())
+    const guest = await invite(host, 'River')
+
+    const target = host.getByRole('spinbutton', { name: 'Target' })
+    await target.fill('99')
+    await target.press('Enter')
+    await guest.locator('.setting', { hasText: 'Target' }).getByText('8', { exact: true }).waitFor()
+    await target.press('ArrowDown')
+    await guest.locator('.setting', { hasText: 'Target' }).getByText('7', { exact: true }).waitFor()
+    await target.fill('4')
+    await target.press('ArrowUp')
+    await guest.locator('.setting', { hasText: 'Target' }).getByText('5', { exact: true }).waitFor()
+    await target.fill('2')
+    await target.press('Tab')
+    await guest.locator('.setting', { hasText: 'Target' }).getByText('2', { exact: true }).waitFor()
+    assert.equal(await guest.getByRole('spinbutton', { name: 'Target' }).count(), 0, 'a guest cannot edit the rules')
+    assert.equal(await button(guest, 'Launch').count(), 0)
+
+    await button(host, 'Launch').click()
+    await Promise.all([playing(host), playing(guest)])
+    assert.equal(await game(guest).locator('body').getAttribute('data-rules'), '{"goal":2}')
+    await game(guest).getByText('Tap').click()
+    await host.locator('.tally', { hasText: 'River' }).getByText('1').waitFor()
+    await game(guest).getByText('Tap').click()
+    await heading(guest, 'You win').waitFor()
+    await heading(host, 'River wins').waitFor()
+    assert.deepEqual(await host.locator('.scores tbody tr').first().locator('th, td').allTextContents(), ['River', '2', '2'])
+    // This game reports nothing about whoever lost. That is no zero.
+    const taps = host.getByRole('row', { name: /Morgan/ }).getByRole('cell', { name: 'Not reported', exact: true })
+    assert.equal(await taps.count(), 1)
+    assert.deepEqual(await taps.locator('span').evaluateAll(parts => parts.map(part => [part.ariaHidden, part.getBoundingClientRect().width > 2])), [['true', true], [null, false]])
+    // Each device keeps its own result, and nothing about anyone else.
+    const rows = (page: Page) => page.locator('.rounds li')
+    for (const [page, outcome, score] of [[host, 'Lost', '0'], [guest, 'Won', '2']] as const) {
+      await button(page, 'History').click()
+      await rows(page).filter({ hasText: outcome }).filter({ hasText: 'Relay' }).filter({ hasText: 'Score ' + score }).waitFor()
+      const stored = await page.evaluate(() => Object.entries(localStorage).find(([key]) => key.startsWith('gamelobby.round.'))![1] as string)
+      assert.deepEqual(Object.keys(JSON.parse(stored)).sort(), ['at', 'game', 'map', 'outcome', 'score', 'stats'])
+      assert.doesNotMatch(stored, /Morgan|River|join|http/)
+      await page.locator('.rail .party').click()
+    }
+    await button(host, 'Rematch').click()
+    await Promise.all([playing(host), playing(guest)])
+    await host.getByRole('timer').getByText('0:02').waitFor()
+    await button(host, 'End match').click()
+    await button(host, 'End for everyone?').click()
+    await heading(guest, "Morgan's party").waitFor()
+    await button(guest, 'Settings').click()
+    await button(host, 'History').click()
+    assert.equal(await rows(host).count(), 1, 'a round that was cut short does not count')
+    await button(host, 'Clear history').click()
+    await button(host, 'Clear all?').click()
+    await rows(host).waitFor({ state: 'detached' })
+    assert.equal(await host.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('gamelobby.round.')).length), 0)
+    const files = guest.getByRole('region', { name: 'Downloads' })
+    await files.getByText(/MB$/).waitFor()
+    await button(guest, 'Clear game files').click()
+    await button(guest, 'Clear all?').click()
+    await files.getByText('None', { exact: true }).waitFor()
+    assert.equal(await guest.locator('iframe').count(), 0)
+  },
+
+  /** The first guest lookup must not decide readiness for the next game on a map with the same ID. */
+  async modeInventory() {
+    const { open, close } = await serve(4, 'modes')
+    const links: ReturnType<typeof watchInventory>[] = []
+    let resume!: () => void, alarm: NodeJS.Timeout | undefined, expired = false
+    const gate = new Promise<void>(done => { resume = done })
+    try {
+      const catalog = JSON.parse(await readFile(join(out, 'modes/catalog.json'), 'utf8'))
+      const host = await open('Morgan')
+      const owner = watchInventory(host, catalog)
+      links.push(owner)
+      await host.locator('.game', { hasText: 'Dash' }).getByRole('button', { name: 'Create party' }).click()
+      await host.locator('#party-mode').selectOption('pairs')
+      await host.locator('.stage .facts').getByText('Team taps', { exact: true }).waitFor()
+      const guest = await open('River', await host.getByLabel('Invite link').inputValue())
+      const friend = watchInventory(guest, catalog)
+      links.push(friend)
+      const pages = [host, guest]
+      for (const page of pages) await page.setViewportSize({ width: 992, height: 640 })
+
+      // Only a supervised run races the five-second inventory timeout.
+      console.log('Guest inventory', lateInventory ? 'late Dash reply' : 'completed lobby read')
+      if (lateInventory) await guest.route(friend.dash, async route => {
+        alarm = setTimeout(() => { expired = true; resume() }, 3000)
+        await gate
+        await route.continue()
+      }, { times: 1 })
+      const [first] = await Promise.all([guest.waitForRequest(friend.dash), button(guest, 'Join party').click()])
+      const download = guest.locator('.stage .ahead button')
+      if (!lateInventory) {
+        await within(friend.completed(first, 'Dash', 'lobby'), 'Dash inventory')
+        await download.waitFor()
+      }
+      await host.locator('.board .name', { hasText: 'River' }).waitFor()
+      const [second] = await Promise.all([guest.waitForRequest(friend.loop), chooseMap(host, 'Relay', 1)])
+      await within(friend.completed(second, 'Loop', 'lobby'), 'Loop inventory')
+      for (const page of pages) {
+        await page.locator('.stage .tag', { hasText: /^Loop$/ }).waitFor({ state: 'attached' })
+        await page.locator('.stage .facts').getByText('Team taps', { exact: true }).waitFor()
+      }
+      await download.waitFor()
+      for (const link of links) link.selected()
+      assert.equal(owner.files.length + friend.files.length, 0)
+      await button(host, 'Launch').click()
+      await Promise.all(pages.map(playing))
+      clearTimeout(alarm)
+      resume()
+      assert.ok(!expired, 'guest list released before play, late reply unproven')
+      if (lateInventory) await within(friend.completed(first, 'Dash', 'playing'), 'Late Dash inventory')
+
+      for (const page of pages) {
+        assert.deepEqual(await game(page).locator('body').evaluate(({ dataset }) =>
+          [dataset.game, dataset.map, dataset.mode, dataset.rules]), ['loop', 'relay', 'pairs', '{"goal":2}'])
+        await teamBar(page, [0, 0])
+      }
+      const { team } = friend.playing()
+      assert.ok(team === 'red' || team === 'blue')
+      assert.equal(owner.playing().team, team === 'red' ? 'blue' : 'red')
+      const tap = game(guest).getByText('Tap')
+      await tap.click()
+      const points = team === 'red' ? [1, 0] : [0, 1]
+      for (const page of pages) await teamBar(page, points)
+      for (const link of links) {
+        const { scores } = link.playing()
+        assert.deepEqual([scores.red ?? 0, scores.blue ?? 0], points)
+      }
+
+      // Both lists feed the download button. It is also absent while the lookup is pending.
+      const returns = pages.flatMap(page => ['/cores.json', friend.loop].map(async path => {
+        const response = await page.waitForResponse(new URL(path, page.url()).href)
+        assert.ok(response.ok())
+        assert.equal(await within(response.finished(), 'Returned inventory'), null)
+      }))
+      await Promise.all([...returns, tap.click()])
+      for (const page of pages) {
+        await heading(page, team === 'red' ? 'Red wins' : 'Blue wins').waitFor()
+        await page.locator('.board header').getByText('Relay, Team taps', { exact: true }).waitFor()
+        await page.locator('.stage .tag', { hasText: /^Loop$/ }).waitFor({ state: 'attached' })
+        await page.locator('iframe').waitFor({ state: 'detached' })
+        assert.equal(await page.locator('.launch .missing').textContent(), '')
+        await within(page.evaluate(() => new Promise<void>(done =>
+          requestAnimationFrame(() => requestAnimationFrame(() => done())))), 'Returned inventory paint')
+        assert.equal(await page.locator('.stage .ahead button').count(), 0, 'Loop is still downloaded')
+      }
+      for (const link of links) {
+        link.selected()
+        await link.verify()
+      }
+    } catch (error) {
+      for (const link of links) console.error('List timing', [...link.lists.values()])
+      throw error
+    } finally {
+      clearTimeout(alarm)
+      resume()
+      await close()
+    }
+  },
+
+  /** What the host asks for goes along to other maps and games, and everyone sees what is played and with whom. */
+  async modes() {
+    const { create, close } = await serve(4, 'modes')
+    try {
+      const host = await create('Morgan', 'Dash'), guest = await invite(host, 'River'), third = await invite(host, 'Kit')
+      const both = [host, guest], everyone = [host, guest, third]
+      const asked = everyone.map(page => {
+        const files: string[] = []
+        page.on('request', request => { if (new URL(request.url()).pathname.startsWith('/files/')) files.push(request.url()) })
+        return files
+      })
+      const facts = (page: Page, ...items: string[]) => page.waitForFunction(items =>
+        [...document.querySelectorAll('.stage .facts span')].map(node => node.textContent).join('|').startsWith(items.join('|')), items)
+      const travels = (page: Page) => page.getByRole('region', { name: 'Every game', exact: true })
+      const mode = host.getByLabel('Mode', { exact: true }), teams = host.getByLabel('Teams', { exact: true })
+      const team = (page: Page, side: string) => page.locator('.sides > div', { has: page.locator('h3 span').getByText(side, { exact: true }) })
+
+      for (const page of both) {
+        await facts(page, 'Tap race', 'Individual')
+        await travels(page).getByText('The default on Relay is Tap race.', { exact: true }).waitFor()
+      }
+      await travels(guest).getByText('Map default', { exact: true }).waitFor()
+      assert.equal(await travels(guest).getByRole('combobox').count(), 0, 'a guest reads what the host chose')
+
+      // The way to the mode starts at the map, also from the other tab, without a mouse and in a narrow window.
+      assert.equal(await button(guest, 'Change mode').count(), 0)
+      await host.setViewportSize({ width: 390, height: 844 })
+      await host.getByRole('radio', { name: 'You' }).check()
+      await button(host, 'Change mode').press('Enter')
+      await host.locator('#party-mode:focus').waitFor()
+      assert.ok(await inView(mode), 'the mode is in view')
+      await host.setViewportSize({ width: 1280, height: 800 })
+
+      // An edit for the other rules that is still on its way does not show among the new ones.
+      const target = host.getByRole('spinbutton', { name: 'Target' })
+      await target.fill('5')
+      await target.press('Enter')
+      await mode.selectOption({ label: 'Team taps' })
+      for (const page of everyone) await facts(page, 'Team taps', 'Two teams')
+      assert.equal(await target.inputValue(), '2')
+      // Neither does a number that was still being typed when they changed. The change comes from elsewhere, so the field keeps the focus.
+      await mode.evaluate((node: HTMLSelectElement) => {
+        const field = document.querySelector<HTMLInputElement>('#map-goal')!
+        field.focus()
+        field.value = '7'
+        field.dispatchEvent(new InputEvent('input', { bubbles: true }))
+        node.value = ''
+        node.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      for (const page of everyone) await facts(page, 'Tap race', 'Individual')
+      assert.equal(await target.inputValue(), '3')
+      await mode.selectOption({ label: 'Team taps' })
+      for (const page of everyone) await facts(page, 'Team taps', 'Two teams')
+      assert.equal(await target.inputValue(), '2')
+      await guest.locator('.setting', { hasText: 'Target' }).getByText('2', { exact: true }).waitFor()
+      await travels(guest).getByText('Team taps', { exact: true }).waitFor()
+
+      // Two friends on one side stay there in another game, also after a map without that mode.
+      await teams.selectOption({ label: 'Keep the same' })
+      const side = await team(guest, 'Sun').getByText('River').count() ? 'Sun' : 'Moon', other = side === 'Sun' ? 'Moon' : 'Sun'
+      if (await team(host, side).getByText('Morgan').count()) await button(guest, `Join ${other}`).click()
+      const [own, across] = await team(host, 'Sun').getByText('Morgan').count() ? ['Sun', 'Moon'] as const : ['Moon', 'Sun'] as const
+      await team(host, across).getByText('River').waitFor()
+      if (await team(third, own).getByText('Kit').count()) await button(third, `Join ${across}`).click()
+      await team(host, across).getByText('Kit').waitFor()
+
+      // The list of maps already tells what each of them would play.
+      await button(host, 'Change game or map').click()
+      const list = host.getByRole('dialog')
+      assert.deepEqual(await list.locator('.choice').evaluateAll(rows => rows.map(row => row.querySelector('span')!.textContent)), ['Team taps', 'Pairs', 'Team taps'])
+      await list.locator('.choice', { hasText: 'Double' }).click()
+      await list.getByText('No Team taps on Double. It plays its default.', { exact: true }).waitFor()
+      // Whoever is down at their own settings in a small window sees it too.
+      const instead = (page: Page) => page.locator('.launch').getByText('No Team taps on Double. It plays its default.', { exact: true })
+      const you = guest.getByRole('radio', { name: 'You' })
+      await you.check()
+      await button(host, 'Use this map').click()
+      for (const page of everyone) await instead(page).waitFor()
+      for (const size of [{ width: 390, height: 844 }, { width: 640, height: 400 }]) {
+        await guest.setViewportSize(size)
+        await guest.locator('.setup').evaluate(node => node.scrollIntoView())
+        assert.ok(await inView(instead(guest)), `a guest sees which mode is missing at ${size.width} x ${size.height}`)
+      }
+      assert.ok(await you.isChecked())
+      assert.equal(await mode.locator(':checked').textContent(), 'Team taps', 'the wish stays')
+      // So does a host who asks for it from down there.
+      await host.setViewportSize({ width: 390, height: 844 })
+      await mode.selectOption({ label: 'Map default' })
+      for (const page of everyone) await instead(page).waitFor({ state: 'detached' })
+      await button(host, 'Change mode').click()
+      await host.locator('#party-mode:focus').waitFor()
+      await mode.selectOption({ label: 'Team taps' })
+      await instead(host).waitFor()
+      assert.ok(await inView(mode) && await inView(instead(host)), 'the choice and what comes of it are in view together')
+      await host.setViewportSize({ width: 1280, height: 800 })
+
+      // A number that was still being typed for one game does not reach a setting of the same name in the next.
+      const pace = host.getByRole('spinbutton', { name: 'Pace' })
+      await pace.evaluate((field: HTMLInputElement) => {
+        field.value = '7'
+        field.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      })
+      await chooseMap(host, 'Relay', 1)
+      await facts(host, 'Team taps', 'Two teams')
+      assert.equal(await pace.inputValue(), '1')
+      // A small window shows the mode and all three buttons in full, with room for a scroll bar, which a test browser hides.
+      const change = button(host, 'Change game or map'), choose = button(host, 'Change mode'), ahead = button(host, /^Download now · .+ MB$/)
+      await ahead.waitFor()
+      assert.equal(await ahead.getAttribute('aria-label'), await ahead.textContent(), 'it is called what it says')
+      const bars = await Promise.all(both.map(page => page.addStyleTag({ content: '.scroll { padding-right: 15px }' })))
+      for (const size of [{ width: 640, height: 400 }, { width: 861, height: 700 }, { width: 861, height: 400 }]) {
+        for (const page of both) {
+          await page.setViewportSize(size)
+          await facts(page, 'Team taps', 'Two teams')
+          await page.locator('.stage').evaluate(node => node.scrollIntoView())
+          const named = page.locator('.stage .facts span').first()
+          assert.ok(await inView(named) && await fits(named), `the mode is whole at ${size.width} x ${size.height}`)
+        }
+        for (const action of [change, choose, ahead]) {
+          assert.ok(await inView(action) && await fits(action), `${await action.textContent()} is whole at ${size.width} x ${size.height}`)
+        }
+      }
+      // Each of them works in the narrowest.
+      await change.click()
+      await list.waitFor()
+      await host.keyboard.press('Escape')
+      await list.waitFor({ state: 'detached' })
+      await choose.click()
+      await host.locator('#party-mode:focus').waitFor()
+      await ahead.click()
+      await host.locator('.ahead').waitFor({ state: 'detached' })
+      for (const bar of bars) await bar.evaluate((node: Element) => node.remove())
+      for (const page of both) await page.setViewportSize({ width: 1280, height: 800 })
+      const [near, far] = own === 'Sun' ? ['Red', 'Blue'] : ['Blue', 'Red']
+      for (const page of everyone) {
+        await facts(page, 'Team taps', 'Two teams')
+        await team(page, near!).getByText('Morgan').waitFor()
+        for (const name of ['River', 'Kit']) await team(page, far!).getByText(name).waitFor()
+      }
+
+      // Teams that are drawn at launch have no sides before it, and everyone hears why.
+      await teams.selectOption({ label: 'Shuffle each match' })
+      await host.getByText('Ready to launch. Teams are shuffled at launch.', { exact: true }).waitFor()
+      for (const page of [guest, third]) await page.getByText('Waiting for Morgan to launch. Teams are shuffled at launch.', { exact: true }).waitFor()
+      for (const page of everyone) assert.equal(await page.locator('.sides h3').count(), 0)
+      await button(host, 'Launch').click()
+      await Promise.all(everyone.map(playing))
+      const received = () => Promise.all(everyone.map(page => game(page).locator('body').evaluate(({ dataset }) => [dataset.mode, dataset.rules])))
+      assert.deepEqual(await received(), everyone.map(() => ['pairs', '{"goal":2}']))
+      const tap = game(guest).getByText('Tap')
+      await tap.click()
+      await game(guest).locator('body[data-score="1"]').waitFor()
+      await tap.click()
+      await heading(host, /^(Red|Blue) wins$/).waitFor()
+      await host.locator('.board header').getByText('Relay, Team taps', { exact: true }).waitFor()
+      const sizes = await host.locator('.scores tbody').evaluateAll(sides => sides.map(side => side.querySelectorAll('tr:not(.team)').length).sort())
+      assert.deepEqual(sizes, [1, 2])
+      await button(guest, 'History').click()
+      await guest.locator('.rounds li').getByText('Team taps, Loop', { exact: true }).waitFor()
+      await guest.locator('.rail .party').click()
+
+      await button(host, 'Rematch').waitFor()
+      // The other way to play is in the same files, so neither the change nor the launch fetches any.
+      const cold = asked.map(files => files.length)
+      assert.ok(cold.every(count => count > 0), `everyone fetched the game: ${cold}`)
+      await travels(host).getByRole('button', { name: 'Restore defaults' }).click()
+      for (const page of everyone) await facts(page, 'Tap race', 'Individual')
+      // Each of them has an answer of its own.
+      await travels(third).getByText('Map default', { exact: true }).waitFor()
+      await travels(third).getByText('Reset on each map', { exact: true }).waitFor()
+      await host.waitForFunction(() => ['mode', 'teams'].map(id => document.querySelector<HTMLSelectElement>('#party-' + id)!.value).join() === ',default')
+      await button(host, 'Launch').click()
+      await Promise.all(everyone.map(playing))
+      assert.deepEqual(await received(), everyone.map(() => [undefined, '{"goal":3}']), 'the rules of the default are back')
+      assert.deepEqual(asked.map(files => files.length), cold, 'nothing is fetched again')
+    } finally {
+      await close()
+    }
+  },
+
+  /** In a very low window a page and its launch bar scroll as one. Every page still starts at its top, with all tabs within reach. */
+  async low() {
+    const { create, close } = await serve(4, 'modes')
+    try {
+      const host = await create('Morgan', 'Dash'), guest = await invite(host, 'River')
+      /** How far the window, the content and the page are scrolled, across and down. */
+      const moved = () => host.evaluate(() => [document.documentElement, ...document.querySelectorAll('.content, .scroll')].flatMap(node => [node.scrollLeft, node.scrollTop]))
+      const still = [0, 0, 0, 0, 0, 0]
+      const { reach, back } = keyboard(host)
+      /**
+       * Where the title of this page is, or else whatever has the keyboard, what is in front of its four sides, and how far everything is scrolled. A failure says it.
+       * Safari scrolls to what has the keyboard only after the key, and the title of a new page has been out of sight there for a reason still unknown.
+       * So Safari gets half a second to come to rest, and tells each change on the way with its time. What is wrong then still fails below. Other browsers have to be right at once.
+       */
+      async function rest(title = ''): Promise<string> {
+        const quiet = engine !== 'webkit' ? 0 : title ? 500 : 60
+        const changes = await host.evaluate(async ([title, quiet]) => {
+          const changes: { ms: number; seen: string }[] = [], begin = performance.now()
+          let now = begin, since = begin
+          do {
+            const node = (title && document.querySelector(title)) || document.activeElement || document.body
+            const { left, top, right, bottom } = node.getBoundingClientRect(), x = (left + right) / 2, y = (top + bottom) / 2
+            const seen = JSON.stringify({
+              node: node.id || node.textContent?.slice(0, 30) || node.tagName,
+              box: [left, top, right, bottom].map(side => Math.round(side * 10) / 10),
+              front: [[x, top + 1], [x, bottom - 1], [left + 1, y], [right - 1, y]].map(([x, y]) => {
+                const at = document.elementFromPoint(x!, y!)
+                return !at ? 'nothing' : node.contains(at) ? 'itself' : `${at.tagName} ${at.getAttribute('class')}`
+              }),
+              scrolled: [document.documentElement, ...document.querySelectorAll('.content, .scroll')].map(part => [part.scrollLeft, part.scrollTop, part.clientWidth, part.clientHeight, part.scrollHeight])
+            })
+            if (seen !== changes.at(-1)?.seen) {
+              since = now
+              changes.push({ ms: Math.round(now - begin), seen })
+            }
+            if (!quiet) break
+            await new Promise(requestAnimationFrame)
+            now = performance.now()
+          } while (now - since < quiet && now - begin < 1000)
+          return changes
+        }, [title, quiet] as const)
+        const story = changes.map(({ ms, seen }) => `${ms} ms ${seen}`).join(', then ')
+        assert.ok(changes.at(-1)!.ms <= 500, `it comes to rest within half a second, ${story}`)
+        if (title && changes.length > 1) console.log(`NOTE  low, ${title} moved by itself: ${story}`)
+        return story
+      }
+      /** Everything Tab stops at, in the order of the page. What names itself by an id is a setting. */
+      const stops = ['Games', 'Party2', 'History', 'Settings', 'Change game or map', 'Change mode', 'Download now', 'Remove River', 'Invite link', 'Copy link',
+        'Match', 'party-mode', 'party-teams', 'map-goal', 'game-practice', 'game-pace', 'Invite', 'Leave', 'Launch']
+      const forward = tabKey, backward = tabKey.replace('Tab', 'Shift+Tab')
+      /** One press further. Whatever has the keyboard then is in view, and is named. The body has no name. */
+      async function step(key: string, width: number, again = false): Promise<string> {
+        await host.keyboard.press(key)
+        const story = await rest()
+        const at = await host.evaluate(() => {
+          const node = document.activeElement
+          if (!node || node === document.body) return { name: '', scrolls: false, text: false, sides: true, cut: 0 }
+          const box = node.getBoundingClientRect(), frame = node.closest('.rail, .content') ?? document.body
+          // Without its border and scroll bar. The line around the focus takes 4 px more on both sides.
+          const left = frame.getBoundingClientRect().left + frame.clientLeft, top = frame.getBoundingClientRect().top + frame.clientTop
+          return {
+            name: (node.getAttribute('aria-label') || node.id || (node.closest('label') ?? node).textContent || node.tagName).replace(/ · .*/, ''),
+            scrolls: node === frame, text: node.matches('input.field'),
+            sides: box.width > 2 && box.height > 2 && box.left - 4 >= left && box.right + 4 <= left + frame.clientWidth,
+            cut: Math.max(top - box.top, box.bottom - top - frame.clientHeight)
+          }
+        })
+        // Some browsers also stop at what scrolls.
+        if (at.scrolls && !again) return step(key, width, true)
+        // On the way back a browser may bring the words of a text field into view without its edge.
+        assert.ok(at.sides && at.cut <= (at.text && key === backward ? 8 : 1), `${at.name} is in view after ${key} at ${width} x 240, ${at.cut} px cut off, ${story}`)
+        const [windowLeft, windowTop, contentLeft] = await moved()
+        assert.deepEqual([windowLeft, windowTop, contentLeft], [0, 0, 0], `only the page moves, and only down, for ${at.name} at ${width} x 240`)
+        return at.name
+      }
+      assert.deepEqual(await host.locator('.rail button span, .rail b').allTextContents(), ['Games', 'Party', '2', 'History', 'Settings'])
+      assert.equal(await host.locator('.rail [aria-current] > span').textContent(), 'Party')
+      // The tabs stand below the page at 320 and 520, and beside it at 640 and 861.
+      for (const width of [640, 320, 520, 861]) {
+        await host.setViewportSize({ width, height: 240 })
+        for (const part of await host.locator('.rail button, .rail button span, .rail b').all()) assert.ok(await inView(part), `the rail shows all of ${await part.textContent()} at ${width} x 240 before anything scrolls`)
+        const mark = await host.locator('.rail [aria-current]').evaluate(node => {
+          const { width, height } = getComputedStyle(node, '::before')
+          return [parseFloat(width), parseFloat(height)]
+        })
+        assert.ok(mark.every(side => side >= 3), `the tab of this page is marked at ${width} x 240, ${mark}`)
+      }
+      for (const width of [640, 320, 520, 861]) {
+        await host.setViewportSize({ width, height: 240 })
+        for (const way of ['click', 'Enter']) for (const [tab, title] of [['settings', 'Settings'], ['history', 'History'], ['games', 'Games'], ['party', 'Your party']] as const) {
+          const what = `${title} by ${way} at ${width} x 240`, item = host.locator('.rail .' + tab)
+          if (way === 'Enter') {
+            // From one tab to the next with the keyboard alone. Some browsers left it at the title after a click, right behind the tabs.
+            if (tab === 'settings') await back('Party2')
+            await (tab === 'settings' || tab === 'party' ? reach : back)(tab === 'party' ? 'Party2' : title)
+            const story = await rest()
+            assert.ok(await item.evaluate(node => node === document.activeElement) && await inView(item), `the tab with the keyboard is in view for ${what}, ${story}`)
+          }
+          // The page before it is scrolled to its end, and has come to rest there. Only the empty history, before Games, is too short for that.
+          await host.mouse.move(width / 2, 130)
+          await host.mouse.wheel(0, 5000)
+          await host.waitForFunction(short => {
+            const { scrollTop, clientHeight, scrollHeight } = document.querySelector('.content')!
+            return (short || scrollTop > 100) && scrollTop + clientHeight >= scrollHeight - 1
+          }, tab === 'games')
+          if (way === 'click') await item.click()
+          else await host.keyboard.press('Enter')
+          const top = host.locator('h1', { hasText: title })
+          await top.waitFor()
+          const story = await rest('h1')
+          assert.deepEqual(await moved(), still, `${what} starts at its top, ${story}`)
+          assert.ok(await inView(top), `${what} shows its title, ${story}`)
+        }
+        // From the first tab to Launch and back, every stop in its order. Nothing is skipped, holds the keyboard or loses it to the body on the way.
+        await host.locator('.stage .ahead button').waitFor()
+        assert.equal(await step(backward, width), 'Games', `the keyboard starts at the first tab at ${width} x 240`)
+        for (const name of stops.slice(1)) assert.equal(await step(forward, width), name, `${forward} goes on to ${name} at ${width} x 240`)
+        assert.ok(await inView(button(host, 'Launch')), `nothing covers Launch at ${width} x 240`)
+        for (const name of stops.slice(0, -1).reverse()) assert.equal(await step(backward, width), name, `${backward} goes back to ${name} at ${width} x 240`)
+        // Past either end the keyboard may be at the body once, and then comes in at the other end. Firefox keeps it outside the page.
+        if (engine !== 'firefox') for (const [key, name] of [[backward, 'Launch'], [forward, 'Games']] as const) {
+          assert.equal(await step(key, width) || await step(key, width), name, `${key} past the end comes in at ${name} at ${width} x 240`)
+        }
+        // A shortcut to a control further down moves only the page.
+        for (const [name, control] of [['Change mode', host.locator('#party-mode')], ['Invite', host.locator('.invite .copy')]] as const) {
+          await reach(name)
+          await host.keyboard.press('Enter')
+          await control.and(host.locator(':focus')).waitFor()
+          const story = await rest()
+          assert.ok(await inView(control), `${name} shows its control at ${width} x 240, ${story}`)
+          assert.deepEqual((await moved()).slice(0, 2), [0, 0], `${name} leaves the window where it is at ${width} x 240`)
+        }
+      }
+
+      // So does the party after a round that began at the end of the page.
+      await button(host, 'Launch').press('Enter')
+      await Promise.all([playing(host), playing(guest)])
+      const tap = game(guest).getByText('Tap')
+      for (let i = 1; i <= 3; i++) {
+        await tap.click()
+        if (i < 3) await game(guest).locator(`body[data-score="${i}"]`).waitFor()
+      }
+      await button(host, 'Rematch').waitFor()
+      const start = await rest('.board h2')
+      assert.deepEqual(await moved(), still, `a result starts at its top, ${start}`)
+      assert.equal(await host.evaluate(() => document.activeElement?.textContent), 'Your party', 'and at its title for the keyboard')
+
+      // A result has its headings, and says what it is of as soon as the card above it no longer does.
+      const result = host.getByRole('region', { name: 'Last round', exact: true }), of = result.getByText('Relay, Tap race', { exact: true })
+      const mode = host.getByLabel('Mode', { exact: true }), headings = result.getByRole('columnheader')
+      async function shows(named: boolean, what: string, full = false) {
+        // Back at the top, the way someone gets there.
+        await host.locator('.rail .history').click()
+        await host.locator('h1', { hasText: 'History' }).waitFor()
+        await host.locator('.rail .party').click()
+        await result.waitFor()
+        if (full) await button(host, /^Download now · .+ MB$/).waitFor()
+        let story = await rest('.board h2')
+        assert.deepEqual(await moved(), still, `the party starts at its top ${what}, ${story}`)
+        assert.deepEqual(await headings.allTextContents(), ['Player', 'Taps', 'Score'])
+        for (const part of [result.getByRole('heading', { name: 'River wins', exact: true }), ...await headings.all(), ...named ? [of] : []]) {
+          assert.ok(await inView(part) && await fits(part), `${await part.textContent()} shows ${what}, ${story}`)
+        }
+        assert.equal(await of.isVisible(), named, `the map and the mode of the result ${what}`)
+        assert.ok(await inView(host.locator('.launch .primary')), `the main button shows ${what}, ${story}`)
+        const first = result.locator('tbody tr').first()
+        if (full && host.viewportSize()!.width === 640) {
+          // Three buttons take a second line beside the picture of the map that was just picked. The first player is half a turn of the wheel away at most.
+          assert.ok(await inView(host.locator('.stage .art')), `the new map keeps its picture ${what}, ${story}`)
+          await host.mouse.move(320, 150)
+          await host.mouse.wheel(0, 60)
+          await host.waitForFunction(() => document.querySelector('.scroll')!.scrollTop >= 59)
+        }
+        story = await rest('.board h2')
+        assert.ok(await inView(first), `the first player shows ${what}, ${story}`)
+      }
+      for (const size of [{ width: 640, height: 360 }, { width: 861, height: 400 }]) {
+        const at = `at ${size.width} x ${size.height}`
+        await host.setViewportSize(size)
+        await shows(false, 'right after the round ' + at)
+        await mode.selectOption({ label: 'Team taps' })
+        await button(host, 'Launch').waitFor()
+        await shows(true, 'with another mode ' + at)
+        await mode.selectOption({ label: 'Map default' })
+        await button(host, 'Rematch').waitFor()
+        // Only the game differs. It is still to be downloaded, so its card has the most buttons.
+        await chooseMap(host, 'Relay', 1)
+        await button(host, 'Launch').waitFor()
+        await shows(true, 'with another game ' + at, true)
+        await chooseMap(host, 'Relay')
+        await button(host, 'Rematch').waitFor()
+      }
+    } finally {
+      await close()
+    }
+  },
+
+  /** A computer with two processors has room for one game. The next party hears why it has to wait, and can start after that. */
+  async crowded() {
+    const { create, close } = await serve(2)
+    try {
+      const first = await create('Ilse'), second = await create('Joost')
+      await button(first, 'Launch').click()
+      await playing(first)
+      await button(second, 'Launch').click()
+      await second.getByText('The host is running too many games. Try again after a round ends.').waitFor()
+      await heading(second, 'Your party').waitFor()
+      assert.equal(await first.locator('iframe').count(), 1, 'the running game goes on')
+      await button(first, 'End match').click()
+      await button(first, 'End for everyone?').click()
+      await heading(first, 'Your party').waitFor()
+      await button(second, 'Launch').click()
+      await playing(second)
+      assert.equal(await second.getByText('running too many games').count(), 0)
+    } finally {
+      await close()
+    }
+  },
+
+  /** The line beside Launch says who else will play, for as long as that is true. */
+  async bots({ create }) {
+    const line = (page: Page, text: string) => page.locator('.launch').getByText(text, { exact: true }).waitFor()
+    const plain = await create('Noor')
+    await line(plain, 'Ready to launch.')
+    const host = await create('Kit', 'Orbit')
+    await line(host, 'Ready to launch. 2 bots will join.')
+    const guest = await invite(host, 'Ash')
+    await line(host, 'Ready to launch. 1 bot will join.')
+    await line(guest, 'Waiting for Kit to launch. 1 bot will join.')
+    const number = host.locator('.setting', { hasText: 'Fill with bots up to' }).locator('input:not([type=range])')
+    const set = async (value: string) => { await number.fill(value); await number.press('Enter') }
+    await set('8')
+    await line(host, 'Ready to launch. 6 bots will join.')
+    await line(guest, 'Waiting for Kit to launch. 6 bots will join.')
+    await set('0')
+    await line(host, 'Ready to launch.')
+    await line(guest, 'Waiting for Kit to launch.')
+    await button(guest, 'Leave').click()
+    await button(guest, 'Leave the party?').click()
+    await line(host, 'Ready to launch alone, without bots.')
+    // Open seats stay open, whatever fills the match.
+    await set('8')
+    await line(host, 'Ready to launch. 7 bots will join.')
+    assert.equal(await host.locator('.sides .open').count(), 7)
+    // What stops a launch says nothing about bots.
+    await chooseMap(host, 'Double', 1)
+    await line(host, 'Needs 1 more player.')
+    assert.equal(await host.locator('.launch').getByText(/bot/).count(), 0)
+  },
+
+  /** A smaller map shows fewer bots and forgets nothing. The host's number is back on the next map that holds it. */
+  async caps() {
+    const { create, close } = await serve(4, 'caps')
+    try {
+      const host = await create('Kit', 'Crew'), guest = await invite(host, 'Ash')
+      const line = (page: Page, text: string) => page.locator('.launch').getByText(text, { exact: true }).waitFor()
+      const setting = (page: Page, label = 'Fill with bots up to') => page.locator('.setting', { hasText: label })
+      const number = (label?: string) => setting(host, label).getByRole('spinbutton')
+      const shows = async (value: string, hint = true, label?: string) => {
+        await host.waitForFunction(([id, value]) => (document.getElementById(id!) as HTMLInputElement | null)?.value === value, [await number(label).getAttribute('id'), value])
+        assert.equal(await setting(host, label).getByText('Up to 6 players on this map.').count(), hint ? 1 : 0)
+      }
+      const set = async (value: string) => { await number().fill(value); await number().press('Enter') }
+      const go = async (name: string) => {
+        await chooseMap(host, name)
+        await host.locator('.stage h2', { hasText: name }).waitFor()
+      }
+      await set('8')
+      await line(host, 'Ready to launch. 6 bots will join.')
+      await shows('8', false)
+
+      await go('Cabin')
+      await line(host, 'Ready to launch. 4 bots will join.')
+      await shows('6')
+      assert.equal(await number().getAttribute('aria-valuemax'), '6')
+      assert.equal(await setting(host).locator('input[type=range]').getAttribute('max'), '6')
+      const about = await number().getAttribute('aria-describedby')
+      assert.equal(await host.locator('#' + about).innerText(), 'Up to 6 players on this map.')
+      await line(guest, 'Waiting for Kit to launch. 4 bots will join.')
+      assert.equal(await setting(guest).locator('.value').innerText(), '6')
+      // Going through the field changes nothing, and neither does asking for more than fits.
+      await number().focus()
+      await number().press('ArrowUp')
+      await number().press('Tab')
+      await set('8')
+      await shows('6')
+      await go('Wide')
+      await line(host, 'Ready to launch. 6 bots will join.')
+      await shows('8', false)
+
+      // A number the host picks there is a new choice.
+      await go('Cabin')
+      await shows('6')
+      await number().press('ArrowDown')
+      await line(host, 'Ready to launch. 3 bots will join.')
+      await shows('5')
+      await go('Wide')
+      await line(host, 'Ready to launch. 3 bots will join.')
+      await shows('5', false)
+
+      const pairs = 'Fill by four up to'
+      await number(pairs).fill('8')
+      await number(pairs).press('Enter')
+      await go('Raft')
+      await line(host, 'Ready to launch. 4 bots will join.')
+      await shows('8', true, pairs)
+      assert.equal(await setting(host).getByText('on this map').count(), 0, 'only the setting this map names')
+    } finally {
+      await close()
+    }
+  },
+
+  async teams({ create }) {
+    const canCapture = engine !== 'webkit' || await checkWebKitPointer(browser)
+    if (!canCapture) console.log('SKIP  WebKit denied pointer lock even outside the game.')
+    const host = await create('Kit', 'Orbit')
+    const guest = await invite(host, 'Ash')
+    await chooseMap(host, 'Double', 1)
+    await heading(guest, 'Double').first().waitFor()
+    const side = (page: Page, team: string) => page.locator('.sides > div', { hasText: team })
+    const from = await side(host, 'Sun').getByText('Ash').count() ? 'Sun' : 'Moon'
+    const to = from === 'Sun' ? 'Moon' : 'Sun'
+    await button(guest, `Join ${to}`).click()
+    await side(host, to).getByText('Ash').waitFor()
+    // What stops a launch comes before any advice about even teams, even with filling on.
+    const caution = (page: Page, hasText?: RegExp) => page.locator('.launch .uneven', { hasText })
+    const fill = host.getByRole('switch', { name: 'Fill teams' })
+    for (const on of [false, true]) {
+      await fill.setChecked(on)
+      await guest.locator('.setting', { hasText: 'Fill teams' }).getByText(on ? 'On' : 'Off', { exact: true }).waitFor()
+      await host.locator('.launch').getByText('Each team needs a player.').waitFor()
+      assert.ok(await button(host, 'Launch').isDisabled())
+      for (const page of [host, guest]) assert.equal(await caution(page).textContent(), '')
+    }
+    await fill.uncheck()
+    await button(guest, `Join ${from}`).click()
+    await side(host, from).getByText('Ash').waitFor()
+
+    // Uneven teams are a warning for everyone. Players resolve it, or launch as they are.
+    assert.equal(await caution(host).textContent(), '')
+    const third = await invite(host, 'Noor')
+    const odd = /^Uneven teams: (Sun 2, Moon 1|Sun 1, Moon 2)\./
+    for (const page of [guest, third]) await caution(page, odd).waitFor()
+    await caution(host, odd).filter({ hasText: / Turn on "Fill teams" to even them out\.$/ }).waitFor()
+    assert.ok(await button(host, 'Launch').isEnabled())
+    await host.getByText('Ready to launch.', { exact: true }).waitFor()
+    await fill.check()
+    for (const page of [host, guest, third]) await caution(page, /./).waitFor({ state: 'detached' })
+    await host.getByText('Ready to launch. 1 bot will join.', { exact: true }).waitFor()
+    await third.getByText('Waiting for Kit to launch. 1 bot will join.', { exact: true }).waitFor()
+    await fill.uncheck()
+    await caution(host, odd).waitFor()
+    await button(host, 'Launch').click()
+    await Promise.all([host, guest, third].map(playing))
+    await button(host, 'End match').click()
+    await button(host, 'End for everyone?').click()
+    await caution(host, odd).waitFor()
+    const fourth = await invite(host, 'Jules')
+    await caution(host, /./).waitFor({ state: 'detached' })
+    const joined = await side(fourth, 'Sun').getByText('Jules').count() ? 'Moon' : 'Sun'
+    await button(fourth, `Join ${joined}`).click()
+    await caution(fourth, /^Uneven teams: (Sun 3, Moon 1|Sun 1, Moon 3)\. You can join (Sun|Moon)\.$/).waitFor()
+    await caution(host, / can join (Sun|Moon)\.$/).waitFor()
+    await button(fourth, joined === 'Sun' ? 'Join Moon' : 'Join Sun').click()
+    await caution(host, /./).waitFor({ state: 'detached' })
+    for (const [page, left] of [[third, 3], [fourth, 2]] as const) {
+      await button(page, 'Leave').click()
+      await button(page, 'Leave the party?').click()
+      // A window that closes before its goodbye arrives keeps its place for a while.
+      await host.locator('.board header').getByText(`${left} of `).waitFor()
+      await page.context().close()
+    }
+    await button(host, 'Launch').click()
+    await Promise.all([playing(host), playing(guest)])
+    if (canCapture) {
+      await game(host).getByText('Capture').click()
+      // Read at once: another test window can take the focus, and with it the lock, at any moment.
+      await host.waitForFunction(() => {
+        const { x, y, width, height } = document.querySelector('iframe')!.getBoundingClientRect()
+        return document.getElementById('app')!.hidden && !x && !y && width === innerWidth && height === innerHeight
+      })
+      await game(host).locator('body').evaluate(() => document.exitPointerLock())
+      await host.locator('.matchbar').waitFor()
+    }
+    await button(host, 'Preferences').click()
+    const volume = host.getByRole('spinbutton', { name: 'Volume' })
+    assert.equal(await host.evaluate(() => document.activeElement?.className), 'sheet', 'focus moves into the sheet')
+    await host.keyboard.press('Escape')
+    await volume.waitFor({ state: 'detached' })
+    const keysInGame = () => host.waitForFunction(() => document.activeElement?.tagName === 'IFRAME')
+    await keysInGame()
+    await button(host, 'Preferences').press('Enter')
+    await volume.waitFor()
+    await button(host, 'Preferences').press('Space')
+    await volume.waitFor({ state: 'detached' })
+    await keysInGame()
+    await button(host, 'Preferences').click()
+    await volume.fill('0.34')
+    await volume.press('Enter')
+    await game(host).locator('body[data-local*="0.3"]').waitFor()
+    assert.equal(await volume.inputValue(), '0.3', 'a value in between settles on a step')
+    await volume.press('ArrowUp')
+    await game(host).locator('body[data-local*="0.4"]').waitFor()
+    await volume.fill('0.3000000001')
+    await volume.press('Enter')
+    await game(host).locator('body[data-local*="0.3000000001"]').waitFor()
+    await volume.fill('0,8')
+    await volume.press('Enter')
+    await game(host).locator('body[data-local*="0.8"]').waitFor()
+    await button(host, 'Close').click()
+    await keysInGame()
+    await game(guest).getByText('Tap').click()
+    await game(guest).getByText('Tap').click()
+    await heading(host, `${from} wins`).waitFor()
+    await host.getByRole('radio', { name: 'Players' }).check()
+    await side(host, from).getByText('Ash').waitFor()
+  },
+
+  /** Answers arrive late and in order, as they do from a friend across town. */
+  async delays({ base, create }) {
+    const context = await newContext()
+    const page = await context.newPage()
+    let delay = 0
+    await page.routeWebSocket('**/ws*', socket => {
+      const server = socket.connectToServer()
+      server.onMessage(message => void setTimeout(() => socket.send(message), delay))
+    })
+    await page.goto(base)
+    await page.getByLabel('Your name').fill('Imke')
+    await page.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+    await heading(page, 'Your party').waitFor()
+    delay = 400
+    const target = page.getByRole('spinbutton', { name: 'Target' })
+    for (let i = 0; i < 3; i++) {
+      await target.press('ArrowUp')
+      await page.waitForTimeout(250)
+    }
+    assert.equal(await target.inputValue(), '6', 'an answer to an older step does not undo a newer one')
+    await page.getByRole('switch', { name: 'Practice' }).check()
+    await page.waitForTimeout(2500)
+    assert.equal(await target.inputValue(), '6')
+    const witness = await invite(page, 'Els')
+    await witness.locator('.setting', { hasText: 'Target' }).getByText('6', { exact: true }).waitFor()
+    await witness.locator('.setting', { hasText: 'Practice' }).getByText('On', { exact: true }).waitFor()
+    // The host never answers this one, so its own word returns.
+    delay = 60_000
+    await target.press('ArrowUp')
+    assert.equal(await target.inputValue(), '7')
+    await page.waitForFunction(() => (document.querySelector('[id^="map-"][role="spinbutton"]') as HTMLInputElement).value === '6')
+    delay = 400
+
+    const other = await create('Teun')
+    const link = await other.getByLabel('Invite link').inputValue()
+    await button(page, 'Leave').click()
+    await button(page, 'Leave the party?').click()
+    await page.goto(link)
+    await button(page, 'Join party').waitFor()
+    await page.reload()
+    await button(page, 'Join party').waitFor()
+    // Long enough to press Not now on a busy computer.
+    delay = 2500
+    await button(page, 'Join party').click()
+    await page.waitForTimeout(150)
+    assert.equal(await button(page, 'Joining').isDisabled(), true, 'one join at a time')
+    await button(page, 'Not now').click()
+    await page.waitForTimeout(3000)
+    delay = 0
+    await heading(page, 'Games').waitFor()
+    assert.equal(await other.locator('.board .name').count(), 1, 'not now means not now')
+
+    // An invitation that fails stays in view, also when it replaced a party.
+    await page.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+    await heading(page, 'Your party').waitFor()
+    await page.evaluate(() => { location.hash = '#join=AAAABBBB' })
+    await button(page, 'Join party').click()
+    await page.getByRole('alert').waitFor()
+    await button(page, 'Join party').waitFor()
+  },
+
+  /** Fetching a game ahead stays out of the way and never asks for a map. */
+  async ahead({ base, open }) {
+    const page = await open('Ties')
+    const asked: string[] = []
+    page.on('request', request => asked.push(new URL(request.url()).pathname))
+    let mode: 'fail' | 'stall' | 'pass' = 'fail'
+    await page.route('**/files/**', route => mode === 'fail' ? route.abort() : mode === 'pass' ? route.continue() : undefined)
+    await button(page, 'Settings').click()
+    const files = page.getByRole('region', { name: 'Downloads' })
+    await button(page, 'Download Signal').click()
+    await files.getByRole('alert').filter({ hasText: 'did not finish' }).waitFor()
+    mode = 'stall'
+    await button(page, 'Try again: Signal').click()
+    await button(page, 'Cancel the Signal download').waitFor()
+    assert.equal(await button(page, 'Download Orbit').isDisabled(), true, 'one game at a time')
+    await button(page, 'Games').click()
+    await button(page, 'Settings').click()
+    await button(page, 'Cancel the Signal download').click()
+    await button(page, 'Download Signal').waitFor()
+    assert.equal(await files.getByRole('alert').count(), 0, 'a cancelled download is not a mistake')
+
+    // A launch goes first and says nothing about it.
+    await button(page, 'Download Orbit').click()
+    await button(page, 'Cancel the Orbit download').waitFor()
+    await button(page, 'Games').click()
+    await page.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+    await button(page, 'Launch').click()
+    await page.locator('.loading').waitFor()
+    await button(page, 'Preferences').press('Enter')
+    await page.locator('.sheet').waitFor()
+    await page.keyboard.press('Escape')
+    await page.locator('.sheet').waitFor({ state: 'detached' })
+    // Before the start, focus returns to the opener.
+    await page.waitForFunction(() => document.activeElement?.id === 'open-preferences')
+    await button(page, 'End match').click()
+    await button(page, 'End for everyone?').click()
+    await button(page, 'Settings').click()
+    await button(page, 'Download Orbit').waitFor()
+    assert.equal(await files.getByRole('alert').count(), 0)
+
+    mode = 'pass'
+    asked.length = 0
+    await button(page, 'Download Signal').press('Enter')
+    await files.locator('.setting', { hasText: 'Signal' }).getByText('Downloaded', { exact: true }).waitFor()
+    assert.equal(await button(page, 'Download Signal').count(), 0)
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Downloaded', 'the keyboard keeps its place')
+    const cores: Record<string, { digest: string }[]> = await page.evaluate(() => fetch('/cores.json').then(response => response.json()))
+    const own = cores.signal!.map(file => '/files/' + file.digest.replaceAll('+', '-').replaceAll('/', '_'))
+    assert.deepEqual([...new Set(asked.filter(path => path.startsWith('/files/')))].filter(path => !own.includes(path)), [], 'only the core, never a map')
+    // Without the list of games, what was known still holds, also on a return to this page.
+    await page.route('**/cores.json', route => route.abort())
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await button(page, 'Games').click()
+    await button(page, 'Settings').click()
+    await page.waitForTimeout(300)
+    await files.locator('.setting', { hasText: 'Signal' }).getByText('Downloaded', { exact: true }).waitFor()
+    // One finishes, the next starts, and the network goes before anyone could look.
+    let lists = 0
+    const held: (() => Promise<void>)[] = []
+    await page.route('**/cores.json', route => ++lists === 1 ? route.continue() : void held.push(() => route.abort()))
+    await page.reload()
+    await button(page, 'Settings').click()
+    await button(page, 'Download Orbit').waitFor()
+    await button(page, 'Clear game files').click()
+    await button(page, 'Clear all?').click()
+    lists = 0
+    await button(page, 'Download Signal').click()
+    await files.locator('.setting', { hasText: 'Signal' }).getByText('Downloaded', { exact: true }).waitFor()
+    await button(page, 'Download Orbit').click()
+    await button(page, 'Cancel the Orbit download').waitFor()
+    for (const release of held) await release()
+    await files.getByRole('alert').filter({ hasText: 'did not finish' }).waitFor()
+    assert.equal(await button(page, 'Download Signal').count(), 0, 'the first one is still known')
+    await page.unroute('**/cores.json')
+    // Another window finishes what failed here.
+    const helper = await page.context().newPage()
+    await helper.goto(base)
+    await button(helper, 'Settings').click()
+    await button(helper, 'Download Orbit').click()
+    await button(helper, 'Download Orbit').waitFor({ state: 'detached' })
+    await files.locator('.setting', { hasText: 'Orbit' }).getByText('Downloaded', { exact: true }).waitFor()
+    assert.equal(await files.getByRole('alert').count(), 0, 'no mistake beside a complete game')
+    await helper.close()
+    await page.reload()
+    await button(page, 'Settings').click()
+    await files.locator('.setting', { hasText: 'Signal' }).getByText('Downloaded', { exact: true }).waitFor()
+    const other = await page.context().newPage()
+    await other.goto(base)
+    await button(other, 'Settings').click()
+    await button(other, 'Clear game files').click()
+    await button(other, 'Clear all?').click()
+    await button(other, 'Download Signal').waitFor()
+    await button(page, 'Download Signal').waitFor()
+  },
+
+  /** A friend can fetch the game while waiting. Nothing is fetched for them, whatever the host picks. */
+  async waiting({ base, open, create }) {
+    const host = await create('Bram')
+    const link = await host.getByLabel('Invite link').inputValue()
+    const page = await open('Lotte')
+    const asked: string[] = []
+    page.on('request', request => { if (request.url().includes('/files/')) asked.push(request.url()) })
+    let mode: 'fail' | 'stall' | 'pass' = 'stall'
+    const held: (() => Promise<void>)[] = []
+    await page.route('**/files/**', route => mode === 'fail' ? route.abort() : mode === 'pass' ? route.continue() : void held.push(() => route.continue()))
+    await page.goto(link)
+    await button(page, 'Join party').click()
+    await heading(page, /'s party$/).waitFor()
+    const start = page.locator('.stage').getByRole('button', { name: /^Download now · .+ MB$/ })
+    await start.waitFor()
+    await chooseMap(host, 'Double', 1)
+    await page.locator('.stage .tag', { hasText: 'Orbit' }).waitFor()
+    await chooseMap(host, 'Relay')
+    await page.locator('.stage .tag', { hasText: 'Signal' }).waitFor()
+    await start.waitFor()
+    assert.deepEqual(asked, [], 'an invitation and a choice of the host fetch nothing')
+
+    // Settings shows the same download. When the host goes on with another map, only the game itself still comes.
+    await start.click()
+    await button(page, 'Cancel the Signal download').waitFor()
+    await button(page, 'Settings').click()
+    await button(page, 'Cancel the Signal download').waitFor()
+    await page.locator('.rail .party').click()
+    await button(page, 'Cancel the Signal download').waitFor()
+    await chooseMap(host, 'Double')
+    await page.locator('.ahead').getByText('Signal', { exact: true }).waitFor()
+    await button(page, 'Cancel the Signal download').waitFor()
+    // It ends with another game, and nothing comes for that one.
+    await chooseMap(host, 'Double', 1)
+    await page.locator('.stage .tag', { hasText: 'Orbit' }).waitFor()
+    await start.waitFor()
+    assert.equal(await page.locator('.ahead').getByRole('alert').count(), 0, 'nobody made a mistake')
+    await chooseMap(host, 'Relay')
+    await page.locator('.stage .tag', { hasText: 'Signal' }).waitFor()
+    await start.click()
+    await button(page, 'Cancel the Signal download').waitFor()
+    await chooseMap(host, 'Double')
+    await page.locator('.ahead').getByText('Signal', { exact: true }).waitFor()
+    // Also when the player leaves.
+    await button(page, 'Leave').click()
+    await button(page, 'Leave the party?').click()
+    await button(page, 'Settings').click()
+    await button(page, 'Download Signal').waitFor()
+    assert.equal(await page.getByRole('region', { name: 'Downloads' }).getByRole('alert').count(), 0)
+
+    // One that began in Settings goes on for its own game.
+    await page.goto('about:blank')
+    await page.goto(link)
+    await button(page, 'Join party').click()
+    await heading(page, /'s party$/).waitFor()
+    await button(page, 'Settings').click()
+    await button(page, 'Download Signal').click()
+    await page.locator('.rail .party').click()
+    await chooseMap(host, 'Double', 1)
+    await page.locator('.stage .tag', { hasText: 'Orbit' }).waitFor()
+    await page.locator('.ahead').getByText('Signal', { exact: true }).waitFor()
+    assert.equal(await start.count(), 0)
+    await button(page, 'Settings').click()
+    await button(page, 'Cancel the Signal download').waitFor()
+    await page.locator('.rail .party').click()
+    await button(page, 'Cancel the Signal download').click()
+    await start.waitFor()
+    assert.equal(await page.locator('.ahead').getByRole('alert').count(), 0, 'a cancelled download is not a mistake')
+
+    mode = 'fail'
+    await start.click()
+    await page.locator('.ahead').getByRole('alert').filter({ hasText: 'did not finish' }).waitFor()
+    mode = 'pass'
+    await button(page, 'Try again: Orbit').press('Enter')
+    await page.locator('.ahead').waitFor({ state: 'detached' })
+    assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'H2', 'the keyboard stays with the map')
+    await button(page, 'Settings').click()
+    await page.getByRole('region', { name: 'Downloads' }).locator('.setting', { hasText: 'Orbit' }).getByText('Downloaded', { exact: true }).waitFor()
+    await page.locator('.rail .party').click()
+    await page.waitForTimeout(300)
+    assert.equal(await page.locator('.ahead').count(), 0, 'gone once the game and this map are here')
+    // Another map of the same game needs only its own files. Then the launch needs none at all.
+    const whole = asked.length
+    await chooseMap(host, 'Relay', 1)
+    await page.locator('.stage h2', { hasText: 'Relay' }).waitFor()
+    asked.length = 0
+    await start.click()
+    await page.locator('.ahead').waitFor({ state: 'detached' })
+    assert.ok(asked.length > 0 && asked.length < whole, 'only what is missing')
+    asked.length = 0
+    await button(host, 'Launch').click()
+    await Promise.all([playing(host), playing(page)])
+    assert.deepEqual(asked, [], 'the launch has everything')
+    await button(host, 'End match').click()
+    await button(host, 'End for everyone?').click()
+    await heading(page, /'s party$/).waitFor()
+    await chooseMap(host, 'Double', 1)
+    await page.locator('.stage h2', { hasText: 'Double' }).waitFor()
+    await page.waitForTimeout(300)
+    assert.equal(await page.locator('.ahead').count(), 0, 'the first map is still known')
+
+    // The game goes on and arrives after the host chose another map. That map then takes one more press.
+    // Both sample games have the same maps, so begin with nothing.
+    await button(page, 'Settings').click()
+    await button(page, 'Clear game files').click()
+    await button(page, 'Clear all?').click()
+    await button(page, 'Download Signal').waitFor()
+    await page.locator('.rail .party').click()
+    await chooseMap(host, 'Relay')
+    mode = 'stall'
+    held.length = 0
+    await start.click()
+    await button(page, 'Cancel the Signal download').waitFor()
+    await chooseMap(host, 'Double')
+    await page.locator('.ahead').getByText('Signal', { exact: true }).waitFor()
+    // A press on Cancel that ends after the download did not ask for the new map.
+    await button(page, 'Cancel the Signal download').focus()
+    await page.keyboard.down('Space')
+    mode = 'pass'
+    for (const release of held) await release().catch(() => {})
+    await start.waitFor()
+    assert.match(await page.evaluate(() => document.activeElement?.textContent ?? ''), /^Download now/, 'the keyboard keeps its place')
+    asked.length = 0
+    await page.keyboard.down('Space') // A held key repeats, now on the other button.
+    await page.keyboard.up('Space')
+    await page.waitForTimeout(300)
+    assert.deepEqual(asked, [])
+    await start.waitFor()
+    // Without the list of files, an emptied store still means that nothing is here.
+    await start.click()
+    await page.locator('.ahead').waitFor({ state: 'detached' })
+    await page.route('**/package.json', route => route.abort())
+    const helper = await page.context().newPage()
+    await helper.goto(base)
+    await button(helper, 'Settings').click()
+    await button(helper, 'Clear game files').click()
+    await button(helper, 'Clear all?').click()
+    await start.waitFor()
+    await helper.close()
+    await page.unroute('**/package.json')
+
+    // A launch while the same game is on its way still starts for both.
+    await chooseMap(host, 'Relay')
+    mode = 'stall'
+    held.length = 0
+    await start.click()
+    await button(page, 'Cancel the Signal download').waitFor()
+    await button(host, 'Launch').click()
+    await page.locator('.loading').waitFor()
+    mode = 'pass'
+    for (const release of held) await release()
+    await Promise.all([playing(host), playing(page)])
+  },
+
+  /** A browser that saves nothing says so where the player is, and never claims otherwise. */
+  async unsaved({ base, create }) {
+    const page = await create('Roos')
+    await button(page, 'Launch').click()
+    await playing(page)
+    const refuse = (method: 'setItem' | 'removeItem', on: boolean) => page.evaluate(([method, on]) => {
+      const real = Object.getOwnPropertyDescriptor(Storage.prototype, 'real ' + method)?.value ?? Storage.prototype[method]
+      Object.defineProperty(Storage.prototype, 'real ' + method, { configurable: true, value: real })
+      Object.defineProperty(Storage.prototype, method, { configurable: true, value: on ? () => { throw new Error('Quota') } : real })
+    }, [method, on] as const)
+    await refuse('setItem', true)
+    await page.setViewportSize({ width: 640, height: 240 })
+    await button(page, 'Preferences').click()
+    const volume = page.getByRole('spinbutton', { name: 'Volume' })
+    await volume.press('ArrowUp')
+    const notice = page.getByRole('alert').filter({ hasText: 'Nothing can be saved' })
+    await notice.waitFor()
+    const moved = await volume.evaluate(field => {
+      let scroller = field.parentElement!
+      while (!/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement!
+      scroller.scrollTop = 1000
+      return scroller.scrollTop
+    })
+    assert.ok(moved > 0, 'the fields scroll here')
+    const { y, height } = (await notice.boundingBox())!
+    assert.ok(y >= 0 && y + height <= 240, 'the notice stays in view')
+    // A later refusal is news again once something was saved in between.
+    await button(page, 'Dismiss').press('Enter')
+    await notice.waitFor({ state: 'detached' })
+    assert.equal(await page.evaluate(() => !!document.activeElement?.closest('.sheet')), true, 'the keyboard stays in the sheet')
+    await volume.press('ArrowUp')
+    await page.waitForTimeout(100)
+    assert.equal(await notice.count(), 0, 'said once')
+    await refuse('setItem', false)
+    await volume.press('ArrowUp')
+    await refuse('setItem', true)
+    await volume.press('ArrowUp')
+    await notice.waitFor()
+    await page.keyboard.press('Escape')
+    await page.locator('.sheet').waitFor({ state: 'detached' })
+    await page.setViewportSize({ width: 1280, height: 800 })
+    // One question at a time.
+    await button(page, 'End match').click()
+    await button(page, 'Leave').click()
+    await button(page, 'Leave the party?').waitFor()
+    assert.equal(await button(page, 'End match').count(), 1, 'the other question is withdrawn at once')
+    for (let tap = 0; tap < 3; tap++) await game(page).getByText('Tap').click()
+    await button(page, 'Rematch').waitFor()
+    await notice.waitFor()
+    await button(page, 'Dismiss').click()
+    await notice.waitFor({ state: 'detached' })
+    await button(page, 'History').click()
+    assert.equal(await page.locator('.rounds li').count(), 0)
+    const record = page.getByRole('switch', { name: 'Keep a history' })
+    await record.click()
+    await page.getByRole('alert').filter({ hasText: 'stays off until you close' }).waitFor()
+    assert.equal(await record.isChecked(), false)
+    await refuse('removeItem', true)
+    await record.click()
+    await page.getByRole('alert').filter({ hasText: 'could not be switched on' }).waitFor()
+    assert.equal(await record.isChecked(), false, 'the switch agrees with the message')
+    const other = await page.context().newPage()
+    await other.goto(base)
+    await other.evaluate(() => localStorage.clear())
+    await page.waitForTimeout(300)
+    assert.equal(await record.isChecked(), false, 'an unsaved choice still holds here')
+  },
+
+  /** On a computer with several networks the host picks the one the friends are on. */
+  async networks({ base, create }) {
+    const context = await newContext()
+    if (engine === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await context.addInitScript('globalThis.__name = value => value')
+    await context.addInitScript(() => {
+      const listeners: ((state: unknown) => void)[] = []
+      Object.assign(window, { tell: (state: unknown) => listeners.forEach(listener => listener(state)), gamelobby: {
+        platform: 'win32', version: 'test', sharing: async () => ({ on: false, addresses: [], port: null, error: null }),
+        onSharing(listener: (state: unknown) => void) { listeners.push(listener); return () => {} },
+        setTheme() {}, setPlaying() {}, leaveHost: async () => {},
+        // Answers at once, unless the test holds it.
+        copy: (text: string) => new Promise<void>((done, fail) => {
+          Object.assign(window, { asked: text, done, fail })
+          if (!('hold' in window)) done()
+        }),
+        resolveInvite: async (text: string) => ({ ok: true, socketUrl: location.origin.replace('http', 'ws') + '/ws', code: text.slice(-8) })
+      } })
+    })
+    const page = await context.newPage()
+    page.setDefaultTimeout(8000)
+    page.on('pageerror', error => { failed = true; console.error('FAIL  networks', error.message) })
+    await page.goto(base)
+    await page.getByLabel('Your name').fill('Noor')
+    // The app holds the games, so no size suggests a download.
+    assert.equal(await page.locator('.game').getByText('Included in the app').count(), 2)
+    assert.equal(await page.getByText(/\d MB/).count(), 0)
+    await page.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+    await heading(page, 'Your party').waitFor()
+    await button(page, 'Change game or map').click()
+    await page.getByRole('region', { name: 'Map details' }).getByText('1 to 8 players').waitFor()
+    assert.equal(await page.getByText(/\d MB/).count(), 0)
+    await button(page, 'Cancel').click()
+    const home = { address: '192.168.1.20', name: 'Wi-Fi', kind: 'network', subnet: '192.168.1.0/24' }
+    const cable = { address: '10.0.0.5', name: 'Ethernet', kind: 'network', subnet: '10.0.0.0/24' }
+    const tunnel = { address: '100.101.102.103', name: 'wg0', kind: 'vpn', subnet: '100.101.102.103/32' }
+    const tell = (...networks: (typeof home)[]) => page.evaluate(state => (window as unknown as { tell(state: object): void }).tell(state),
+      { on: true, addresses: networks.map(network => network.address), port: 4200, error: null, ...networks.length > 1 && { networks } })
+    const link = page.getByLabel('Invite link'), list = page.getByRole('combobox', { name: 'Network for link', exact: true })
+    const leads = (address: string) => page.waitForFunction(start => document.querySelector<HTMLInputElement>('.invite input[readonly]')?.value.startsWith(start), `http://${address}:4200/#join=`)
+    await tell(home)
+    await leads(home.address)
+    assert.equal(await list.count(), 0, 'one network leaves nothing to choose')
+    await tell(home, cable, tunnel)
+    assert.deepEqual(await list.locator('option').allTextContents(), ['Wi-Fi, 192.168.1.20', 'Ethernet, 10.0.0.5', 'wg0 (VPN or tunnel), 100.101.102.103'])
+    await leads(home.address)
+    // In a very low window the button for the link ends up at the edge of the page. The line around its focus still shows on all sides.
+    const usual = page.viewportSize()!
+    for (const width of [640, 520, 861]) {
+      await page.setViewportSize({ width, height: 240 })
+      await button(page, 'Invite').press('Enter')
+      const copy = page.locator('.invite .copy')
+      await copy.and(page.locator(':focus')).waitFor()
+      assert.ok(await inView(copy), `Copy link shows at ${width} x 240`)
+      const [above, below] = await copy.evaluate(node => {
+        const box = node.getBoundingClientRect(), content = node.closest('.content')!, top = content.getBoundingClientRect().top + content.clientTop
+        return [box.top - top, top + content.clientHeight - box.bottom]
+      })
+      assert.ok(above! >= 4 && below! >= 4, `the line around Copy link shows at ${width} x 240, ${above} px above and ${below} px below`)
+    }
+    await page.setViewportSize(usual)
+    await button(page, 'Copy link').click()
+    await button(page, 'Copied').waitFor()
+    assert.equal(await page.evaluate(() => (window as unknown as { asked: string }).asked), await link.inputValue())
+    await list.selectOption(cable.subnet)
+    await leads(cable.address)
+    await button(page, 'Copy link').waitFor({ timeout: 1000 })
+    // Back within the time "Copied" stays: it was about an earlier press, not about this link now.
+    await list.selectOption(home.subnet)
+    await leads(home.address)
+    assert.equal(await button(page, 'Copied').count(), 0)
+    // The link changes while the copy is under way. Neither answer may say or do anything afterwards.
+    await page.evaluate("window.hold = true; window.fallbacks = 0; document.execCommand = () => { fallbacks++; return false }")
+    for (const answer of ['done()', 'fail(new Error())']) {
+      await button(page, 'Copy link').click()
+      await list.selectOption(cable.subnet)
+      await leads(cable.address)
+      await page.evaluate(answer)
+      await page.waitForTimeout(100)
+      assert.equal(await button(page, 'Copied').count(), 0)
+      assert.equal(await page.getByText('Link selected.').count(), 0)
+      await list.selectOption(home.subnet)
+      await leads(home.address)
+    }
+    assert.equal(await page.evaluate('fallbacks'), 0, 'a late refusal does not copy the next link')
+    await button(page, 'Copy link').click()
+    await page.evaluate('fail(new Error())')
+    await page.getByText('Link selected.').waitFor()
+    await list.selectOption(cable.subnet)
+    await page.getByText('Link selected.').waitFor({ state: 'detached' })
+    await page.evaluate('delete window.hold')
+    // The same network under a new address is still the choice.
+    await tell(home, { ...cable, address: '10.0.0.77' }, tunnel)
+    await leads('10.0.0.77')
+    await tell(home, cable, tunnel)
+    await leads(cable.address)
+    // The chosen network goes away and comes back.
+    await button(page, 'Copy link').click()
+    await button(page, 'Copied').waitFor()
+    await tell(home, tunnel)
+    await leads(home.address)
+    await button(page, 'Copy link').waitFor({ timeout: 1000 })
+    assert.equal(await list.inputValue(), home.subnet)
+    await tell(tunnel)
+    await leads(tunnel.address)
+    await tell(home, cable)
+    await leads(cable.address)
+    assert.equal(await list.inputValue(), cable.subnet)
+    // Sharing again and another party both begin with the default.
+    await page.evaluate(() => (window as unknown as { tell(state: object): void }).tell({ on: false, addresses: [], port: null, error: null }))
+    await list.waitFor({ state: 'detached' })
+    await tell(home, cable)
+    await leads(home.address)
+    await list.selectOption(cable.subnet)
+    await leads(cable.address)
+    await button(page, 'Leave').click()
+    await button(page, 'Leave the party?').click()
+    await page.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+    await leads(home.address)
+    assert.equal(await list.inputValue(), home.subnet)
+    // In a friend's party the link is theirs, whatever this computer shares.
+    const friend = await create('Morgan')
+    await button(page, 'Leave').click()
+    await button(page, 'Leave the party?').click()
+    await page.getByLabel('Join a friend').fill('http://192.168.7.7:4200/' + await friend.evaluate(() => location.hash))
+    await button(page, 'Join').click()
+    await heading(page, "Morgan's party").waitFor()
+    await leads('192.168.7.7')
+    assert.equal(await list.count(), 0)
+  },
+
+  async builds({ base }) {
+    const friend = await serve(4, 'other')
+    try {
+      await joinOtherBuild(base, friend)
+    } finally {
+      await friend.close()
+    }
+  },
+
+  /** Friends who come during a round get in when it is over. They can look around or stop waiting,
+   *  and learn that the party filled up or left. */
+  async late({ base, create }) {
+    const runs = 'A round is in progress. We’ll try again when it ends.'
+    const host = await create('Pim')
+    const link = await host.getByLabel('Invite link').inputValue()
+    const launch = async () => {
+      await host.getByRole('button', { name: /^(Launch|Rematch)$/ }).click()
+      await playing(host)
+    }
+    const finish = async () => {
+      await button(host, 'End match').click()
+      await button(host, 'End for everyone?').click()
+      await heading(host, 'Your party').waitFor()
+    }
+    const row = (name: string) => host.locator('.board .name', { hasText: name })
+    const place = (page: Page) => page.evaluate(() => document.activeElement?.matches(':disabled') ? 'off' : document.activeElement?.textContent)
+    await launch()
+
+    const zoe = await visit('Zoë', link), kai = await visit('Kai', link)
+    for (const page of [zoe, kai]) {
+      await button(page, 'Join party').press('Enter')
+      await page.getByRole('status').filter({ hasText: runs }).waitFor()
+      assert.equal(await place(page), 'You are invited', 'the keyboard has a place while the button is off')
+      await page.locator('.status').getByText('Waiting to join').waitFor()
+      assert.equal(await button(page, 'Waiting').isDisabled(), true)
+      assert.equal(await page.getByRole('alert').count(), 0)
+    }
+    // The desktop app takes a pasted link. It stands on its own files, so this page plays its part.
+    const context = await newContext()
+    await context.addInitScript('globalThis.__name = value => value')
+    await context.addInitScript(() => {
+      const left = { count: 0 }
+      const main = Object.assign(window, { left, asked: 0, hold: null as Promise<void> | null })
+      Object.assign(window, { gamelobby: {
+        platform: 'win32', version: 'test', sharing: async () => ({ on: false, addresses: [], port: null, error: null }), onSharing: () => () => {},
+        setTheme() {}, setPlaying() {}, leaveHost: async () => { left.count++ },
+        async resolveInvite(text: string) {
+          main.asked++
+          await main.hold
+          return { ok: true, socketUrl: location.origin.replace('http', 'ws') + '/ws', code: text.slice(-8) }
+        }
+      } })
+    })
+    const app = await context.newPage()
+    app.setDefaultTimeout(8000)
+    app.on('pageerror', error => { failed = true; console.error('FAIL  late', error.message) })
+    await app.goto(base)
+    await app.getByLabel('Your name').fill('Noor')
+    // Another name for the same address, so the app treats it as a friend's computer.
+    const elsewhere = link.replace('127.0.0.1', 'localhost')
+    assert.notEqual(elsewhere, link)
+    await app.getByLabel('Join a friend').fill(elsewhere)
+    await button(app, 'Join').click()
+    await app.getByRole('status').filter({ hasText: runs }).waitFor()
+
+    // The notice stays put while the page asks again.
+    await zoe.evaluate(() => {
+      const seen = Object.assign(window, { changes: 0 })
+      new MutationObserver(list => {
+        // An empty text that stays empty is no change.
+        seen.changes += list.filter(({ type, target, oldValue }) => type === 'childList' || oldValue !== target.nodeValue).length
+      }).observe(document.body, { childList: true, subtree: true, characterDataOldValue: true })
+    })
+    await zoe.waitForTimeout(4500)
+    assert.equal(await zoe.evaluate(() => (window as unknown as { changes: number }).changes), 0, 'nothing flickers or repeats itself')
+    // Another name needs another press on Join. Another page does not end the wait.
+    await zoe.getByLabel('Your name').fill('Zoët')
+    await button(zoe, 'Join party').waitFor()
+    assert.equal(await zoe.getByText(runs).count(), 0)
+    await zoe.waitForTimeout(2500)
+    await zoe.locator('.status').getByText('Not in a party').waitFor()
+    const full = 'Zoë van de Overkant West'
+    await zoe.getByLabel('Your name').fill(full)
+    await zoe.getByLabel('Your name').press('Enter')
+    await zoe.getByRole('status').filter({ hasText: runs }).waitFor()
+    // A letter that no longer fits changes no name.
+    await zoe.getByLabel('Your name').press('End')
+    await zoe.getByLabel('Your name').press('x')
+    assert.equal(await zoe.getByLabel('Your name').inputValue(), full)
+    await compose(zoe.getByLabel('Your name'), full.slice(0, 5) + 'にほ' + full.slice(5), 7, false)
+    await compose(zoe.getByLabel('Your name'), full.slice(0, 5) + '日本' + full.slice(5), 7, true)
+    assert.equal(await zoe.getByLabel('Your name').inputValue(), full)
+    await zoe.getByRole('status').filter({ hasText: runs }).waitFor()
+    await button(app, 'History').click()
+    await heading(app, 'History').waitFor()
+    await app.locator('.rail .games').click()
+    await app.getByRole('status').filter({ hasText: runs }).waitFor()
+    assert.equal(await app.getByLabel('Join a friend').inputValue(), elsewhere, 'the link is still there')
+    await button(app, 'History').click()
+    await button(kai, 'Not now').press('Enter')
+    await heading(kai, 'Games').waitFor()
+    assert.equal(await place(kai), 'Games')
+    // Back to the first page says no as well.
+    await kai.evaluate(hash => { location.hash = hash }, new URL(link).hash)
+    await button(kai, 'Join party').click()
+    await kai.getByRole('status').filter({ hasText: runs }).waitFor()
+    await kai.goBack()
+    await heading(kai, 'Games').waitFor()
+    await kai.locator('.status').getByText('Not in a party').waitFor()
+
+    await finish()
+    for (const page of [zoe, app]) await heading(page, "Pim's party").waitFor()
+    await Promise.all([row(full).waitFor(), row('Noor').waitFor()])
+    await host.waitForTimeout(2500)
+    assert.equal(await host.locator('.board .name').count(), 3, 'whoever stopped waiting stays out, and nobody joins twice')
+    assert.equal(await heading(kai, 'Games').count(), 1)
+
+    // Stop waiting, also while the app is asking again.
+    await button(app, 'Leave').click()
+    await button(app, 'Leave the party?').click()
+    await row('Noor').waitFor({ state: 'detached' })
+    await launch()
+    await app.getByLabel('Join a friend').fill(elsewhere)
+    await button(app, 'Join').click()
+    const left = () => app.evaluate(() => (window as unknown as { left: { count: number } }).left.count)
+    /** Gives the number of checks so far, also one that is held. */
+    const hold = () => app.evaluate(() => {
+      const main = window as unknown as { asked: number; hold: Promise<void> | null; release(): void }
+      main.hold = new Promise(done => { main.release = () => { main.hold = null; done() } })
+      return main.asked
+    })
+    const release = () => app.evaluate(() => (window as unknown as { release(): void }).release())
+    await app.getByRole('status').filter({ hasText: runs }).waitFor()
+    const asked = await hold()
+    await app.waitForFunction(asked => (window as unknown as { asked: number }).asked > asked, asked)
+    const before = await left()
+    await button(app, 'Stop waiting').click()
+    assert.equal(await app.evaluate(() => document.activeElement?.id), 'invitation')
+    assert.equal(await left(), before + 1, 'the app lets go of the other computer')
+    await release()
+    await app.waitForTimeout(2500)
+    await app.locator('.status').getByText('Not in a party').waitFor()
+    assert.equal(await left(), before + 1, 'and asks no more')
+    // The first letter of another name in Settings ends the wait too.
+    await button(app, 'Join').click()
+    await app.getByRole('status').filter({ hasText: runs }).waitFor()
+    await button(app, 'Settings').click()
+    await app.getByLabel('Your name').fill('Noortje')
+    await app.locator('.status').getByText('Not in a party').waitFor()
+    await app.locator('.rail .games').click()
+
+    // Others take the last places while this friend waits. The press on Join is used up then.
+    await button(app, 'Join').click()
+    await app.getByRole('status').filter({ hasText: runs }).waitFor()
+    await hold()
+    await finish()
+    const { revision } = await (await fetch(new URL('catalog.json', base))).json() as { revision: string }
+    proceed()
+    const others = await Promise.all(Array.from({ length: 6 }, async (_, i) => {
+      const socket = new WebSocket(base.replace('http', 'ws') + 'ws?revision=' + revision)
+      await once(socket, 'open')
+      socket.send(JSON.stringify({ type: 'join', name: 'Other ' + i, code: link.slice(-8) }))
+      return socket
+    }))
+    await row('Other 5').waitFor()
+    await button(app, 'History').click()
+    await host.waitForFunction(() => document.querySelectorAll('.board .name').length === 8)
+    await release()
+    await app.getByRole('alert').filter({ hasText: 'This party is full.' }).waitFor()
+    assert.equal(await app.getByLabel('Join a friend').inputValue(), elsewhere)
+    assert.equal(await button(app, 'Join').isEnabled(), true)
+    for (const socket of others) socket.send('{"type":"leave"}')
+    await host.waitForFunction(() => document.querySelectorAll('.board .name').length === 2)
+    await app.waitForTimeout(2500)
+    await app.locator('.status').getByText('Not in a party').waitFor()
+
+    // The party is gone before the round ends.
+    await launch()
+    await button(app, 'Join').click()
+    await app.getByRole('status').filter({ hasText: runs }).waitFor()
+    for (const page of [zoe, host]) await page.context().close()
+    await app.getByRole('alert').filter({ hasText: 'This party is no longer there.' }).waitFor({ timeout: 40_000 })
+    assert.equal(await app.getByText(runs).count(), 0)
+    assert.equal(await button(app, 'Join').isEnabled(), true)
+  },
+
+  /** The arrow keys reach every value of a range and stop at its ends. What the friend sees went through the server. */
+  async ranges() {
+    const { create, close } = await serve(4, 'sizes')
+    try {
+      const host = await create('Pim', 'Trio'), guest = await invite(host, 'Zoë')
+      for (const [name, values] of [
+        ['Depth', Array.from({ length: 11 }, (_, n) => Number((1000000 + n / 1000).toFixed(3)))],
+        ['Grain', Array.from({ length: 10 }, (_, n) => Number(`${n + 1}e-7`))]
+      ] as const) {
+        const field = host.getByRole('spinbutton', { name })
+        const shows = async (value: number) => {
+          await guest.locator('.setting', { hasText: name }).getByText(String(value), { exact: true }).waitFor()
+          await field.and(host.locator(`[aria-valuenow="${value}"]`)).waitFor()
+          assert.equal(await field.inputValue(), String(value))
+        }
+        await shows(values[0]!)
+        await field.focus()
+        for (const value of values.slice(1)) { await field.press('ArrowUp'); await shows(value) }
+        await field.press('ArrowUp')
+        await shows(values.at(-1)!)
+        for (const value of values.slice(0, -1).reverse()) { await field.press('ArrowDown'); await shows(value) }
+        await field.press('ArrowDown')
+        await field.press('Tab')
+        await shows(values[0]!)
+        await field.fill(String(values[4]! + (values[5]! - values[4]!) * 0.7))
+        await field.press('Enter')
+        await shows(values[5]!)
+        await field.fill('0')
+        await field.press('Tab')
+        await shows(values[0]!)
+      }
+    } finally {
+      await close()
+    }
+  },
+
+  /** Another game opens on a map that everyone in the party can play. Planning for more friends stays possible. */
+  async sizes() {
+    const { create, close } = await serve(4, 'sizes')
+    try {
+      const host = await create('Pim')
+      const guests = [await invite(host, 'Zoë'), await invite(host, 'Kai')]
+      const card = (name: string) => host.locator('.game', { hasText: name })
+      const games = () => host.locator('.rail .games').click()
+      const on = (name: string) => Promise.all([host, ...guests].map(page => page.locator('.stage h2', { hasText: name }).waitFor()))
+      const maps = async (page = host) => {
+        await page.locator('.rail .games').click()
+        await page.locator('.game', { hasText: 'Trio' }).getByRole('button', { name: 'See maps' }).click()
+        await heading(page, 'Maps in Trio').waitFor()
+      }
+      const map = (name: string) => host.locator('.map', { hasText: name })
+
+      await games()
+      await card('Trio').getByText('2 to 4 players').waitFor()
+      await card('Trio').getByRole('button', { name: 'Choose game' }).click()
+      await on('Circle')
+      // The list of maps belongs to the game the party plays.
+      await games()
+      await heading(host, 'Maps in Trio').waitFor()
+      await host.locator('.rail .party').click()
+      assert.equal(await button(host, 'Launch').isEnabled(), true)
+
+      // The pair is still there to choose. Its button says what is wrong, also to a screen reader.
+      await maps()
+      await host.getByRole('button', { name: 'Choose Pair, Individual, 2 players. Too small for your party', exact: true }).waitFor()
+      assert.deepEqual(await host.locator('.map .mistake').allTextContents(), ['Too small for your party'])
+      await map('Pair').click()
+      await on('Pair')
+      await host.getByText('Pair holds up to 2 players.').waitFor()
+      assert.equal(await button(host, 'Launch').isDisabled(), true)
+      // The guests cannot choose, so nothing there looks like their mistake.
+      await maps(guests[0])
+      await guests[0]!.locator('.map', { hasText: 'Pair' }).waitFor()
+      assert.equal(await guests[0]!.locator('.map .mistake').count(), 0)
+      await guests[0]!.locator('.rail .party').click()
+      await games()
+      await card('Trio').getByRole('button', { name: 'Choose game' }).click()
+      await on('Circle')
+
+      // A map for four, chosen ahead of a fourth friend, stays with its settings.
+      await maps()
+      await map('Square').click()
+      await on('Square')
+      await host.getByText('Needs 1 more player.').waitFor()
+      const target = host.getByRole('spinbutton', { name: 'Target' })
+      await target.fill('5')
+      await target.press('Enter')
+      await guests[0]!.locator('.setting', { hasText: 'Target' }).getByText('5', { exact: true }).waitFor()
+      await games()
+      await card('Trio').getByRole('button', { name: 'Choose game' }).click()
+      await on('Square')
+      assert.equal(await target.inputValue(), '5')
+
+      await games()
+      await card('Signal').getByRole('button', { name: 'Choose game' }).click()
+      await on('Relay')
+      await games()
+      await card('Trio').getByRole('button', { name: 'Choose game' }).click()
+      await on('Circle')
+      await button(host, 'Launch').click()
+      await Promise.all([host, ...guests].map(playing))
+    } finally {
+      await close()
+    }
+  },
+
+  /** The switch for friends elsewhere exists only with a relay, and only for whoever made the party. */
+  async internet({ base }) {
+    const context = await newContext()
+    // The test runner wraps named functions in a helper the page does not have.
+    await context.addInitScript('globalThis.__name = value => value')
+    // Stands in for the desktop app. It keeps what it was asked and answers as the test says.
+    await context.addInitScript(() => {
+      const off = { operator: 'relay.example', state: 'off', error: null, links: [], until: null, guests: [] }
+      const calls: unknown[] = []
+      const listeners: ((state: unknown) => void)[] = []
+      const relay = !new URLSearchParams(location.search).has('plain')
+      Object.assign(window, { calls, tell: (patch: object) => listeners.forEach(listener => listener({ ...off, ...patch })), gamelobby: {
+        platform: 'win32', version: 'test', sharing: async () => ({ on: false, addresses: [], port: null, error: null }), onSharing: () => () => {},
+        setTheme() {}, setPlaying() {}, leaveHost: async () => {},
+        resolveInvite: async (text: string) => ({ ok: true, socketUrl: location.origin.replace('http', 'ws') + '/ws', code: text.slice(-8) }),
+        ...relay && { internet: {
+          state: async () => off, onChange(listener: (state: unknown) => void) { listeners.push(listener); return () => {} },
+          async set(party: unknown) { calls.push(party) }, async renew() { calls.push('renew') },
+          copyLink: async () => (window as unknown as { answer: string }).answer
+        } }
+      } })
+    })
+    const party = async (query = '') => {
+      const page = await context.newPage()
+      page.setDefaultTimeout(8000)
+      page.on('pageerror', error => { failed = true; console.error('FAIL  internet', error.message) })
+      await page.goto(base + query)
+      await page.getByLabel('Your name').fill('Noor')
+      await page.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+      await heading(page, 'Your party').waitFor()
+      return page
+    }
+    const plain = await party('?plain')
+    assert.equal(await plain.getByText(/internet/i).count(), 0, 'no trace without a relay')
+
+    const page = await party()
+    const tell = (patch: object) => page.evaluate(patch => (window as unknown as { tell(patch: object): void }).tell(patch), patch)
+    const calls = () => page.evaluate(() => (window as unknown as { calls: { code: string; playerId: string }[] }).calls)
+    const toggle = page.getByRole('switch', { name: 'Invite over the internet' })
+    await page.getByText('Its operator can see names, IP addresses and match data.').waitFor()
+    const described = await toggle.getAttribute('aria-describedby')
+    assert.match(await page.locator('#' + described).innerText(), /relay\.example.*IP addresses/)
+    await toggle.click()
+    const [asked] = await calls()
+    assert.equal('#join=' + asked!.code, await page.evaluate(() => location.hash))
+    assert.match(asked!.playerId, /^[a-f0-9-]{36}$/)
+    await tell({ state: 'connecting' })
+    await page.getByText('Connecting', { exact: true }).waitFor()
+    assert.equal(await button(page, 'Copy one-use link').count(), 0)
+    const [minute, two] = [60_000, 7_200_000]
+    await tell({ state: 'on', until: Date.now() + two })
+    await page.locator('.status').getByText('Hosting on this computer, open to the internet').waitFor()
+    await page.evaluate(() => { (window as unknown as { answer: string }).answer = 'busy' })
+    await button(page, 'Copy one-use link').click()
+    await page.getByText('no room for another link').waitFor()
+    await page.evaluate(() => { (window as unknown as { answer: string }).answer = 'copied' })
+    await button(page, 'Copy one-use link').click()
+    await button(page, 'Copied').waitFor()
+    const self = asked!.playerId
+    await tell({ state: 'on', until: Date.now() + two, links: [Date.now() + 10 * minute], guests: [self] })
+    await page.getByText(/^One friend can join with this link until \d\d:\d\d\.$/).waitFor()
+    await page.locator('.board .tags', { hasText: 'internet' }).waitFor()
+    // Less than an hour might not be enough for the next round. Nothing is renewed unasked.
+    const renew = button(page, 'Renew for two hours')
+    assert.equal(await renew.count(), 0)
+    await tell({ state: 'on', until: Date.now() + 20 * minute })
+    await page.getByText(/Internet sharing ends at \d\d:\d\d\./).waitFor()
+    assert.equal(await button(page, 'Launch').isEnabled(), true)
+    assert.equal((await calls()).length, 1)
+    await renew.press('Enter')
+    assert.deepEqual((await calls()).slice(1), ['renew'])
+    await tell({ state: 'on', until: Date.now() + two })
+    await renew.waitFor({ state: 'detached' })
+    assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'H1', 'the keyboard stays on the page')
+    // A desktop app that joined somebody's party has nothing to open.
+    const friend = await context.newPage()
+    await friend.goto(base)
+    await friend.getByLabel('Your name').fill('Puk')
+    // The app asks its shell only about another address than its own.
+    await friend.getByLabel('Join a friend').fill((await page.evaluate(() => location.href)).replace('127.0.0.1', 'localhost'))
+    await button(friend, 'Join').click()
+    await heading(friend, "Noor's party").waitFor()
+    assert.equal(await friend.getByText('Invite over the internet').count(), 0, 'only the one who made the party')
+    // A window that only closes may keep its seat for a moment.
+    await button(friend, 'Leave').click()
+    await button(friend, 'Leave the party?').click()
+    await heading(friend, 'Games').waitFor()
+    await page.locator('.board .name', { hasText: 'Puk' }).waitFor({ state: 'detached' })
+    await friend.close()
+    // It ends during a round. The round goes on.
+    await tell({ state: 'on', until: Date.now() + minute })
+    await button(page, 'Launch').click()
+    await playing(page)
+    // The host can add time or end it without leaving the game.
+    const before = (await calls()).length
+    await button(page, 'Preferences').click()
+    const sharing = page.getByRole('region', { name: 'Internet sharing' })
+    await sharing.getByRole('button', { name: 'Renew for two hours' }).press('Enter')
+    await tell({ state: 'on', until: Date.now() + two, guests: [self] })
+    await sharing.getByRole('button', { name: 'Renew for two hours' }).waitFor({ state: 'detached' })
+    assert.equal(await page.evaluate(() => document.activeElement?.className), 'sheet')
+    // Time that comes in while the player is on something else takes nothing away.
+    await tell({ state: 'on', until: Date.now() + minute, guests: [self] })
+    await sharing.getByRole('button', { name: 'Renew for two hours' }).waitFor()
+    const stop = sharing.getByRole('button', { name: 'Stop internet sharing' })
+    await stop.focus()
+    await tell({ state: 'on', until: Date.now() + two, guests: [self] })
+    await sharing.getByRole('button', { name: 'Renew for two hours' }).waitFor({ state: 'detached' })
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Stop internet sharing')
+    await stop.click()
+    assert.deepEqual((await calls()).slice(before), ['renew'], 'the first press only asks')
+    await sharing.getByRole('button', { name: 'Disconnect 1 friend?' }).click()
+    assert.deepEqual((await calls()).slice(before), ['renew', null])
+    await tell({ state: 'off' })
+    await sharing.waitFor({ state: 'detached' })
+    assert.equal(await page.evaluate(() => document.activeElement?.className), 'sheet', 'the keyboard stays in the panel')
+    await page.keyboard.press('Escape')
+    await page.locator('.sheet').waitFor({ state: 'detached' })
+    for (let tap = 0; tap < 3; tap++) await game(page).getByText('Tap').click()
+    await button(page, 'Rematch').waitFor()
+    assert.equal(await renew.count(), 0)
+    await tell({ state: 'off', error: 'unreachable' })
+    await page.getByRole('alert').filter({ hasText: 'No answer from relay.example.' }).waitFor()
+    await tell({ state: 'off', error: 'expired' })
+    await page.getByRole('alert').filter({ hasText: 'The time for sharing ran out.' }).waitFor()
+    assert.equal(await toggle.isChecked(), false)
+    // Leaving ends it, whatever else happens.
+    await tell({ state: 'on', until: Date.now() + two })
+    await button(page, 'Leave').click()
+    await button(page, 'Leave the party?').click()
+    await heading(page, 'Games').waitFor()
+    assert.equal((await calls()).at(-1), null)
+  },
+
+  /** A friend with a one-use link. The relay is a stand-in here, the party behind it is real. */
+  async guest({ base, create }) {
+    const host = await create('Jip')
+    const code = (await host.evaluate(() => location.hash)).slice(-8)
+    const { revision } = await (await fetch(base + 'catalog.json')).json()
+    const secret = (letter: string) => letter.repeat(43)
+    const relay = 'https://relay.example'
+    const page = await (await newContext({ viewport: { width: 1280, height: 800 } })).newPage()
+    page.setDefaultTimeout(8000)
+    page.on('pageerror', error => { failed = true; console.error('FAIL  guest', error.message) })
+    let answer: object = { ok: false, reason: 'busy' }
+    let admitted = false
+    let expected = secret('c')
+    let stopped = false
+    let catalogue: Promise<void> | undefined
+    let shell: Promise<void> | undefined
+    let verdict: Promise<void> | undefined
+    let broken = false
+    let cancelled = false
+    const sent: string[] = []
+    const asked: string[] = []
+    let line: WebSocketRoute | undefined
+    // Every admission has a ticket and a key of its own, and a ticket works once.
+    const issued: string[] = [], spent: string[] = []
+    const grant = () => {
+      const next = String(issued.length).padStart(42, '0')
+      issued.push(next + 't')
+      return { ok: true, code, revision, ticket: next + 't', key: next + 'k' }
+    }
+    await page.route(relay + '/**', async route => {
+      const { pathname } = new URL(route.request().url())
+      asked.push(pathname)
+      if (pathname === '/admit') {
+        assert.deepEqual(route.request().postDataJSON(), { invite: expected, revision })
+        sent.push(expected)
+        const reply = 'code' in answer ? grant() : answer
+        await verdict
+        admitted = 'code' in reply
+        return route.fulfill({ json: reply }).catch(() => {}) // Its page may be gone.
+      }
+      if (pathname === '/catalog.json') await catalogue
+      if (pathname === '/') await shell
+      if (pathname === '/' && cancelled) return route.abort('aborted')
+      if (pathname === '/' && broken) return route.fulfill({ status: 503, contentType: 'text/html', body: '<h1>Unavailable</h1>' })
+      if (!admitted && !['/', '/app.js', '/app.css'].includes(pathname)) return route.fulfill({ status: 401, headers: { 'X-GameLobby-Relay': '1' } })
+      const response = await fetch(base + pathname.slice(1))
+      const headers = Object.fromEntries([...response.headers].filter(([name]) => !/^(content-(length|encoding)|date|connection|keep-alive)$/.test(name)))
+      await route.fulfill({ status: response.status, headers: { ...headers, 'X-GameLobby-Relay': '1' }, body: Buffer.from(await response.arrayBuffer()) })
+    })
+    await page.routeWebSocket(/^wss:\/\/relay\.example\/guest/, socket => {
+      line = socket
+      if (stopped) return void socket.close({ code: 4004 })
+      let room: WebSocket | undefined
+      socket.onMessage(message => {
+        if (room) return room.send(message)
+        const { type, ticket } = JSON.parse(String(message))
+        if (type !== 'ticket' || ticket !== issued.at(-1) || spent.includes(ticket)) {
+          failed = true
+          console.error('FAIL  guest', 'came back with an old ticket')
+        }
+        spent.push(ticket)
+        room = new WebSocket(base.replace('http', 'ws') + 'ws?revision=' + revision)
+        room.on('open', () => socket.send('{"type":"paired"}'))
+        room.on('message', (data: Buffer, binary) => socket.send(binary ? data : String(data)))
+        room.on('close', () => void socket.close())
+      })
+      socket.onClose(() => room?.close(1001))
+    })
+
+    // A link that lost a part replaces the one before it, and uses neither. Another kind of address means nothing here.
+    await page.goto(relay + '/#guest=' + secret('b'))
+    await heading(page, 'You are invited').waitFor()
+    await page.evaluate(() => { location.hash = '#join=ABC' })
+    await page.waitForFunction(() => !location.hash)
+    await heading(page, 'You are invited').waitFor()
+    await page.evaluate(() => { location.hash = '#guest=short' })
+    await heading(page, 'Ask for a new link').waitFor()
+    await page.getByRole('alert').filter({ hasText: 'This invitation is incomplete.' }).waitFor()
+    assert.equal(await button(page, 'Join party').count(), 0)
+    await page.goto('about:blank')
+    assert.deepEqual(sent, [])
+    asked.length = 0
+
+    await page.goto(relay + '/#guest=' + secret('c'))
+    await heading(page, 'You are invited').waitFor()
+    assert.equal(page.url(), relay + '/', 'the secret leaves the address bar')
+    await page.getByText('Connections go through relay.example. Its operator can see names, IP addresses and match data.').waitFor()
+    assert.deepEqual(asked.filter(path => !['/', '/app.js', '/app.css', '/favicon.ico'].includes(path)), [], 'looking uses nothing')
+    const active = () => page.evaluate(() => document.activeElement?.id || document.activeElement?.tagName)
+    assert.equal(await active(), 'player-name')
+    assert.match(await page.locator('#' + await page.getByLabel('Your name').getAttribute('aria-describedby')).innerText(), /relay\.example.*IP addresses/)
+    const join = button(page, 'Join party')
+    await join.click()
+    await page.getByText('Choose a name first.').waitFor()
+    await page.getByLabel('Your name').fill('Lot')
+    await join.click()
+    await page.getByRole('alert').filter({ hasText: 'busy right now' }).waitFor()
+
+    // A round is running. The link stays good until there is a seat.
+    answer = { ok: true, code, revision, ticket: secret('t'), key: secret('k') }
+    await button(host, 'Launch').click()
+    await playing(host)
+    const waits = page.getByRole('status').filter({ hasText: 'A round is in progress. We’ll try again when it ends.' })
+    const catalogs = () => asked.filter(path => path === '/catalog.json').length
+    await join.press('Enter')
+    await waits.waitFor()
+    await page.locator('.status').getByText('Waiting to join').waitFor()
+    assert.equal(await button(page, 'Waiting').isDisabled(), true)
+    assert.equal(await active(), 'H1', 'the keyboard has a place while the button is off')
+    await button(page, 'Stop waiting').press('Enter')
+    assert.equal(await active(), 'player-name')
+    const tries = sent.length
+    await page.waitForTimeout(5500)
+    assert.equal(sent.length, tries, 'nothing is asked after stopping')
+    const lists = catalogs()
+    await join.click()
+    await waits.waitFor()
+    for (let i = 0; i < 80 && spent.length < tries + 1; i++) await page.waitForTimeout(100)
+    assert.deepEqual([sent.length, spent.length, catalogs()], [tries + 2, tries + 1, lists + 2], 'once more by itself, with everything new')
+    await button(host, 'End match').click()
+    await button(host, 'End for everyone?').click()
+    await heading(host, 'Your party').waitFor()
+    await heading(page, "Jip's party").waitFor({ timeout: 15_000 })
+    await host.locator('.board .name', { hasText: 'Lot' }).waitFor()
+    assert.equal(await page.getByText('Invite', { exact: false }).count(), 0, 'a guest cannot pass the party on')
+    await page.evaluate(() => { location.hash = '#join=AAAABBBB' })
+    await page.waitForFunction(() => !location.hash)
+    await heading(page, "Jip's party").waitFor()
+    assert.equal(page.url(), relay + '/')
+    await button(host, 'Launch').click()
+    await Promise.all([playing(host), playing(page)])
+    for (let tap = 0; tap < 3; tap++) await game(page).getByText('Tap').click()
+    await heading(page, 'You win').or(page.locator('.scores')).first().waitFor()
+
+    // The host stops sharing. The guest learns why, the party goes on.
+    void line!.close({ code: 4004 })
+    await heading(page, 'Ask for a new link').waitFor()
+    await page.getByRole('alert').filter({ hasText: 'stopped Internet sharing' }).waitFor()
+    assert.equal(await join.count(), 0)
+    assert.equal(await active(), 'H1')
+    await heading(host, 'Your party').waitFor()
+    // Without a link there is no lobby here, although the games may still load.
+    await page.reload()
+    await heading(page, 'Ask for a new link').waitFor()
+    assert.equal(await button(page, 'Create party').count(), 0)
+    const paste = (hash: string) => page.evaluate(hash => { location.hash = hash }, hash)
+    const renewed = async (action: () => Promise<void>) => {
+      await page.evaluate(() => { Object.assign(window, { before: true }) })
+      await action()
+      await page.waitForFunction(() => !('before' in window))
+    }
+    // Both pages show the same invitation, so wait for the new one.
+    await renewed(() => paste('#guest=' + secret('c')))
+    await heading(page, 'You are invited').waitFor()
+    assert.equal(page.url(), relay + '/')
+    assert.equal(await active(), 'player-name', 'the keyboard follows to the new invitation')
+    // Stopping also ends a link that has no seat yet.
+    stopped = true
+    await join.click()
+    await heading(page, 'Ask for a new link').waitFor()
+    await page.getByRole('alert').filter({ hasText: 'stopped Internet sharing' }).waitFor()
+    stopped = false
+    // Links that arrive while the page still starts. The last one counts and none stays in the address.
+    let start = () => {}
+    catalogue = new Promise(resolve => { start = resolve })
+    await page.goto(relay + '/#join=AAAABBBB')
+    await page.reload()
+    await paste('#guest=' + secret('d'))
+    await page.waitForFunction(() => !location.hash)
+    await paste('#guest=short')
+    start()
+    await heading(page, 'Ask for a new link').waitFor()
+    assert.equal(await join.count(), 0)
+    catalogue = new Promise(resolve => { start = resolve })
+    await page.goto(relay + '/#join=AAAABBBB')
+    await page.reload()
+    for (const letter of ['d', 'e']) {
+      await paste('#guest=' + secret(letter))
+      await page.waitForFunction(() => !location.hash)
+    }
+    start()
+    await heading(page, 'You are invited').waitFor()
+    expected = secret('e')
+    await join.click()
+    await heading(page, "Jip's party").waitFor()
+    // One that arrives together with the operator's first answer counts too.
+    await page.addInitScript(() => {
+      const late = sessionStorage.getItem('late')
+      sessionStorage.removeItem('late')
+      const { fetch } = globalThis
+      if (late) globalThis.fetch = async (...request) => {
+        const response = await fetch(...request)
+        globalThis.fetch = fetch
+        location.hash = late
+        return response
+      }
+    })
+    admitted = false
+    await page.evaluate(late => { sessionStorage.setItem('late', late) }, '#guest=' + secret('g'))
+    await page.reload()
+    await heading(page, 'You are invited').waitFor()
+    assert.equal(page.url(), relay + '/')
+    expected = secret('g')
+    await join.click()
+    await heading(page, "Jip's party").waitFor()
+    // The operator updates while a page with an unused link is open. The link survives the new page.
+    expected = secret('f')
+    await renewed(() => paste('#guest=' + expected))
+    await heading(page, 'You are invited').waitFor()
+    const good = answer
+    answer = { ok: false, reason: 'version' }
+    await renewed(() => join.click())
+    answer = good
+    await heading(page, 'You are invited').waitFor()
+    assert.equal(page.url(), relay + '/')
+    assert.equal(await page.evaluate(() => history.state), null, 'the link exists only in the page')
+    await page.getByRole('alert').filter({ hasText: 'GameLobby was updated. Press Join party again.' }).waitFor()
+    assert.equal(await page.getByLabel('Your name').inputValue(), 'Lot')
+    await join.click()
+    await heading(page, "Jip's party").waitFor()
+
+    // While the page for a newer link is on its way, the old page does nothing with its own.
+    const gate = () => {
+      let open = () => {}
+      return [new Promise<void>(resolve => { open = resolve }), () => open()] as const
+    }
+    // Chrome's driver gets no answer from a page that is about to be replaced, so the page does this by itself.
+    const pasteAndSubmit = async (hash: string) => {
+      const submitted = page.waitForEvent('console', message => message.text() === 'submitted')
+      await page.evaluate(hash => {
+        document.addEventListener('submit', () => console.log('submitted'))
+        location.hash = hash
+        setTimeout(() => document.querySelector('form')!.requestSubmit(), 100)
+      }, hash)
+      await submitted
+    }
+    const arrive = async () => {
+      const loaded = page.waitForEvent('load')
+      open()
+      await loaded
+    }
+    await renewed(() => paste('#guest=' + secret('h')))
+    await heading(page, 'You are invited').waitFor()
+    let count = sent.length
+    let [wait, open] = gate()
+    shell = wait
+    await pasteAndSubmit('#guest=' + secret('i'))
+    await page.waitForTimeout(400)
+    assert.equal(sent.length, count, 'the old page asks for nothing')
+    assert.equal(page.url(), relay + '/')
+    await arrive()
+    await heading(page, 'You are invited').waitFor()
+    assert.equal(await page.getByText('GameLobby was updated').count(), 0, 'a new link needs no second press')
+
+    // An answer about the older link cannot bring it back.
+    const [asking, respond] = gate()
+    verdict = asking
+    answer = { ok: false, reason: 'version' }
+    expected = secret('i')
+    await join.click()
+    await button(page, 'Joining').waitFor()
+    for (let i = 0; i < 100 && sent.length === count; i++) await page.waitForTimeout(20)
+    assert.equal(sent.length, count + 1)
+    ;[wait, open] = gate()
+    shell = wait
+    await paste('#guest=' + secret('j'))
+    respond()
+    await page.waitForTimeout(300)
+    await arrive()
+    await heading(page, 'You are invited').waitFor()
+    answer = good
+    expected = secret('j')
+    await join.click()
+    await heading(page, "Jip's party").waitFor()
+    assert.deepEqual(sent.slice(count), [secret('i'), secret('j')])
+
+    // The new page does not come. The address stays clean, and a later try still has the link.
+    await renewed(() => paste('#guest=' + secret('k')))
+    await heading(page, 'You are invited').waitFor()
+    expected = secret('k')
+    answer = { ok: false, reason: 'version' }
+    broken = true
+    await join.click()
+    await heading(page, 'Unavailable').waitFor()
+    assert.equal(page.url(), relay + '/')
+    broken = false
+    count = sent.length
+    // Another visit in the same tab knows nothing about it.
+    await page.goto(relay + '/?other')
+    await heading(page, 'Ask for a new link').waitFor()
+    await page.goBack()
+    await heading(page, 'You are invited').waitFor()
+    await page.waitForTimeout(200)
+    assert.equal(sent.length, count, 'only the player uses a link')
+    // The browser drops the reload and stays on the old page, which can only try again.
+    cancelled = true
+    await join.click()
+    await page.getByRole('alert').filter({ hasText: 'The new page is taking long.' }).waitFor()
+    assert.equal(page.url(), relay + '/')
+    cancelled = false
+    answer = { ok: false, reason: 'expired' }
+    await renewed(() => join.click())
+    await heading(page, 'You are invited').waitFor()
+    await page.waitForTimeout(200)
+    assert.deepEqual(sent.slice(count), [secret('k')], 'only the player uses a link, and a second try only loads the page')
+    await join.click()
+    await heading(page, 'Ask for a new link').waitFor()
+    await page.getByRole('alert').filter({ hasText: 'This link has expired.' }).waitFor()
+    assert.deepEqual(sent.slice(count), [secret('k'), secret('k')])
+    // The same link pasted into a lobby says what to do with it.
+    await button(host, 'Leave').click()
+    await button(host, 'Leave the party?').click()
+    await host.getByLabel('Join a friend').fill(relay + '/#guest=' + secret('c'))
+    await button(host, 'Join').click()
+    await host.getByRole('alert').filter({ hasText: 'Open this link in your browser' }).waitFor()
+  },
+
+  /** Two windows of one browser share the history, but each stays its own player. */
+  async windows({ base }) {
+    const context = await newContext()
+    const [one, two] = [await context.newPage(), await context.newPage()]
+    for (const [page, name] of [[one, 'Fenna'], [two, 'Guus']] as const) {
+      await page.goto(base)
+      await page.getByLabel('Your name').fill(name)
+    }
+    const round = async () => {
+      if (!await button(two, 'Rematch').count()) {
+        await two.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+        await button(two, 'Launch').click()
+      } else await button(two, 'Rematch').click()
+      await playing(two)
+      for (let tap = 0; tap < 3; tap++) await game(two).getByText('Tap').click()
+      await button(two, 'Rematch').waitFor()
+    }
+    await two.bringToFront()
+    await round()
+    await two.locator('.board .name, .scores th', { hasText: 'Guus' }).first().waitFor()
+    await button(one, 'History').click()
+    await one.locator('.rounds li').waitFor()
+    await one.getByRole('switch', { name: 'Keep a history' }).uncheck()
+    await round()
+    await button(two, 'Settings').click()
+    await two.getByRole('radio', { name: 'Dark' }).check()
+    await button(two, 'History').click()
+    assert.equal(await two.getByRole('switch', { name: 'Keep a history' }).isChecked(), false)
+    assert.equal(await two.locator('.rounds li').count(), 1, 'nothing is recorded after the other window switched it off')
+        // A failed deletion keeps the rounds in view and says so.
+    await one.evaluate(() => { Storage.prototype.removeItem = () => { throw new Error('Blocked') } })
+    await button(one, 'Clear history').click()
+    await button(one, 'Clear all?').click()
+    await one.getByRole('alert').filter({ hasText: 'could not be cleared' }).waitFor()
+    assert.equal(await one.locator('.rounds li').count(), 1)
+    await button(two, 'Clear history').click()
+    await button(two, 'Clear all?').click()
+    await one.locator('.rounds li').waitFor({ state: 'detached' })
+    await button(one, 'Games').click()
+    assert.equal(await one.getByLabel('Your name').inputValue(), 'Fenna', 'each window keeps its own name')
+  },
+
+  /** The app keeps things itself and records only after a choice. The real file has tests of its own, so this page plays its part. */
+  async remembers({ base }) {
+    const context = await newContext()
+    await context.addInitScript('globalThis.__name = value => value')
+    await context.addInitScript(() => {
+      type Kept = { entries: Record<string, string>; history: boolean; older: boolean; trouble: boolean; refuse?: boolean; partly?: boolean; clears?: number }
+      if (window !== top) return
+      const read = (): Kept => JSON.parse(sessionStorage.getItem('app') ?? '{"entries":{},"history":false,"older":true,"trouble":false}')
+      const keep = (patch: Partial<Kept>) => sessionStorage.setItem('app', JSON.stringify({ ...read(), ...patch }))
+      Object.assign(window, { read, keep, gamelobby: {
+        platform: 'win32', version: 'test', sharing: async () => ({ on: false, addresses: [], port: null, error: null }), onSharing: () => () => {},
+        setTheme() {}, setPlaying() {}, leaveHost: async () => {},
+        saved: {
+          read,
+          write(changes: Record<string, string | null>, older: boolean) {
+            const { entries, history, refuse } = read()
+            if (refuse) return false
+            for (const [key, text] of Object.entries(changes)) {
+              if (text === null) delete entries[key]
+              else if (key.startsWith('gamelobby.round.') && !history && !older) return false
+              else entries[key] = text
+            }
+            keep({ entries, ...older && { older: false } })
+            return true
+          },
+          keepHistory(on: boolean) { const { refuse } = read(); keep({ history: on && !refuse }); return !refuse },
+          async clearHistory() {
+            const { entries, partly, clears = 0 } = read()
+            keep({ entries: Object.fromEntries(Object.entries(entries).filter(([key]) => !key.startsWith('gamelobby.round.'))), older: false, clears: clears + 1 })
+            return !partly
+          }
+        }
+      } })
+    })
+    const page = await context.newPage()
+    page.setDefaultTimeout(8000)
+    page.on('pageerror', error => { failed = true; console.error('FAIL  remembers', error.message) })
+    const app = (patch?: object) => page.evaluate(patch => {
+      const main = window as unknown as { read(): { entries: Record<string, string>; history: boolean; clears?: number }; keep(patch: object): void }
+      if (patch) main.keep(patch)
+      return main.read()
+    }, patch)
+    const offer = page.getByText('Open History to save future results on this computer.')
+    const off = page.getByRole('alert').filter({ hasText: 'History is off. You can turn it on in History.' })
+    const record = page.getByRole('switch', { name: 'Keep a history' })
+    const rounds = page.locator('.rounds li'), old = page.getByText('Data from earlier versions'), gone = page.getByRole('status').filter({ hasText: 'History and old data are cleared.' })
+    const round = async () => {
+      await page.getByRole('button', { name: /^(Launch|Rematch)$/ }).click()
+      await playing(page)
+      for (let tap = 0; tap < 3; tap++) await game(page).getByText('Tap').click()
+      await button(page, 'Rematch').waitFor()
+    }
+    await page.goto(base)
+    await page.getByLabel('Your name').fill('Noor')
+    assert.equal(await page.getByRole('alert').count(), 0, 'a new player gets no message')
+    assert.equal(await page.evaluate(() => Object.keys(localStorage).length), 0, 'nothing goes to the address of the page')
+    await page.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+    await round()
+    await offer.waitFor()
+    // It belongs to that result, not to the next party's.
+    await button(page, 'Leave').click()
+    await button(page, 'Leave the party?').click()
+    await page.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+    assert.equal(await offer.count(), 0)
+    await round()
+    assert.equal(await offer.count(), 0, 'it is said once')
+    await button(page, 'History').click()
+    assert.deepEqual([await record.isChecked(), await rounds.count(), await old.count(), await gone.count()], [false, 0, 1, 0])
+    await record.check()
+    await page.locator('.rail .party').click()
+    await round()
+    assert.equal(await offer.count(), 0)
+    await button(page, 'History').click()
+    await rounds.waitFor()
+    assert.deepEqual([await old.count(), await page.getByText('Clearing also removes any settings from earlier versions').count()], [0, 1])
+
+    // The app does not answer as it should. Off holds, and the page says that it was not saved.
+    await app({ refuse: true })
+    await record.click()
+    await page.getByRole('alert').filter({ hasText: 'stays off until you close' }).waitFor()
+    assert.equal(await record.isChecked(), false)
+    await record.click()
+    await page.getByRole('alert').filter({ hasText: 'this computer refuses to save it' }).waitFor()
+    assert.equal(await record.isChecked(), false)
+    await app({ refuse: false, partly: true })
+    await button(page, 'Clear history').click()
+    await button(page, 'Clear all?').click()
+    await page.getByRole('alert').filter({ hasText: 'could not be removed yet' }).waitFor()
+    assert.equal(await rounds.count(), 0)
+    // The list is empty, but there is still a way to try again.
+    const again = async () => { await button(page, 'Clear old data').click(); await button(page, 'Clear old data?').click() }
+    await old.waitFor()
+    assert.equal((await app()).clears, 1)
+    // The next message has to come from the next failure.
+    await page.getByRole('alert').filter({ hasText: 'could not be removed yet' }).getByRole('button', { name: 'Dismiss' }).click()
+    assert.equal(await page.getByRole('alert').count(), 0)
+    await again()
+    await page.getByRole('alert').filter({ hasText: 'could not be removed yet' }).waitFor()
+    assert.deepEqual([await old.count(), await gone.count(), (await app()).clears], [1, 0, 2])
+    await app({ partly: false })
+    await again()
+    await gone.waitFor()
+    // The warning about settings stays beside the button, and one answer clears once.
+    assert.equal(await page.getByText('any of their settings it hasn\'t imported yet').count(), 1)
+    await button(page, 'Clear old data').click()
+    await button(page, 'Clear old data?').waitFor()
+    assert.equal((await app()).clears, 3)
+    assert.equal(await page.getByRole('alert').count(), 0)
+    assert.equal(await record.isChecked(), false)
+    // An earlier version can run again at any time, so the way stays.
+    await button(page, 'Games').click()
+    await button(page, 'History').click()
+    assert.deepEqual([await old.count(), await gone.count()], [1, 0])
+
+    // An earlier version left things under this address. They come along, but they are no choice.
+    const last = { at: 1000, game: 'Relay', map: 'Old map', outcome: 'won', score: 7, stats: [] }
+    await page.evaluate(last => {
+      localStorage.setItem('gamelobby.round.1000.a', JSON.stringify(last))
+      localStorage.setItem('gamelobby.profile', JSON.stringify({ name: 'Old name', theme: 'dark', games: {} }))
+    }, last)
+    await app({ entries: {}, history: false, older: true })
+    await page.reload()
+    await off.waitFor()
+    assert.equal(await page.getByLabel('Your name').inputValue(), 'Old name')
+    assert.equal(await page.evaluate(() => Object.keys(localStorage).length), 0)
+    await button(page, 'History').click()
+    await rounds.filter({ hasText: 'Old map' }).waitFor()
+    await page.getByText('Clearing also removes any settings from earlier versions').waitFor()
+    assert.equal(await old.count(), 0, 'one way to clear is enough')
+    assert.equal(await record.isChecked(), false)
+    await page.reload()
+    await page.locator('h1').waitFor()
+    assert.equal(await off.count(), 0, 'and it is said once')
+    await app({ trouble: true })
+    await page.reload()
+    await page.getByRole('alert').filter({ hasText: 'could not be read' }).waitFor()
+  },
+
+  /** A player who was away when the round began has nothing to remember. */
+  async absent({ create }) {
+    const host = await create('Pim')
+    const guest = await (await newContext()).newPage()
+    let away = false
+    let missing = true
+    await guest.routeWebSocket('**/ws*', socket => {
+      if (away) return void socket.close()
+      const server = socket.connectToServer()
+      server.onMessage(message => {
+        if (typeof message === 'string' && JSON.parse(message).room?.phase === 'playing' && missing) {
+          away = true
+          void socket.close()
+        } else socket.send(message)
+      })
+    })
+    await guest.goto(await host.getByLabel('Invite link').inputValue())
+    await guest.getByLabel('Your name').fill('Jet')
+    await button(guest, 'Join party').click()
+    await heading(guest, "Pim's party").waitFor()
+    await button(host, 'Launch').click()
+    await playing(host)
+    for (let tap = 0; tap < 3; tap++) await game(host).getByText('Tap').click()
+    await heading(host, 'You win').waitFor()
+    missing = away = false
+    await heading(guest, 'Pim wins').waitFor({ timeout: 15_000 })
+    await button(guest, 'History').click()
+    assert.equal(await guest.locator('.rounds li').count(), 0, 'a round that never started here is not a loss')
+  },
+
+  /** What goes wrong for someone who is here for the first time. */
+  async first({ base, open, create }) {
+    const cut = await open('', base + '#join=ABC')
+    await cut.getByRole('alert').filter({ hasText: 'This invitation is incomplete.' }).waitFor()
+    assert.equal(new URL(cut.url()).hash, '')
+    await cut.evaluate(() => { location.hash = '#join=ABCDEFGH' })
+    await heading(cut, 'You are invited').waitFor()
+    await cut.evaluate(() => { location.hash = '#join=ABC' })
+    await heading(cut, 'Games').waitFor()
+    await cut.getByRole('alert').filter({ hasText: 'This invitation is incomplete.' }).waitFor()
+    await cut.evaluate(() => { location.hash = '#join=ABCDEFGH' })
+    // The page before this one asks for a name too.
+    await heading(cut, 'You are invited').waitFor()
+    await cut.getByLabel('Your name').fill('Fee')
+    await button(cut, 'Join party').click()
+    await cut.getByRole('alert').filter({ hasText: 'This party is no longer there.' }).waitFor()
+
+    const host = await create('Ada')
+    const link = await host.getByLabel('Invite link').inputValue()
+    // A phone, as far as the page can tell. This host has one game, so its needs are known before joining.
+    const phone = await open()
+    await phone.addInitScript(() => {
+      window.matchMedia = query => ({ matches: query === '(any-pointer: coarse)', addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList
+    })
+    await phone.route('**/catalog.json', async route => {
+      const catalog = await (await route.fetch()).json()
+      const games = catalog.games.filter((game: { id: string }) => game.id === 'signal').map((game: object) => ({ ...game, inputs: ['keyboard-mouse'] }))
+      await route.fulfill({ json: { ...catalog, games } })
+    })
+    await phone.goto('about:blank')
+    await phone.goto(link)
+    const caution = phone.getByText('Signal needs a keyboard and mouse. This device may not have one.')
+    await caution.waitFor()
+    await phone.getByLabel('Your name').fill('Teun')
+    await button(phone, 'Join party').click()
+    await heading(phone, "Ada's party").waitFor()
+    await caution.waitFor()
+
+    // Only one computer cannot load the game. It learns why, the others only who, and the party goes on.
+    const refuse = async (advice: string) => {
+      await button(host, 'Launch').click()
+      await phone.getByRole('alert').filter({ hasText: advice }).waitFor()
+      await host.getByText('Teun could not load the game.').waitFor()
+      assert.equal(await host.getByRole('alert').filter({ hasText: 'Signal' }).count(), 0)
+    }
+    await phone.evaluate(() => {
+      HTMLCanvasElement.prototype.getContext = () => { document.body.dataset.drawn = 'true'; return null }
+    })
+    await phone.route(/\/files\//, route => route.abort())
+    await refuse('Signal did not finish downloading. Check your connection and try again.')
+    await phone.unroute(/\/files\//)
+    await phone.route(/\/files\//, async route => {
+      const body = await (await route.fetch()).body()
+      body[0]! ^= 1
+      await route.fulfill({ body })
+    })
+    await refuse('GameLobby could not verify the files for Signal. Try again. If it keeps happening, ask the host to check the build.')
+    await phone.unroute(/\/files\//)
+    // As text, because the test runner adds helpers to a nested function that no page has.
+    await phone.addInitScript('if (self !== top) globalThis.beforeSettings = session => session.failed()')
+    await refuse('Signal could not start on this device. Try again, or use another browser.')
+    assert.equal(await phone.evaluate(() => document.body.dataset.drawn), undefined, 'the lobby never draws to guess at a problem')
+    // A press that starts in time answers the question, however late it ends.
+    await button(phone, 'Leave').click()
+    await button(phone, 'Leave the party?').hover()
+    await phone.waitForTimeout(2500)
+    await phone.mouse.down()
+    await phone.waitForTimeout(2200)
+    await phone.mouse.up()
+    await host.locator('.board .name', { hasText: 'Teun' }).waitFor({ state: 'detached' })
+
+    const guest = await invite(host, 'Mo')
+    await button(host, 'Launch').click()
+    await Promise.all([playing(host), playing(guest)])
+    // A double-click and Escape both leave the round alone. The question would withdraw by itself only after four seconds.
+    const soon = { timeout: 2000 }
+    await button(host, 'End match').dblclick()
+    await button(host, 'End for everyone?').waitFor()
+    await host.keyboard.press('Escape')
+    await button(host, 'End match').waitFor(soon)
+    await host.keyboard.press('Enter')
+    assert.equal(await host.locator('iframe').count(), 1)
+    await button(guest, 'Leave').click()
+    await button(guest, 'Leave the party?').waitFor()
+    await button(guest, 'Preferences').focus()
+    await button(guest, 'Leave').waitFor(soon)
+    await button(guest, 'Leave').click()
+    await guest.locator('.matchbar h1').click()
+    await button(guest, 'Leave').waitFor(soon)
+    // The press that withdraws a question still reaches what it was meant for.
+    await button(guest, 'Leave').click()
+    await button(guest, 'Preferences').click()
+    await guest.getByRole('complementary', { name: 'Preferences' }).waitFor(soon)
+    await button(guest, 'Leave').waitFor(soon)
+    await button(guest, 'Close').click()
+    // Also when the question runs out of time during the press.
+    await button(guest, 'Leave').click()
+    const target = (await button(guest, 'Preferences').boundingBox())!
+    await guest.mouse.move(target.x + target.width / 2, target.y + target.height / 2)
+    await guest.waitForTimeout(2500)
+    await button(guest, 'Leave the party?').waitFor()
+    await guest.mouse.down()
+    await guest.waitForTimeout(2200)
+    await guest.mouse.up()
+    await guest.getByRole('complementary', { name: 'Preferences' }).waitFor(soon)
+    await button(guest, 'Leave').waitFor(soon)
+    await button(guest, 'Close').click()
+
+    // The browser asks before a reload ends the round here. After that only the next round is open.
+    const asked: string[] = []
+    let stay = true
+    guest.on('dialog', dialog => { asked.push(dialog.type()); void (stay ? dialog.dismiss() : dialog.accept()) })
+    // So does this page for another invitation, or for Back to an earlier one.
+    const own = guest.url()
+    await guest.evaluate(() => { setTimeout(() => { location.hash = '#join=ABCDEFGH' }) })
+    for (let i = 0; i < 50 && (guest.url() !== own || !asked.length); i++) await guest.waitForTimeout(100)
+    assert.deepEqual(asked, ['confirm'])
+    await guest.evaluate(() => { setTimeout(() => location.reload()) })
+    for (let i = 0; i < 50 && asked.length < 2; i++) await guest.waitForTimeout(100)
+    assert.deepEqual(asked, ['confirm', 'beforeunload'])
+    await guest.waitForTimeout(300)
+    assert.equal(await guest.locator('iframe').count(), 1)
+    stay = false
+    // Not from the page itself: Firefox drops that after somebody chose to stay.
+    await guest.reload()
+    await heading(guest, 'You are invited').waitFor()
+    await button(guest, 'Join party').click()
+    await guest.getByRole('status').filter({ hasText: 'A round is in progress.' }).waitFor()
+    await button(host, 'End match').focus()
+    await host.keyboard.press('Space')
+    await button(host, 'End for everyone?').waitFor()
+    await host.waitForTimeout(2500)
+    await host.keyboard.down('Space')
+    await host.waitForTimeout(2200)
+    await host.keyboard.up('Space')
+    await heading(host, 'Your party').waitFor()
+    // The page kept asking, so nobody has to press Join again.
+    await heading(guest, "Ada's party").waitFor()
+    await guest.reload()
+    assert.equal(asked.length, 3, 'nothing asks between rounds')
+  },
+
+  async refusals({ open, create }) {
+    const page = await open()
+    // The host updates between the page and its list of games.
+    await page.route('**/catalog.json', async route => {
+      const catalog = await (await route.fetch()).json()
+      await route.fulfill({ json: { ...catalog, revision: 'x'.repeat(64) } })
+    })
+    await page.reload()
+    await page.getByText('The host runs another version.').waitFor()
+    await page.unroute('**/catalog.json')
+    await button(page, 'Try again').click()
+    await heading(page, 'Games').waitFor()
+    await button(page, 'Create party').first().click()
+    await page.getByText('Choose a name first.').waitFor()
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'player-name')
+    await page.keyboard.type('Noor')
+    await page.getByLabel('Join a friend').fill('nonsense')
+    await button(page, 'Join').click()
+    await page.getByRole('alert').filter({ hasText: 'not an invitation' }).waitFor()
+    await page.getByLabel('Join a friend').fill('aaaa bbbb')
+    await button(page, 'Join').click()
+    await page.getByRole('alert').filter({ hasText: /room|party|invitation/i }).waitFor()
+
+    await button(page, 'Settings').click()
+    const own = page.getByLabel('Your name')
+    await own.fill('No\u202Eor')
+    await own.press('Enter')
+    await page.getByRole('alert').filter({ hasText: 'visible characters' }).waitFor()
+    assert.equal(await own.inputValue(), 'Noor')
+
+    // A name has room for 24 characters, whatever they look like. The next one does not fit.
+    const dice = '🎲'.repeat(24)
+    for (const [typed, kept] of [[dice + '🎲', dice], ['a'.repeat(30), 'a'.repeat(24)], [dice, dice]] as const) {
+      await own.fill(typed)
+      assert.equal(await own.inputValue(), kept)
+    }
+    await own.evaluate((field: HTMLElement) => {
+      for (const last of [{ isComposing: true }, { keyCode: 229 }]) field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ...last }))
+    })
+    assert.ok(await own.evaluate((field: HTMLElement) => field === document.activeElement), 'an input method keeps its Enter')
+    await own.press('Enter')
+    await page.reload()
+    await page.locator('h1').waitFor()
+    const first = page.getByLabel('Your name')
+    assert.equal(await first.inputValue(), dice)
+    // Safari on a Mac selects the name with the focus, and End does not move the cursor there.
+    await first.evaluate((field: HTMLInputElement) => { field.focus(); field.setSelectionRange(field.value.length, field.value.length) })
+    await page.keyboard.insertText('🎲')
+    assert.equal(await first.inputValue(), dice)
+    // In the middle of a full name the new part gives way, and the cursor stays there.
+    const letters = 'abcdefghijklmnopqrstuvwx'
+    const middle = () => first.evaluate((field: HTMLInputElement) => field.setSelectionRange(3, 3))
+    const cursor = () => first.evaluate((field: HTMLInputElement) => field.selectionStart)
+    await first.fill(letters)
+    await middle()
+    await page.keyboard.insertText('🎲')
+    assert.deepEqual([await first.inputValue(), await cursor()], [letters, 3])
+    // An input method writes and rewrites text of its own. Nothing touches it before it is done.
+    await compose(first, 'abcにほdefghijklmnopqrstuvwx', 5, false)
+    await page.waitForTimeout(50)
+    assert.equal(await first.inputValue(), 'abcにほdefghijklmnopqrstuvwx')
+    await compose(first, 'abc日本defghijklmnopqrstuvwx', 5, true)
+    assert.deepEqual([await first.inputValue(), await cursor()], [letters, 3])
+    // Text that is dropped arrives selected.
+    await first.evaluate((field: HTMLInputElement) => {
+      field.value = 'abcXdefghijklmnopqrstuvwx'
+      field.setSelectionRange(3, 4)
+      field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromDrop' }))
+    })
+    assert.equal(await first.inputValue(), letters)
+    if (engine === 'chromium') {
+      const keyboard = await page.context().newCDPSession(page)
+      await first.fill(letters.slice(0, 23))
+      await middle()
+      for (const text of ['に', 'にほ', 'にほん']) {
+        await keyboard.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
+        assert.equal(await first.inputValue(), 'abc' + text + letters.slice(3, 23))
+      }
+      await keyboard.send('Input.insertText', { text: '日本' })
+      assert.deepEqual([await first.inputValue(), await cursor()], ['abc日' + letters.slice(3, 23), 4])
+    }
+    await first.fill('Ada')
+    await page.keyboard.insertText('🎲')
+    assert.equal(await first.inputValue(), 'Ada🎲')
+    await first.fill(dice)
+    await button(page, 'Create party').first().click()
+    await heading(page, 'Your party').waitFor()
+    assert.equal(await page.locator('.board .name').first().innerText(), dice)
+
+    const host = await create('Sol')
+    const guest = await invite(host, 'Jules')
+    await button(host, 'Remove Jules').click()
+    await button(host, 'Remove Jules?').click()
+    await guest.getByRole('alert').waitFor()
+    await host.locator('.board .name', { hasText: 'Jules' }).waitFor({ state: 'detached' })
+    const heir = await invite(host, 'Robin')
+    await button(host, 'Leave').click()
+    await button(host, 'Leave the party?').click()
+    await heading(host, 'Games').waitFor()
+    assert.equal(new URL(host.url()).hash, '')
+    await heading(heir, 'Your party').waitFor()
+  },
+
+  /** A map can say what its team totals count. Players keep their own score, and another map changes nothing about a finished round. */
+  async totals({ create }) {
+    const host = await create('Bram', 'Orbit')
+    await invite(host, 'Cato')
+    await chooseMap(host, 'Double', 1)
+    await button(host, 'Launch').click()
+    await playing(host)
+    for (let i = 0; i < 2; i++) await game(host).locator('#tap').click()
+    await host.locator('.scores').waitFor()
+    const cells = () => host.locator('.scores tr', { hasText: /Player|Sun|Bram/ }).evaluateAll(rows => rows.map(row => [...row.children].map(cell => cell.textContent)))
+    const expected = [['Player', 'Taps', 'Bonus', 'Score'], ['Sun', 'Points 4'], ['Bram', '2', '2', '4']]
+    assert.deepEqual(await cells(), expected)
+    await chooseMap(host, 'Relay', 1)
+    await heading(host, 'Relay').first().waitFor()
+    assert.deepEqual(await cells(), expected)
+    // Without a label the total stands under Score, and every column keeps its cell.
+    await chooseMap(host, 'Double')
+    await button(host, 'Launch').click()
+    await playing(host)
+    for (let i = 0; i < 2; i++) await game(host).locator('#tap').click()
+    await host.locator('.scores').waitFor()
+    assert.deepEqual((await cells())[1], ['Sun', '', '', '4'])
+
+    // One player finished without a time, and one has a real zero. Each number stays in its own column.
+    const context = await newContext()
+    const page = await context.newPage()
+    page.setDefaultTimeout(8000)
+    page.on('pageerror', error => { failed = true; console.error('FAIL  totals', error.message) })
+    await page.routeWebSocket('**/ws*', socket => {
+      const server = socket.connectToServer()
+      server.onMessage(message => {
+        const event = typeof message === 'string' ? JSON.parse(message) : null
+        const result = event?.room?.result
+        if (result) result.stats = Object.fromEntries(result.match.players.map(({ id, name }: { id: string; name: string }) => [id, name === 'Dirk' ? { bonus: 0 } : { taps: 3 }]))
+        socket.send(event ? JSON.stringify(event) : message)
+      })
+    })
+    await page.goto(await host.getByLabel('Invite link').inputValue())
+    await page.getByLabel('Your name').fill('Dirk')
+    await button(page, 'Join party').click()
+    await heading(page, "Bram's party").waitFor()
+    await host.locator('.board').getByRole('radio', { name: 'Players' }).check()
+    await host.locator('.board .name', { hasText: 'Dirk' }).waitFor()
+    await button(host, 'Rematch').click()
+    await Promise.all([playing(host), playing(page)])
+    for (let i = 0; i < 2; i++) await game(host).locator('#tap').click()
+    await page.locator('.scores').waitFor()
+    const own = (name: string) => page.getByRole('row', { name }).getByRole('cell').evaluateAll(cells => cells.map(cell => cell.textContent))
+    assert.deepEqual((await own('Dirk')).slice(0, 2), ['–Not reported', '0'])
+    assert.deepEqual((await own('Bram')).slice(0, 2), ['3', '–Not reported'])
+    await button(page, 'History').click()
+    assert.equal(await page.locator('.rounds li p').innerText(), 'Bonus 0')
+  },
+
+  /** After a graphics problem no game starts on that device until its player agrees. Nobody else hears why. */
+  async graphics({ base, open }) {
+    const host = await open()
+    let fate: 'arrives' | 'refused' | 'lost' | 'unanswered' = 'arrives'
+    /** Notes every game frame and every question, however short it was there, and where the last press landed. */
+    const watch = () => {
+      const seen = { frames: 0, questions: 0 }
+      Object.assign(window, { seen, pressed: 'nothing' })
+      addEventListener('pointerdown', ({ target }) => { if (target instanceof Element) Object.assign(window, { pressed: target.id || target.className || target.tagName }) }, true)
+      if (self === top) new MutationObserver(changes => {
+        for (const node of changes.flatMap(change => [...change.addedNodes])) {
+          if (!(node instanceof Element)) continue
+          for (const part of [node, ...node.querySelectorAll('*')]) {
+            if (part.matches('iframe')) seen.frames++
+            if (part.matches('button') && part.textContent === 'Start game') seen.questions++
+          }
+        }
+      }).observe(document, { childList: true, subtree: true })
+    }
+    const seen = (page: Page) => page.evaluate(() => Object.values((window as unknown as { seen: object }).seen) as number[])
+    await host.routeWebSocket('**/ws*', socket => {
+      const server = socket.connectToServer()
+      socket.onMessage(message => {
+        const now = typeof message === 'string' && JSON.parse(message).type === 'launch' ? fate : 'arrives'
+        if (now !== 'arrives') fate = 'arrives'
+        if (now === 'arrives' || now === 'unanswered') server.send(message)
+        if (now === 'lost' || now === 'unanswered') void socket.close()
+        if (now === 'refused') socket.send(JSON.stringify({ type: 'error', code: 'other', message: 'Not every player is back yet.' }))
+      })
+    })
+    await host.addInitScript('globalThis.__name = value => value')
+    await host.addInitScript(watch)
+    /** The running game reports the problem. If the page does not answer, the error tells what it did instead. */
+    const breakDown = async (page: Page) => {
+      await game(page).locator('#graphics').click()
+      try {
+        await page.getByRole('alert').filter({ hasText: 'Signal reports a graphics problem on this device. Wait for the result or leave.' }).waitFor()
+      } catch (cause) {
+        const pressed = await Promise.all(page.frames().map(frame => frame.evaluate(() => (window as unknown as { pressed: string }).pressed)))
+        const shown = (await page.locator('body').innerText()).replace(/\s+/g, ' ')
+        throw new Error(`No word about the problem. Pressed in the page and its games: ${pressed}. The page says: ${shown}`, { cause })
+      }
+    }
+    // This browser keeps nothing for a tab. The pause still holds for as long as the page lives.
+    await host.addInitScript(() => {
+      if (self === top) Object.defineProperty(window, 'sessionStorage', { get() { throw new DOMException('Denied', 'SecurityError') } })
+    })
+    await host.goto(base)
+    assert.equal(await host.evaluate(() => { try { return typeof sessionStorage } catch { return 'denied' } }), 'denied')
+    await host.getByLabel('Your name').fill('Pim')
+    await host.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+    await heading(host, 'Your party').waitFor()
+    const context = await newContext()
+    let fails = false
+    await context.exposeFunction('failsNow', () => fails)
+    await context.addInitScript(() => {
+      type Session = { failed(report: 'graphics'): void }
+      const page = globalThis as unknown as { failsNow(): Promise<boolean>; beforeSettings?: (session: Session) => Promise<void> }
+      page.beforeSettings = async session => {
+        if (!await page.failsNow()) return
+        session.failed('graphics')
+        await new Promise(() => {})
+      }
+    })
+    await context.addInitScript('globalThis.__name = value => value')
+    await context.addInitScript(watch)
+    const guest = await context.newPage(), sent: string[] = []
+    guest.setDefaultTimeout(8000)
+    guest.on('pageerror', error => { failed = true; console.error('FAIL  graphics', error.message) })
+    let slow = false, news = 0
+    await guest.routeWebSocket('**/ws*', socket => {
+      const server = socket.connectToServer()
+      let release: (() => void) | undefined
+      socket.onMessage(message => {
+        if (typeof message !== 'string') return server.send(message)
+        sent.push(message)
+        const { type, matchId } = JSON.parse(message)
+        if (!slow || type !== 'failed') return server.send(message)
+        // The party goes on loading for a moment and says so before it hears of the failure.
+        release = () => server.send(message)
+        server.send(JSON.stringify({ type: 'preparing', matchId, percent: 50 }))
+      })
+      server.onMessage(message => {
+        socket.send(message)
+        if (!release || typeof message !== 'string') return
+        news++
+        setTimeout(release, 300)
+        release = undefined
+      })
+    })
+    const enter = async () => {
+      await guest.getByLabel('Your name').fill('Zoë')
+      await button(guest, 'Join party').click()
+      await heading(guest, "Pim's party").waitFor()
+    }
+    const end = async () => {
+      await button(host, 'End match').click()
+      await button(host, 'End for everyone?').click()
+      await Promise.all([heading(host, 'Your party').waitFor(), heading(guest, "Pim's party").waitFor()])
+    }
+    const paused = guest.getByText('Games are paused in this tab because Signal reported a graphics problem.')
+    await guest.goto(await host.getByLabel('Invite link').inputValue())
+    await enter()
+    await button(host, 'Launch').click()
+    await Promise.all([playing(host), playing(guest)])
+
+    // One player stops, the other plays on.
+    await breakDown(guest)
+    assert.deepEqual([await guest.locator('iframe').count(), await host.locator('iframe').count()], [0, 1])
+    await end()
+    await paused.waitFor()
+
+    // The next round waits for this player and starts nothing here.
+    await button(host, 'Launch').click()
+    await button(guest, 'Start game').waitFor()
+    await guest.getByText('Your party is waiting for you.').waitFor()
+    await guest.waitForTimeout(700)
+    assert.deepEqual(await seen(guest), [1, 1], 'only the frame of the first round, and one question')
+    assert.equal(await host.locator('.loading li', { hasText: 'Zoë' }).innerText().then(text => text.replace(/\s+/g, ' ')), 'Zoë Loading')
+    await button(guest, 'Start game').click()
+    await Promise.all([playing(host), playing(guest)])
+    await end()
+    assert.equal(await paused.count(), 0)
+
+    // The same before a round begins. Agreeing ahead leaves no question for later.
+    fails = slow = true
+    await button(host, 'Launch').click()
+    await host.getByText('Zoë could not load the game.').waitFor()
+    await paused.waitFor()
+    assert.deepEqual(await seen(guest), [3, 1], 'the failed start asks nothing by itself')
+    fails = slow = false
+    assert.ok(news, 'the party had news in between')
+    // The question is still there after a reload.
+    await guest.reload()
+    await enter()
+    await paused.waitFor()
+    // It belongs to this tab. The same link pasted into another one starts without it.
+    const other = await context.newPage()
+    await other.goto(guest.url())
+    await other.getByLabel('Your name').fill('Ada')
+    await button(other, 'Join party').click()
+    await heading(other, "Pim's party").waitFor()
+    assert.equal(await other.getByText('Games are paused').count(), 0)
+    // A tab that the paused one opens inherits the question. Answering it there leaves this one alone.
+    const [copy] = await Promise.all([context.waitForEvent('page'), guest.evaluate(() => { window.open(location.href) })])
+    await copy.getByLabel('Your name').fill('Kim')
+    await button(copy, 'Join party').click()
+    await button(copy, 'Allow games').click()
+    await copy.getByText('Games are paused').waitFor({ state: 'detached' })
+    assert.equal(await paused.count(), 1)
+    await Promise.all([other.close(), copy.close()])
+    for (const name of ['Ada', 'Kim']) await host.locator('.board .name', { hasText: name }).waitFor({ state: 'detached', timeout: 20_000 })
+    await button(guest, 'Allow games').click()
+    await paused.waitFor({ state: 'detached' })
+    await button(host, 'Launch').click()
+    await Promise.all([playing(host), playing(guest)])
+
+    // A host who launches again has chosen.
+    await breakDown(host)
+    await end()
+    await host.getByText('Launching starts them again.').waitFor()
+    assert.equal(await button(host, 'Allow games').count(), 0)
+    // A launch that the party refuses or never hears starts nothing, so the pause stays.
+    fate = 'refused'
+    await button(host, 'Launch').click()
+    await host.getByText('Not every player is back yet.').waitFor()
+    await host.getByText('Launching starts them again.').waitFor()
+    fate = 'lost'
+    await button(host, 'Launch').click()
+    await host.getByText('Connection lost', { exact: false }).first().waitFor()
+    await host.locator('.status .online').waitFor()
+    await host.getByText('Launching starts them again.').waitFor()
+    // The party heard this one, only its answer got lost. That is no reason to ask again.
+    fate = 'unanswered'
+    assert.equal(await guest.getByText(/graphics|paused/i).count(), 0, 'nobody else hears about it')
+    await button(host, 'Launch').click()
+    await Promise.all([playing(host), playing(guest)])
+    // The failure itself went out as it always did, without a reason.
+    const reports = sent.map(text => JSON.parse(text) as Record<string, unknown>).filter(({ type }) => type === 'failed')
+    assert.deepEqual(reports.map(report => Object.keys(report).sort()), [['matchId', 'type']])
+    assert.deepEqual(sent.filter(text => /graphics|paused/i.test(text)), [])
+    assert.equal((await seen(host))[1], 0, 'a host who launches is never asked again')
+  },
+
+  async interruption({ create }) {
+    const host = await create('Wim')
+    const context = await newContext()
+    const guest = await context.newPage()
+    let line: WebSocketRoute | undefined
+    let blocked = false
+    await guest.routeWebSocket('**/ws*', socket => {
+      if (blocked) return void socket.close()
+      line = socket
+      socket.connectToServer()
+    })
+    await guest.goto(await host.getByLabel('Invite link').inputValue())
+    await guest.getByLabel('Your name').fill('Zoë')
+    await button(guest, 'Join party').click()
+    await heading(guest, "Wim's party").waitFor()
+    blocked = true
+    await line!.close()
+    await guest.getByText('Connection lost. Trying again', { exact: true }).waitFor()
+    await guest.getByText('Your place is kept for a moment.').waitFor()
+    await guest.locator('.rail .games').click()
+    assert.equal(await guest.locator('.map:enabled, .game .primary:enabled').count(), 0, 'nothing can be chosen offline')
+    await guest.locator('.rail .party').click()
+    await host.locator('.board li', { hasText: 'Zoë' }).getByText('Reconnecting').waitFor()
+    assert.equal(await button(host, 'Launch').isDisabled(), true)
+    blocked = false
+    await guest.locator('.status .online').waitFor()
+    await host.locator('.board li', { hasText: 'Zoë' }).getByText('Reconnecting').waitFor({ state: 'detached' })
+
+    // Nobody hears a host without a connection, so nothing pretends to end the round.
+    await button(host, 'Leave').click()
+    await button(host, 'Leave the party?').click()
+    await button(guest, 'Launch').click()
+    await playing(guest)
+    await button(guest, 'End match').click()
+    await button(guest, 'End for everyone?').waitFor()
+    blocked = true
+    await line!.close()
+    await guest.getByText('Connection lost. Trying again', { exact: true }).waitFor()
+    assert.equal(await button(guest, 'End match').isDisabled(), true)
+    assert.equal(await button(guest, 'Leave').isEnabled(), true)
+    blocked = false
+    await guest.locator('.matchbar .tally').waitFor()
+    await button(guest, 'End match').click()
+    await button(guest, 'End for everyone?').click()
+    await heading(guest, 'Your party').waitFor()
+  },
+
+  async keys({ open }) {
+    const page = await open('Luc')
+    await button(page, 'Settings').click()
+    const tap = page.getByRole('button', { name: /^Tap:/ }).first()
+    async function wheel(x: number, y: number) {
+      // WebKit on a Mac sends no wheel to a listener before it has drawn a frame with it.
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+      await page.mouse.wheel(x, y)
+    }
+    await tap.click()
+    await page.keyboard.press('Escape')
+    assert.match(await tap.textContent() ?? '', /Space/)
+    await tap.click()
+    await page.keyboard.press('KeyJ')
+    assert.match(await tap.textContent() ?? '', /^J$/)
+    await tap.click()
+    await tap.click({ button: 'right' })
+    assert.equal(await tap.textContent(), 'Right mouse')
+    await tap.click()
+    await page.evaluate(() => addEventListener('wheel', () => { document.body.dataset.wheel = 'true' }, { capture: true, once: true }))
+    await wheel(60, 0)
+    await page.locator('body[data-wheel]').waitFor()
+    assert.equal(await tap.textContent(), 'Press a key', 'a sideways scroll is no key')
+    await wheel(0, 60)
+    await tap.filter({ hasText: 'Wheel down' }).waitFor()
+    await tap.click()
+    await wheel(0, -60)
+    await tap.filter({ hasText: 'Wheel up' }).waitFor()
+    await tap.click()
+    await tap.click({ button: 'right' })
+    assert.equal(await tap.textContent(), 'Right mouse')
+    await page.getByRole('radio', { name: 'Dark' }).check()
+    await page.reload()
+    await page.locator('h1').waitFor()
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark')
+    await button(page, 'Settings').click()
+    assert.equal(await tap.textContent(), 'Right mouse')
+    await button(page, 'Restore defaults').first().click()
+    assert.match(await tap.textContent() ?? '', /Space/)
+  },
+
+  /** Friends join, look around, finish a round, play again and leave. Nobody has a mouse. */
+  async handsfree({ base, open }) {
+    const host = keyboard(await open()), page = host.page
+    await page.locator('#player-name:focus').waitFor()
+    await page.keyboard.type('Bo')
+    await host.reach('Create party')
+    await host.press('Enter')
+    await heading(page, 'Your party').waitFor()
+    const link = await page.getByLabel('Invite link').inputValue()
+
+    // One friend opens the link, the other one pastes it on the first page.
+    const zoe = keyboard(await open('', link)), kai = keyboard(await open('', base))
+    await zoe.page.locator('#player-name:focus').waitFor()
+    await zoe.page.keyboard.type('Zoë')
+    await zoe.press('Enter')
+    await kai.page.locator('#player-name:focus').waitFor()
+    await kai.page.keyboard.type('Kai')
+    await kai.reach('Invitation link')
+    await kai.page.keyboard.insertText(link)
+    await kai.press('Enter')
+    for (const { page, place } of [zoe, kai]) {
+      await heading(page, "Bo's party").waitFor()
+      assert.equal(await place(), "Bo's party", 'reading starts at the party')
+    }
+    await page.locator('.board .name', { hasText: 'Kai' }).waitFor()
+
+    // Looking at another page and back. The keyboard stays on the button that did it.
+    await kai.back('History')
+    await kai.press('Enter')
+    await heading(kai.page, 'History').waitFor()
+    await kai.page.locator('.rail .history:focus').waitFor()
+    await kai.back('Party3')
+    await kai.press('Enter')
+    await heading(kai.page, "Bo's party").waitFor()
+    await kai.page.locator('.rail .party:focus').waitFor()
+
+    const all = [host, zoe, kai]
+    async function round(start: string) {
+      await host.reach(start)
+      await host.press('Enter')
+      await Promise.all(all.map(({ page }) => playing(page)))
+      for (const { page } of all) await page.waitForFunction(() => document.activeElement?.tagName === 'IFRAME')
+    }
+    async function back() {
+      await heading(page, 'Your party').waitFor()
+      for (const { page } of [zoe, kai]) await heading(page, "Bo's party").waitFor()
+      for (const { page, place } of all) assert.equal(await place(), await page.locator('h1').innerText(), 'the keyboard is back at the party')
+    }
+    await round('Launch')
+    // The keys belong to the game straight away. Its first button scores.
+    await zoe.press(tabKey)
+    for (let i = 1; i <= 3; i++) {
+      await zoe.press('Enter')
+      if (i < 3) await game(zoe.page).locator(`body[data-score="${i}"]`).waitFor()
+    }
+    await back()
+    await heading(page, 'Zoë wins').waitFor()
+
+    await round('Rematch')
+    await host.back('End match')
+    await host.press('Enter')
+    await button(page, 'End for everyone?').waitFor()
+    await host.press('Enter')
+    await back()
+
+    await kai.reach('Leave')
+    await kai.press('Enter')
+    await button(kai.page, 'Leave the party?').waitFor()
+    await kai.press('Enter')
+    await heading(kai.page, 'Games').waitFor()
+    assert.notEqual(await kai.place(), '', 'the keyboard has a place on the first page')
+    await page.locator('.board .name', { hasText: 'Kai' }).waitFor({ state: 'detached' })
+  },
+
+  /** From a cold start to a running match without a mouse. */
+  async keyboard({ open }) {
+    const page = await open(), { press, reach } = keyboard(page)
+    await page.locator('#player-name:focus').waitFor()
+    await page.keyboard.type('Bo')
+    await reach('Create party')
+    await press('Enter')
+    await heading(page, 'Your party').waitFor()
+    await reach('Change game or map')
+    await press('Enter')
+    await page.getByRole('dialog').waitFor()
+    await press('ArrowDown', 'Enter')
+    await page.getByRole('dialog').waitFor({ state: 'detached' })
+    await heading(page, 'Double').first().waitFor()
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Change game or map', 'focus returns to the opener')
+    await reach('Launch')
+    await press('Enter')
+    await playing(page)
+  }
+}
+
+const only = process.argv.find(arg => arg.startsWith('--only='))?.slice(7).split(',')
+const unknown = only?.filter(name => !Object.hasOwn(scenarios, name))
+if (unknown?.length) {
+  console.error(`No scenario is called "${unknown.join('", "')}". Choose from ${Object.keys(scenarios).join(', ')}.`)
+  process.exit(2)
+}
+const chosen = Object.keys(scenarios).filter(name => !only || only.includes(name))
+const lateInventory = process.argv.includes('--late-inventory')
+if (lateInventory && !chosen.includes('modeInventory')) {
+  console.error('--late-inventory requires the modeInventory scenario.')
+  process.exit(2)
+}
+const bad: string[] = []
+async function check(name: string) {
+  failed = false
+  try {
+    await scenarios[name]!(await serve())
+  } catch (error) {
+    failed = true
+    console.error('ERROR', name, error)
+  }
+  await release()
+  // An error that is there already still counts, and so does a stop during the clean-up.
+  await turn()
+  if (halt || !browser.isConnected()) failed = true
+  if (failed) bad.push(name)
+  console.log(failed ? 'FAIL ' : 'PASS ', name)
+}
+
+let next = 0
+try {
+  await prepare()
+  if (!halt) {
+    // The signals are handled above.
+    browser = await launch({ handleSIGHUP: false, handleSIGINT: false, handleSIGTERM: false })
+    // One at a time, so a small computer can run them too. Capturing the mouse needs the focus, which other windows would
+    // take. And when a mouse button goes down in one window while another one opens, Firefox can lose every later click in
+    // the new one.
+    while (next < chosen.length && !halt && browser.isConnected()) await check(chosen[next++]!)
+    if (!browser.isConnected()) halt ||= 'The browser is gone.'
+  }
+} catch (error) {
+  halt ||= 'It could not start.'
+  console.error('ERROR', error)
+}
+failed = !!halt
+if (halt) console.error('STOP ', halt, 'Not run:', chosen.slice(next).join(', ') || 'none')
+await release()
+await attempt('Closing the browser', async () => closeBrowser())
+removing = true
+await attempt('Removing the files', () => rm(out, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
+await turn()
+process.exit(signalled ? 128 + constants.signals[signalled] : failed || bad.length ? 1 : 0)
