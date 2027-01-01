@@ -1,4 +1,4 @@
-import type { Catalog, GuideSection, Match, Player } from '../../sdk/index'
+import type { Catalog, GuideSection, Match, Player, Setting, SharedKey } from '../../sdk/index'
 import { defaults } from '../../sdk/index'
 import type { Room } from '../../shared/protocol'
 import type { Internet } from '../../desktop/bridge'
@@ -108,7 +108,7 @@ const scores = { p0: 14, p1: 19, p2: 7, p3: 11 }
 const stats = Object.fromEntries(Object.entries(scores).map(([id, n]) => [id, { kills: n, deaths: 20 - n, damage: n * 137, accuracy: 20 + n, turns: n % 5, held: n * 9 }]))
 
 const alone: State = {
-  catalog, page: 'games', view: firstView, link: 'offline', room: null, selfId: '', invited: '', waiting: false, pasted: '', inviteUrl: '', hosting: false, problem: '', offer: '', progress: 0, preparation: null, raw: {}, saving: null, interrupted: null, paused: '', held: false,
+  catalog, page: 'games', view: firstView, tuning: null, before: {}, link: 'offline', room: null, selfId: '', invited: '', waiting: false, pasted: '', inviteUrl: '', hosting: false, problem: '', offer: '', progress: 0, preparation: null, raw: {}, saving: null, interrupted: null, paused: '', held: false,
   profile: { name: 'Morgan', theme: 'light', fullscreen: true, favorites: [], games: {} }, rounds: [], recording: true, cleared: false, unsaved: false, cores: [], kept: {}, keptBytes: 0, fleeting: false, ready: '', files: 0, desktop: null, sharing: null, network: '', guide: null,
   internet: null, created: false, guest: null, elsewhere: ''
 }
@@ -193,6 +193,26 @@ const browsing = (view: Partial<State['view']> = {}): State => ({
   kept: held, keptBytes: Object.values(held).reduce((sum, { bytes }) => sum + bytes, 0),
   rounds: (['Arena', 'Apex & Apricots', 'Cairn', 'Metronome'] as const).map((game, n) => ({ at: Date.now() - [1, 3, 20, 70][n]! * day, game, map: 'Anywhere', outcome: 'won' as const, score: 3, stats: [] }))
 })
+/** Three shooters that share their controls and one game of another kind. The second has habits and an action of its own, the last one says nothing about its keys. */
+const meanings: Record<string, SharedKey> = { dash: 'crouch', ram: 'melee', board: 'scoreboard' }
+const calls: Record<string, string> = { dash: 'Slide', alternate: 'Second fire', next: 'Next tool', previous: 'Previous tool' }
+const shooter = { ...game, controls: 'shooter' as const, localSettings: [
+  ...game.localSettings.filter(({ id }) => id !== 'sensitivity').map((field): Setting => field.id === 'fov' && field.kind === 'number' ? { ...field, shared: 'fieldOfView' }
+    : field.kind === 'key' ? { ...field, label: calls[field.id] ?? field.label, shared: meanings[field.id] ?? field.id as SharedKey, ...field.id === 'ram' && { description: 'Shoves the floor, walls, people and machines.' }, ...['forward', 'back', 'left', 'right', 'board'].includes(field.id) && { hold: true as const } } : field),
+  { id: 'sensitivity', label: 'Mouse sensitivity', kind: 'number' as const, default: 1.25, min: 0.1, max: 10, step: 0.01, shared: 'sensitivity' as const },
+  { id: 'zoom', label: 'Zoom sensitivity', kind: 'number' as const, default: 1, min: 0.1, max: 3, step: 0.01, shared: 'zoomSensitivity' as const },
+  { id: 'invert', label: 'Invert vertical look', kind: 'toggle' as const, default: false, shared: 'invertY' as const },
+  { id: 'charge', label: 'Throw charge', kind: 'key' as const, default: 'KeyG', shared: 'grenade' as const },
+  { id: 'last', label: 'Last tool', kind: 'key' as const, default: 'KeyQ', shared: 'lastWeapon' as const },
+  ...['Riveter', 'Breaker', 'Arc', 'Piledriver', 'Plumbline'].map((label, at) => ({ id: `tool${at + 1}`, label, kind: 'key' as const, default: `Digit${at + 1}`, shared: `weapon${at + 1}` as SharedKey }))] }
+const foundry = { ...shooter, id: 'foundry', name: 'Foundry Nights', localSettings: [...shooter.localSettings.map((field): Setting => field.id === 'dash' ? { ...field, label: 'Crouch', default: 'KeyC' } as Setting : field),
+  { id: 'mark', label: 'Mark a spot', kind: 'key', default: 'KeyT', description: 'Your team sees it through walls.' } as Setting] }
+export const tuned: Catalog = { ...shelf, games: [shooter, foundry, { ...shelf.games[1]!, controls: 'racing', localSettings: shooter.localSettings.filter(({ id }) => /forward|back|left|right|jump|volume/.test(id)) }, shelf.games[2]!] }
+const tuning = (place: string, games: State['profile']['games'] = {}, patch: Partial<State> = {}): State =>
+  ({ ...alone, page: 'settings', catalog: tuned, tuning: place, profile: { ...alone.profile, games }, ...patch })
+/** Jump went to the key that throws in every shooter, and one game keeps a few keys of its own. */
+const habits: State['profile']['games'] = { '@mouse': { local: { dpi: 800 } }, '@shooter': { local: { jump: 'KeyG', sensitivity: 1.6, forward: 'KeyE' } },
+  arena: { local: { dash: 'Mouse4', fov: 106, invert: true, zoom: 0.82 } }, foundry: { local: { jump: 'Space' } } }
 const pick = ({ room, link, selfId }: State) => ({ room, link, selfId })
 
 export const states: Record<string, State> = {
@@ -253,6 +273,17 @@ export const states: Record<string, State> = {
   settings: { ...alone, page: 'settings', desktop, sharing: { on: false, addresses: [], port: null, error: null } },
   'settings-saving': { ...alone, page: 'settings', catalog: shelf, saving: { gameId: 'arena', party: false, progress: 0.42, state: 'busy' } },
   'settings-failed': { ...alone, cores: ['arena'], page: 'settings', catalog: shelf, saving: { gameId: 'circuit', party: false, progress: 0, state: 'failed' } },
+  'controls-fresh': tuning(''),
+  'controls-kind': tuning('@shooter', habits),
+  'controls-game': tuning('arena', habits, { raw: { arena: true } }),
+  'controls-defaults': tuning('foundry'),
+  // Somebody who played Arena before its aim changed, with a zoom in percent.
+  'controls-old': { ...tuning('arena', { arena: { aim: 'old', local: { zoomSensitivity: 150 } } }), catalog: { ...tuned, games: [{ ...shooter, localSettings: shooter.localSettings.map(field => field.id === 'zoom' ? { ...field, id: 'zoomSensitivity' } : field) }, foundry] } },
+  'controls-racing': tuning('circuit', { '@racing': { local: { forward: 'ArrowUp' } } }),
+  // The second game came later, and there a jump lasts.
+  'controls-refused': tuning('@shooter', { '@shooter': { local: { jump: 'WheelUp' } } }, { catalog: { ...tuned, games: [shooter, { ...foundry, localSettings: foundry.localSettings.map((field): Setting => field.id === 'jump' ? { ...field, hold: true } as Setting : field) }] } }),
+  'controls-alone': tuning('command', { command: { local: { fire: 'KeyE', jump: 'KeyJ' } } }),
+  'match-controls': inParty({ ...team, phase: 'playing', match: matchOf(team), teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }, { catalog: tuned, raw: { arena: false }, profile: { ...alone.profile, games: habits } }),
   'party-alone': inParty(room(1), { desktop, hosting: true, inviteUrl: '', sharing: { on: false, addresses: [], port: null, error: null } }),
   'party-teams': inParty(team, { desktop, hosting: true, sharing: { on: true, addresses: ['192.168.1.20'], port: 4200, error: null } }),
   'party-networks': inParty(team, { ...hosting, network: '10.20.30.0/24', inviteUrl: 'http://10.20.30.40:4200/#join=QK7MX2RD', sharing: { on: true, addresses: ['192.168.1.20', '10.20.30.40', '100.101.102.103'], port: 4200, error: null, networks: [

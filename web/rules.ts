@@ -15,6 +15,15 @@ function places(value: number): number {
   return Math.max(0, (digits.split('.')[1] ?? '').length - Number(exponent))
 }
 
+/** What a number field comes to after an entry, moved by some steps. Without text nobody typed. Undefined when nothing changes: a value
+ *  that came from elsewhere becomes a choice as soon as somebody types it. */
+export function entered(field: NumberField, value: number, text: string | null, steps = 0, elsewhere = false): number | undefined {
+  const typed = text?.trim() ? Number(text.replace(',', '.')) : NaN
+  const wanted = Number.isFinite(typed) ? typed : value
+  const next = !steps && accepts(field, wanted) ? wanted : snap(field, wanted + steps * field.step)
+  return next !== value || elsewhere && Number.isFinite(typed) ? next : undefined
+}
+
 /** The nearest value a setting accepts. Undefined when there is none to be found, so nothing else leaves the page. */
 export function snap(field: NumberField, value: number): number | undefined {
   const { min, max, step } = field

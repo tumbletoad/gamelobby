@@ -1,4 +1,4 @@
-import type { Catalog, Setting, Settings, Value } from '../sdk/index'
+import type { Catalog, Settings, Value } from '../sdk/index'
 import { validName, type Command, type Event, type Room } from '../shared/protocol'
 import type { DesktopBridge, Internet, Sharing } from '../desktop/bridge'
 import { fetchCatalog } from './catalog'
@@ -8,7 +8,8 @@ import { redeem } from './network/internet'
 import { VerificationError, clearPackageCache, packageInventory, removePackage, saveCore } from './packages'
 import { inventory, packageInventory as heldPackages } from './storage'
 import { focusGame, mountGame, type LoadFailure } from './frame'
-import { fitSettings, loadProfile, profileKey, saveProfile, type Profile } from './profile'
+import { fitSettings, found, loadProfile, profileKey, saveProfile, type Profile } from './profile'
+import { apply, choose, findHeld, markPlayer, valuesOf, type Choices, type Edits } from './bindings'
 import { addRound, clearRounds, isHistory, keepHistory, keepsHistory, loadRounds, roundOf, type Round } from './rounds'
 import { takeOlder } from './older'
 import { app, store, toldKey } from './store'
@@ -22,6 +23,10 @@ export interface State {
   page: Page
   /** Where the player is in the library, and what they look for there. */
   view: View
+  /** The kind or game whose controls Settings shows. Empty for the first one, null for the rest of the settings. */
+  tuning: string | null
+  /** The values of every game before the last change of a control, so a key that became free can go to another action. */
+  before: Record<string, Settings>
   profile: Profile
   /** Finished rounds on this device, newest first. */
   rounds: Round[]
@@ -166,6 +171,12 @@ export class Lobby {
   private download?: AbortController
   /** The player saw that this browser keeps nothing. Forgotten as soon as it keeps something. */
   private warned = false
+  /** A round was lost for good, so no later change makes up for the warning. */
+  private roundLost = false
+  /** Somebody was here before this page opened. */
+  private readonly known: boolean
+  /** Changes of this window that are not stored yet, in order. */
+  private unstored: ((profile: Profile) => Profile)[] = []
   /** Switched off here, but this browser could not save that. */
   private optedOut = false
   private readonly windows = new BroadcastChannel('gamelobby.files')
@@ -181,11 +192,15 @@ export class Lobby {
     const invited = guest ? '' : codeIn(location.hash)
     // A relay takes one-use links only. Anything else in its address means nothing.
     if (guest && location.hash || broken) history.replaceState(null, '', location.pathname)
-    const older = takeOlder()
+    const older = takeOlder(catalog.games), rounds = loadRounds(), loaded = loadProfile(), stored = app?.trouble ? 'damaged' : found()
+    this.known = stored !== 'nothing' || rounds.some(({ game }) => game === 'Arena')
     this.state = {
-      catalog, page: invited || guest ? 'party' : 'games', view: firstView, profile: loadProfile(), rounds: loadRounds(), recording: keepsHistory(), cleared: false, unsaved: false, link: 'offline', room: null, selfId: '', invited, waiting: false, pasted: '',
+      catalog, page: invited || guest ? 'party' : 'games', view: firstView, tuning: null, before: {}, profile: loaded, rounds, recording: keepsHistory(), cleared: false, unsaved: false, link: 'offline', room: null, selfId: '', invited, waiting: false, pasted: '',
       inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : app?.trouble ? unreadable : older ? historyOff : '', offer: '', progress: 0, preparation: null, raw: {}, saving: null, cores: [], kept: {}, keptBytes: null, fleeting: false, ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', guide: null, internet: null, created: false, guest, elsewhere: ''
     }
+    this.state.profile = this.current(loaded)
+    // Stored at once, because later a new player of Arena looks like an old one. What nobody could read stays as it is until the player changes something.
+    if (stored !== 'damaged' && this.state.profile !== loaded) saveProfile(this.current)
     window.addEventListener('hashchange', () => {
       const { room } = this.state
       const own = room && !guest && this.hostOrigin === location.origin ? `#join=${room.code}` : location.pathname
@@ -215,10 +230,10 @@ export class Lobby {
     })
     // A browser may keep this page for Back. It comes back at rest.
     window.addEventListener('pagehide', () => this.withdraw())
-    // Another window of this browser. Its name and choices stay its own, but the history and the favorites are one and the same.
+    // Another window of this browser. The history and what stays on this device are one and the same.
     window.addEventListener('storage', ({ key }) => {
+      if (key === profileKey) this.takeOver()
       if (isHistory(key)) this.set({ rounds: loadRounds(), recording: !this.optedOut && keepsHistory() })
-      if (key === profileKey) this.set({ profile: { ...this.state.profile, favorites: loadProfile().favorites } })
     })
     this.windows.onmessage = ({ data }) => {
       // Somebody wants the space of a game or a map back in another window. A download of the same would fill it again. A page from before this only says that something changed.
@@ -247,6 +262,7 @@ export class Lobby {
     this.set({ page, problem: '', cleared: false, ...page === 'party' && guide && room && { guide: { ...guide, gameId: room.gameId, mapId: room.mapId } } })
   }
   readonly browse = (view: Partial<View>) => this.set({ view: { ...this.state.view, ...view } })
+  readonly tune = (tuning: string | null) => this.set({ tuning })
   readonly favor = (gameId: string, on: boolean) => this.change(profile => {
     const others = profile.favorites.filter(id => id !== gameId)
     return { ...profile, favorites: on ? [...others, gameId] : others }
@@ -304,20 +320,32 @@ export class Lobby {
     if (patch.theme) this.state.desktop?.setTheme(patch.theme)
   }
 
-  /** What shows here changes in any case. Only this change reaches storage, not the rest of this window's view. */
+  /** What is stored, with what this window could not store yet. */
+  private readonly current = (stored: Profile) => this.unstored.reduce((profile, change) => change(profile), markPlayer(stored, this.known))
+
+  /** What shows here changes in any case. Only this window's own changes reach storage, not the rest of its view. */
   private change(change: (profile: Profile) => Profile) {
-    const kept = saveProfile(change)
+    this.unstored.push(change)
+    const kept = saveProfile(this.current)
+    if (kept) this.unstored = []
     this.set({ profile: change(this.state.profile) })
     this.saved(kept)
   }
 
-  private saved(kept: boolean) {
-    if (kept) this.warned = false
-    else if (!this.warned) this.set({ unsaved: true })
+  /** A change that is kept takes along every one before it. */
+  private saved(kept: boolean, round = false) {
+    if (round && !kept) this.roundLost = true
+    if (!kept) {
+      if (!this.warned) this.set({ unsaved: true })
+      return
+    }
+    this.warned = false
+    if (!round && !this.roundLost && this.state.unsaved) this.set({ unsaved: false })
   }
 
   readonly dismissUnsaved = () => {
     this.warned = true
+    this.roundLost = false
     this.set({ unsaved: false })
   }
 
@@ -493,36 +521,53 @@ export class Lobby {
     return room
   }
 
+  /** What others see stays as it is here, because two windows can be two players of one party. */
+  private takeOver() {
+    const { profile: shown } = this.state, now = this.current(loadProfile())
+    const games = Object.fromEntries(Object.entries(now.games).map(([id, kept]) => [id, { ...kept, player: shown.games[id]?.player }]))
+    this.set({ profile: { ...now, name: shown.name, games } })
+    this.retune()
+  }
+
   private revert(problem = '') {
     this.edits.clear()
     this.set({ room: this.confirmed, problem })
   }
 
-  readonly personalize = (gameId: string, kind: 'player' | 'local', id: string, value: Value) => {
-    const { room } = this.state
+  /** What others see of the player in a game. */
+  readonly personalize = (gameId: string, id: string, value: Value) => {
     this.change(profile => {
       const stored = profile.games[gameId]
-      return { ...profile, games: { ...profile.games, [gameId]: { ...stored, [kind]: { ...stored?.[kind], [id]: value } } } }
+      return { ...profile, games: { ...profile.games, [gameId]: { ...stored, player: { ...stored?.player, [id]: value } } } }
     })
-    if (room?.gameId !== gameId) return
-    if (kind === 'local') return this.frame?.setLocalSettings(this.localSettings(gameId))
-    this.configure('player', id, value)
+    if (this.state.room?.gameId === gameId) this.configure('player', id, value)
   }
 
-  private stored(gameId: string, kind: 'player' | 'local'): Settings {
-    const game = findGame(this.state.catalog, gameId)
-    const fields: Setting[] = (kind === 'player' ? game?.playerSettings : game?.localSettings) ?? []
-    return fitSettings(fields, this.state.profile.games[gameId]?.[kind])
+  /** What stays on this device: choices for a game, for a kind of game or for the mouse. The game that runs hears it at once. */
+  readonly setLocal = (place: string, choices: Choices) => this.edit(choose(this.state.catalog.games, place, choices))
+  readonly edit = (edits: Edits) => {
+    this.set({ before: Object.fromEntries(this.state.catalog.games.map(({ id }) => [id, this.localSettings(id)])) })
+    this.change(profile => apply(profile, edits))
+    this.retune()
+  }
+  private retune() {
+    const { room } = this.state
+    if (room) this.frame?.setLocalSettings(this.localSettings(room.gameId))
   }
 
-  readonly localSettings = (gameId: string) => this.stored(gameId, 'local')
+  private playerSettings(gameId: string): Settings {
+    return fitSettings(findGame(this.state.catalog, gameId)?.playerSettings ?? [], this.state.profile.games[gameId]?.player)
+  }
+
+  /** What a game gets on this device, whoever decided it. */
+  readonly localSettings = (gameId: string): Settings => valuesOf(findHeld(this.state.catalog.games, gameId, this.state.profile))
 
   /** Without a game the host starts with its first one. */
   readonly create = (gameId?: string, mapId?: string) => {
     const name = this.state.profile.name.trim()
     this.entry = undefined
     this.hostOrigin = location.origin
-    this.connect({ type: 'create', name, ...gameId && { gameId, mapId, settings: this.stored(gameId, 'player') } })
+    this.connect({ type: 'create', name, ...gameId && { gameId, mapId, settings: this.playerSettings(gameId) } })
   }
 
   readonly join = async (text: string) => {
@@ -737,7 +782,7 @@ export class Lobby {
     if (!round) return
     const kept = addRound(round)
     if (kept) this.set({ rounds: loadRounds() })
-    this.saved(kept)
+    this.saved(kept, true)
   }
 
   private self = () => this.confirmed?.players.find(player => player.id === this.state.selfId)
@@ -748,7 +793,7 @@ export class Lobby {
     const self = this.self()
     const name = this.state.profile.name.trim()
     if (self && self.name !== name && validName(name)) this.send({ type: 'rename', name })
-    for (const [id, value] of Object.entries(this.stored(room.gameId, 'player'))) {
+    for (const [id, value] of Object.entries(this.playerSettings(room.gameId))) {
       if (self?.settings[id] !== value) this.configure('player', id, value)
     }
   }

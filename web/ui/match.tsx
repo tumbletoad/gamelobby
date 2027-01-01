@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import type { Match, Player, Setting, Settings } from '../../sdk/index'
+import type { Game, Match, Player, Settings } from '../../sdk/index'
 import type { Internet } from '../../desktop/bridge'
 import type { Room } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
 import { contenders, findGame, findMap, modeName, stagePercent, stageText, stoppedAdvice, pausedAdvice, type Contender, type LoadingStage } from '../rules'
-import { Button, DeviceFields, Facts, Notice } from './controls'
+import { GameControls } from './bindings'
+import { Button, Facts, Notice } from './controls'
 import { Confirm } from './confirm'
 import { GuideButton } from './guide'
 import { Icon } from './icons'
@@ -62,7 +63,7 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
       {interrupted && (
         <main class="loading"><Notice text={stoppedAdvice(game?.name ?? 'The game', interrupted)} /></main>
       )}
-      {open && !interrupted && <Sheet lobby={lobby} sharing={sharing} unsaved={state.unsaved} gameId={match.gameId} fields={fields} raw={state.raw[match.gameId]} onClose={close} />}
+      {open && !interrupted && <Sheet lobby={lobby} sharing={sharing} state={state} game={game} onClose={close} />}
     </>
   )
 }
@@ -78,18 +79,17 @@ function Elapsed() {
   return <span class="elapsed" role="timer" aria-label="Time played">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</span>
 }
 
-function Sheet({ lobby, sharing, unsaved, gameId, fields, raw, onClose }: { lobby: Lobby; sharing: Internet | null; unsaved: boolean; gameId: string; fields: Setting[]; raw?: boolean; onClose: () => void }) {
+function Sheet({ lobby, sharing, state, game, onClose }: { lobby: Lobby; sharing: Internet | null; state: State; game?: Game; onClose: () => void }) {
   const sheet = useRef<HTMLElement>(null)
   useLayoutEffect(() => sheet.current?.focus(), [])
   // The controls for sharing leave when it ends. Whoever was on them stays in this panel.
   useLayoutEffect(() => { if (document.activeElement === document.body) sheet.current?.focus() }, [!sharing])
   return (
     <aside ref={sheet} class="sheet" aria-label="Preferences" tabIndex={-1} onKeyDown={event => event.key === 'Escape' && onClose()}>
-      {unsaved && <Unsaved lobby={lobby} />}
+      {state.unsaved && <Unsaved lobby={lobby} />}
       <div>
         {sharing && <InternetSharing lobby={lobby} internet={sharing} />}
-        <DeviceFields scope="match" title="Preferences" fields={fields} values={lobby.localSettings(gameId)} raw={raw}
-          onChange={(id, value) => lobby.personalize(gameId, 'local', id, value)} />
+        {game && <GameControls scope="match" lobby={lobby} state={state} game={game} />}
         <Button onClick={onClose}>Close</Button>
       </div>
     </aside>

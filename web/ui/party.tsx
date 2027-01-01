@@ -5,7 +5,8 @@ import type { Lobby, State } from '../lobby'
 import { fitSettings } from '../profile'
 import { askable, company, fallback, findGame, findMap, inputCaution, launchBlocker, modeName, partyFields, pausedAdvice, players as playerCount, seatCap, teamsAreDrawn, unevenTeams, type GameMap } from '../rules'
 import { Confirm } from './confirm'
-import { Button, DeviceFields, Facts, Fields, Notice, Segments, selects, Switch } from './controls'
+import { GameControls } from './bindings'
+import { Button, Facts, Fields, Notice, Segments, selects, Switch } from './controls'
 import { PartyDownload } from './downloads'
 import { GuideButton } from './guide'
 import { InternetInvite, Renew, useEnding } from './internet'
@@ -306,9 +307,8 @@ function Setup({ lobby, state, room, map, isHost, online, tab, setTab }:
           <section class="fields" aria-label="Name"><Name lobby={lobby} name={profile.name} /></section>
           <Fields key={game.id + '/player'} scope="player" title="What others see" fields={game.playerSettings}
             values={fitSettings(game.playerSettings, own)}
-            onChange={online ? (id, value) => lobby.personalize(game.id, 'player', id, value) : undefined} />
-          <DeviceFields key={game.id} scope="local" title="This device" fields={game.localSettings} values={lobby.localSettings(game.id)} raw={state.raw[game.id]}
-            onChange={(id, value) => lobby.personalize(game.id, 'local', id, value)} />
+            onChange={online ? (id, value) => lobby.personalize(game.id, id, value) : undefined} />
+          <GameControls key={game.id} scope="local" lobby={lobby} state={state} game={game} />
         </>
       )}
     </section>

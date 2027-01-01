@@ -1,11 +1,12 @@
 import { h, render } from 'preact'
 import type { Lobby } from '../../web/lobby'
-import { fitSettings } from '../../web/profile'
+import { findHeld, valuesOf } from '../../web/bindings'
 import { App } from '../../web/ui/app'
 import { GuidePage } from '../../web/ui/guide'
 import '../../web/ui/styles.css'
 import '../../web/ui/library.css'
 import '../../web/ui/guide.css'
+import '../../web/ui/controls.css'
 import { states } from './fixtures'
 
 const query = new URLSearchParams(location.search)
@@ -16,7 +17,7 @@ state = { ...state, profile: { ...state.profile, theme: query.get('theme') === '
 const calls: unknown[][] = []
 const lobby = new Proxy({}, {
   get: (_, name) => name === 'localSettings'
-    ? (gameId: string) => fitSettings(state.catalog.games.find(game => game.id === gameId)!.localSettings, state.profile.games[gameId]?.local)
+    ? (gameId: string) => valuesOf(findHeld(state.catalog.games, gameId, state.profile))
     : (...args: unknown[]) => { calls.push([name, ...args]) }
 }) as Lobby
 // A browser in a party can fetch the next game ahead. The desktop app has them all.
