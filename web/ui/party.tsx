@@ -34,7 +34,9 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
   const { bots, alone } = company(room, game, map)
   const joining = blocker || !bots ? '' : bots === 1 ? ' 1 bot will join.' : ` ${bots} bots will join.`
   const shuffle = !blocker && room.players.length > 1 && teamsAreDrawn(room, map) ? ' Teams are shuffled at launch.' : ''
-  const status = blocker && (isHost || !online) ? blocker
+  // Nobody has to wait for a launch that cannot come. Only the host can do something about the rest.
+  const fits = room.players.length >= map.minPlayers && room.players.length <= map.maxPlayers
+  const status = blocker && (isHost || !online || !fits) ? blocker
     : (isHost ? alone ? 'Ready to launch alone, without bots.' : 'Ready to launch.' : `Waiting for ${host?.name} to launch.`) + joining + shuffle
   const missing = fallback(catalog, map, room.modePreference)
   const lastMap = result && findMap(catalog, result.match)

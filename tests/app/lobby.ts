@@ -153,6 +153,16 @@ async function prepare() {
   trio.settings.push({ id: 'depth', label: 'Depth', kind: 'number', default: 1000000, min: 1000000, max: 1000000.01, step: 0.001 },
     { id: 'grain', label: 'Grain', kind: 'number', default: 1e-7, min: 1e-7, max: 1e-6, step: 1e-7 })
   await stage(join(out, 'sizes'), [games[0]!, await makeFixture(join(out, 'games/trio'), trio)])
+  // Arena's longest names. Its sizes are made up, so a party of three is too large for one map and too small for another.
+  const arena = definition('arena')
+  const [all, sides] = [['deathmatch', 'Deathmatch'], ['team-deathmatch', 'Team deathmatch']].map(([id, name], index) => ({
+    id: id!, name: name!, description: 'The same rules on every map.', format: index ? 'Two teams' : 'No teams',
+    teams: index ? [{ id: 'ember', name: 'Ember', color: '#b41c14' }, { id: 'tide', name: 'Tide', color: '#215898' }] : [], settings: relay.settings }))
+  Object.assign(arena, { name: 'Arena', maps: [
+    { ...relay, id: 'sluice', name: 'Sluice', modeName: 'Floods', modes: [all, sides] },
+    { ...relay, id: 'heliostat', name: 'Heliostat', modeName: 'The light', modes: [all, sides], minPlayers: 4 },
+    { ...relay, id: 'counterweight', name: 'Counterweight', modeName: 'Last team standing', modes: [sides], format: 'Two teams', teams: sides!.teams, maxPlayers: 2 }] })
+  await stage(join(out, 'named'), [games[0]!, await makeFixture(join(out, 'games/arena'), arena)])
 }
 
 /** Every scenario has a server of its own. A server runs one game less than it has processors, so scenarios that share one
@@ -1236,6 +1246,160 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         await host.keyboard.press('Escape')
         await dialog.waitFor({ state: 'detached' })
       }
+    } finally {
+      await close()
+    }
+  },
+
+  /** Arena's longest names show whole with everything there is to say about them. Everyone hears why a party of the wrong size cannot launch, until its size is right again. */
+  async named() {
+    const { create, close } = await serve(4, 'named')
+    try {
+      const host = await create('Pim', 'Arena'), zoe = await invite(host, 'Zoë')
+      /** All that stands beside Launch, so an extra line fails too. */
+      const says = (page: Page, ...lines: string[]) => page.waitForFunction(wanted =>
+        [...document.querySelectorAll('.launch .state > *')].map(part => part.textContent).filter(Boolean).join(' | ') === wanted, lines.join(' | '))
+        .catch(cause => { throw new Error(`The launch bar does not say ${lines.join(' | ')}`, { cause }) })
+      const usual = async () => {
+        await says(host, 'Ready to launch.')
+        await says(zoe, 'Waiting for Pim to launch.')
+        assert.ok(await button(host, 'Launch').isEnabled())
+      }
+      const barHeight = () => zoe.locator('.launch').evaluate(node => node.getBoundingClientRect().height)
+      const tooLarge = 'Counterweight holds up to 2 players.', instead = 'No Deathmatch on Counterweight. It plays Last team standing.'
+
+      const dialog = host.getByRole('dialog'), row = dialog.locator('.choice', { hasText: 'Counterweight' }), detail = dialog.locator('.detail')
+      /** What is wrong with the words of a map. Its name takes one line, no words lie over others, and none leave the row. */
+      const clashes = (row: Locator) => row.evaluate(node => {
+        const edge = node.getBoundingClientRect(), hidden: string[] = []
+        const words = [node.querySelector('b')!.firstChild!, ...node.querySelectorAll('small, span')].flatMap((part, index) => {
+          const range = document.createRange()
+          range.selectNodeContents(part)
+          const lines = [...range.getClientRects()].filter(({ width }) => width)
+          // Only the number of players may be left out.
+          if (!lines.length && part.parentNode !== node) hidden.push(`${part.textContent} is hidden`)
+          return lines.map(({ left, top, right, bottom }) => ({ index, text: part.textContent, left, top, right, bottom }))
+        })
+        return [
+          ...hidden,
+          ...words.filter(({ index }) => !index).slice(1).map(() => 'the name is broken'),
+          ...words.filter(one => one.left < edge.left - 1 || one.right > edge.right + 1 || one.top < edge.top - 1 || one.bottom > edge.bottom + 1).map(one => `${one.text} leaves the row`),
+          // The boxes of two lines of text may touch.
+          ...words.flatMap(one => words.filter(other => one.index < other.index && Math.min(one.right, other.right) - Math.max(one.left, other.left) > 1 &&
+            Math.min(one.bottom, other.bottom) - Math.max(one.top, other.top) > 3).map(other => `${one.text} lies over ${other.text}`))
+        ]
+      })
+
+      // Its name and its mode alone already need more than one line in some windows.
+      for (const [chosen, here, there] of [['Map default', 'Floods', 'Last team standing'], ['Team deathmatch', 'Team deathmatch', 'Team deathmatch']] as const) {
+        await host.locator('#party-mode').selectOption({ label: chosen })
+        await host.locator('.stage .facts span').getByText(here, { exact: true }).waitFor()
+        for (const [width, height] of [[360, 800], [521, 800], [641, 600]] as const) {
+          await host.setViewportSize({ width, height })
+          await button(host, 'Change game or map').press('Enter')
+          await dialog.waitFor()
+          assert.deepEqual(await row.locator('b, small, div > span').allTextContents(), ['Counterweight', there])
+          assert.deepEqual(await clashes(row), [], `${there} has its own place at ${width} x ${height}`)
+          await host.keyboard.press('Escape')
+          await dialog.waitFor({ state: 'detached' })
+        }
+      }
+      await host.locator('#party-mode').selectOption({ label: 'Map default' })
+      await host.setViewportSize({ width: 1280, height: 800 })
+
+      const kai = await invite(host, 'Kai'), everyone = [host, zoe, kai]
+      await usual()
+      const height = await barHeight()
+      await chooseMap(host, 'Heliostat')
+      for (const page of everyone) await says(page, 'Needs 1 more player.')
+      await chooseMap(host, 'Sluice')
+      await usual()
+      await chooseMap(host, 'Counterweight')
+      for (const page of everyone) await says(page, tooLarge)
+      assert.equal(await barHeight(), height, 'the reason takes the place of the usual line')
+      assert.ok(await button(host, 'Launch').isDisabled())
+      await host.locator('#party-mode').selectOption({ label: 'Deathmatch' })
+      for (const page of everyone) await says(page, tooLarge, instead)
+
+      /** Goes on with a key until every line of these words has been in sight. */
+      async function reads(page: Page, parts: Locator, key: string, at: string) {
+        const seen = new Set<string>()
+        for (let i = 0; i < 12; i++) {
+          const lines = await parts.evaluateAll(nodes => nodes.flatMap((node, part) => {
+            const range = document.createRange()
+            range.selectNodeContents(node)
+            const lines = [...range.getClientRects()].filter(({ width }) => width)
+            // Words that are not there at all never come into sight either.
+            return lines.length ? lines.map(({ left, top, width, bottom }, line) => ({ line: `${part}/${line}`,
+              shows: [top + 3, bottom - 3].every(y => node.contains(document.elementFromPoint(left + width / 2, y))) })) : [{ line: `${part}`, shows: false }]
+          }))
+          for (const { line, shows } of lines) if (shows) seen.add(line)
+          if (lines.length && seen.size === lines.length) return
+          await page.keyboard.press(key)
+          // Some browsers glide to where a key takes them.
+          await page.waitForTimeout(400)
+        }
+        assert.fail(`${key} does not show every line ${at}, only ${[...seen].join(', ')}`)
+      }
+
+      // A scroll bar that lies over the edge for a while is then in front of what is whole there.
+      // In the lowest windows the list keeps free what a scroll bar takes that has a width of its own, as on Windows.
+      await host.addStyleTag({ content: '.picker :is(.list, .detail) { scrollbar-width: none } @media (max-height: 321px) { .picker .list { padding-right: 17px } }' })
+      const messages = detail.locator('.note, .mistake')
+      // The lowest windows, phones, and both sides of every width where the picker changes its columns.
+      for (const [width, height] of [[320, 240], [521, 240], [641, 240], [320, 321], [320, 568], [360, 800], [390, 844], [412, 915], [520, 900], [521, 800], [640, 800], [641, 600], [860, 600], [861, 600]] as const) {
+        const at = `in the list at ${width} x ${height}`
+        await host.setViewportSize({ width, height })
+        await button(host, 'Change game or map').press('Enter')
+        await dialog.waitFor()
+        // Safari scrolls only after the key.
+        if (engine === 'webkit') await host.waitForTimeout(100)
+        assert.ok(await row.getByRole('radio').evaluate(node => node === document.activeElement), `Counterweight has the keyboard ${at}`)
+        assert.deepEqual(await row.locator('b, small, div > span').evaluateAll(parts => parts.map(part => part.firstChild!.textContent)),
+          ['Counterweight', 'Current', 'Too small for your party', 'Last team standing'])
+        assert.ok(await inView(row), `Counterweight shows whole ${at}`)
+        assert.deepEqual(await clashes(row), [], `every word of Counterweight has its own place ${at}`)
+
+        assert.deepEqual(await messages.allTextContents(), [instead, 'Your party has 3 players. This map holds 2.'])
+        if (width <= 520 && height > 360) for (const message of await messages.all()) assert.ok(await inView(message), `${await message.textContent()} shows at once ${at}`)
+        await host.keyboard.press(tabKey)
+        assert.ok(await detail.evaluate(node => node === document.activeElement), `the details come after the list ${at}`)
+        await reads(host, messages, 'PageDown', at)
+        for (const name of ['Cancel', 'Use this map']) {
+          await host.keyboard.press(tabKey)
+          assert.ok(await button(host, name).evaluate(node => node === document.activeElement), `${name} comes next ${at}`)
+          assert.ok(await inView(button(host, name)), `${name} shows ${at}`)
+        }
+        await host.keyboard.press('Escape')
+        await dialog.waitFor({ state: 'detached' })
+      }
+
+      // The card, for who chooses and who does not. A friend without a mouse reads the reason beside Leave.
+      for (const page of [host, zoe]) for (const height of [568, 240]) {
+        const at = `at 320 x ${height}`
+        await page.setViewportSize({ width: 320, height })
+        assert.ok(await page.locator('.stage h2').evaluate(node => {
+          const range = document.createRange()
+          range.selectNodeContents(node)
+          return range.getClientRects().length === 1 && range.getBoundingClientRect().right <= node.closest('.stage')!.getBoundingClientRect().right - 8
+        }), `the name fits on the card ${at}`)
+      }
+      await zoe.locator('h1').focus()
+      await keyboard(zoe).reach('Leave')
+      await reads(zoe, zoe.locator('.launch .state > p:not(:empty)'), 'PageUp', 'beside Leave at 320 x 240')
+
+      // With the right size everything is as usual again.
+      for (const page of [host, zoe]) await page.setViewportSize({ width: 1280, height: 800 })
+      await host.locator('#party-mode').selectOption({ label: 'Map default' })
+      for (const page of everyone) await says(page, tooLarge)
+      await button(kai, 'Leave').click()
+      await button(kai, 'Leave the party?').click()
+      await usual()
+      assert.equal(await barHeight(), height)
+      await button(host, 'Change game or map').click()
+      await dialog.waitFor()
+      assert.deepEqual(await row.locator('small').allTextContents(), ['Current'])
+      assert.equal(await messages.count(), 0)
     } finally {
       await close()
     }

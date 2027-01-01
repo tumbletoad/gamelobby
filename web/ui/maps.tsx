@@ -57,9 +57,9 @@ export function MapPicker({ catalog, included, current, party, online, onPick, o
                     }}>
                     <input type="radio" name="map" checked={choice.gameId === gameId && choice.mapId === item.id}
                       onChange={event => { choose(); reveal(event.currentTarget) }} />
-                    <img src={item.image} alt="" /><b>{item.name}
+                    <img src={item.image} alt="" /><div><b>{item.name}
                       {current.gameId === gameId && current.mapId === item.id && <small>Current</small>}
-                      {item.maxPlayers < party && <small class="mistake">{tooSmall}</small>}</b><span>{mode}</span><span>{players(item)}</span>
+                      {item.maxPlayers < party && <small class="mistake">{tooSmall}</small>}</b><span>{mode}</span></div><span>{players(item)}</span>
                   </label>
                 })}
               </div>
