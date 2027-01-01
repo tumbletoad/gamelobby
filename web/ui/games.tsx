@@ -102,7 +102,7 @@ function useFocusStays(page: RefObject<HTMLDivElement | null>) {
 }
 
 /** When this device last finished a round of a game. */
-function lastPlayed({ rounds, catalog }: State): Record<string, number> {
+export function lastPlayed({ rounds, catalog }: State): Record<string, number> {
   const played: Record<string, number> = {}
   for (const { game, at } of rounds) {
     const id = catalog.games.find(({ name }) => name === game)?.id

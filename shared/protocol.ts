@@ -70,7 +70,8 @@ export type Command =
   | { type: 'setting'; scope: 'game' | 'map' | 'player'; id: string; value: Value; expected?: string }
   | { type: 'rename'; name: string }
   | { type: 'remove'; playerId: string }
-  | { type: 'team'; team: string; expected?: string }
+  /** Only for somebody who has a seat. The host can name another player. */
+  | { type: 'team'; team: string; playerId?: string; expected?: string }
   | { type: 'seat'; seated: boolean; playerId?: string; team?: string; expected?: string }
   | { type: 'launch'; expected?: string }
   | { type: 'return' }

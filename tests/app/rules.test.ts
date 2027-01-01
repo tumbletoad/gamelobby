@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Room } from '../../shared/protocol'
 import { accepts, type Game } from '../../sdk/index'
-import { askable, company, fallback, findMap, loadAdvice, openingMap, partyFields, partySizes, pausedAdvice, seatCap, snap, stoppedAdvice, stagePercent, stageText, teamsAreDrawn, unevenTeams, wished, type GameMap } from '../../web/rules'
+import { askable, company, fallback, findMap, loadAdvice, openingMap, partyFields, partySizes, pausedAdvice, seatCap, snap, stoppedAdvice, stagePercent, stageText, teamsAreDrawn, unevenTeams, unfit, wished, type GameMap } from '../../web/rules'
 import { catalog, moded } from './fixtures'
+import { standing } from '../../web/ui/members'
 
 const game = catalog.games[0]!
 const sluice = game.maps[0]!
@@ -18,7 +19,7 @@ test('waiting members do not change the bot estimate or team balance', () => {
   const room = { players, seats: players.slice(0, 8).map(p => p.id), hostId: 'p0', gameSettings: { bots: 8 } } as unknown as Room
   for (const teamPolicy of [undefined, 'shuffle'] as const) {
     room.teamPolicy = teamPolicy
-    assert.deepEqual(company(room, game, sluice), { bots: 0, alone: false })
+    assert.deepEqual(company(room, game, sluice), { bots: 0, alone: false, sides: [4, 4] })
     assert.equal(unevenTeams(room, game, humans, 'p0'), '')
   }
 })
@@ -48,6 +49,13 @@ test('a game names the party sizes it has a map for, and no others', () => {
   assert.equal(say([1, 1]), '1 player')
   assert.equal(say([1, 1], [1, 1], [3, 3]), '1 or 3 players')
   assert.equal(say([1, 2], [4, 4], [6, 8]), '1 to 2, 4 or 6 to 8 players')
+})
+
+test('a party that no game is for hears whether friends sit out or more should come', () => {
+  const games = (...sizes: [number, number][]): Game[] => [{ ...game, maps: sizes.map(([minPlayers, maxPlayers]) => ({ ...sluice, minPlayers, maxPlayers })) }]
+  assert.equal(unfit(games([2, 2], [4, 4]), 9), 'No game here holds all 9 of you. Pick any, and some friends sit out.')
+  assert.equal(unfit(games([2, 2], [4, 4]), 3), 'No game here is for exactly 3. Invite one more friend.')
+  assert.equal(unfit(games([3, 8]), 1), 'No game here is for one player. Invite 2 more friends.')
 })
 
 test('a party goes to the first map that everyone can play now', () => {
@@ -293,4 +301,12 @@ test('a number moves on the steps of its setting, however small they are', () =>
       assert.equal(snap(range, value), value, `${value} from ${min} by ${step}`)
     }
   }
+})
+
+test('each member shows the one thing that counts now', () => {
+  const room = { phase: 'loading', gameId: 'arena', mapId: 'sluice', disconnected: ['d'], seats: ['a', 'b', 'd'], ready: ['a'] } as unknown as Room
+  const say = (phase: Room['phase']) => ['a', 'b', 'c', 'd'].map(id => standing({ ...room, phase }, id).text)
+  assert.deepEqual(say('loading'), ['Ready', 'Loading', 'Not playing', 'Reconnecting'])
+  assert.deepEqual(say('playing'), ['Playing', 'Playing', 'Not playing', 'Reconnecting'])
+  assert.deepEqual(say('lobby'), ['', '', 'Not in this round', 'Reconnecting'])
 })

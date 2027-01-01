@@ -28,7 +28,7 @@ export async function openParty(browser, base, mapIndex, count, prepare) {
   for (let i = 2; i <= count; i++) {
     const name = 'Player ' + i
     players.push(await visit(invitation.href, name, page => button(page, 'Join party').click()))
-    await first.locator('.board .name', { hasText: name }).waitFor()
+    await first.locator('.members .name', { hasText: name }).waitFor()
   }
   await first.bringToFront()
   return players

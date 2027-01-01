@@ -95,13 +95,14 @@ export function GameDetail({ game, lobby, state, choosing, titled, cached, filte
         <p>{game.description}</p>
         <dl>{facts.map(([label, value]) => value && <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
         <div class="row">
-          {choosing && <Button kind="primary" disabled={choosing.busy} onClick={() => choosing.choose(game, start)}>{choosing.verb === 'Choose' ? stays ? 'Back to your party' : 'Choose game' : choosing.verb}</Button>}
+          {choosing && <Button kind="primary" disabled={choosing.busy && !stays} onClick={() => choosing.choose(game, start)}>{choosing.verb === 'Choose' ? stays ? 'Back to your party' : 'Choose game' : choosing.verb}</Button>}
           {!desktop && (cached ? <Remove game={game} lobby={lobby} saving={saving} /> : <GameDownload game={game} lobby={lobby} state={state} />)}
           <GuideButton game={game} lobby={lobby} state={state} />
           <Star game={game} lobby={lobby} state={state} words />
         </div>
         {!choosing ? <p class="note">The host chooses the game.</p>
-          : start && !stays && game.maps.length > 1 && <p class="note">{room ? 'Goes to' : 'Starts on'} {start.name}.</p>}
+          : stays || !start ? null : room && room.phase !== 'lobby' ? <p class="note">Your party is in a round. Choose when it ends.</p>
+          : game.maps.length > 1 && <p class="note">{room ? 'Goes to' : 'Starts on'} {start.name}.</p>}
       </div>
       <ul class="maps" aria-label={`Maps in ${game.name}`}>
         {game.maps.map(map => {
@@ -123,7 +124,7 @@ export function GameDetail({ game, lobby, state, choosing, titled, cached, filte
                 {!here && <MapDownload game={game} map={map} lobby={lobby} saving={saving} />}
                 {cached && (here || part) && <Remove game={game} map={map} lobby={lobby} saving={saving} />}
               </>}</span>
-              {choosing && <Button disabled={choosing.busy} label={`${chosen ? 'Chosen:' : choosing.verb === 'Choose' ? 'Choose' : 'Create a party on'} ${map.name}`} describedBy={about} onClick={() => choosing.choose(game, map)}>
+              {choosing && <Button disabled={choosing.busy && !chosen} label={`${chosen ? 'Chosen:' : choosing.verb === 'Choose' ? 'Choose' : 'Create a party on'} ${map.name}`} describedBy={about} onClick={() => choosing.choose(game, map)}>
                 {chosen ? 'Chosen' : choosing.verb}</Button>}
             </li>
           )

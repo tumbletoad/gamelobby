@@ -265,7 +265,7 @@ async function invite(host: Page, name: string) {
   const page = await visit(name, link)
   await button(page, 'Join party').click()
   await heading(page, /'s party$/).waitFor()
-  await host.locator('.board .name', { hasText: name }).waitFor()
+  await host.locator('.members .name', { hasText: name }).waitFor()
   return page
 }
 /** Opens the list of maps with the keyboard. The last one has to be out of the page. */
@@ -455,7 +455,7 @@ async function joinOtherBuild(base: string, friend: Host) {
   const guest = await visit('Noor', (await opened() as string[])[0]!)
   await button(guest, 'Join party').click()
   await heading(guest, "Morgan's party").waitFor()
-  await host.locator('.board .name', { hasText: 'Noor' }).waitFor()
+  await host.locator('.members .name', { hasText: 'Noor' }).waitFor()
   await button(host, 'Launch').click()
   await Promise.all([playing(host), playing(guest)])
 }
@@ -527,6 +527,96 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     assert.equal(await guest.locator('iframe').count(), 0)
   },
 
+  async places({ open }) {
+    // Friends gather first. Nobody needs to know yet what they will play.
+    const host = await open('Morgan')
+    await host.locator('.rail .party').click()
+    await button(host, 'Create party').click()
+    await heading(host, 'What will you play?').waitFor()
+    const guest = await invite(host, 'River'), third = await invite(host, 'Kit')
+    await heading(guest, 'Morgan picks the first game').waitFor()
+    assert.equal(await guest.locator('.ideas li').count(), 0)
+    assert.equal(await button(host, 'Launch').count(), 0)
+
+    const member = (page: Page, name: string) => page.locator('.members li', { hasText: name })
+    const apart = (page: Page) => page.locator('.apart li')
+    await host.locator('.ideas').getByRole('button', { name: /^Orbit/ }).click()
+    for (const page of [host, guest, third]) await page.locator('.board header').getByText('3 of ').waitFor()
+
+    // Whoever sits out stays in the party, and everyone sees it.
+    await button(third, 'Sit out').click()
+    for (const page of [host, guest]) {
+      await apart(page).filter({ hasText: 'Kit' }).waitFor()
+      await member(page, 'Kit').getByText('Not in this round').waitFor()
+      await page.locator('.board header').getByText('2 of ').waitFor()
+    }
+    await third.getByText('You are not in this round.').waitFor()
+
+    // The round runs for two. The third follows it from the party and can change nothing about it.
+    await button(host, 'Launch').click()
+    await Promise.all([host, guest].map(playing))
+    await heading(third, 'Playing now').waitFor()
+    assert.equal(await third.locator('iframe').count(), 0)
+    await third.getByText('A round is running. You can join the next one.').waitFor()
+    await member(third, 'River').getByText('Playing', { exact: true }).waitFor()
+    // The board shows the two who started, not the places of a next round.
+    await third.locator('.board header').getByText('2 players', { exact: true }).waitFor()
+    assert.equal(await third.locator('.board').getByText('Kit').count(), 0)
+    assert.equal(await button(third, 'Join round').count(), 0)
+    await third.locator('.rail .games').click()
+    await third.locator('.rail').getByRole('button', { name: /^In your party: Morgan Playing, River Playing, Kit Not playing$/ }).click()
+    await heading(third, 'Playing now').waitFor()
+    await button(host, 'End match').click()
+    await button(host, 'End for everyone?').click()
+
+    // One press on an open place takes it.
+    await button(third, 'Take a place').click()
+    await apart(third).waitFor({ state: 'detached' })
+    await host.locator('.board header').getByText('3 of ').waitFor()
+
+    // The host moves friends, also twice in a row.
+    await chooseMap(host, 'Double', 1)
+    const move = (name: string) => host.getByLabel(`Move ${name}`, { exact: true }), side = (page: Page, team: string) => page.locator('.sides > div', { has: page.locator('h3', { hasText: team }) })
+    await side(host, 'Sun').waitFor()
+    await move('River').selectOption({ label: 'Moon' })
+    await move('Kit').selectOption({ label: 'Moon' })
+    for (const page of [host, guest, third]) for (const name of ['River', 'Kit']) await side(page, 'Moon').getByText(name).waitFor()
+    assert.equal(await guest.locator('.move').count(), 0)
+    await move('Kit').selectOption({ label: 'Not in this round' })
+    await apart(third).getByText('Kit').waitFor()
+    await move('Kit').selectOption({ label: 'Sun' })
+    await side(third, 'Sun').getByText('Kit').waitFor()
+
+    // With the keyboard, whoever moved stays in view in a low window.
+    await host.setViewportSize({ width: 640, height: 360 })
+    for (const team of ['Moon', 'Sun']) {
+      await move('Kit').focus()
+      await host.keyboard.press(team[0]!)
+      await side(host, team).getByText('Kit').waitFor()
+      assert.equal(await host.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Move Kit')
+      assert.ok(await inView(move('Kit')), 'the keyboard is where it can be seen')
+    }
+    await host.setViewportSize({ width: 1280, height: 800 })
+
+    // The host can sit out as well, start the round for the others and end it from the party.
+    const fourth = await invite(host, 'Ash')
+    await button(host, 'Sit out').click()
+    await apart(host).filter({ hasText: 'Morgan' }).waitFor()
+    await button(host, 'Launch').click()
+    await Promise.all([guest, third, fourth].map(playing))
+    await heading(host, 'Playing now').waitFor()
+    await host.locator('.board header').getByText('3 players', { exact: true }).waitFor()
+    // Who leaves halfway keeps a score, and no longer counts as somebody who plays.
+    await fourth.goto('about:blank')
+    await host.locator('.board header').getByText('2 players', { exact: true }).waitFor()
+    await host.locator('.board tr', { hasText: 'Ash left' }).waitFor()
+    await button(host, 'End match').click()
+    await button(host, 'End for everyone?').click()
+    await button(guest, 'Sit out').waitFor()
+    await button(host, 'Join round').click()
+    await host.locator('.board header').getByText('3 of ').waitFor()
+  },
+
   /** The first guest lookup must not decide readiness for the next game on a map with the same ID. */
   async modeInventory() {
     const { open, close } = await serve(4, 'modes')
@@ -560,7 +650,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         await within(friend.completed(first, 'Dash', 'lobby'), 'Dash inventory')
         await download.waitFor()
       }
-      await host.locator('.board .name', { hasText: 'River' }).waitFor()
+      await host.locator('.members .name', { hasText: 'River' }).waitFor()
       const [second] = await Promise.all([guest.waitForRequest(friend.loop), chooseMap(host, 'Relay', 1)])
       await within(friend.completed(second, 'Loop', 'lobby'), 'Loop inventory')
       for (const page of pages) {
@@ -745,7 +835,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
           const named = page.locator('.stage .facts span').first()
           assert.ok(await inView(named) && await fits(named), `the mode is whole at ${size.width} x ${size.height}`)
         }
-        for (const action of [change, choose, button(host, 'Sit out'), ahead]) {
+        for (const action of [change, choose, ahead]) {
           assert.ok(await inView(action) && await fits(action), `${await action.textContent()} is whole at ${size.width} x ${size.height}`)
         }
       }
@@ -942,7 +1032,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         return story
       }
       /** Everything Tab stops at, in the order of the page. What names itself by an id is a setting. */
-      const stops = ['Games', 'Party2', 'History', 'Settings', 'Change game or map', 'Change mode', 'Sit out', 'Download now', 'Remove River', 'Invite link', 'Copy link',
+      const stops = ['Games', 'Party2', 'History', 'Settings', 'Change game or map', 'Change mode', 'Download now', 'Sit out', 'Move River', 'Remove River', 'Invite link', 'Copy link',
         'Match', 'party-mode', 'party-teams', 'map-goal', 'game-practice', 'game-pace', 'Invite', 'Leave', 'Launch']
       const forward = tabKey, backward = tabKey.replace('Tab', 'Shift+Tab')
       /** One press further. Whatever has the keyboard then is in view, and is named. The body has no name. */
@@ -970,12 +1060,12 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         assert.deepEqual([windowLeft, windowTop, contentLeft], [0, 0, 0], `only the page moves, and only down, for ${at.name} at ${width} x 240`)
         return at.name
       }
-      assert.deepEqual(await host.locator('.rail button span, .rail b').allTextContents(), ['Games', 'Party', '2', 'History', 'Settings'])
+      assert.deepEqual(await host.locator('.rail button:not(.crew) span, .rail b').allTextContents(), ['Games', 'Party', '2', 'History', 'Settings'])
       assert.equal(await host.locator('.rail [aria-current] > span').textContent(), 'Party')
       // The tabs stand below the page at 320 and 520, and beside it at 640 and 861.
       for (const width of [640, 320, 520, 861]) {
         await host.setViewportSize({ width, height: 240 })
-        for (const part of await host.locator('.rail button, .rail button span, .rail b').all()) assert.ok(await inView(part), `the rail shows all of ${await part.textContent()} at ${width} x 240 before anything scrolls`)
+        for (const part of await host.locator('.rail button:not(.crew), .rail button:not(.crew) span, .rail b').all()) assert.ok(await inView(part), `the rail shows all of ${await part.textContent()} at ${width} x 240 before anything scrolls`)
         const mark = await host.locator('.rail [aria-current]').evaluate(node => {
           const { width, height } = getComputedStyle(node, '::before')
           return [parseFloat(width), parseFloat(height)]
@@ -1303,7 +1393,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await host.addStyleTag({ content: '.picker :is(.list, .detail) { scrollbar-width: none }' })
       // The first one that has Pair in it is a map for pairs.
       await chooseMap(host, 'Pair', 1)
-      await host.getByText('Pair holds up to 2 players.').waitFor()
+      await host.locator('.stage h2', { hasText: 'Pair' }).waitFor()
       const dialog = host.getByRole('dialog'), rows = dialog.locator('.choice'), names = ['Relay', 'Double', 'Pair', 'Square', 'Circle']
       const scrolled = () => dialog.locator('.list').evaluate(node => node.scrollTop)
       for (const size of [{ width: 640, height: 240 }, { width: 520, height: 240 }, { width: 320, height: 240 }, { width: 320, height: 320 }, { width: 1280, height: 240 }]) {
@@ -1320,7 +1410,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         await openMaps(host, at)
         await shows(2)
         const remarks = rows.nth(2).locator('small')
-        assert.deepEqual(await remarks.allTextContents(), ['Current', 'Too small for your party'])
+        assert.deepEqual(await remarks.allTextContents(), ['Current', 'Some friends will sit out'])
         for (const remark of await remarks.all()) assert.ok(await inView(remark), `${await remark.textContent()} shows ${at}`)
         assert.ok(await inView(dialog.getByText('Your party has 3 players. This map holds 2.', { exact: true })), `the warning shows ${at}`)
         for (const name of ['Cancel', 'Use this map']) assert.ok(await inView(button(host, name)), `${name} shows ${at}`)
@@ -1356,7 +1446,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     }
   },
 
-  /** Arena's longest names show whole with everything there is to say about them. Everyone hears why a party of the wrong size cannot launch, until its size is right again. */
+  /** Arena's longest names show whole with everything there is to say about them. Everyone hears why a party cannot launch and who has no place, until its size is right again. */
   async named() {
     const { create, close } = await serve(4, 'named')
     try {
@@ -1371,7 +1461,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         assert.ok(await button(host, 'Launch').isEnabled())
       }
       const barHeight = () => zoe.locator('.launch').evaluate(node => node.getBoundingClientRect().height)
-      const tooLarge = 'Counterweight holds up to 2 players.', instead = 'No Deathmatch on Counterweight. It plays Last team standing.'
+      const instead = 'No Deathmatch on Counterweight. It plays Last team standing.'
 
       const dialog = host.getByRole('dialog'), row = dialog.locator('.choice', { hasText: 'Counterweight' }), detail = dialog.locator('.detail')
       /** What is wrong with the words of a map. Its name takes one line, no words lie over others, and none leave the row. */
@@ -1419,11 +1509,12 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await chooseMap(host, 'Sluice')
       await usual()
       await chooseMap(host, 'Counterweight')
-      for (const page of everyone) await says(page, tooLarge)
-      assert.equal(await barHeight(), height, 'the reason takes the place of the usual line')
-      assert.ok(await button(host, 'Launch').isDisabled())
+      const without = 'You are not in this round. All places are taken.'
+      await usual()
+      await says(kai, without)
+      assert.equal(await barHeight(), height, 'the bar keeps its height')
       await host.locator('#party-mode').selectOption({ label: 'Deathmatch' })
-      for (const page of everyone) await says(page, tooLarge, instead)
+      for (const [page, line] of [[host, 'Ready to launch.'], [zoe, 'Waiting for Pim to launch.'], [kai, without]] as const) await says(page, line, instead)
 
       /** Every line of these words, and whether all of it is in sight. */
       const sight = (parts: Locator) => parts.evaluateAll(nodes => nodes.flatMap((node, part) => {
@@ -1465,7 +1556,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         if (engine === 'webkit') await host.waitForTimeout(100)
         assert.ok(await row.getByRole('radio').evaluate(node => node === document.activeElement), `Counterweight has the keyboard ${at}`)
         assert.deepEqual(await row.locator('b, small, div > span').evaluateAll(parts => parts.map(part => part.firstChild!.textContent)),
-          ['Counterweight', 'Current', 'Too small for your party', 'Last team standing'])
+          ['Counterweight', 'Current', 'Some friends will sit out', 'Last team standing'])
         assert.ok(await inView(row), `Counterweight shows whole ${at}`)
         assert.deepEqual(await clashes(row), [], `every word of Counterweight has its own place ${at}`)
 
@@ -1505,7 +1596,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       // With the right size everything is as usual again.
       for (const page of [host, zoe]) await page.setViewportSize({ width: 1280, height: 800 })
       await host.locator('#party-mode').selectOption({ label: 'Map default' })
-      for (const page of everyone) await says(page, tooLarge)
+      await usual()
+      await says(kai, without)
       await button(kai, 'Leave').click()
       await button(kai, 'Leave the party?').click()
       await usual()
@@ -1720,7 +1812,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     const guest = await invite(host, 'Ash')
     await chooseMap(host, 'Double', 1)
     await heading(guest, 'Double').first().waitFor()
-    const side = (page: Page, team: string) => page.locator('.sides > div', { hasText: team })
+    const side = (page: Page, team: string) => page.locator('.sides > div', { has: page.locator('h3', { hasText: team }) })
     const from = await side(host, 'Sun').getByText('Ash').count() ? 'Sun' : 'Moon'
     const to = from === 'Sun' ? 'Moon' : 'Sun'
     await button(guest, `Join ${to}`).click()
@@ -1734,6 +1826,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await host.locator('.launch').getByText('Each team needs a player.').waitFor()
       assert.ok(await button(host, 'Launch').isDisabled())
       for (const page of [host, guest]) assert.equal(await caution(page).textContent(), '')
+      // The guest can solve it too.
+      await guest.locator('.launch').getByText('Each team needs a player.').waitFor()
     }
     await fill.uncheck()
     await button(guest, `Join ${from}`).click()
@@ -1869,7 +1963,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await page.waitForTimeout(3000)
     delay = 0
     await heading(page, 'Games').waitFor()
-    assert.equal(await other.locator('.board .name').count(), 1, 'not now means not now')
+    assert.equal(await other.locator('.members .name').count(), 1, 'not now means not now')
 
     // An invitation that fails stays in view, also when it replaced a party.
     await createParty(page, 'Signal')
@@ -2352,7 +2446,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await button(host, 'End for everyone?').click()
       await heading(host, 'Your party').waitFor()
     }
-    const row = (name: string) => host.locator('.board .name', { hasText: name })
+    const row = (name: string) => host.locator('.members .name', { hasText: name })
     const place = (page: Page) => page.evaluate(() => document.activeElement?.matches(':disabled') ? 'off' : document.activeElement?.textContent)
     await launch()
 
@@ -2442,7 +2536,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     for (const page of [zoe, app]) await heading(page, "Pim's party").waitFor()
     await Promise.all([row(full).waitFor(), row('Noor').waitFor()])
     await host.waitForTimeout(2500)
-    assert.equal(await host.locator('.board .name').count(), 3, 'whoever stopped waiting stays out, and nobody joins twice')
+    assert.equal(await host.locator('.members .name').count(), 3, 'whoever stopped waiting stays out, and nobody joins twice')
     assert.equal(await heading(kai, 'Games').count(), 1)
 
     // Stop waiting, also while the app is asking again.
@@ -2494,13 +2588,13 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     }))
     await row('Other ' + (partyLimit - 3)).waitFor()
     await button(app, 'History').click()
-    await host.waitForFunction(limit => document.querySelectorAll('.board .name').length === limit, partyLimit)
+    await host.waitForFunction(limit => document.querySelectorAll('.members .name').length === limit, partyLimit)
     await release()
     await app.getByRole('alert').filter({ hasText: 'This party is full.' }).waitFor()
     assert.equal(await app.getByLabel('Join a friend').inputValue(), elsewhere)
     assert.equal(await button(app, 'Join').isEnabled(), true)
     for (const socket of others) socket.send('{"type":"leave"}')
-    await host.waitForFunction(() => document.querySelectorAll('.board .name').length === 2)
+    await host.waitForFunction(() => document.querySelectorAll('.members .name').length === 2)
     await app.waitForTimeout(2500)
     await app.locator('.status').getByText('Not in a party').waitFor()
 
@@ -2555,6 +2649,10 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     const { create, close } = await serve(4, 'sizes')
     try {
       const host = await create('Pim')
+      // Whoever only organizes can give up the place before anybody is there.
+      await button(host, 'Sit out').click()
+      await host.locator('.apart').getByText('Pim').waitFor()
+      await button(host, 'Join round').click()
       const guests = [await invite(host, 'Zoë'), await invite(host, 'Kai')]
       const card = (name: string) => host.locator('.game', { hasText: name })
       const games = () => host.locator('.rail .games').click()
@@ -2582,31 +2680,31 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       assert.deepEqual(await host.locator('.map .mistake').allTextContents(), ['Some friends will sit out'])
       await button(map('Pair'), 'Choose Pair').click()
       await on('Pair')
-      await host.getByText('2 of 2').waitFor()
-      await heading(host, 'Sitting out').locator('..').getByText('Kai').waitFor()
+      await host.locator('.board header').getByText('2 of 2').waitFor()
+      await host.locator('.apart').getByText('Kai').waitFor()
       assert.equal(await button(host, 'Launch').isEnabled(), true)
-      assert.equal(await button(guests[1]!, 'Take a seat').isDisabled(), true)
-      await guests[1]!.getByText('All seats are taken.', { exact: false }).waitFor()
+      assert.equal(await button(guests[1]!, 'No place left').isDisabled(), true)
+      await guests[1]!.getByText('You are not in this round. All places are taken.').waitFor()
       // The organizer can give up a place, run the round and bring everyone back.
       await button(host, 'Sit out').click()
-      await button(guests[1]!, 'Take a seat').click()
-      await heading(host, 'Sitting out').locator('..').getByText('Pim').waitFor()
+      await button(guests[1]!, 'Join round').click()
+      await host.locator('.apart').getByText('Pim').waitFor()
       await button(host, 'Launch').click()
       await Promise.all(guests.map(playing))
-      await host.getByText('Match in progress.').waitFor()
+      await host.getByText('A round is running. You can join when a place opens.').waitFor()
       assert.equal(await host.locator('iframe').count(), 0)
       assert.equal(await host.evaluate(() => document.activeElement?.tagName), 'H1')
       assert.equal(await host.locator('.board .open').count(), 0)
       // The library stays available while waiting. The running game cannot change.
       await maps()
-      assert.equal(await map('Square').isDisabled(), true)
-      assert.equal(await card('Trio').getByRole('button', { name: 'Choose game' }).isDisabled(), true)
+      await host.getByText('Your party is in a round. Choose when it ends.').waitFor()
+      assert.equal(await button(map('Square'), 'Choose Square').isDisabled(), true)
       await button(host, 'Settings').click()
       await host.getByLabel('Your name').fill('Pim II')
       await host.getByLabel('Your name').press('Enter')
       await host.locator('#trio-player-badge').selectOption('mint')
       await host.locator('.rail .party').click()
-      await heading(host, 'Sitting out').locator('..').getByText('Pim', { exact: true }).waitFor()
+      await host.locator('.members').getByText('Pim', { exact: true }).waitFor()
       assert.equal(await host.getByRole('alert').count(), 0)
       await button(host, 'End match').click()
       await button(host, 'End for everyone?').click()
@@ -2615,8 +2713,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       assert.equal(await host.evaluate(() => document.activeElement?.tagName), 'H1')
       assert.equal(await host.getByRole('alert').count(), 0)
       await button(guests[1]!, 'Sit out').click()
-      await button(host, 'Take a seat').click()
-      await heading(host, 'Sitting out').locator('..').getByText('Kai').waitFor()
+      await button(host, 'Join round').click()
+      await host.locator('.apart').getByText('Kai').waitFor()
       // The guests cannot choose, so nothing there looks like their mistake.
       await maps(guests[0])
       await guests[0]!.locator('.map', { hasText: 'Pair' }).waitFor()
@@ -2625,8 +2723,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await choose('Trio')
       await on('Circle')
       // Kai explicitly sat out of Pair. The new map makes another seat available.
-      await button(guests[1]!, 'Take a seat').click()
-      await host.getByText('3 of 3').waitFor()
+      await button(guests[1]!, 'Join round').click()
+      await host.locator('.board header').getByText('3 of 3').waitFor()
 
       // A map for four, chosen ahead of a fourth friend, stays with its settings.
       await maps()
@@ -2714,7 +2812,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     const self = asked!.playerId
     await tell({ state: 'on', until: Date.now() + two, links: [Date.now() + 10 * minute], guests: [self] })
     await page.getByText(/^One friend can join with this link until \d\d:\d\d\.$/).waitFor()
-    await page.locator('.board .tags', { hasText: 'internet' }).waitFor()
+    await page.locator('.members .tags', { hasText: 'internet' }).waitFor()
     // Less than an hour might not be enough for the next round. Nothing is renewed unasked.
     const renew = button(page, 'Renew for two hours')
     assert.equal(await renew.count(), 0)
@@ -2740,7 +2838,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(friend, 'Leave').click()
     await button(friend, 'Leave the party?').click()
     await heading(friend, 'Games').waitFor()
-    await page.locator('.board .name', { hasText: 'Puk' }).waitFor({ state: 'detached' })
+    await page.locator('.members .name', { hasText: 'Puk' }).waitFor({ state: 'detached' })
     await friend.close()
     // It ends during a round. The round goes on.
     await tell({ state: 'on', until: Date.now() + minute })
@@ -2910,7 +3008,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(host, 'End for everyone?').click()
     await heading(host, 'Your party').waitFor()
     await heading(page, "Jip's party").waitFor({ timeout: 15_000 })
-    await host.locator('.board .name', { hasText: 'Lot' }).waitFor()
+    await host.locator('.members .name', { hasText: 'Lot' }).waitFor()
     assert.equal(await page.getByText('Invite', { exact: false }).count(), 0, 'a guest cannot pass the party on')
     await page.evaluate(() => { location.hash = '#join=AAAABBBB' })
     await page.waitForFunction(() => !location.hash)
@@ -3123,7 +3221,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     }
     await two.bringToFront()
     await round()
-    await two.locator('.board .name, .scores th', { hasText: 'Guus' }).first().waitFor()
+    await two.locator('.members .name, .scores th', { hasText: 'Guus' }).first().waitFor()
     await button(one, 'History').click()
     await one.locator('.rounds li').waitFor()
     await one.getByRole('switch', { name: 'Keep a history' }).uncheck()
@@ -3384,7 +3482,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await phone.mouse.down()
     await phone.waitForTimeout(2200)
     await phone.mouse.up()
-    await host.locator('.board .name', { hasText: 'Teun' }).waitFor({ state: 'detached' })
+    await host.locator('.members .name', { hasText: 'Teun' }).waitFor({ state: 'detached' })
 
     const guest = await invite(host, 'Mo')
     await button(host, 'Launch').click()
@@ -3807,14 +3905,14 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await first.fill(dice)
     await button(page, 'Create party').click()
     await heading(page, 'Your party').waitFor()
-    assert.equal(await page.locator('.board .name').first().innerText(), dice)
+    assert.equal(await page.locator('.members .name').first().innerText(), dice)
 
     const host = await create('Sol')
     const guest = await invite(host, 'Jules')
     await button(host, 'Remove Jules').click()
     await button(host, 'Remove Jules?').click()
     await guest.getByRole('alert').waitFor()
-    await host.locator('.board .name', { hasText: 'Jules' }).waitFor({ state: 'detached' })
+    await host.locator('.members .name', { hasText: 'Jules' }).waitFor({ state: 'detached' })
     const heir = await invite(host, 'Robin')
     await button(host, 'Leave').click()
     await button(host, 'Leave the party?').click()
@@ -3865,7 +3963,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(page, 'Join party').click()
     await heading(page, "Bram's party").waitFor()
     await host.locator('.board').getByRole('radio', { name: 'Players' }).check()
-    await host.locator('.board .name', { hasText: 'Dirk' }).waitFor()
+    await host.locator('.members .name', { hasText: 'Dirk' }).waitFor()
     await button(host, 'Rematch').click()
     await Promise.all([playing(host), playing(page)])
     for (let i = 0; i < 2; i++) await game(host).locator('#tap').click()
@@ -4028,7 +4126,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await copy.getByText('Games are paused').waitFor({ state: 'detached' })
     assert.equal(await paused.count(), 1)
     await Promise.all([other.close(), copy.close()])
-    for (const name of ['Ada', 'Kim']) await host.locator('.board .name', { hasText: name }).waitFor({ state: 'detached', timeout: 20_000 })
+    for (const name of ['Ada', 'Kim']) await host.locator('.members .name', { hasText: name }).waitFor({ state: 'detached', timeout: 20_000 })
     await button(guest, 'Allow games').click()
     await paused.waitFor({ state: 'detached' })
     await button(host, 'Launch').click()
@@ -4116,11 +4214,11 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await openGame(guest, 'Signal')
     assert.equal(await guest.locator('.game .button:not(.star, .ahead *):enabled').count(), 0, 'nothing can be chosen offline')
     await guest.locator('.rail .party').click()
-    await host.locator('.board li', { hasText: 'Zoë' }).getByText('Reconnecting').waitFor()
+    await host.locator('.members li', { hasText: 'Zoë' }).getByText('Reconnecting').waitFor()
     assert.equal(await button(host, 'Launch').isDisabled(), true)
     blocked = false
     await guest.locator('.status .online').waitFor()
-    await host.locator('.board li', { hasText: 'Zoë' }).getByText('Reconnecting').waitFor({ state: 'detached' })
+    await host.locator('.members li', { hasText: 'Zoë' }).getByText('Reconnecting').waitFor({ state: 'detached' })
 
     // Nobody hears a host without a connection, so nothing pretends to end the round.
     await button(host, 'Leave').click()
@@ -4951,6 +5049,10 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await host.reach('Create party')
     await host.press('Enter')
     await heading(page, 'Your party').waitFor()
+    await host.reach('Signal, 1 to 8 players')
+    await host.press('Enter')
+    await button(page, 'Launch').waitFor()
+    assert.equal(await host.place(), 'Your party', 'the choice is made, and the keyboard is at the top of the party')
     const link = await page.getByLabel('Invite link').inputValue()
 
     // One friend opens the link, the other one pastes it on the first page.
@@ -4967,7 +5069,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await heading(page, "Bo's party").waitFor()
       assert.equal(await place(), "Bo's party", 'reading starts at the party')
     }
-    await page.locator('.board .name', { hasText: 'Kai' }).waitFor()
+    await page.locator('.members .name', { hasText: 'Kai' }).waitFor()
 
     // Looking at another page and back. The keyboard stays on the button that did it.
     await kai.back('History')
@@ -5014,7 +5116,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await kai.press('Enter')
     await heading(kai.page, 'Games').waitFor()
     assert.notEqual(await kai.place(), '', 'the keyboard has a place on the first page')
-    await page.locator('.board .name', { hasText: 'Kai' }).waitFor({ state: 'detached' })
+    await page.locator('.members .name', { hasText: 'Kai' }).waitFor({ state: 'detached' })
   },
 
   /** From a cold start to a running match without a mouse. */

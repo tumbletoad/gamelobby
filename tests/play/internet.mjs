@@ -220,7 +220,7 @@ async function rehearse() {
       await button(host, 'Launch').waitFor()
     }
     await page.getByRole('heading', { name: "Morgan's party" }).waitFor()
-    await host.locator('.board .name', { hasText: name }).waitFor()
+    await host.locator('.members .name', { hasText: name }).waitFor()
     await until('one remote seat', async () => (await internet(host)).guests.length === 1)
     assert.equal((await internet(host)).links.length, 0)
     assert.equal(seat.files.length, 0)
@@ -295,7 +295,7 @@ async function rehearse() {
     await host.getByRole('radio', { name: 'Players', exact: true }).check()
     await button(direct.page, 'Join party').click()
     await direct.page.getByRole('heading', { name: "Morgan's party" }).waitFor()
-    await host.locator('.board .name', { hasText: direct.name }).waitFor()
+    await host.locator('.members .name', { hasText: direct.name }).waitFor()
     assert.equal((await internet(host)).guests.length, 1)
     assert.equal((await host.evaluate(() => window.gamelobby.sharing())).on, false)
     await button(host, 'Rematch').click()

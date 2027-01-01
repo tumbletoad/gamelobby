@@ -85,9 +85,22 @@ test('only the host moves other players and stale seat changes cannot replace th
   const switched = await edit(clients, { type: 'seat', seated: true, playerId: b.id, team: 'sun' })
   assert.equal(switched.players[2].team, 'sun')
   assert.deepEqual(switched.seats, moved.seats)
+
+  // A change of teams never seats anybody, so it is harmless when it arrives after somebody gave up a place.
+  const across = await edit(clients, { type: 'team', team: 'sea', playerId: b.id })
+  assert.equal(across.players[2].team, 'sea')
+  assert.deepEqual(across.seats, moved.seats)
+  await a.rejected({ type: 'team', team: 'sun', playerId: b.id })
+  await leader.rejected({ type: 'team', team: 'sun', playerId: 'stranger' })
+  await leader.rejected(JSON.stringify({ type: 'team', team: 'sun', playerId: 7 }))
+  await edit(clients, { type: 'seat', seated: false }, b)
+  await b.rejected({ type: 'team', team: 'sun' })
+  await leader.rejected({ type: 'team', team: 'sun', playerId: b.id })
+  const again = await edit(clients, { type: 'seat', seated: true, team: 'sun' }, b)
+  assert.deepEqual(again.seats, [leader.id, a.id, b.id])
   leader.send({ type: 'launch' })
   const round = await state(clients, 'loading')
-  assert.deepEqual(round.match?.players.map(p => p.id), moved.seats)
+  assert.deepEqual(round.match?.players.map(p => p.id), again.seats)
   assert.equal(await b.rejected({ type: 'seat', seated: false }), 'in-progress')
 })
 

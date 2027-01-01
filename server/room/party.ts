@@ -462,8 +462,8 @@ export class Party {
       this.broadcast()
       return
     }
-    const personal = command.type === 'rename' || command.type === 'team' ||
-      command.type === 'seat' && (command.playerId ?? id) === id ||
+    const personal = command.type === 'rename' ||
+      (command.type === 'team' || command.type === 'seat') && (command.playerId ?? id) === id ||
       command.type === 'setting' && command.scope === 'player'
     if (!personal && id !== hostId) return error('Only the host can do that.')
     if (command.type !== 'return' && phase !== 'lobby') return error('Return to the lobby first.', 'in-progress')
@@ -528,7 +528,7 @@ export class Party {
       case 'team': {
         if (!this.selected) return error('Choose a game and map first.')
         const { map } = this.selected
-        const target = command.type === 'seat' && command.playerId !== undefined
+        const target = command.playerId !== undefined
           ? players.find(p => p.id === command.playerId) : player
         if (!target) return error('Choose a player in this party.')
         const member = this.members.get(target.id)!
@@ -541,7 +541,7 @@ export class Party {
           this.publishChanges()
           return
         }
-        if (!seated && command.type === 'team') return error('Take a seat first.')
+        if (!seated && command.type === 'team') return error(target === player ? 'Take a seat first.' : 'That player is sitting out.')
         if (!seated && room.seats.length >= map.maxPlayers) return error('This map has no open seats.')
         if (command.team !== undefined) {
           if (room.teamPolicy === 'shuffle') return error('Teams will be drawn when the match starts.')

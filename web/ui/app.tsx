@@ -36,7 +36,7 @@ export function App({ lobby, state }: { lobby: Lobby; state: State }) {
   useLayoutEffect(() => {
     const at = document.activeElement
     if (!at || at === document.body || at.matches(':disabled')) document.querySelector('h1')?.focus({ preventScroll: true })
-  }, [waiting, !!invited, room?.phase, page === 'history' && !rounds.length])
+  }, [waiting, !!invited, room?.phase, !!room?.gameId, page === 'history' && !rounds.length])
 
   // What the player has to do comes before what they read. Where the guide covers the question it makes way.
   const asked = inMatch && (interrupted || held), toQuestion = useRef(false)
@@ -69,7 +69,7 @@ export function App({ lobby, state }: { lobby: Lobby; state: State }) {
     }
     // The keys belong to a running game, whether the player closed the guide or the start of play did.
     // Firefox needs the key that closed it to be over.
-    if (opener.current && room?.phase === 'playing') return void setTimeout(focusGame)
+    if (opener.current && inMatch && room.phase === 'playing') return void setTimeout(focusGame)
     if (!opener.current || document.activeElement !== document.body) return
     const back = opener.current.isConnected && opener.current !== document.body ? opener.current : document.querySelector('.to-guide') ?? document.querySelector('h1')
     if (back instanceof HTMLElement) back.focus({ preventScroll: true })

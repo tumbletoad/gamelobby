@@ -259,7 +259,7 @@ export class Lobby {
     this.moveOn()
     const { guide, room } = this.state
     // In the library the guide told about every map, or about another game. Back in the party its own map and mode count again.
-    this.set({ page, problem: '', cleared: false, ...page === 'party' && guide && room && { guide: { ...guide, gameId: room.gameId, mapId: room.mapId } } })
+    this.set({ page, problem: '', cleared: false, ...page === 'party' && guide && room?.gameId && { guide: { ...guide, gameId: room.gameId, mapId: room.mapId } } })
   }
   readonly browse = (view: Partial<View>) => this.set({ view: { ...this.state.view, ...view } })
   readonly tune = (tuning: string | null) => this.set({ tuning })
@@ -293,8 +293,8 @@ export class Lobby {
   }
   /** It goes along with the choice of the party. When play starts, a panel makes room for the game. */
   private turnGuide(before: Room | null, room: Room): Guide | null {
-    const { guide } = this.state, { gameId, mapId, phase } = room
-    if (!guide || !guide.page && phase === 'playing' && before?.phase === 'loading') return null
+    const { guide } = this.state, { gameId, mapId, phase, seats } = room
+    if (!guide || !guide.page && phase === 'playing' && before?.phase === 'loading' && seats.includes(this.state.selfId)) return null
     if (!gameId) return guide
     const same = !!before && sameRules(before, room) && (before.phase !== 'lobby' || phase === 'lobby')
     return same ? guide : { ...guide, gameId, mapId }

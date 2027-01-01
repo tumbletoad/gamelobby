@@ -1,6 +1,6 @@
 import type { Catalog, GuideSection, Match, Player, Setting, SharedKey } from '../../sdk/index'
 import { defaults } from '../../sdk/index'
-import type { SelectedRoom as Room } from '../../shared/protocol'
+import type { Room as EmptyRoom, SelectedRoom as Room } from '../../shared/protocol'
 import type { Internet } from '../../desktop/bridge'
 import { otherBuild, type State } from '../../web/lobby'
 import { loadAdvice } from '../../web/rules'
@@ -101,6 +101,15 @@ function room(count: number, mapId = 'sluice', patch: Partial<Room> = {}): Room 
     scores: {}, teamScores: {}, startedAt: null, result: null, note: '', ...patch
   }
 }
+const crowd: Room = (() => {
+  const some = room(8), players = Array.from({ length: 27 }, (_, n) => ({ ...some.players[n % 8]!, id: `p${n}`, name: n < 8 ? some.players[n]!.name : `${names[n % 8]!.split(' ')[0]} ${Math.floor(n / 8) + 1}` }))
+  return { ...some, players, ping: Object.fromEntries(players.map(({ id }, n) => [id, n * 3 + 1])) }
+})()
+/** Friends who are together and have not chosen a game. */
+const gathering = (count: number): EmptyRoom => {
+  const { gameId, mapId, ...rest } = room(count)
+  return { ...rest, seats: [], gameSettings: {}, mapSettings: {}, players: people(count, false) }
+}
 const matchOf = ({ players, hostId, gameId, mapId, modeId, gameSettings, mapSettings }: Room): Match =>
   ({ id: '6d1f3f0c-0b51-4c39-8a0e-000000000001', hostId, players, gameId, mapId, ...modeId && { modeId }, gameSettings, mapSettings })
 
@@ -112,7 +121,7 @@ const alone: State = {
   profile: { name: 'Morgan', theme: 'light', fullscreen: true, favorites: [], games: {} }, rounds: [], recording: true, cleared: false, unsaved: false, cores: [], kept: {}, keptBytes: 0, fleeting: false, ready: '', files: 0, desktop: null, sharing: null, network: '', guide: null,
   internet: null, created: false, guest: null, elsewhere: ''
 }
-const inParty = (value: Room, patch: Partial<State> = {}): State => ({
+const inParty = (value: EmptyRoom, patch: Partial<State> = {}): State => ({
   ...alone, page: 'party', link: 'online', room: value, selfId: 'p0', inviteUrl: `http://192.168.1.20:4200/#join=${value.code}`, ...patch
 })
 const desktop = {} as State['desktop']
@@ -294,6 +303,16 @@ export const states: Record<string, State> = {
   'controls-refused': tuning('@shooter', { '@shooter': { local: { jump: 'WheelUp' } } }, { catalog: { ...tuned, games: [shooter, { ...foundry, localSettings: foundry.localSettings.map((field): Setting => field.id === 'jump' ? { ...field, hold: true } as Setting : field) }] } }),
   'controls-alone': tuning('command', { command: { local: { fire: 'KeyE', jump: 'KeyJ' } } }),
   'match-controls': inParty({ ...team, phase: 'playing', match: matchOf(team), teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }, { catalog: tuned, raw: { arena: false }, profile: { ...alone.profile, games: habits } }),
+  'party-empty': { ...browsing(), ...inParty(gathering(3), hosting), catalog: many, profile: { ...alone.profile, favorites: ['cairn', 'apex-apricots'] } },
+  // More friends than any game here holds.
+  'party-empty-many': inParty({ ...gathering(1), players: crowd.players, ping: crowd.ping }, hosting),
+  // Every game is for two or for four.
+  'party-empty-few': inParty(gathering(3), { ...hosting, catalog: { ...sizes, games: sizes.games.slice(1) } }),
+  'party-empty-guest': inParty(gathering(3), { selfId: 'p1' }),
+  'party-sitting': inParty(room(8, 'sluice', { seats: ['p0', 'p1', 'p3', 'p4', 'p5'], disconnected: ['p6'] }), hosting),
+  // Many friends and a small map: who does not play still fits.
+  'party-crowd': inParty(crowd, hosting),
+  'party-crowd-guest': inParty(crowd, { selfId: 'p20' }),
   'party-alone': inParty(room(1), { desktop, hosting: true, inviteUrl: '', sharing: { on: false, addresses: [], port: null, error: null } }),
   'party-teams': inParty(team, { desktop, hosting: true, sharing: { on: true, addresses: ['192.168.1.20'], port: 4200, error: null } }),
   'party-networks': inParty(team, { ...hosting, network: '10.20.30.0/24', inviteUrl: 'http://10.20.30.40:4200/#join=QK7MX2RD', sharing: { on: true, addresses: ['192.168.1.20', '10.20.30.40', '100.101.102.103'], port: 4200, error: null, networks: [
@@ -304,12 +323,14 @@ export const states: Record<string, State> = {
   'internet-off': inParty(team, { ...hosting, internet: { ...internet, operator: unbroken, error: 'unreachable' } }),
   'internet-on': inParty(team, { ...hosting, internet: { ...internet, state: 'on', links: [minutes(9)], until: minutes(110), guests: ['p1'] } }),
   'internet-ending': inParty(team, { ...hosting, internet: { ...internet, state: 'on', links: [minutes(4), minutes(9)], until: minutes(12), guests: ['p1', 'p2'] } }),
+  'internet-ending-empty': inParty(gathering(3), { ...hosting, internet: { ...internet, state: 'on', links: [minutes(4)], until: minutes(12), guests: ['p1', 'p2'] } }),
   'party-uneven': inParty(odd, { desktop, hosting: true, sharing: { on: true, addresses: ['192.168.1.20'], port: 4200, error: null } }),
   'party-uneven-guest': inParty({ ...odd, seats: odd.seats.slice(0, 6), players: odd.players.slice(0, 6).map((player, n) => ({ ...player, team: n < 4 ? 'ebb' : 'flood' })) }, { selfId: 'p1' }),
   'party-uneven-problem': inParty(odd, { problem: 'That map is not available any more. Choose another one.' }),
   'party-full': inParty(room(8, 'sluice', { disconnected: ['p4'], note: 'Kit left. The round was interrupted.' })),
   'party-waiting': inParty(waiting, { selfId: 'p5' }),
-  'party-organizer': inParty({ ...organizer, phase: 'playing', startedAt: Date.now(),
+  // Kit left halfway.
+  'party-organizer': inParty({ ...organizer, seats: ['p1', 'p3', 'p4'], players: organizer.players.filter(({ id }) => id !== 'p2'), phase: 'playing', startedAt: Date.now(), scores, teamScores: { ebb: 34, flood: 52 },
     match: matchOf({ ...organizer, hostId: 'p1', players: organizer.players.slice(1) }), ready: organizer.seats }, hosting),
   'party-guest': inParty(team, { selfId: 'p1' }),
   'party-few-seats': inParty(room(2, 'heliostat', { mapId: 'cabin', gameSettings: { ...defaults(game.settings), bots: 8 } }), { catalog: { ...catalog, games: [{ ...game, maps: [...game.maps, { ...game.maps[1]!, id: 'cabin', name: 'Cabin', maxPlayers: 6 }] }] } }),

@@ -56,7 +56,7 @@ try {
   await pasteInvitation(guest, link)
   await button(guest, 'Join').click()
   await heading(guest, "Morgan's party").waitFor()
-  await host.locator('.board .name', { hasText: 'River' }).waitFor()
+  await host.locator('.members .name', { hasText: 'River' }).waitFor()
   await shot(host, 'party')
   await shot(guest, 'party-guest')
 
@@ -92,7 +92,7 @@ try {
   await button(guest, 'Leave the party?').click()
   await heading(guest, 'Games').waitFor()
   await host.locator('.rail .party').click()
-  await host.locator('.board .name', { hasText: 'River' }).waitFor({ state: 'detached' })
+  await host.locator('.members .name', { hasText: 'River' }).waitFor({ state: 'detached' })
   assert.deepEqual(faults, [])
   console.log('PASS  Two desktop apps invite, join, play and return')
 } catch (error) {

@@ -100,6 +100,14 @@ export function openingMap({ maps }: Game, party: number, current?: string): Gam
 
 export const tooSmall = 'Some friends will sit out'
 
+/** Why no game here is for a party of this size, and what helps. */
+export function unfit(games: Game[], size: number): string {
+  const maps = games.flatMap(({ maps }) => maps)
+  if (maps.every(({ maxPlayers }) => maxPlayers < size)) return `No game here holds all ${size} of you. Pick any, and some friends sit out.`
+  const more = Math.min(...maps.map(({ minPlayers }) => minPlayers).filter(min => min > size)) - size
+  return `No game here is for ${size === 1 ? 'one player' : `exactly ${size}`}. Invite ${more === 1 ? 'one more friend' : `${more} more friends`}.`
+}
+
 /** Every party size a game has a map for, such as "2 or 4 players". */
 export function partySizes(maps: Pick<GameMap, 'minPlayers' | 'maxPlayers'>[]): string {
   const spans: [number, number][] = []
@@ -167,18 +175,18 @@ const level = (count: number, teams: number) => Array.from({ length: teams }, (_
 const teamSizes = (room: Room, map: GameMap, players: Player[]) => teamsAreDrawn(room, map) ? level(players.length, map.teams.length)
   : map.teams.map(team => players.filter(player => player.team === team.id).length)
 
-/** What the host can expect on launching. Bots are named only when the game says how many join. */
-export function company(room: Room, game: Game, map: GameMap): { bots: number; alone: boolean } {
-  const players = seatedPlayers(room), fill = filling(room, game, map)
-  const bots = sum(filled(map.teams.length ? teamSizes(room, map, players) : [players.length], fill, map.maxPlayers)) - players.length
-  return { bots, alone: !!fill.rule && !bots && players.length === 1 }
+/** What the host can expect on launching, with the size of every side. Bots are named only when the game says how many join. */
+export function company(room: Room, game: Game, map: GameMap): { bots: number; alone: boolean; sides: number[] } {
+  const count = room.seats.length, fill = filling(room, game, map)
+  const sides = filled(map.teams.length ? teamSizes(room, map, seatedPlayers(room)) : [count], fill, map.maxPlayers)
+  const bots = sum(sides) - count
+  return { bots, alone: !!fill.rule && !bots && count === 1, sides }
 }
 
 /** A caution when a map that asks for equal teams would start without them, and one way to fix it. It never stops a launch.
  *  Players who move come first. Only the host can change the rule that fills the teams. */
 export function unevenTeams(room: Room, game: Game, map: GameMap, selfId: string): string {
-  const { hostId } = room
-  const players = seatedPlayers(room)
+  const { hostId } = room, players = seatedPlayers(room)
   const { teams, teamBalance, maxPlayers } = map
   if (teamBalance?.target !== 'equal' || teams.length < 2) return ''
   const sizes = teamSizes(room, map, players), fill = filling(room, game, map)
