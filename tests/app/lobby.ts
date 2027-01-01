@@ -1034,12 +1034,9 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       }
 
       // System fonts on Linux can make the same three buttons wider than the whole row.
-      await host.setViewportSize({ width: 320, height: 240 })
       await host.addStyleTag({ content: '.launch > .row .button { letter-spacing: 1.5px }' })
-      const actions = host.locator('.launch > .row .button')
-      assert.equal(await actions.count(), 3)
-      for (const confirming of [false, true]) {
-        if (confirming) await button(host, 'Leave').click()
+      const actions = host.locator('.launch > .row .button:visible')
+      async function fitsRow() {
         for (const action of await actions.all()) {
           const fits = await action.evaluate(node => {
             const box = node.getBoundingClientRect(), content = node.closest('.content')!
@@ -1048,6 +1045,26 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
           })
           assert.ok(fits, `${await action.textContent()} and its focus ring fit with wide text`)
         }
+      }
+      for (const width of [320, 375, 430]) {
+        await host.setViewportSize({ width, height: 240 })
+        assert.equal(await actions.count(), 3)
+        await fitsRow()
+        const leave = button(host, 'Leave')
+        await leave.scrollIntoViewIfNeeded()
+        const point = await leave.evaluate(node => {
+          const box = node.getBoundingClientRect()
+          return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+        })
+        await host.mouse.click(point.x, point.y)
+        const question = button(host, 'Leave the party?')
+        await question.waitFor()
+        assert.ok(await question.evaluate((node, { x, y }) =>
+          node.contains(document.elementFromPoint(x, y)), point), `Leave stays under the pointer at ${width}`)
+        await fitsRow()
+        await host.keyboard.press('Escape')
+        await leave.waitFor()
+        await button(host, 'Invite').waitFor()
       }
     } finally {
       await close()

@@ -2233,6 +2233,13 @@ kbd {
   }
 }
 
+/* Give the longer question room without moving Leave away from the pointer. */
+@media (max-width: 520px) {
+  .launch > .row:has(.asking) .to-invite {
+    display: none;
+  }
+}
+
 /* Keep the words and their focus rings inside the party on narrow screens. */
 @media (max-width: 360px) {
   .launch > .row .button {
