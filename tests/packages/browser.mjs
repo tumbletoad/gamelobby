@@ -7,6 +7,7 @@ import { stage } from '../../scripts/stage.ts'
 import { fileURL } from '../../shared/package.ts'
 import { scoreTable } from '../play/seat.mjs'
 import { checkWebKitPointer } from '../play/pointer.ts'
+import { testChannel } from '../play/chromium.ts'
 import { openParty } from '../play/party.mjs'
 import { host } from '../host.mjs'
 import { beginGameBuild } from '../../sdk/build.mjs'
@@ -591,7 +592,7 @@ try {
   service = await host(out, '127.0.0.1', path => visited.push(path))
   const type = { chromium, firefox, webkit }[engine]
   const options = engine === 'chromium' ? {
-    channel: process.env.BROWSER_CHANNEL || 'chrome',
+    channel: testChannel(),
     args: ['--host-resolver-rules=MAP local-fixture.test 127.0.0.1', '--no-proxy-server']
   } : {}
   await restart(temp, type, options)

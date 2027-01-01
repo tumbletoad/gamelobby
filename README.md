@@ -116,6 +116,14 @@ A game supplies a core and individual maps. Each map can offer several [ways to 
 
 Stop the browser host before rebuilding. If Arena or the [SDK](sdk/index.ts) changed, run `npm run build` in Arena first. Then run `npm run build` in GameLobby. Repackage the app to test a new desktop build.
 
+On Windows, install the matching Chromium headless shell after installing dependencies or updating Playwright.
+
+```sh
+node node_modules/playwright-core/cli.js install chromium --only-shell
+```
+
+The automated Chromium checks use this shell on Windows so a game can capture and release the mouse without moving your desktop pointer. They ignore `BROWSER_CHANNEL` there. Other systems default to installed Chrome. Interactive `try:game` sessions still open Chrome.
+
 | Run in GameLobby | Coverage |
 | --- | --- |
 | `npm run check:game -- ../gamelobby-arena --sdk` | [Check a game](docs/integration.md#check-a-game-locally) and measure the files a guest downloads |
@@ -142,7 +150,7 @@ Stop the browser host before rebuilding. If Arena or the [SDK](sdk/index.ts) cha
 
 Map rotations skip maps outside the party’s player range. Pass `--map=heliostat` to `test:soak` to exercise a particular map. A map you name must accept the requested number of players.
 
-The browser checks use an installed desktop Chrome. They start temporary loopback hosts. Both `test:internet` commands need dependencies installed in `desktop/`. On Windows they also need PowerShell 7 (`pwsh`). Their temporary certificates apply only to the test processes. They leave the system trust store and clipboard alone. Four game windows can put considerable load on one PC. Test with friends on separate devices before drawing conclusions about play over a real network.
+The browser checks start temporary loopback hosts. Both `test:internet` commands need dependencies installed in `desktop/`. On Windows they also need PowerShell 7 (`pwsh`). Their temporary certificates apply only to the test processes. They leave the system trust store and clipboard alone. Four game windows can put considerable load on one PC. Test with friends on separate devices before drawing conclusions about play over a real network.
 
 The soak test reports per-round peak resident memory sampled once a second, CPU time as a percentage of one core, and aggregate traffic in kilobits per second. These measure the host and its simulation workers. Traffic counts WebSocket data at the TCP stream, excluding packet headers. The p99 gap is the interval between incoming game messages for each seat, including reconnections. Host scheduling can add to the requested delay.
 

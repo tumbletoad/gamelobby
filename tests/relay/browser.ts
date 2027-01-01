@@ -1,9 +1,10 @@
-// Run explicitly with node --import tsx --test tests/relay/browser.ts (installed Chrome).
+// Run explicitly with node --import tsx --test tests/relay/browser.ts.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 import { build } from 'esbuild'
 import { chromium, type Page } from 'playwright-core'
+import { testChannel } from '../play/chromium.ts'
 import type { Room } from '../../shared/protocol.ts'
 import { release, revision, setup } from './support.ts'
 import type {} from './client.ts'
@@ -29,7 +30,7 @@ test('two invited browser contexts play and recover together over scoped loopbac
   pub.receive(open)
   await pub.next('on')
   const browser = await chromium.launch({
-    channel: 'chrome', headless: true, args: ['--ignore-certificate-errors-spki-list=' + tls.spki]
+    channel: testChannel(), headless: true, args: ['--ignore-certificate-errors-spki-list=' + tls.spki]
   })
   t.after(() => browser.close())
   const errors: string[] = []

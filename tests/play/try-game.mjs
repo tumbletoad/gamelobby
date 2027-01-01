@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { chromium } from 'playwright-core'
+import { testChannel } from './chromium.ts'
 import { reviewedGames, stageReviewed } from '../../scripts/reviewed-games.ts'
 import { localHost } from '../host.mjs'
 import { openParty } from './party.mjs'
@@ -64,7 +65,8 @@ async function tryGame() {
       // Always finish acquiring the browser, even on an early signal, so
       // finally owns it. Closing it interrupts any visits still in progress.
       browser = await chromium.launch({
-        channel: 'chrome', headless: !!values.verify, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false
+        channel: values.verify ? testChannel() : 'chrome', headless: !!values.verify,
+        handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false
       })
       browser.once('disconnected', finish)
       if (interrupted()) return

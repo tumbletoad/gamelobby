@@ -10,6 +10,7 @@ import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { gunzipSync } from 'node:zlib'
 import { chromium } from 'playwright-core'
+import { testChannel } from './chromium.ts'
 import { stage as stageDesktop } from '../../desktop/scripts/build.mjs'
 import { stageRelay } from '../../scripts/release.ts'
 import { stage } from '../../scripts/stage.ts'
@@ -135,7 +136,7 @@ async function rehearse() {
     if (event.type === 'state') room = event.room
   }))
   browser = await chromium.launch({
-    channel: process.env.BROWSER_CHANNEL || 'chrome',
+    channel: testChannel(),
     handleSIGINT: false, handleSIGTERM: false,
     args: ['--no-proxy-server', '--mute-audio', '--ignore-certificate-errors-spki-list=' + spki]
   })
