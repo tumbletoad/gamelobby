@@ -1,0 +1,241 @@
+import type { Catalog } from '../sdk/catalog'
+import { sharingExpired, sharingStopped } from '../relay/wire'
+import {
+  advancesLoading, allowance, controlLimit, inputLimit, inputRate, loadingReport, matchHeader, packet, readPacket,
+  reconnectWindow, revisionChanged, selectionKey, snapshotLimit, type Command, type Event, type Room
+} from '../shared/protocol'
+import { noticeReader } from './network/validate'
+import { guestRoute, type Admission } from './network/internet'
+
+export interface Handlers {
+  onOpen(): void
+  onReconnecting?(): void
+  onEvent(event: Event): void
+  onClose(reason: string, cause?: 'internet-expired' | 'internet-stopped'): void
+}
+
+const utf8 = new TextEncoder()
+const lost = 'Connection lost. Open the invitation to join again.'
+
+export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string | { url?: string; admission?: Admission }) {
+  const { url, admission } = typeof route === 'string' ? { url: route } : route ?? {}
+  const guest = admission !== undefined && url === undefined ? guestRoute(admission, catalog.revision) : undefined
+  let socket: WebSocket | undefined
+  let paired = false
+  let closed = false
+  let token: string | undefined
+  let identity: { selfId: string; code: string } | undefined
+  let lobby: Pick<Room, 'gameId' | 'mapId' | 'modeId' | 'teamPolicy'> | undefined
+  let active: { id: string; header: Uint8Array } | undefined
+  let pending: Extract<Command, { type: 'progress' | 'preparing' | 'ready' | 'failed' }> | undefined
+  let phase: Room['phase'] | undefined
+  let deadline = 0
+  let attempts = 0
+  let lastChance: 'waiting' | 'used' | undefined
+  let retry: ReturnType<typeof setTimeout> | undefined
+  let lastMessage = performance.now()
+  // Absorb a short render hitch without forwarding unbounded high-refresh input.
+  const allowInput = allowance(inputRate, 30)
+
+  function pageHidden(event: PageTransitionEvent) {
+    // A real reload discards the in-memory token. Release the seat while the
+    // socket is still usable. A cached page may keep its socket, depending on the browser.
+    if (!event.persisted) stop()
+  }
+
+  function releaseSeat() {
+    if (paired && socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'leave' }))
+  }
+
+  function stop(reason?: string, cause?: 'internet-expired' | 'internet-stopped') {
+    if (closed) return
+    closed = true
+    clearTimeout(retry)
+    clearInterval(watchdog)
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pagehide', pageHidden)
+      window.removeEventListener('online', online)
+    }
+    if (reason === undefined) releaseSeat()
+    socket?.close()
+    socket = undefined
+    token = undefined
+    if (reason) handlers.onClose(reason, cause)
+  }
+
+  function send(command: Command) {
+    if (closed) return
+    if (command.type === 'leave') return stop()
+    // Keep at most one update across a broken link. A late progress callback
+    // must never replace a ready or failed message.
+    if (phase === 'loading' && 'matchId' in command && command.matchId === active?.id) {
+      if (command.type === 'ready' || command.type === 'failed') pending = command
+      else if ('percent' in command && (!pending ||
+        'percent' in pending && advancesLoading(loadingReport(pending), loadingReport(command)))) pending = command
+    }
+    if (!paired || deadline || socket?.readyState !== WebSocket.OPEN) return
+    if (command.type === 'data') {
+      const { payload } = command
+      if (phase !== 'playing' || active?.id !== command.matchId ||
+          !(payload instanceof Uint8Array) || payload.length < 1 || payload.length > inputLimit ||
+          socket.bufferedAmount > 16 * 1024 || !allowInput()) return
+      socket.send(packet(active.header, payload))
+    } else {
+      if (lobby && (command.type === 'setting' || command.type === 'team' || command.type === 'launch')) {
+        command = { ...command, expected: command.expected ?? selectionKey(lobby, command) }
+      }
+      const text = JSON.stringify(command)
+      if (utf8.encode(text).length <= controlLimit) socket.send(text)
+      else handlers.onEvent({ type: 'error', code: 'other', message: 'The request is too large.' })
+    }
+  }
+
+  function recover() {
+    if (closed) return
+    const old = socket
+    socket = undefined
+    old?.close()
+    // The host sends the credential just before the first state. A route
+    // can fail between those messages, after the seat has already been made.
+    if (!token) return stop(lost)
+    const now = performance.now()
+    if (!deadline) {
+      deadline = now + reconnectWindow
+      handlers.onReconnecting?.()
+    }
+    if (now >= deadline) return stop(lost)
+    // An unsuccessful extra attempt leaves the original timer in place.
+    if (lastChance === 'used') return
+    const remaining = deadline - now
+    const delay = Math.min(150 * 2 ** attempts++, 2000, remaining)
+    if (delay === remaining) lastChance = 'waiting'
+    retry = setTimeout(open, delay)
+  }
+
+  function receive(data: unknown, read: ReturnType<typeof noticeReader>) {
+    lastMessage = performance.now()
+    if (data instanceof ArrayBuffer) {
+      if (!active || phase !== 'playing' || deadline) return
+      const payload = readPacket(active.header, new Uint8Array(data), snapshotLimit)
+      if (payload) handlers.onEvent({ type: 'data', sender: 'server', matchId: active.id, payload })
+      return
+    }
+    const event = typeof data === 'string' && read(data)
+    if (!event) return stop('The host sent an invalid message. Reload GameLobby.')
+    if (event.type === 'pulse') return
+    if (event.type === 'session') {
+      token = event.token
+      // The reply itself may be lost during a route change. Retire the old
+      // credential only after we have stored its replacement in this page.
+      if (deadline && socket?.readyState === WebSocket.OPEN) socket.send('{"type":"session-ack"}')
+      return
+    }
+    if (event.type === 'error') {
+      if (deadline) return stop(lost)
+      if (!identity || event.code === 'removed') stop()
+      handlers.onEvent(event)
+      return
+    }
+    const { room, selfId } = event
+    if (!token || identity && (identity.selfId !== selfId || identity.code !== room.code)) {
+      return stop('The host changed your seat. Join the party again.')
+    }
+    identity ??= { selfId, code: room.code }
+    phase = room.phase
+    const { gameId, mapId, modeId, teamPolicy } = room
+    lobby = phase === 'lobby' ? { gameId, mapId, modeId, teamPolicy } : undefined
+    if (active?.id !== room.match?.id) {
+      active = room.match ? { id: room.match.id, header: matchHeader(room.match.id) } : undefined
+      pending = undefined
+    }
+    // A ready player can still fail while waiting for the others to load.
+    if (phase !== 'loading' || (room.ready.includes(selfId) && pending?.type !== 'failed')) pending = undefined
+    else if (pending && 'percent' in pending && !advancesLoading(room.loading?.[selfId], loadingReport(pending))) {
+      pending = undefined
+    }
+    const resumed = deadline !== 0
+    if (resumed) {
+      deadline = 0
+      attempts = 0
+      lastChance = undefined
+      clearTimeout(retry)
+      if (pending) send(pending)
+    }
+    handlers.onEvent(event)
+    // A resumed state may be the first one the app has seen. Install the
+    // seat before the open callback decides whether it needs to join.
+    if (resumed && !closed) handlers.onOpen()
+  }
+
+  // Only try an online hint when backoff reaches the deadline. Keep the
+  // original timer and never interrupt a handshake.
+  function online() {
+    if (closed || socket || lastChance !== 'waiting') return
+    lastChance = 'used'
+    open()
+  }
+
+  function open() {
+    if (closed || socket) return
+    if (admission !== undefined && !guest) return stop('This invitation is no longer valid. Ask for a new link.')
+    if (deadline && performance.now() >= deadline) return stop(lost)
+    paired = false
+    let ws: WebSocket
+    try {
+      const target = guest ? new URL(guest.url) : url ? new URL(url) : new URL('/ws', location.href)
+      if (target.protocol === 'http:') target.protocol = 'ws:'
+      if (target.protocol === 'https:') target.protocol = 'wss:'
+      target.searchParams.set('revision', catalog.revision)
+      ws = socket = new WebSocket(target)
+    } catch {
+      return stop('Cannot connect to that host. Check the invitation.')
+    }
+    lastMessage = performance.now()
+    ws.binaryType = 'arraybuffer'
+    function ready() {
+      paired = true
+      if (token) ws.send(JSON.stringify({ type: 'resume', token }))
+      else handlers.onOpen()
+    }
+    ws.onopen = () => {
+      if (socket !== ws) return
+      if (!guest) return ready()
+      // The relay admission and the host's seat token are independent.
+      // Never send a room command until the scoped host pipe is connected.
+      ws.send(guest.hello(!!token))
+    }
+    const read = noticeReader(catalog)
+    ws.onmessage = ({ data }) => {
+      if (socket !== ws) return
+      if (paired) return receive(data, read)
+      if (!guest?.paired(data)) return stop(lost)
+      lastMessage = performance.now()
+      ready()
+    }
+    ws.onclose = ({ code }) => {
+      if (socket !== ws) return
+      if (code === 4001) return stop(revisionChanged)
+      if (guest && code === sharingExpired) return stop('Internet sharing expired. Ask the host for a new link.', 'internet-expired')
+      if (guest && code === sharingStopped) return stop('The host stopped Internet sharing.', 'internet-stopped')
+      if (code === 4002 || code === 1008 || code === 1009) return stop(lost)
+      recover()
+    }
+  }
+
+  // A black-holed route can leave a WebSocket apparently open for minutes.
+  const watchdog = setInterval(() => {
+    const now = performance.now()
+    if (deadline && now >= deadline) {
+      // The host may have resumed the seat but its reply never reached us.
+      if (lastChance === 'used') releaseSeat()
+      return stop(lost)
+    }
+    if (socket && now - lastMessage > (deadline ? 3000 : 10_000)) recover()
+  }, 1000)
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pagehide', pageHidden)
+    window.addEventListener('online', online)
+  }
+  queueMicrotask(open)
+  return { send, close: () => stop() }
+}

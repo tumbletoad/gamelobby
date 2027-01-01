@@ -1,0 +1,93 @@
+# Choose what travels between players
+
+Decide which actions need a ruling from the host and which the player can see immediately. A camera turn should feel instant. Two people reaching the same weapon need one decision about who gets it.
+
+The game uses [GameSession](../sdk/index.ts) in the browser and [Authority](../sdk/authority.ts) on the host. GameLobby handles invitations, player identity within a match, downloads, the connection and the results screen. Your game chooses the bytes, simulation and presentation. The same connection supports different approaches within a game. Choose one for each action.
+
+## Pick a strategy for each action
+
+### Resolve contested actions once
+
+Include the object ID and the version that the player saw in the request. If two people reach the same weapon, the host checks the pickup is available and the player is in range. After a successful pickup, invalidate that version. A late request for the old version cannot claim a later respawn. Send the outcome to both players.
+
+If a move spends something, give the request an ID that stays the same on retry. Suppose a builder orders a turret and loses the reply. The host should remember the decision for that seat and request, return it on retry and charge the builder once. One simple rule is to allow one purchase at a time per seat, in strict sequence. Keep the last accepted or rejected number and the reply. Repeat that reply for the same number, refuse older numbers and accept only the next number for a new decision. Retain the record across reconnects and discard it when the match ends.
+
+### Arena · predict movement and reconcile it with the host
+
+Arena runs 120 simulation steps a second. A player can turn the camera immediately. The client predicts its own movement and sends controls in batches, up to 60 packets a second. It repeats recent commands so a missed send need not lose a jump. The host applies a command once and rules on collisions, pickups, hits and scores.
+
+When a snapshot comes back, the client can start from the confirmed position, replay unacknowledged controls and ease small visual corrections. Other players can be drawn from a short history of snapshots. It is easy to correct a position by a few centimetres. It is harder to take back a death. Prefer to wait for a ruling when the decision depends on information the player does not have.
+
+Read [Arena's network design](https://github.com/tumbletoad/gamelobby-arena/blob/main/docs/netcode.md) for its limits on forecasting, rewind and input gaps. [Snapshot interpolation](https://gafferongames.com/post/snapshot_interpolation/) explains the trade between a steady picture and delay.
+
+## Other games to try
+
+| Game | First approach to test | Failure to rehearse |
+| --- | --- | --- |
+| Strategy with hundreds of units | Schedule accepted orders for a future simulation step. Send checkpoints so a player can catch up. | Run the same battle on two machines. Compare the simulated world at each checkpoint, including random choices and the order of tied events. |
+| Racing | Predict local steering, then correct from the host. Let the host decide contact, pickups and finish order. | Two cars collect the same item on a bend. One player reconnects before the next checkpoint. |
+| Hidden information | Give each player a private view with `output.send(bytes, playerId)`. | A player returns after a card exchange. Restore only what that player should see. |
+
+These are design options for future games. Strict [deterministic lockstep](https://gafferongames.com/post/deterministic_lockstep/) also requires every peer to agree on every simulation step. The [Age of Empires networking retrospective](https://www.gamedeveloper.com/programming/1500-archers-on-a-28-8-network-programming-in-age-of-empires-and-beyond) describes the cost of waiting for commands. Check whether a slow or disconnected player can stall everyone else before adopting it.
+
+## What survives a gap
+
+The host computer runs one trusted simulation worker per active match. Changing the party leader changes who can press Launch and End match. Closing the host service ends the connection for everyone. The optional [internet relay](../relay/README.md) forwards play to the same host. If the publishing desktop permanently leaves the party, its internet guests leave with it before any handoff. The owner of the host computer can alter the simulation. Treat scores as results among friends. Review all host code before running it.
+
+| Phase | GameLobby | Your game |
+| --- | --- | --- |
+| Party | The leader picks a game, map, preferred mode, team policy and shared settings. Each player controls their own settings and can choose a side unless the host chose shuffle. | Describe the choices in the manifest. No network traffic from the game yet. |
+| Loading | Freeze the active mode, roster and settings in a new match. Every client must verify the core and the chosen map. The host waits for every seat to be connected and ready. | Report measurable preparation with `session.progress` if useful. Call `session.ready()` when play can start. |
+| Playing | Start the worker and keep the original scoring roster even if a player leaves. No late joins. | Send the first board from tick 1. Output during construction is ignored. Trust only the seat identity supplied to `input` and validate every player command. Decide what an unattended player does and how to restore a returning player. |
+| Back in the party | Show a valid result or explain an interruption. Keep the remaining players together. | Finish once. Release resources in `dispose`. Leave the next map to GameLobby. |
+
+A new guest who tries to join during a round receives `in-progress`. GameLobby tries again while the invitation stays open and valid. This guest has no seat yet and receives no game traffic. Players who reconnect in time keep their original seats.
+
+While loading, fresh progress from any seat or a new ready seat renews a two-minute idle timer. There is also a ten-minute deadline for the whole launch. A game reporting 100% still has to call `ready()`. A player leaving during loading cancels the launch.
+
+If the connection drops, **keep the page open**. Refreshing discards your seat credentials. The [page](../web/network.ts) has 15 seconds from detecting the loss to start another attempt. The [host](../server/room/party.ts) holds a disconnected seat for 15 seconds from its own detection. These clocks can start at different times. A reply already in flight can arrive after the page’s deadline and still count if it beats the next one-second connection check.
+
+During play, a permanent departure ends the match if too few players remain. Otherwise the game must be able to continue without fresh input from that seat.
+
+### When a player stops sending input
+
+A live connection tells you the lobby is reachable. Someone can lose their game frame, stay in the party and receive the result without sending another command. The simulation can go the rest of the round without a `disconnect` for that seat.
+
+Make progress depend on the simulation clock. Release held actions after a bounded gap. In a turn-based game, skip a missed turn when its time runs out. In a race, set a finish deadline even if nobody crosses the line. End the match once everyone finishes or the deadline passes. Mark unfinished players in the game and leave their finish times out of the results. A reconnect should restore the current state without replaying an action already applied.
+
+## Delivery and limits
+
+The [integration guide](integration.md#write-the-host-simulation) describes the SDK calls. The following limits apply to the current build.
+
+| Direction | Payload | When under pressure |
+| --- | --- | --- |
+| Browser to host | 1–16,384 bytes. Sustain up to 90 sends per second with bursts of 30 at the browser. | The browser can skip a send if more than 16 KiB is already queued. |
+| Host to browser | 1–65,536 bytes per snapshot. | The host can skip a snapshot for a peer above 32 KiB queued. Above 512 KiB it can close that connection. |
+| Host to scoreboard | Absolute scores by player and team ID. | Live updates are sampled at most twice a second. Include the complete final scores in `finish`. |
+
+Even an empty socket queue can hide a busy simulation. The [worker queues](../server/room/port.ts) can skip new data when 64 inputs or eight private snapshots for a seat are pending. Broadcasts share a separate queue of eight snapshots.
+
+[WebSocket](https://www.rfc-editor.org/rfc/rfc6455) orders messages on a live connection. A [send queue](https://developer.mozilla.org/en-US/docs/Web/API/WebSocket/bufferedAmount) says nothing about whether the other game has applied a command. Include a way to recognise duplicates, acknowledge progress and recover from missing messages. For a held control, specify when to release it if the next message never arrives.
+
+### For lobby maintainers
+
+The [room protocol](../shared/protocol.ts) is internal to GameLobby. Games receive only their own payload. The transport prefixes each binary message with the 16 bytes of the match UUID. The receiver checks the size and current match before passing it on.
+
+The host chooses `{ "type": "mode", "modeId": "deathmatch" }` or passes `null` to restore map defaults. The first command needs a known alternative somewhere in the catalog. A room can retain that `modePreference` on a map without it. Resolve only the preference with `preferredMode`. Check the actual `modeId` against the original map on both ends. Keep the field absent for a default.
+
+The host sets `{ "type": "teams", "policy": "keep" }`, `"shuffle"` or `"default"` in the lobby. The room omits a default policy. The service remembers sides by seat and team index, even through an individual round, a handover or a reconnect. A shuffle deals the human roster as evenly as possible at launch. The roster in the frozen match is authoritative. Both preferences stay in the room.
+
+The lobby includes an `expected` key on settings, team changes and launches. [selectionKey](../shared/protocol.ts) uses the game ID for game and player settings, adds the map and active mode for map settings and team choices, and checks the team policy too for launch. An edit that arrives after its selection changed is refused. Older messages can omit the key.
+
+If the next retry would fall at the deadline, the page can try once more when the browser reports it is [back online](https://developer.mozilla.org/en-US/docs/Web/API/Window/online_event). The original timer stays in place. The signal cannot interrupt an attempt or prove the host is reachable. The page resumes play only after the host confirms the original seat. If the connection check gives up after the extra attempt, the page sends `leave` on any still-open paired connection. That can close an otherwise empty party. If the message cannot get through, the host applies its normal timeout.
+
+Most party updates are complete `state` messages. When a full table would exceed the 256 KiB frame budget, the [encoder](../server/room/state.ts) sends `columns` instead. It uses field order from the catalog, with zero-based indices for choices. A result always uses the frozen game, map and mode, even after the host switches games. Each statistics row follows the shared columns and those of the active rules in that result. A missing statistic is `null` and zero is a value.
+
+In a large room the host applies edits immediately and can combine several roster or preference changes into one broadcast. A player joining or returning gets a complete copy straight away. Launch, play and final results go out immediately.
+
+During loading and play each full broadcast sets a new `base` for the whole party. While a new roster is pending, the host holds back indexed updates. A private welcome can arrive without a base. Returning to the party clears it. The following updates replace whole columns for that base. Never add their values to the previous columns.
+
+- `loading` sends progress and ping by current party order, plus a list of ready player indices in readiness order.
+- `live` sends ping by current party order, scores by frozen player order followed by computer players, and team scores in the selected mode’s team order. A missing value is `null`. Zero is a score.
+
+The [sender](../server/room/party.ts) and [reader](../web/network/validate.ts) must agree on those orders. Test a teammate leaving, a guest reconnecting just as the last seat becomes ready, and a switch to a map with different teams and statistics. See [playtesting](playtesting.md) for real party tests.

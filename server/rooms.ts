@@ -1,8 +1,17 @@
-import { randomInt, randomUUID } from 'node:crypto'
+import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 import type { IncomingMessage, Server } from 'node:http'
 import { WebSocket, WebSocketServer } from 'ws'
-import type { Command, Event, Room } from '../shared/protocol'
-import { parseCommand, payloadLimit } from './room/commands'
+import type { Catalog } from '../sdk/catalog'
+import {
+  allowance, inputLimit, inputRate, partyLimit, reconnectWindow, record, revisionChanged, validName, type Control, type ErrorEvent
+} from '../shared/protocol'
+import { parseCommand } from './room/commands'
+import { Host, type AuthoritySource } from './room/host'
+import { badName, choice, error, Party, type Member } from './room/party'
+import { desktopMarker, publish, sameMarker, type GuestSlot, type RoomHost, type Scope } from './room/publication'
+import { timerSetup } from './room/timer'
+import { allowedOrigin, link } from './room/transport'
+export type { GuestSlot, Publication, RoomHost } from './room/publication'
 
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 
@@ -14,228 +23,213 @@ function invitation(rooms: Map<string, Party>): string {
   return code
 }
 
-// TLS can terminate upstream. Compare the browser's authority to the preserved Host.
-function allowedOrigin({ headers: { origin, host } }: IncomingMessage): boolean {
-  if (origin === undefined) return true
-  const url = URL.parse(origin)
-  if (!url || url.origin !== origin || !['http:', 'https:'].includes(url.protocol)) return false
-  const defaultPort = url.protocol === 'https:' ? '443' : '80'
-  return url.host === host?.toLowerCase() ||
-    (!url.port && url.host + ':' + defaultPort === host?.toLowerCase())
+interface Seat {
+  party: Party
+  member: Member
+  token: string
+  route: number
+  previous?: string
+  marker?: string
+  slot?: GuestSlot
 }
 
-function perSecond(limit: number) {
-  const recent: number[] = []
-  return () => {
-    const now = performance.now()
-    while (recent.length && recent[0] <= now - 1000) recent.shift()
-    if (recent.length >= limit) return false
-    recent.push(now)
-    return true
-  }
-}
-
-function send(socket: WebSocket, text: string) {
-  if (socket.readyState !== WebSocket.OPEN) return
-  if (socket.bufferedAmount > 1024 * 1024) return socket.terminate()
-  socket.send(text)
-}
-
-type Member = { socket: WebSocket; allowData: () => boolean }
-type PartyCommand = Exclude<Command, { type: 'create' | 'join' }>
-
-class Party {
-  readonly room: Room
-  private readonly members = new Map<string, Member>()
-  private loadingTimer?: NodeJS.Timeout
-  private allowUpdate = perSecond(2)
-
-  constructor(code: string, hostId: string) {
-    this.room = {
-      code, hostId, players: [], mode: 'ffa', phase: 'lobby',
-      match: null, ready: [], scores: {}, startedAt: null, note: ''
-    }
-  }
-
-  private broadcast() {
-    for (const [selfId, { socket }] of this.members) {
-      send(socket, JSON.stringify({ type: 'state', selfId, room: this.room } satisfies Event))
-    }
-  }
-
-  add(id: string, name: string, socket: WebSocket) {
-    const { players, mode } = this.room
-    const red = players.filter(player => player.team === 'red').length
-    const team = mode === 'ffa' ? null : red * 2 <= players.length ? 'red' : 'blue'
-    players.push({ id, name, team })
-    this.members.set(id, { socket, allowData: perSecond(60) })
-    this.broadcast()
-  }
-
-  remove(id: string) {
-    const room = this.room
-    this.members.delete(id)
-    room.players = room.players.filter(player => player.id !== id)
-    if (!room.players.length) {
-      clearTimeout(this.loadingTimer)
-      return
-    }
-    if (room.hostId === id) room.hostId = room.players[0].id
-    if (room.phase === 'loading' || room.phase === 'playing') {
-      this.reset('A player disconnected. The round was interrupted.')
-    }
-    this.broadcast()
-  }
-
-  private reset(note: string) {
-    clearTimeout(this.loadingTimer)
-    const room = this.room
-    room.phase = 'lobby'
-    room.match = null
-    room.ready = []
-    room.scores = {}
-    room.startedAt = null
-    room.note = note
-  }
-
-  private launch() {
-    const { players, hostId, mode } = this.room
-    this.reset('')
-    this.room.match = { id: randomUUID(), hostId, mode, players: players.map(p => ({ ...p })) }
-    this.room.phase = 'loading'
-    this.allowUpdate = perSecond(2)
-    this.loadingTimer = setTimeout(() => {
-      this.reset('The game took too long to load. Try starting again.')
-      this.broadcast()
-    }, 30_000)
-  }
-
-  act(id: string, command: PartyCommand): string | undefined {
-    const room = this.room
-    const { players, hostId, phase, mode } = room
-    const host = id === hostId
-    if ('matchId' in command && command.matchId !== room.match?.id) return
-    if (!host && command.type !== 'team' && command.type !== 'ready' && command.type !== 'data') {
-      return 'Only the host can do that.'
-    }
-    switch (command.type) {
-      case 'mode':
-        if (phase !== 'lobby') return 'Return to the lobby to change modes.'
-        if (mode === command.mode) return
-        room.mode = command.mode
-        players.forEach((player, index) => {
-          player.team = room.mode === 'ffa' ? null : index % 2 === 0 ? 'red' : 'blue'
-        })
-        break
-      case 'team': {
-        if (phase !== 'lobby' || mode !== 'teams') return 'Choose a team in the team lobby.'
-        const player = players.find(player => player.id === id)!
-        if (player.team === command.team) return
-        player.team = command.team
-        break
-      }
-      case 'launch':
-        if (phase !== 'lobby' && phase !== 'results') return 'A round is already in progress.'
-        if (players.length < 2) return 'Invite at least one other player.'
-        if (mode === 'teams' && new Set(players.map(player => player.team)).size < 2) {
-          return 'Each team needs at least one player.'
-        }
-        this.launch()
-        break
-      case 'return':
-        if (phase === 'lobby') return
-        this.reset('')
-        break
-      case 'ready':
-        if (phase !== 'loading' || room.ready.includes(id)) return
-        room.ready.push(id)
-        if (room.ready.length === players.length) {
-          clearTimeout(this.loadingTimer)
-          room.phase = 'playing'
-          room.startedAt = Date.now()
-        }
-        break
-      case 'data': {
-        if (phase !== 'playing' || !this.members.get(id)!.allowData()) return
-        const event: Event = { ...command, sender: id }
-        const text = JSON.stringify(event)
-        for (const [target, { socket }] of this.members) {
-          if (host ? target !== id : target === hostId) send(socket, text)
-        }
-        return
-      }
-      case 'update':
-      case 'finish':
-        if (phase !== 'playing') return
-        if (Object.keys(command.scores).some(key => !this.members.has(key))) return 'Unknown player in scores.'
-        if (command.type === 'update' && !this.allowUpdate()) return
-        room.scores = command.scores
-        if (command.type === 'finish') room.phase = 'results'
-        break
-    }
-    this.broadcast()
-  }
-}
-
-export function attachRooms(server: Server): void {
+export function attachRooms(server: Server, catalog: Catalog, source: AuthoritySource,
+    extraNames: readonly string[] = []): RoomHost & { setupTimer(data: unknown): boolean; setupSharing(data: unknown): boolean } {
   const rooms = new Map<string, Party>()
+  // Only the desktop has a switchable listener in front of this server.
+  let sharedPort: number | null | undefined
+  const sessions = new Map<string, Seat>()
+  let timer: ReturnType<typeof timerSetup>
+  const host = new Host(source, catalog.games, captain => {
+    if (!timer) return
+    for (const { member, marker } of sessions.values()) {
+      if (member.id === captain && member.peer && sameMarker(marker, timer.localKey)) return timer.receipt
+    }
+  })
+  // A second interruption can swallow the reply to a resume. Keep at most one
+  // fallback per seat, only until the replacement reaches that client.
+  const pending = new Map<string, Seat>()
+  function acknowledge(seat: Seat) {
+    if (seat.previous) pending.delete(seat.previous)
+    delete seat.previous
+  }
+  const capacity = partyLimit(catalog)
+  let nextRoute = 0
+  let closed = false
   const sockets = new WebSocketServer({
-    noServer: true, path: '/ws', maxPayload: payloadLimit + 256,
-    verifyClient: ({ req }: { req: IncomingMessage }) => sockets.clients.size < 512 && allowedOrigin(req)
+    noServer: true, path: '/ws', maxPayload: inputLimit + 16,
+    maxFragments: 128, maxBufferedChunks: 512, perMessageDeflate: false,
+    verifyClient: ({ req }: { req: IncomingMessage }) => sockets.clients.size < 256 && allowedOrigin(req, extraNames)
   })
   server.on('upgrade', (request, socket, head) => {
-    sockets.handleUpgrade(request, socket, head, connect)
+    sockets.handleUpgrade(request, socket, head, ws => {
+      ws.on('error', () => ws.terminate())
+      const revision = new URLSearchParams(request.url?.split('?')[1]).get('revision')
+      if (revision !== catalog.revision) return ws.close(4001, revisionChanged)
+      // The forwarder preserves the Host header. A browser needs this origin again on every launch.
+      const port = Number(/:(\d+)$/.exec(request.headers.host ?? '')?.[1] ?? 80)
+      connect(ws, undefined, desktopMarker(request), port === request.socket.localPort ? undefined : port)
+    })
+  })
+  const refresh = setInterval(() => {
+    for (const party of rooms.values()) party.refreshPing()
+  }, 4000)
+  refresh.unref()
+  server.once('close', () => {
+    closed = true
+    clearInterval(refresh)
+    for (const seat of sessions.values()) seat.member.beforeLeave?.()
+    for (const party of rooms.values()) party.dispose()
+    sessions.clear()
+    pending.clear()
+    rooms.clear()
+    sockets.close()
   })
 
-  function connect(socket: WebSocket) {
-    const id = randomUUID()
-    const allowCommand = perSecond(120)
-    let party: Party | undefined
-    let alive = true
-    const idle = setTimeout(() => socket.close(1000, 'Idle connection'), 600_000)
-    const heartbeat = setInterval(() => {
-      if (!alive) return socket.terminate()
-      alive = false
-      socket.ping()
-    }, 30_000)
-    socket.on('pong', () => { alive = true })
-    socket.on('error', () => socket.terminate())
-    socket.on('close', () => {
-      clearInterval(heartbeat)
+  function connect(socket: WebSocket, scope?: Scope, marker?: string, networkPort?: number) {
+    const route = ++nextRoute
+    const peer = link(socket)
+    if (networkPort !== undefined) peer.canLoad = () => sharedPort === undefined || sharedPort === networkPort
+    // A recovering stream can deliver many seconds of valid input at once.
+    // Limit game work separately from policing sustained connection floods.
+    const allowAny = allowance(2 * inputRate, inputRate * reconnectWindow / 1000 + 128)
+    const allowControl = allowance(36, 64)
+    const allowInput = allowance(inputRate, 60)
+    const idle = setTimeout(() => socket.close(1000, 'Idle connection'), 60_000)
+    let seat: Seat | undefined
+    let blocked = false
+
+    socket.once('close', code => {
       clearTimeout(idle)
-      if (!party) return
-      party.remove(id)
-      if (!party.room.players.length) rooms.delete(party.room.code)
-    })
-    socket.on('message', (raw, binary) => {
-      if (socket.readyState !== WebSocket.OPEN) return
-      if (!allowCommand()) return socket.close(1008, 'Too many requests')
-      const command = binary ? null : parseCommand(raw.toString())
-      const message = command ? receive(command) : 'Invalid request.'
-      if (message) send(socket, JSON.stringify({ type: 'error', message } satisfies Event))
+      if (closed || !seat || seat.member.peer !== peer) return
+      // Firefox can send Going Away before pagehide. A discarded document
+      // cannot use its former in-memory credential to reconnect.
+      if (blocked || code === 1001) seat.party.remove(seat.member)
+      else seat.party.lost(seat.member)
     })
 
-    function receive(command: Command): string | undefined {
-      if (command.type !== 'join' && command.type !== 'create') {
-        return party ? party.act(id, command) : 'Join a room first.'
+    socket.on('message', (raw, binary) => {
+      if (socket.readyState !== WebSocket.OPEN || seat && seat.member.peer !== peer) return
+      const input = binary && seat && Buffer.isBuffer(raw) && raw.length > 16
+      if (!allowAny() || !input && !allowControl()) {
+        blocked = true
+        return socket.close(1008, 'Too many requests')
       }
-      if (party) return 'Leave your current room first.'
+      if (binary) {
+        if (!seat || !Buffer.isBuffer(raw) || raw.length <= 16) return peer.write(error('Invalid game packet.'))
+        if (allowInput()) seat.party.input(seat.member.id, raw, peer.rtt ?? 0)
+        return
+      }
+      const command = parseCommand(raw.toString())
+      const problem = command ? receive(command) : error('Invalid request.')
+      if (problem) {
+        peer.write(problem)
+        if (scope && !seat) socket.close(1008)
+      }
+    })
+
+    function bind(next: Seat, used?: string) {
+      seat = next
+      seat.route = route
+      clearTimeout(idle)
+      acknowledge(seat)
+      sessions.delete(seat.token)
+      if (used) {
+        seat.previous = used
+        pending.set(used, seat)
+      }
+      seat.token = randomBytes(32).toString('base64url')
+      sessions.set(seat.token, seat)
+      peer.write({ type: 'session', token: seat.token })
+    }
+
+    function receive(command: Control): ErrorEvent | undefined {
+      if (command.type === 'leave') {
+        if (seat) seat.party.remove(seat.member)
+        socket.close(1000)
+        return
+      }
+      if (seat) {
+        if (command.type === 'session-ack') {
+          acknowledge(seat)
+          return
+        }
+        if (command.type === 'create' || command.type === 'join' || command.type === 'resume') {
+          return error('Leave your current room first.')
+        }
+        return seat.party.act(seat.member.id, command)
+      }
+      if (command.type === 'resume') {
+        const previous = sessions.get(command.token) ?? pending.get(command.token)
+        // A watchdog retry can overtake a delayed resume on the old uplink.
+        // Until session-ack both tokens work, but only on a newer connection.
+        if (!previous || route <= previous.route || previous.slot !== scope?.slot ||
+            scope && !scope.resume || previous.marker && !sameMarker(previous.marker, marker)) {
+          return error('Your seat expired. Join the party again.')
+        }
+        bind(previous, command.token)
+        previous.party.resume(previous.member, peer)
+        scope?.bound(previous.member)
+        return
+      }
+      if (command.type !== 'create' && command.type !== 'join') return error('Join a room first.')
+      if (scope && (scope.resume || command.type !== 'join' || rooms.get(command.code) !== scope.party)) {
+        return error('This invitation is for another party.')
+      }
       const name = command.name.trim()
-      if (!/[^\s\p{Cf}]/u.test(name) || [...name].length > 24 || /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(name)) {
-        return 'Choose a name with 1 to 24 visible characters.'
-      }
+      if (!validName(name)) return badName
+      if (sessions.size >= 256) return error('The host is busy. Try again shortly.')
+      const id = randomUUID()
+      let party: Party
       if (command.type === 'create') {
-        party = new Party(invitation(rooms), id)
+        const selected = choice(catalog, command.gameId, command.mapId)
+        if (!selected) return error('That game or map is unavailable.')
+        party = new Party(invitation(rooms), id, catalog, selected, host)
         rooms.set(party.room.code, party)
       } else {
-        const target = rooms.get(command.code.trim().toUpperCase())
-        if (!target) return 'Room not found. Check the invitation code.'
-        if (target.room.phase !== 'lobby') return 'Wait for the party to return to the lobby.'
-        if (target.room.players.length >= 8) return 'This room is full.'
+        const target = rooms.get(command.code)
+        if (!target) return error('Room not found. Check the invitation code.', 'room-not-found')
+        if (target.room.phase !== 'lobby') return error('Wait for the party to return to the lobby.', 'in-progress')
+        if (target.room.players.length >= capacity) return error('This room is full.', 'room-full')
         party = target
       }
-      clearTimeout(idle)
-      party.add(id, name, socket)
+      const member: Member = {
+        id, peer,
+        forget() {
+          acknowledge(seat!)
+          sessions.delete(seat!.token)
+          if (!party.room.players.length) rooms.delete(party.room.code)
+          scope?.slot.revoke()
+        }
+      }
+      bind({ party, member, token: '', route, slot: scope?.slot,
+        marker: command.type === 'create' ? marker : undefined })
+      party.add(member, name, command.settings)
+      scope?.bound(member)
+    }
+  }
+
+  return {
+    setupSharing(data) {
+      if (!record(data) || data.type !== 'sharing-port') return false
+      const port = data.port
+      if (port === null || typeof port === 'number' && Number.isInteger(port) && port > 0 && port <= 65535) sharedPort = port
+      return true
+    },
+    setupTimer(data) {
+      if (!record(data) || data.type !== 'timer-setup') return false
+      timer ??= timerSetup(data)
+      return true
+    },
+    publish(code, playerId, localKey, ended) {
+      const party = rooms.get(code)
+      if (closed || !party || party.room.hostId !== playerId) return
+      for (const seat of sessions.values()) {
+        const { member } = seat
+        if (seat.party !== party || member.id !== playerId || !member.peer || member.beforeLeave ||
+            !sameMarker(seat.marker, localKey)) continue
+        return publish(party, member, capacity, ended, connect)
+      }
     }
   }
 }

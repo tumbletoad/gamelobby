@@ -1,43 +1,172 @@
-import type { Command, Event, Match } from '../shared/protocol'
-import { handshake } from '../sdk/connect'
+import type { Command, DataEvent, Match, Settings } from '../shared/protocol'
+import { inputLimit, loadingIdleMs, loadingLimitMs } from '../shared/protocol'
+import { handshake, type Assets } from '../sdk/connect'
+import { playURL } from '../shared/package'
+import { download, VerificationError } from './packages'
 
-// Only the current game's private port can deliver messages for this round.
-// Game code never receives the invitation, a socket, or lobby control commands.
-export function mountGame(match: Match, selfId: string, send: (msg: Command) => void) {
+/** A local hint for the player. The party only learns who could not load. */
+export type LoadFailure = 'download' | 'verification' | 'timeout' | 'startup' | 'graphics'
+
+interface FrameOptions {
+  title?: string
+  onProgress?: (fraction: number) => void
+  onPreparation?: (fraction: number) => void
+  onLoadFailure?: (reason: LoadFailure) => void
+  onInterrupted?: (reason: LoadFailure) => void
+}
+
+export function mountGame(match: Match, selfId: string, send: (msg: Command) => void,
+    localSettings: Settings, options: FrameOptions = {}) {
+  const route = playURL(match.gameId, match.mapId)
   const frame = document.createElement('iframe')
-  frame.title = 'Arena'
+  const app = document.getElementById('app')!
+  frame.title = options.title ?? 'Game'
   frame.sandbox.add('allow-scripts', 'allow-pointer-lock')
   frame.referrerPolicy = 'no-referrer'
-  frame.src = '/arena/'
-  frame.style.cssText = 'position:fixed;inset:48px 0 0;width:100%;height:calc(100% - 48px);border:0;background:#101316'
-  let port: MessagePort | undefined
-  let started = false
-  let ready = false
-  const matchId = match.id
+  frame.src = route
+  frame.style.cssText = 'position:fixed;left:0;width:100%;border:0;background:#101316'
+  function capture(engaged: boolean) {
+    app.hidden = engaged
+    frame.style.top = engaged ? '0' : 'var(--bar, 48px)'
+    frame.style.height = engaged ? '100%' : 'calc(100% - var(--bar, 48px))'
+    // A game can prevent the default mouse-down action. Browsers then grant
+    // pointer lock without moving keyboard focus out of the parent document.
+    if (engaged) frame.focus({ preventScroll: true })
+  }
+  capture(false)
 
-  function accept(event: MessageEvent) {
-    if (event.source !== frame.contentWindow || event.origin !== 'null' ||
-        event.data !== handshake || event.ports.length !== 1 || port) return
-    port = event.ports[0]
-    port.onmessage = ({ data }) => {
-      if (!data || typeof data !== 'object') return
-      if (data.type === 'capture') {
-        // Let the game use the entire viewport until the player presses Escape.
-        const engaged = data.active === true
-        document.getElementById('app')!.hidden = engaged
-        frame.style.top = engaged ? '0' : '48px'
-        frame.style.height = engaged ? '100%' : 'calc(100% - 48px)'
-      } else if (data.type === 'ready' && !ready) {
-        ready = true
-        send({ type: 'ready', matchId })
-      } else if (started && data.type === 'data') {
-        send({ type: 'data', matchId, payload: data.payload })
-      } else if (started && selfId === match.hostId &&
-          (data.type === 'update' || data.type === 'finish')) {
-        send({ type: data.type, matchId, scores: data.scores })
-      }
+  const matchId = match.id
+  const loading = new AbortController()
+  let loader: MessagePort | undefined
+  let port: MessagePort | undefined
+  let assets: Assets | undefined
+  let prepared = false
+  let verified = false
+  let ready = false
+  let started = false
+  let failure: LoadFailure | undefined
+  let lastReport = performance.now()
+  let preparation = -1
+  let nextPreparation = 0
+  let pending: ReturnType<typeof setTimeout> | undefined
+  const timeout = () => fail('timeout')
+  let idle = setTimeout(timeout, loadingIdleMs)
+  const limit = setTimeout(timeout, loadingLimitMs)
+
+  function advanced() {
+    clearTimeout(idle)
+    idle = setTimeout(timeout, loadingIdleMs)
+  }
+
+  function progress(fraction: number) {
+    if (loading.signal.aborted || ready) return
+    advanced()
+    options.onProgress?.(fraction)
+    const now = performance.now()
+    if (now - lastReport >= 2000 || fraction === 1) {
+      lastReport = now
+      send({ type: 'progress', matchId, percent: Math.round(fraction * 100) })
     }
-    port.postMessage({ type: 'init', match, selfId })
+  }
+
+  function publish() {
+    pending = undefined
+    if (prepared || loading.signal.aborted) return
+    nextPreparation = performance.now() + 1000
+    send({ type: 'preparing', matchId, percent: preparation })
+  }
+
+  // With loadLast a scene may be half built while files are still arriving.
+  // Show the latest local measurement only once everything has been verified.
+  function showPreparation() {
+    if (!verified || prepared || preparation < 0 || loading.signal.aborted) return
+    advanced()
+    options.onPreparation?.(preparation / 100)
+    if (pending !== undefined) return
+    const wait = nextPreparation - performance.now()
+    if (wait <= 0) publish()
+    else pending = setTimeout(publish, wait)
+  }
+
+  function stopTimers() {
+    clearTimeout(pending)
+    clearTimeout(idle)
+    clearTimeout(limit)
+  }
+
+  function dispose() {
+    if (loading.signal.aborted) return
+    loading.abort()
+    stopTimers()
+    window.removeEventListener('message', accept)
+    loader?.close()
+    port?.close()
+    assets = undefined
+    frame.remove()
+    app.hidden = false
+  }
+  function fail(reason: LoadFailure = 'startup') {
+    if (loading.signal.aborted) return
+    failure = reason
+    dispose()
+    // A client losing its GPU after the start must not end the other players' round.
+    if (started) options.onInterrupted?.(reason)
+    else {
+      options.onLoadFailure?.(reason)
+      send({ type: 'failed', matchId })
+    }
+  }
+  function admit() {
+    if (ready || !prepared || !verified || loading.signal.aborted) return
+    ready = true
+    stopTimers()
+    send({ type: 'ready', matchId })
+  }
+  function receive({ data }: MessageEvent) {
+    if (loading.signal.aborted || !data || typeof data !== 'object') return
+    if (started && data.type === 'capture') capture(data.active === true)
+    else if (data.type === 'failed') fail(data.reason === 'graphics' ? 'graphics' : 'startup')
+    else if (data.type === 'preparing' && !prepared) {
+      const percent = data.percent
+      if (!Number.isInteger(percent) || percent <= preparation || percent > 100) return
+      preparation = percent
+      showPreparation()
+    } else if (data.type === 'ready' && !ready) {
+      prepared = true
+      admit()
+    } else if (started && data.type === 'data' && data.payload instanceof Uint8Array &&
+        data.payload.byteLength > 0 && data.payload.byteLength <= inputLimit) {
+      send({ type: 'data', matchId, payload: data.payload })
+    }
+  }
+
+  // Both the bootstrap and SDK prove they are in this exact opaque frame. The
+  // first port can only load two scripts. Only the second carries match data.
+  function accept(event: MessageEvent) {
+    if (event.source !== frame.contentWindow || event.origin !== 'null' || event.ports.length !== 1) return
+    if (event.data === 'gamelobby:load:2' && !loader) {
+      loader = event.ports[0]
+      loader.onmessage = () => fail()
+      const open = (scripts: string[], files: Assets) => {
+        assets = files
+        loader?.postMessage(scripts)
+      }
+      void download(match, loading.signal, progress, open).then(result => {
+        if (loading.signal.aborted) return
+        verified = true
+        showPreparation()
+        // Before the SDK connects, the original maps still receive every verified file.
+        if (!result.extra) open(result.scripts, result.assets)
+        else port?.postMessage({ type: 'assets', assets: result.extra })
+        admit()
+      }, error => fail(error instanceof VerificationError ? 'verification' : 'download')).catch(() => fail())
+    } else if (event.data === handshake && assets && !port) {
+      port = event.ports[0]
+      port.onmessage = receive
+      port.postMessage({ type: 'init', match, selfId, localSettings, assets, ...(!verified && { preparing: true }) })
+      assets = undefined
+      window.removeEventListener('message', accept)
+    }
   }
   window.addEventListener('message', accept)
   document.body.append(frame)
@@ -46,17 +175,30 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
     matchId,
     start() {
       if (started || !ready) return
+      // The server can cross the ready barrier just before our failure reaches it.
+      // In that case the party is already playing and this device needs the same
+      // explanation as a failure after we received the start notice.
+      if (failure) {
+        started = true
+        options.onInterrupted?.(failure)
+        return
+      }
+      if (loading.signal.aborted) return
       started = true
       port?.postMessage({ type: 'start' })
+      if (!document.activeElement?.closest('.sheet')) frame.focus({ preventScroll: true })
     },
-    deliver(msg: Extract<Event, {type: 'data'}>) {
-      if (started && msg.matchId === matchId) port?.postMessage(msg)
+    setLocalSettings(settings: Settings) {
+      if (loading.signal.aborted) return
+      localSettings = settings
+      port?.postMessage({ type: 'settings', settings })
     },
-    dispose() {
-      window.removeEventListener('message', accept)
-      port?.close()
-      frame.remove()
-      document.getElementById('app')!.hidden = false
-    }
+    deliver(msg: DataEvent) {
+      if (!started || loading.signal.aborted || msg.matchId !== matchId) return
+      // Remove the transport header. Every game sees its own complete ArrayBuffer.
+      const payload = new Uint8Array(msg.payload)
+      port?.postMessage({ ...msg, payload }, [payload.buffer])
+    },
+    dispose
   }
 }

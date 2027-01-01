@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<body style="margin:0;background:#12694a;color:#fff">game
+<script>
+  const attempt = open => new Promise(resolve => {
+    try { const s = open(); s.onopen = () => resolve('opened'); s.onerror = () => resolve('refused') } catch (e) { resolve(e.name) }
+  })
+  let popup
+  try { popup = String(window.open('https://example.com/')) } catch (e) { popup = e.name }
+  attempt(() => new WebSocket('ws://' + location.host + '/ws?revision=fixture-1')).then(socket =>
+    parent.postMessage({ bridge: typeof window.gamelobby, origin: self.origin, node: typeof require + typeof process, popup, socket }, '*'))
+</script>

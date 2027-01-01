@@ -1,0 +1,200 @@
+// Renders every state of the interface at several window sizes and checks what a screenshot cannot prove.
+import assert from 'node:assert/strict'
+import { mkdir, readFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { build } from 'esbuild'
+import { engine, launch } from './browser.mjs'
+
+const root = new URL('../../', import.meta.url)
+const shots = new URL(engine === 'chromium' ? '.audit/app/' : `.audit/app-${engine}/`, root)
+const only = process.argv.find(arg => arg.startsWith('--only='))?.slice(7).split(',')
+await mkdir(shots, { recursive: true })
+const { outputFiles } = await build({
+  entryPoints: [new URL('tests/app/gallery.ts', root).pathname.replace(/^\/(\w:)/, '$1')],
+  bundle: true, write: false, outdir: 'out', format: 'esm', target: 'es2022'
+})
+const text = kind => outputFiles.find(file => file.path.endsWith(kind)).text
+const axe = await readFile(new URL('node_modules/axe-core/axe.min.js', root), 'utf8')
+const html = (await readFile(new URL('web/index.html', root), 'utf8'))
+const files = { '/': ['text/html', html], '/app.js': ['text/javascript', text('.js')], '/app.css': ['text/css', text('.css')] }
+const server = createServer((request, response) => {
+  const file = files[new URL(request.url, 'http://x').pathname]
+  response.writeHead(file ? 200 : 404, { 'content-type': file?.[0] ?? 'text/plain' }).end(file?.[1])
+})
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+const base = `http://127.0.0.1:${server.address().port}/`
+
+/** Scrolls through the page the way a player would and keeps the worst of what it sees. */
+function measure() {
+  const dialog = document.querySelector('dialog[open]')
+  const scope = dialog ?? document.body
+  const scrollers = [...scope.querySelectorAll('*')].filter(node =>
+    node.scrollHeight > node.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(node).overflowY))
+  const shown = node => {
+    let box = node.getBoundingClientRect()
+    let [left, top, right, bottom] = [Math.max(0, box.left), Math.max(0, box.top), Math.min(innerWidth, box.right), Math.min(innerHeight, box.bottom)]
+    // An open dialog sits above the page, so nothing outside it cuts it off.
+    for (let parent = node.parentElement; parent && node !== dialog; parent = parent === dialog ? null : parent.parentElement) {
+      if (getComputedStyle(parent).overflow === 'visible') continue
+      box = parent.getBoundingClientRect()
+      ;[left, top, right, bottom] = [Math.max(left, box.left), Math.max(top, box.top), Math.min(right, box.right), Math.min(bottom, box.bottom)]
+    }
+    return Math.max(0, right - left) * Math.max(0, bottom - top)
+  }
+  const images = [...scope.querySelectorAll('img')]
+  const covered = () => images.reduce((sum, image) => sum + shown(image), 0) / (innerWidth * innerHeight)
+  let art = covered()
+  for (const scroller of scrollers) {
+    const from = scroller.scrollTop
+    for (let y = 0; y <= scroller.scrollHeight - scroller.clientHeight; y += 40) {
+      scroller.scrollTop = y
+      art = Math.max(art, covered())
+    }
+    scroller.scrollTop = from
+  }
+  const lost = [...scope.querySelectorAll('button, input:not([aria-hidden]), select, h1, h2, h3, progress, li, .unit:not(:empty), .tally b')].filter(node => {
+    // The match bar drops its title when teams or a question need the room.
+    if (!node.checkVisibility({ visibilityProperty: true }) || node.matches('.matchbar h1')) return false
+    node.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const box = node.getBoundingClientRect()
+    return box.top < -1 || box.left < -1 || box.right > innerWidth + 1 || box.bottom > innerHeight + 1 || !shown(node)
+  }).map(node => node.getAttribute('aria-label') || node.textContent || node.id || node.closest('label')?.textContent || node.outerHTML)
+  for (const unit of scope.querySelectorAll('.setting .unit')) {
+    if (unit.getBoundingClientRect().right > unit.closest('.setting').getBoundingClientRect().right + 1) lost.push('all of ' + unit.textContent)
+  }
+  for (const unit of scope.querySelectorAll('.setting .unit')) {
+    if (unit.getBoundingClientRect().height > 24) lost.push(unit.textContent + ' on one line')
+  }
+  for (const text of scope.querySelectorAll('p')) {
+    if (text.checkVisibility() && text.scrollWidth > text.clientWidth + 1) lost.push('the end of ' + text.textContent)
+  }
+  // A name keeps enough letters to tell people apart, and a bot is always marked as one.
+  for (const name of scope.querySelectorAll('.tally .name, .scores tbody:has(.self) tr:not(.team) th span')) {
+    if (name.checkVisibility() && name.getBoundingClientRect().width < Math.min(38, name.scrollWidth - 1)) lost.push('enough of ' + name.textContent)
+  }
+  for (const mark of scope.querySelectorAll('.tally small, .scores th small')) {
+    const frame = mark.closest('th, .report').getBoundingClientRect(), box = mark.getBoundingClientRect()
+    if (mark.checkVisibility({ visibilityProperty: true }) && (box.width < 10 || box.right > frame.right + 1 || box.left < frame.left - 1)) lost.push('the bot mark')
+  }
+  const parts = [...scope.querySelectorAll('.tally > *, .matchbar > :not(.report)')].filter(node =>
+    node.checkVisibility({ visibilityProperty: true }) && node.getBoundingClientRect().width > 1).map(node => [node, node.getBoundingClientRect()])
+  for (const [i, [one, a]] of parts.entries()) for (const [other, b] of parts.slice(i + 1)) {
+    if (a.right > b.left + 1 && b.right > a.left + 1 && a.bottom > b.top + 1 && b.bottom > a.top + 1) lost.push(`${one.textContent} apart from ${other.textContent}`)
+  }
+  for (const row of scope.querySelectorAll('.setting')) {
+    const boxes = [...row.querySelectorAll(':scope > div:first-child > *, :scope > :not(div:first-child)')].map(node => {
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      return node.matches('label, span, p') && !node.matches('.number') ? range.getBoundingClientRect() : node.getBoundingClientRect()
+    })
+    if (boxes.some((a, i) => boxes.some((b, j) => i < j && a.right > b.left + 1 && b.right > a.left + 1 && a.bottom > b.top + 1 && b.bottom > a.top + 1))) {
+      lost.push('a clear row for ' + row.textContent)
+    }
+  }
+  // Cards beside each other keep every line of one kind level.
+  const cards = [...scope.querySelectorAll('.game')].map(card => [card.offsetTop, [...card.querySelectorAll('.tag, h2, h2 + p, .facts, .row')].map(line => Math.round(line.getBoundingClientRect().top))])
+  if (cards.some(([top, lines]) => cards.some(([other, others]) => top === other && String(lines) !== String(others)))) lost.push('the cards level')
+  // The tabs look alike and stand in one line. Only Settings may keep its distance.
+  const tabs = [...scope.querySelectorAll('.rail button')].map(tab => [tab, ...[tab, tab.querySelector('.icon'), tab.querySelector('span')].map(part => part.getBoundingClientRect())])
+  const across = tabs.length > 1 && tabs[0][1].top === tabs[1][1].top
+  if (tabs.some(([, box, icon, text]) => Math.abs(box.height - tabs[0][1].height) > 0.5 || Math.abs(icon.top - box.top - tabs[0][2].top + tabs[0][1].top) > 0.5 ||
+    Math.abs(text.top - icon.bottom - tabs[0][3].top + tabs[0][2].bottom) > 0.5) ||
+    tabs.slice(1).some(([tab, box], i) => across ? Math.abs(box.top - tabs[0][1].top) > 0.5 : !tab.matches('.settings') && Math.abs(box.top - tabs[i][1].bottom - 4) > 0.5)) lost.push('the tabs alike')
+  // The last row of a result comes out from under the launch bar.
+  const last = scope.querySelector('.scores tbody:last-child tr:last-child')
+  if (last) {
+    last.scrollIntoView({ block: 'end' })
+    const { top, bottom } = last.getBoundingClientRect(), frame = last.closest('.scroll').getBoundingClientRect()
+    if (bottom > frame.bottom + 1 || top < frame.top - 1) lost.push('the last row of the result')
+  }
+  for (const scroller of scrollers) scroller.scrollTop = 0
+  // Every number of a result is on the page, with its whole heading.
+  for (const cell of scope.querySelectorAll('.scores :is(th, td)')) {
+    const box = cell.getBoundingClientRect(), frame = cell.closest('.scores').getBoundingClientRect()
+    if (cell.closest('.stacked thead') || cell.matches('.team td:empty')) continue
+    if (!cell.textContent || !cell.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || box.width < 2 || box.height < 2 || (box.right > frame.right + 1 || box.left < frame.left - 1 ||
+      (!cell.matches('[scope^=row]') && cell.scrollWidth > cell.clientWidth + 1))) lost.push('the result ' + cell.textContent)
+  }
+  const ends = [...scope.querySelectorAll('.scores tbody td:last-child')].map(cell => cell.getBoundingClientRect().right)
+  if (ends.length && Math.max(...ends) < scope.querySelector('.scores').getBoundingClientRect().right - 12) lost.push('the scores at the edge')
+  // Whoever returns from a round sees that there is a result without scrolling.
+  const table = document.querySelector('.stacked tbody tr, .scores:not(.stacked) thead'), footer = document.querySelector('.launch')
+  if (table && footer && table.getBoundingClientRect().bottom > footer.getBoundingClientRect().top + 1) lost.push('the result without scrolling')
+  const content = document.querySelector('.scroll, .loading') ?? document.documentElement
+  return { art, lost, wide: Math.max(content.scrollWidth - content.clientWidth, document.documentElement.scrollWidth - innerWidth) }
+}
+
+const sizes = { desktop: [1280, 800], minimum: [720, 540], wide: [2560, 1300], phone: [390, 844],
+  // 1280 by 720 at 200% zoom
+  zoomed: [640, 360],
+  // Two columns with little room, only for tables.
+  laptop: [960, 640], window: [1080, 690] }
+const browser = await launch()
+const faults = []
+try {
+  const names = only ?? ['modes-default', 'modes-chosen', 'modes-guest', 'modes-fallback', 'modes-shuffle', 'modes-loading', 'modes-result', 'games', 'games-desktop', 'games-other-build', 'games-sizes', 'history', 'history-empty', 'history-desktop', 'shelf', 'party-shelf', 'newcomer', 'invited', 'invited-waiting', 'games-waiting', 'guest-waiting', 'settings', 'settings-saving', 'settings-failed', 'party-alone', 'party-networks', 'party-teams', 'guest-link', 'guest-used', 'guest-party', 'internet-off', 'internet-on', 'internet-ending', 'party-uneven', 'party-uneven-guest', 'party-uneven-problem', 'party-uneven-filled', 'party-full', 'party-guest', 'party-few-seats', 'party-one-bot', 'party-no-bots', 'party-saving', 'party-saving-other', 'party-saving-game', 'party-saving-failed', 'party-problem', 'guest-lost', 'games-lost', 'match-four', 'match-names', 'match-bots', 'match-duel', 'party-words', 'results-bot', 'results-names', 'match-practice', 'match-interrupted', 'match-graphics', 'party-graphics', 'party-graphics-host', 'loading-paused', 'results-long-label', 'results-long-word', 'results-practice',
+    'party-solo', 'party-unable', 'party-lost', 'results-teams', 'results-rotated', 'results-solo', 'loading', 'loading-desktop', 'loading-preparing', 'loading-unmeasured', 'loading-last', 'waiting', 'match', 'match-solo', 'match-unsaved', 'match-internet']
+  const runs = Object.entries(sizes).flatMap(([size, box]) => ['light', 'dark'].map(theme => [size, box, theme]))
+  // Three pages at a time keep the memory of a whole run modest.
+  await Promise.all(Array.from({ length: 3 }, async () => { for (let run; run = runs.shift();) await look(run) }))
+  async function look([size, [width, height], theme]) {
+    const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme })
+    page.on('pageerror', error => faults.push(`${size}: ${error.message}`))
+    for (const name of names) {
+      if (['laptop', 'window'].includes(size) && !name.startsWith('results')) continue
+      // Some states have a second view behind a button.
+      const second = { 'modes-default': 'Change map', 'modes-fallback': 'Change map', 'party-teams': 'Change map', 'party-alone': 'Change map', 'party-shelf': 'Change game or map', 'match-names': 'Leave', 'match-four': 'Leave', 'match-bots': 'End match', 'match-duel': 'End match', 'match-unsaved': 'Preferences', 'match-internet': 'Preferences' }[name]
+      for (const press of second ? ['', second] : ['']) {
+        const label = `${name}${press ? '-' + press.split(' ')[0].toLowerCase() : ''}-${size}${theme === 'dark' ? '-dark' : ''}`
+        await page.goto(`${base}?state=${name}&theme=${theme}`)
+        if (press) await page.getByRole('button', { name: press, exact: true }).click()
+        await page.evaluate(() => Promise.all([...document.images].map(image => {
+          image.loading = 'eager' // WebKit never settles decode() for a lazy image out of view.
+          return image.decode().catch(() => {})
+        })))
+        await page.screenshot({ path: new URL(`${label}.png`, shots).pathname.replace(/^\/(\w:)/, '$1') })
+        const { art, wide, lost } = await page.evaluate(measure)
+        if (art >= 0.5) faults.push(`${label}: artwork covers ${Math.round(art * 100)}% of the window`)
+        if (wide > 0) faults.push(`${label}: scrolls sideways by ${wide}px`)
+        for (const name of lost) faults.push(`${label}: cannot reach ${name}`)
+        if (name === 'loading-paused') {
+          const [bars, start] = [await page.locator('progress').count(), await page.getByRole('button', { name: 'Start game', exact: true }).isEnabled()]
+          if (bars || !start) faults.push(`${label}: does not simply ask`)
+        } else if (name.startsWith('loading')) {
+          const value = await page.locator('.loading > progress').getAttribute('value')
+          const expected = { loading: '42', 'loading-desktop': '42', 'loading-preparing': '42', 'loading-unmeasured': null, 'loading-last': '100' }[name]
+          if (value !== expected) faults.push(`${label}: the bar stands at ${value} instead of ${expected}`)
+        }
+        const totals = { 'results-teams': ['Floods 61', 'Floods 100'], 'results-rotated': ['Floods 61', 'Floods 100'] }[name]
+        if (totals) {
+          const found = await page.locator('.scores .team td').allTextContents()
+          if (String(found) !== String(totals)) faults.push(`${label}: the teams have ${found}`)
+        }
+        if (name.startsWith('results')) {
+          const spans = await page.locator('.scores tr').evaluateAll(rows => rows.map(row => [...row.cells].reduce((sum, cell) => sum + (cell.colSpan === Number(cell.getAttribute('aria-colspan') ?? 1) ? cell.colSpan : NaN), 0)))
+          if (new Set(spans).size !== 1 || !spans[0]) faults.push(`${label}: the rows have ${spans} columns`)
+          // The map of the last round needs no introduction in a low window. Another map does.
+          const about = await page.locator('.stage .about').isVisible(), low = size === 'window' && name !== 'results-rotated'
+          if (['window', 'desktop'].includes(size) && about === low) faults.push(`${label}: ${low ? 'repeats' : 'misses'} the description of the map`)
+          const place = () => page.locator('.board .segments').evaluate(node => { const { x, y, width } = node.getBoundingClientRect(); return [x, y, x + width] })
+          const before = await place()
+          await page.getByRole('radio', { name: 'Players' }).check()
+          const after = await place()
+          // The bold label of the other choice is a fraction of a pixel wider.
+          if (after.some((edge, index) => Math.abs(edge - before[index]) > 1)) faults.push(`${label}: the switch moves from ${before} to ${after}`)
+          await page.getByRole('radio', { name: 'Last round' }).check()
+        }
+        await page.evaluate(axe)
+        const { violations } = await page.evaluate(() => globalThis.axe.run({ runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] }))
+        for (const { id, nodes } of violations) faults.push(`${label}: ${id}: ${nodes.map(node => node.target.join(' ')).slice(0, 3).join(', ')}`)
+      }
+    }
+    await page.close()
+  }
+} finally {
+  await browser.close()
+  server.close()
+}
+if (faults.length) console.error([...new Set(faults)].join('\n'))
+assert.equal(faults.length, 0, 'the gallery has faults')
+console.log('PASS  Every state fits, reads and keeps artwork under half the window')

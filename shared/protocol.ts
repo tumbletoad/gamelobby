@@ -1,28 +1,257 @@
-import type { Match, Mode, Player, Scores } from '../sdk/index'
-export type { Match, Mode, Player, Scores }
-export interface Room {
+import type { ComputerPlayer } from '../sdk/authority'
+import { resolveMode, statColumns, type Catalog, type Game, type MapDefinition, type Match,
+  type Player, type Scores, type Selection, type Settings, type Value } from '../sdk/catalog.ts'
+export type { ComputerPlayer, Match, Player, Scores, Selection, Settings, Value }
+
+/** Declared by the authority once. Computers never occupy seats or acquire profiles. */
+export interface RoundInfo {
+  computerPlayers?: ComputerPlayer[]
+  practice?: boolean
+}
+
+export interface Result extends RoundInfo {
+  match: Match
+  scores: Scores
+  teamScores: Scores
+  /** A human, computer or team ID. Draws and practice rounds have no winner. */
+  winner: string | null
+  stats?: Record<string, Scores>
+}
+
+export type TeamPolicy = 'default' | 'keep' | 'shuffle'
+
+export function validTeamPolicy(value: unknown): value is TeamPolicy {
+  return value === 'default' || value === 'keep' || value === 'shuffle'
+}
+
+export interface Room extends Selection, RoundInfo {
   code: string
   hostId: string
+  /** The party can prefer a mode that this map does not offer. Only modeId enters a match. */
+  modePreference?: string
+  teamPolicy?: TeamPolicy
   players: Player[]
-  mode: Mode
-  phase: 'lobby' | 'loading' | 'playing' | 'results'
+  phase: 'lobby' | 'loading' | 'playing'
   match: Match | null
   ready: string[]
+  /** Only unfinished seats that have reported. Neither stage replaces ready. */
+  loading?: Record<string, LoadingReport>
+  disconnected: string[]
+  ping: Record<string, number | null>
   scores: Scores
+  teamScores: Scores
   startedAt: number | null
+  result: Result | null
   note: string
 }
+
 export type Command =
-  | { type: 'create'; name: string }
-  | { type: 'join'; name: string; code: string }
-  | { type: 'mode'; mode: Mode }
-  | { type: 'team'; team: 'red' | 'blue' }
-  | { type: 'launch' }
+  | { type: 'create'; name: string; gameId?: string; mapId?: string; settings?: Settings }
+  | { type: 'join'; name: string; code: string; settings?: Settings }
+  | { type: 'select'; gameId: string; mapId: string }
+  | { type: 'mode'; modeId: string | null }
+  | { type: 'teams'; policy: TeamPolicy }
+  | { type: 'setting'; scope: 'game' | 'map' | 'player'; id: string; value: Value; expected?: string }
+  | { type: 'rename'; name: string }
+  | { type: 'remove'; playerId: string }
+  | { type: 'team'; team: string; expected?: string }
+  | { type: 'launch'; expected?: string }
   | { type: 'return' }
+  | { type: 'leave' }
+  | { type: 'progress'; matchId: string; percent: number }
+  | { type: 'preparing'; matchId: string; percent: number }
   | { type: 'ready'; matchId: string }
-  | { type: 'data'; matchId: string; payload: unknown }
-  | { type: 'update' | 'finish'; matchId: string; scores: Scores }
+  | { type: 'failed'; matchId: string }
+  | { type: 'data'; matchId: string; payload: Uint8Array }
+
+export interface LoadingReport {
+  step: 'download' | 'prepare'
+  percent: number
+}
+
+export function loadingReport(command: Extract<Command, { percent: number }>): LoadingReport {
+  return { step: command.type === 'progress' ? 'download' : 'prepare', percent: command.percent }
+}
+
+export function advancesLoading(previous: LoadingReport | undefined, next: LoadingReport) {
+  if (!previous) return true
+  return previous.step === next.step ? next.percent > previous.percent : next.step === 'prepare'
+}
+
+export interface ErrorEvent {
+  type: 'error'
+  code: 'room-not-found' | 'room-full' | 'in-progress' | 'bad-name' | 'version' | 'removed' | 'other'
+  message: string
+}
+
+export interface DataEvent {
+  type: 'data'
+  matchId: string
+  sender: 'server'
+  payload: Uint8Array
+}
+
 export type Event =
   | { type: 'state'; selfId: string; room: Room }
-  | { type: 'error'; message: string }
-  | { type: 'data'; matchId: string; sender: string; payload: unknown }
+  | ErrorEvent
+  | DataEvent
+
+// These messages stay inside the transport. The app and game never receive a seat credential.
+export type Control = Exclude<Command, { type: 'data' }> | { type: 'resume'; token: string } | { type: 'session-ack' }
+export type StateNotice = Extract<Event, { type: 'state' }> & { base?: string }
+export type Notice = StateNotice | ErrorEvent | { type: 'session'; token: string } | { type: 'pulse' }
+
+/** All three columns replace their previous values. The last full playing
+ * state fixes the order of current players, scoring players and map teams. */
+export interface LiveNotice {
+  type: 'live'
+  base: string
+  ping: (number | null)[]
+  scores: (number | null)[]
+  teamScores: (number | null)[]
+}
+
+/** Indexed by the players of a full loading state. All columns replace the previous values. */
+export interface LoadingNotice {
+  type: 'loading'
+  base: string
+  ready: number[]
+  loading: (LoadingReport | null)[]
+  ping: (number | null)[]
+}
+
+export const inputLimit = 16 * 1024
+export const inputRate = 90
+export const snapshotLimit = 64 * 1024
+export const controlLimit = 16 * 1024
+export const stateLimit = 256 * 1024
+export const reconnectWindow = 15_000
+export const loadingIdleMs = 120_000
+export const loadingLimitMs = 600_000
+export const revisionChanged = 'The host has updated. Reload GameLobby to join.'
+export const tokenPattern = /^[A-Za-z0-9_-]{43}$/
+
+/** Refill against the monotonic clock. Short bursts accommodate uneven frame and packet delivery. */
+export function allowance(perSecond: number, burst: number) {
+  let tokens = burst
+  let last = performance.now()
+  return () => {
+    const now = performance.now()
+    tokens = Math.min(burst, tokens + (now - last) * perSecond / 1000)
+    last = now
+    if (tokens < 1) return false
+    tokens--
+    return true
+  }
+}
+
+export function record(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
+
+export function validPercent(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 100
+}
+
+export function validName(name: string): boolean {
+  return name === name.trim() && /[^\s\p{Cf}]/u.test(name) && [...name].length <= 24 &&
+    !/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(name)
+}
+
+export function partyLimit(catalog: Catalog): number {
+  return Math.max(0, ...catalog.games.flatMap(g => g.maps.map(m => m.maxPlayers)))
+}
+
+/** A transmitted selection is exact, even when it belongs to a previous round. */
+export function selectionRules(catalog: Catalog, value: { gameId?: unknown; mapId?: unknown; modeId?: unknown }) {
+  if (value.modeId !== undefined && typeof value.modeId !== 'string') return
+  const game = catalog.games.find(g => g.id === value.gameId)
+  const original = game?.maps.find(m => m.id === value.mapId)
+  if (!game || !original) return
+  const map = resolveMode(original, value.modeId)
+  if (map) return { game, map, original }
+}
+
+/** Only guard choices that depend on the rules the player saw. Catalog IDs cannot contain a slash. */
+export function selectionKey(room: Pick<Room, 'gameId' | 'mapId' | 'modeId' | 'teamPolicy'>,
+                             command: Extract<Command, { type: 'setting' | 'team' | 'launch' }>): string {
+  if (command.type === 'setting' && command.scope !== 'map') return room.gameId
+  const map = [room.gameId, room.mapId, room.modeId].join('/')
+  return command.type === 'launch' ? map + '/' + (room.teamPolicy ?? 'default') : map
+}
+
+export function launchBlocker({ players, disconnected, teamPolicy }: Room, map: MapDefinition): string {
+  const missing = map.minPlayers - players.length
+  if (missing > 0) return `Needs ${missing} more ${missing === 1 ? 'player' : 'players'}.`
+  if (players.length > map.maxPlayers) return `${map.name} holds up to ${map.maxPlayers} players.`
+  const away = players.find(player => disconnected.includes(player.id))
+  if (away) return `Waiting for ${away.name} to reconnect.`
+  // A map that starts with fewer players than teams fills the empty side itself.
+  if (teamPolicy !== 'shuffle' && map.minPlayers >= map.teams.length &&
+      map.teams.some(team => !players.some(p => p.team === team.id))) {
+    return 'Each team needs a player.'
+  }
+  return ''
+}
+
+export function validScores(values: unknown, keys: { id: string }[]): values is Scores {
+  return record(values) && Object.entries(values).every(([key, n]) =>
+    keys.some(k => k.id === key) && Number.isFinite(n))
+}
+
+export function validRoundInfo(info: { computerPlayers?: unknown; practice?: unknown },
+                               match: Match, map: MapDefinition): info is RoundInfo {
+  const { computerPlayers, practice } = info
+  if (practice !== undefined && typeof practice !== 'boolean') return false
+  if (computerPlayers === undefined) return true
+  if (!Array.isArray(computerPlayers) || match.players.length + computerPlayers.length > map.maxPlayers) return false
+  const ids = new Set([...match.players, ...map.teams].map(p => p.id))
+  for (const p of computerPlayers) {
+    if (!record(p) || Object.keys(p).length !== 3 ||
+        typeof p.id !== 'string' || !/^bot-[a-z0-9-]{1,32}$/.test(p.id) || ids.has(p.id) ||
+        typeof p.name !== 'string' || !validName(p.name) ||
+        (map.teams.length ? !map.teams.some(team => team.id === p.team) : p.team !== null)) return false
+    ids.add(p.id)
+  }
+  return true
+}
+
+export function scoreRoster(match: Match, info: RoundInfo) {
+  return info.computerPlayers ? [...match.players, ...info.computerPlayers] : match.players
+}
+
+/** Validate against the frozen roster, even if a player left before the final point. */
+export function validResult(result: Result, game: Game, map: MapDefinition): boolean {
+  const { match, scores, teamScores, winner, stats } = result
+  if (!validRoundInfo(result, match, map) || (result.practice && winner !== null)) return false
+  const players = scoreRoster(match, result)
+  const columns = statColumns(game, map)
+  return validScores(scores, players) && validScores(teamScores, map.teams) &&
+    (winner === null || players.some(p => p.id === winner) || map.teams.some(t => t.id === winner)) &&
+    (stats === undefined || (record(stats) && Object.entries(stats).every(([id, values]) =>
+      players.some(p => p.id === id) && validScores(values, columns))))
+}
+
+// Binary frames start with the 16 bytes of the match UUID, in display order.
+// Only the socket supplies identity. No game-specific fields enter this header.
+export function matchHeader(id: string): Uint8Array {
+  const hex = id.replaceAll('-', '')
+  const header = new Uint8Array(16)
+  for (let i = 0; i < header.length; i++) header[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16)
+  return header
+}
+
+export function packet(header: Uint8Array, payload: Uint8Array): Uint8Array {
+  const bytes = new Uint8Array(header.length + payload.length)
+  bytes.set(header)
+  bytes.set(payload, header.length)
+  return bytes
+}
+
+export function readPacket(header: Uint8Array, bytes: Uint8Array, limit: number): Uint8Array | null {
+  if (bytes.length <= header.length || bytes.length > header.length + limit) return null
+  for (let i = 0; i < header.length; i++) if (bytes[i] !== header[i]) return null
+  return bytes.subarray(header.length)
+}

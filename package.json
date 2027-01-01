@@ -1,6 +1,6 @@
 {
   "name": "gamelobby",
-  "version": "0.0.1",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -8,10 +8,25 @@
   },
   "scripts": {
     "setup": "node scripts/check.mjs",
-    "build": "tsc --noEmit && node scripts/build.mjs",
+    "setup:desktop": "node scripts/check.mjs --desktop",
+    "update:play": "node scripts/check.mjs --update",
+    "check": "tsc --noEmit",
+    "create:game": "node --import tsx scripts/create-game.mjs",
+    "check:game": "node --import tsx scripts/check-game.mjs",
+    "try:game": "node --import tsx tests/play/try-game.mjs",
+    "pack:party": "node --import tsx scripts/pack-party.mjs",
+    "build": "npm run check && node --import tsx scripts/build.mjs",
+    "package:relay": "node --import tsx scripts/package-relay.mjs",
     "start": "node dist/server.mjs",
-    "test": "node --import tsx --test \"tests/**/*.test.ts\"",
-    "test:browser": "node tests/browser.mjs"
+    "test": "node --import tsx --test --test-concurrency=3 \"tests/**/*.test.ts\"",
+    "test:app": "node tests/app/check.mjs",
+    "test:example": "node --import tsx --test tests/play/example-input.ts tests/play/example-starter.ts && node --import tsx tests/play/example-browser.mjs",
+    "test:network": "node --import tsx tests/network/browser.ts",
+    "test:relay": "node --import tsx --test tests/relay/browser.ts",
+    "test:internet": "node --import tsx tests/play/internet.mjs",
+    "test:browser": "node --import tsx tests/browser.mjs",
+    "test:packages": "node --import tsx tests/packages/browser.mjs",
+    "test:soak": "node --import tsx tests/play/soak.mjs"
   },
   "dependencies": {
     "ws": "8.23.4"
@@ -19,8 +34,11 @@
   "devDependencies": {
     "@types/node": "22.20.8",
     "@types/ws": "8.18.2",
+    "ajv": "8.21.0",
+    "axe-core": "4.14.1",
     "esbuild": "0.28.2",
     "playwright-core": "1.66.1",
+    "preact": "11.3.0",
     "tsx": "4.23.18",
     "typescript": "5.9.3"
   }

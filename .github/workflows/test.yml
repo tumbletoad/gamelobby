@@ -1,0 +1,117 @@
+name: Test GameLobby
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'playtest/**']
+
+permissions:
+  contents: read
+
+jobs:
+  lobby:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --include=dev --include=optional
+      - run: npm run check
+      - run: npm test
+      - run: npm run test:packages
+      - run: npm run test:app
+      - run: npm run test:network
+      - run: npm run test:relay
+      - name: Check the optional SDK example
+        run: |
+          npm --prefix examples/first-touch ci --ignore-scripts --include=dev --include=optional
+          npm --prefix examples/first-touch run build
+          npm --prefix examples/first-touch test
+          npm run test:example
+      - name: Check desktop sources
+        working-directory: desktop
+        run: |
+          npm ci --ignore-scripts --include=dev --include=optional
+          node node_modules/typescript/bin/tsc --noEmit
+
+  party:
+    outputs:
+      linux: ${{ steps.catalog.outputs.Linux }}
+      windows: ${{ steps.catalog.outputs.Windows }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            node: '24'
+            minutes: 12
+          - os: windows-2022
+            node: '22'
+            minutes: 25
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.minutes }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: gamelobby
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tumbletoad/gamelobby-arena
+          ref: 2b9f49cfe6f26c761eeb049a3f83bdcb1fb729cd
+          path: gamelobby-arena
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - name: Build and test Arena with GameLobby
+        working-directory: gamelobby
+        run: npm run setup
+      - name: Check the published Arena declaration and SDK build
+        working-directory: gamelobby
+        run: |
+          npm run --silent check:game -- ../gamelobby-arena --manifest --json
+          npm run --silent check:game -- ../gamelobby-arena --sdk --json
+      - name: Play a short round on each map and recover a lost connection
+        working-directory: gamelobby
+        run: npm run test:soak -- --players=4 --delay=0,25,55,90 --seconds=10
+      - name: Package the Windows app and check its contents
+        if: runner.os == 'Windows'
+        working-directory: gamelobby/desktop
+        run: |
+          npm ci --ignore-scripts --include=dev --include=optional
+          npm run package -- --with-timer
+          npm run test:archive -- --with-timer
+      - name: Record the catalog revision
+        id: catalog
+        working-directory: gamelobby
+        run: |
+          revision=$(node -p "require('./dist/catalog.json').revision")
+          [[ "$revision" =~ ^[A-Za-z0-9_-]{64}$ ]]
+          echo "$RUNNER_OS=$revision" | tee -a "$GITHUB_OUTPUT"
+
+  compatibility:
+    needs: party
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 2
+    steps:
+      - name: Check that Linux and Windows produced the same catalog revision
+        env:
+          LINUX: ${{ needs.party.outputs.linux }}
+          WINDOWS: ${{ needs.party.outputs.windows }}
+        shell: bash
+        run: |
+          if [[ -z "$LINUX" || "$LINUX" != "$WINDOWS" ]]; then
+            echo "Missing or mismatched catalog revisions. Check the two build logs."
+            exit 1
+          fi

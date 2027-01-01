@@ -1,0 +1,151 @@
+import { build } from 'esbuild'
+import { lstat, readdir, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { Script } from 'node:vm'
+import { matchesGameBuild } from '../sdk/build.mjs'
+import { packageLimit, type Game, type GameDefinition } from '../sdk/catalog'
+import { fileURL, playURL, type Resource } from '../shared/package'
+import { ManifestError, validateGame } from './manifest'
+import { digest, Site } from './site'
+
+const text = new TextDecoder('utf-8', { fatal: true })
+const marker = '<!--gamelobby-->'
+const imageTypes = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' } as const
+
+async function file(path: string, available = packageLimit, error = 'Package exceeds 100 MB'): Promise<Buffer> {
+  const stat = await lstat(path)
+  if (!stat.isFile()) throw new Error('Expected a regular file: ' + path)
+  if (stat.size > available) throw new Error(error + ' at ' + path)
+  const data = await readFile(path)
+  if (data.length !== stat.size) throw new Error('File changed during packaging: ' + path)
+  return data
+}
+
+// Check the actual bytes that will ship without running any game logic. Omitting
+// resolveDir prevents an unbundled local dependency working only on the build PC.
+async function validateAuthority(authority: Buffer, game: string) {
+  const { metafile } = await build({
+    stdin: { contents: authority, sourcefile: game + '/authority.mjs' },
+    platform: 'node', target: 'node22', format: 'esm', bundle: true,
+    logLevel: 'silent', write: false, metafile: true
+  })
+  if (!Object.values(metafile.outputs)[0].exports.includes('createAuthority')) {
+    throw new Error(game + '/authority.mjs must export createAuthority')
+  }
+}
+
+async function* paths(folder: string, prefix = ''): AsyncGenerator<string> {
+  const directory = join(folder, prefix)
+  const stat = await lstat(directory).catch(error => {
+    if (!prefix && error.code === 'ENOENT') return null
+    throw error
+  })
+  if (!stat) return
+  if (!stat.isDirectory()) throw new Error('Expected an asset directory: ' + directory)
+  for (const entry of (await readdir(directory, { withFileTypes: true })).sort((a,b) => a.name < b.name ? -1 : 1)) {
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(entry.name)) throw new Error('Invalid asset name: ' + entry.name)
+    const path = prefix + entry.name
+    if (entry.isDirectory()) yield* paths(folder, path + '/')
+    else yield path
+  }
+}
+
+/** A package contains one entry point and any binary sidecars. Count decoded bytes once. */
+async function pack(site: Site, base: string, loadLast: Map<string, boolean>, bytes = 0) {
+  const files: Resource[] = []
+  async function add(path: string, data: Buffer) {
+    bytes += data.length
+    const hash = digest(data)
+    await site.write(fileURL(hash), 'application/octet-stream', data)
+    const item: Resource = { path, bytes: data.length, digest: hash }
+    const slash = path.indexOf('/')
+    if (slash > 0) {
+      const folder = path.slice(0, slash)
+      if (loadLast.has(folder)) {
+        loadLast.set(folder, true)
+        item.later = true
+      }
+    }
+    files.push(item)
+  }
+  const script = await file(base + '.js', packageLimit - bytes)
+  const source = text.decode(script)
+  if (!script.length || !Buffer.from(source).equals(script)) {
+    throw new Error('Expected a non-empty UTF-8 entry point without a byte order mark: ' + base)
+  }
+  // The frame loads a classic script, not a module. Parse only, never run it here.
+  try {
+    new Script(source)
+  } catch (error) {
+    throw new Error('Expected a classic script in ' + base + '.js: ' + (error as Error).message)
+  }
+  await add('', script)
+  for await (const path of paths(base)) {
+    await add(path, await file(join(base, path), packageLimit - bytes))
+  }
+  return { files, bytes }
+}
+
+// Verify what we staged, even if a game build was replaced partway through.
+// An engine using its own protocol adapter can register without this SDK.
+async function verifyReceipt(dir: string, source: GameDefinition, required: boolean, scripts: Record<string, string>) {
+  const hint = 'Rebuild ' + source.id + ' with the current GameLobby SDK.'
+  let stamp: Buffer
+  try {
+    stamp = await file(join(dir, 'gamelobby.json'), 128_000, 'Unexpected SDK receipt size')
+  } catch (error) {
+    if (!required && (error as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw new Error(hint, { cause: error })
+  }
+  if (!await matchesGameBuild(stamp.toString('utf8'), scripts, source)) {
+    throw new Error(hint + ' The SDK, game.json or the compiled game files differ from the build receipt.')
+  }
+}
+
+export async function packageGame(site: Site, root: string, expectedId: string, sdk = false) {
+  const source = validateGame(JSON.parse(text.decode(await file(join(root, 'game.json')))))
+  if (source.id !== expectedId) throw new Error('Wrong game for ' + expectedId)
+  const dir = join(root, 'dist')
+  const template = await file(join(dir, 'index.html'))
+  const markup = text.decode(template)
+  if (markup.split(marker).length !== 2 || /<(script|iframe|base|object|embed)\b/i.test(markup)) {
+    throw new Error('The game template needs one ' + marker + ' and no executable elements')
+  }
+  const bootstrap = (await readFile(new URL('bootstrap.js', import.meta.url), 'utf8')).replaceAll('\r\n', '\n')
+  const shell = markup.replace(marker, () => '<script>' + bootstrap + '</script>')
+  async function artwork(name: string) {
+    const image = await file(join(dir, 'art', name), 2_000_000, 'Lobby artwork exceeds 2 MB')
+    const format = name.split('.').at(-1) as keyof typeof imageTypes
+    const url = '/art/' + fileURL(digest(image)).slice('/files/'.length) + '.' + format
+    await site.write(url, imageTypes[format], image)
+    return url
+  }
+  const loadLast = new Map(source.loadLast?.map(folder => [folder, false]))
+  const core = await pack(site, join(dir, 'core'), loadLast, template.length)
+  const files = new Set(core.files.map(file => file.digest))
+  const scripts: Record<string, string> = { 'core.js': core.files[0].digest }
+  const game: Game = { ...source, image: await artwork(source.image), coreBytes: core.bytes, maps: [] }
+  const revision = [digest(template), digest(bootstrap), digest(JSON.stringify(core.files))]
+  for (const map of source.maps) {
+    const active = await pack(site, join(dir, 'maps', map.id), loadLast)
+    for (const file of active.files) files.add(file.digest)
+    scripts['maps/' + map.id + '.js'] = active.files[0].digest
+    const route = playURL(game.id, map.id)
+    await site.write(route, 'text/html', shell, [digest(bootstrap), core.files[0].digest, active.files[0].digest])
+    await site.write(route + 'package.json', 'application/json', JSON.stringify({ core: core.files, map: active.files }))
+    game.maps.push({ ...map, image: await artwork(map.image), bytes: active.bytes })
+    revision.push(digest(JSON.stringify(active.files)))
+  }
+  for (const [i, folder] of (source.loadLast ?? []).entries()) {
+    if (!loadLast.get(folder)) {
+      throw new ManifestError('/loadLast/' + i, 'names a folder with no files in the core or maps: ' + folder)
+    }
+  }
+  // The host imports only this explicitly registered module. No manifest field selects executable code.
+  const authority = await file(join(dir, 'authority.mjs'), Infinity)
+  await validateAuthority(authority, game.id)
+  scripts['authority.mjs'] = digest(authority)
+  await verifyReceipt(dir, source, sdk || !!source.loadLast, scripts)
+  revision.push(scripts['authority.mjs'])
+  return { game, authority, core: core.files, files: [...files], revision: digest(JSON.stringify([game, revision])) }
+}
