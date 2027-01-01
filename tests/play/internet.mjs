@@ -10,7 +10,7 @@ import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { gunzipSync } from 'node:zlib'
 import { chromium } from 'playwright-core'
-import { testChannel } from './chromium.ts'
+import { gameBrowserArgs, testChannel } from './chromium.ts'
 import { stage as stageDesktop } from '../../desktop/scripts/build.mjs'
 import { stageRelay } from '../../scripts/release.ts'
 import { stage } from '../../scripts/stage.ts'
@@ -138,7 +138,7 @@ async function rehearse() {
   browser = await chromium.launch({
     channel: testChannel(),
     handleSIGINT: false, handleSIGTERM: false,
-    args: ['--no-proxy-server', '--mute-audio', '--ignore-certificate-errors-spki-list=' + spki]
+    args: [...gameBrowserArgs(), '--no-proxy-server', '--mute-audio', '--ignore-certificate-errors-spki-list=' + spki]
   })
   checkInterrupted()
   console.log('Chrome', browser.version(), values.fixture ? 'test game' : 'Arena')

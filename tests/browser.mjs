@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { setTimeout as wait } from 'node:timers/promises'
 import { chromium, firefox, webkit } from 'playwright-core'
-import { testChannel } from './play/chromium.ts'
+import { gameBrowserArgs, testChannel } from './play/chromium.ts'
 import { host } from './host.mjs'
 import { arena, mapsForParty, matchBudgetMs, shortMatchRules } from './play/arena.mjs'
 import { visit, button, label, exercise, rebind, scoreTable, waitForGo, checkMovement, changeMap } from './play/seat.mjs'
@@ -125,7 +125,7 @@ try {
   for (const plan of plans) assert.deepEqual(plan.core, plans[0].core)
   browser = await { chromium, firefox, webkit }[engine].launch(engine === 'chromium' ? {
     channel: testChannel(),
-    args: ['--disable-background-timer-throttling', '--disable-renderer-backgrounding',
+    args: [...gameBrowserArgs(), '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
       '--host-resolver-rules=MAP local-fixture.test 127.0.0.1', '--no-proxy-server']
   } : {})
   console.log(engine, browser.version(), values.http ? 'HTTP' : 'loopback')
