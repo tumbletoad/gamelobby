@@ -1,7 +1,10 @@
+import { accepts, type GameDefinition, type Value } from '../sdk/catalog'
 import { record } from './protocol'
 
 export const accountPath = '/accounts'
 export const accountBytes = 1024
+export const settingsPath = accountPath + '/settings'
+export const settingsBytes = 16 * 1024
 export const sessionMs = 8 * 60 * 60 * 1000
 const clockSkewMs = 2 * 60 * 1000
 
@@ -61,4 +64,147 @@ export function accountReply(value: unknown, status: number, request: AccountReq
   if (size === 1 && ((request === 'status' && type === 'active') || (request === 'revoke' && type === 'revoked'))) {
     return { type }
   }
+}
+
+/** Both endpoints independently select portable fields from their reviewed manifests. */
+export interface SyncCatalog {
+  games: readonly Pick<GameDefinition, 'id' | 'playerSettings' | 'localSettings'>[]
+  fields: Record<string, { player?: readonly string[]; local?: readonly string[] }>
+}
+
+type Theme = 'system' | 'dark' | 'light'
+type Scope = 'player' | 'local'
+type Overrides<Reset> = Partial<Record<Scope, Record<string, Value | Reset>>>
+interface Choices<Reset, Favorites> {
+  theme?: Theme | Reset
+  games?: Record<string, Overrides<Reset>>
+  favorites?: Favorites
+}
+type FavoriteChanges = { add?: string[]; remove?: string[] }
+export type Preferences = Choices<never, string[]>
+export type PreferenceChanges = Choices<null, FavoriteChanges>
+export type SettingsRequest =
+  | { type: 'read' }
+  | { type: 'update'; version: number; changes: PreferenceChanges }
+  | { type: 'erase'; version: number }
+export type SettingsReply =
+  | { type: 'settings'; version: number; preferences: Preferences }
+  | { type: 'invalid' | 'busy' | 'conflict' }
+
+export function settingsVersion(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function scalar(value: unknown): value is Value {
+  return typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 1e9) ||
+    (typeof value === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(value))
+}
+
+function gameId(id: unknown): id is string {
+  return typeof id === 'string' && /^[a-z][a-z0-9-]{0,47}$/.test(id) && !(id in Object.prototype)
+}
+
+type Mode = 'stored' | 'read' | 'patch'
+
+function favorites(value: unknown, mode: Mode, sync?: SyncCatalog) {
+  const known = (id: string) => sync?.games.some(game => game.id === id)
+  const list = (ids: unknown): ids is string[] => Array.isArray(ids) && ids.length <= 128 &&
+    ids.every(gameId) && new Set(ids).size === ids.length
+  if (mode !== 'patch') {
+    if (!list(value)) return
+    return mode === 'stored' ? value : value.filter(known)
+  }
+  if (!record(value) || Object.keys(value).some(key => key !== 'add' && key !== 'remove')) return
+  const { add = [], remove = [] } = value
+  if (!list(add) || !list(remove) || (!add.length && !remove.length) ||
+      add.some(id => remove.includes(id)) || ![...add, ...remove].every(known)) return
+  return { add: [...add], remove: [...remove] }
+}
+
+function overrides(id: string, game: unknown, mode: Mode, sync?: SyncCatalog) {
+  if (!gameId(id) || !record(game) || Object.keys(game).some(key => key !== 'player' && key !== 'local')) return
+  const manifest = sync?.games.find(g => g.id === id)
+  const allowed = sync?.fields[id]
+  const patch = mode === 'patch'
+  if (patch && (!manifest || !allowed)) return
+  const result: Overrides<null> = {}
+  for (const scope of ['player', 'local'] as const) {
+    if (!Object.hasOwn(game, scope)) continue
+    const values = game[scope]
+    if (!record(values) || Object.keys(values).length > (scope === 'player' ? 32 : 96)) return
+    const fields = scope === 'player' ? manifest?.playerSettings : manifest?.localSettings
+    for (const [key, entry] of Object.entries(values)) {
+      if (!/^[a-z][a-zA-Z0-9-]{0,47}$/.test(key) || key in Object.prototype ||
+          !(scalar(entry) || (patch && entry === null))) return
+      const field = fields?.find(f => f.id === key)
+      if (mode !== 'stored' && (!field || !allowed?.[scope]?.includes(key) ||
+          (entry !== null && !accepts(field, entry)))) {
+        if (patch) return
+        continue
+      }
+      const group = result[scope] ??= {}
+      group[key] = entry
+    }
+  }
+  return result
+}
+
+// Keep older settings on disk when the installed catalog changes. Only return
+// values the current catalog accepts. Writes must match every field or fail.
+export function preferences(value: unknown, mode: 'stored' | 'read', sync?: SyncCatalog): Preferences | undefined
+export function preferences(value: unknown, mode: 'patch', sync: SyncCatalog): PreferenceChanges | undefined
+export function preferences(value: unknown, mode: Mode, sync?: SyncCatalog) {
+  if (!record(value) || Object.keys(value).some(key => key !== 'theme' && key !== 'games' && key !== 'favorites')) return
+  const result: Choices<null, string[] | FavoriteChanges> = {}
+  const patch = mode === 'patch'
+  if (Object.hasOwn(value, 'favorites')) {
+    const ids = favorites(value.favorites, mode, sync)
+    if (!ids) return
+    result.favorites = ids
+  }
+  if (Object.hasOwn(value, 'theme')) {
+    const theme = value.theme
+    if (theme !== 'light' && theme !== 'dark' && theme !== 'system' && !(patch && theme === null)) return
+    result.theme = theme
+  }
+  if (Object.hasOwn(value, 'games')) {
+    if (!record(value.games) || Object.keys(value.games).length > 32) return
+    for (const [id, game] of Object.entries(value.games)) {
+      const fields = overrides(id, game, mode, sync)
+      if (!fields) return
+      if (!Object.keys(fields).length) continue
+      const games = result.games ??= {}
+      games[id] = fields
+    }
+  }
+  if (patch && !Object.keys(result).length) return
+  // The accepted alphabet is ASCII. Leave room for the wire envelope.
+  if (JSON.stringify(result).length <= 12 * 1024) return result
+}
+
+export function settingsRequest(value: unknown, sync: SyncCatalog): SettingsRequest | undefined {
+  if (!record(value)) return
+  const { type, version } = value
+  const size = Object.keys(value).length
+  if (type === 'read' && size === 1) return { type }
+  if (!settingsVersion(version) || version === Number.MAX_SAFE_INTEGER) return
+  if (type === 'erase' && size === 2) return { type, version }
+  if (type === 'update' && size === 3) {
+    const changes = preferences(value.changes, 'patch', sync)
+    if (changes) return { type, version, changes }
+  }
+}
+
+export function settingsReply(value: unknown, status: number, input: SettingsRequest, sync: SyncCatalog): SettingsReply | undefined {
+  if (!record(value)) return
+  const { type, version } = value
+  const size = Object.keys(value).length
+  if (size === 1 && type === 'busy' && status === 429) return { type }
+  if (size === 1 && type === 'invalid' && status === 400) return { type }
+  if (size === 1 && type === 'conflict' && status === 409 && input.type !== 'read') return { type }
+  if (size !== 3 || status !== 200 || type !== 'settings' || !settingsVersion(version) ||
+      (input.type !== 'read' && version !== input.version + 1)) return
+  if (input.type === 'erase' && (!record(value.preferences) || Object.keys(value.preferences).length)) return
+  const visible = preferences(value.preferences, 'read', sync)
+  if (visible) return { type, version, preferences: visible }
 }

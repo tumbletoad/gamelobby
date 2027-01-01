@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
-import { accountRequest, opaque, sessionMs, type AccountReply } from '../../shared/accounts'
+import { accountRequest, opaque, sessionMs, type AccountReply, type SettingsReply, type SyncCatalog } from '../../shared/accounts'
 import { identities, type IdentityFile } from './identities'
 
 const minute = 60_000
@@ -10,6 +10,7 @@ const digest = (token: string) => createHash('sha256').update(token).digest('hex
 export interface AccountOptions {
   deliver(message: { email: string; code: string }, signal: AbortSignal): Promise<void>
   file?: IdentityFile
+  sync?: SyncCatalog
   /** Monotonic milliseconds. */
   clock?: () => number
 }
@@ -33,9 +34,9 @@ interface Challenge {
   delivered: boolean
 }
 
-export function createAccounts({ deliver, file, clock = () => performance.now() }: AccountOptions) {
+export function createAccounts({ deliver, file, sync, clock = () => performance.now() }: AccountOptions) {
   const time = (): Time => ({ elapsed: clock(), wall: Date.now() })
-  const store = identities(file)
+  const store = identities(file, sync)
   const pepper = randomBytes(32)
   const proof = (handle: string, code: string) => createHmac('sha256', pepper).update(handle).update(code).digest()
   const challenges = new Map<string, Challenge>()
@@ -117,6 +118,11 @@ export function createAccounts({ deliver, file, clock = () => performance.now() 
 
   return {
     resolve,
+    settings(value: unknown, token?: unknown): SettingsReply {
+      const identity = resolve(token)
+      if (!identity || !store.settings) return { type: 'invalid' }
+      return store.settings(identity.accountId, value)
+    },
     handle(value: unknown, token?: unknown): AccountReply {
       if (closed) return { type: 'busy' }
       const input = accountRequest(value)

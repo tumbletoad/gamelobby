@@ -17,7 +17,9 @@ declare global {
 
 test('two isolated tabs sign in and revoke independently without browser storage', { timeout: 30_000 }, async t => {
   const mail: string[] = []
-  const { origin, close } = await listenAccounts({ deliver: async message => { mail.push(message.code) } })
+  const { origin, close } = await listenAccounts({
+    deliver: async message => { mail.push(message.code) }, sync: { games: [], fields: {} }
+  })
   t.after(close)
   const bundle = await build({
     entryPoints: ['web/network/accounts.ts'], bundle: true, globalName: 'accounts', write: false
@@ -31,7 +33,7 @@ test('two isolated tabs sign in and revoke independently without browser storage
     await page.goto(origin)
     await page.addScriptTag({ content: bundle.outputFiles[0].text })
     const state = await page.evaluate(async name => {
-      const client = window.accounts.accountClient(location.origin)
+      const client = window.accounts.accountClient(location.origin, { games: [], fields: {} })
       const pending = await client.request(name + '@example.invalid')
       if (pending.type === 'pending') window.challenge = pending
       return pending.type
@@ -51,6 +53,12 @@ test('two isolated tabs sign in and revoke independently without browser storage
     assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0)
     assert.equal((await page.context().cookies()).length, 0)
   }
+  assert.deepEqual(await a.evaluate(() => window.signedIn.updateSettings(0, { theme: 'dark' })),
+    { type: 'settings', version: 1, preferences: { theme: 'dark' } })
+  assert.deepEqual(await b.evaluate(() => window.signedIn.readSettings()),
+    { type: 'settings', version: 0, preferences: {} })
+  assert.deepEqual(await a.evaluate(() => window.signedIn.eraseSettings(1)),
+    { type: 'settings', version: 2, preferences: {} })
   assert.equal((await a.evaluate(() => window.signedIn.revoke())).type, 'revoked')
   assert.equal((await b.evaluate(() => window.signedIn.status())).type, 'active')
   assert.equal((await b.evaluate(() => window.signedIn.revoke())).type, 'revoked')
