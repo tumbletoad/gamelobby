@@ -209,7 +209,8 @@ async function transfer(write: CacheWrite, groups: Resource[][],
   } else prepare = undefined
   const total = queue.reduce((bytes, { file }) => bytes + file.bytes, 0)
   // A launch still needs the bytes even when removal revoked its cache write.
-  if (!await claim(write, groups, cancel) && !collect) throw new DOMException('Download removed', 'AbortError')
+  const claimed = await claim(write, groups, cancel)
+  if (!claimed && !collect) throw new DOMException('Download removed', 'AbortError')
   let received = 0
   let percent = 0
   function progress(bytes: number) {
@@ -228,6 +229,9 @@ async function transfer(write: CacheWrite, groups: Resource[][],
     while (cursor < queue.length) {
       const { names, file, later } = queue[cursor++]
       const bytes = await sharedRead(file, signal, progress, write)
+      // A fallback reader cannot rely on another selection's disk copy,
+      // even on a cache hit or when a different reader started the transfer.
+      if (claimed && !write.token && file.bytes) await remember(file, bytes, write, signal)
       signal.throwIfAborted()
       collect?.(names, bytes)
       if (!later && --needed === 0) prepare?.()

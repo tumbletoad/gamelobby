@@ -135,6 +135,20 @@ export async function cacheInventory(browser, base) {
       await old.close()
       await next.close()
     }
+    // Bank reuses the old Relay script while the new index is unavailable.
+    // Migration can release the disk copy without breaking this tab's Bank.
+    const previous = await version('bank')
+    await save(previous, 'signal', 'relay')
+    await list(previous)
+    const replacement = await version('now', true)
+    await replacement.route(base + 'files.json', route => route.abort(), { times: 1 })
+    await save(replacement, 'signal', 'bank')
+    assert.deepEqual((await list(replacement)).signal.maps, ['bank'])
+    assert.equal(await total(previous), 4, 'only the durable core survives migration on disk')
+    await replacement.evaluate(() => packages.clearPackageCache())
+    await replacement.close()
+    await previous.close()
+
     // Keep the page, then let its descriptor requests reach the other build.
     for (const map of ['relay', undefined]) {
       const page = await version('before')
@@ -335,8 +349,11 @@ export async function cacheInventory(browser, base) {
     await save(other, 'orbit', 'relay')
     assert.equal((await list(other)).signal.mapBytes.relay, undefined)
     assert.deepEqual((await list(quota)).signal.maps.sort(), ['double', 'relay'])
-    await quota.evaluate(() => packages.clearPackageCache())
+    await quota.evaluate(() => packages.removePackage('orbit'))
+    assert.deepEqual((await list(quota)).signal.maps.sort(), ['double', 'relay'])
     await quota.close()
+    await other.evaluate(() => packages.removePackage('signal'))
+    assert.equal(await total(other), 0, 'a closed tab cannot leave unowned Relay files on disk')
 
     // The writer is in another tab, outside the reach of a local AbortSignal.
     const path = new URL(fileURL(digest('relay data')), base).href
@@ -478,6 +495,10 @@ export async function cacheInventory(browser, base) {
     assert.equal(await total(blocked), 0)
     await save(first, 'orbit', 'relay')
     await save(blocked, 'signal', 'relay')
+    await first.evaluate(() => packages.removePackage('orbit'))
+    assert.equal(await total(first), 0)
+    assert.deepEqual((await list(blocked)).signal.maps, ['relay'], 'the fallback retained its cache hits')
+    await save(first, 'orbit', 'relay')
     await blocked.evaluate(() => packages.removePackage('signal'))
     assert.deepEqual(await list(blocked), { orbit: held.orbit })
     assert.equal(await total(blocked), held.orbit.bytes)

@@ -131,7 +131,7 @@ export async function removeObsolete() {
       const { games, migrate, protectLegacy } = legacy(read.result)
       const owned = installs(selections.result)
       const obsolete = new Set(Object.values(games).flat())
-      const held = sizesOf(keys.result)
+      const held = diskSizes(keys.result)
       // Old indexes include every game in a release. Infer ownership from held
       // files only once, including for libraries that return on a later visit.
       for (const [game, groups] of Object.entries(current)) {
@@ -152,7 +152,8 @@ export async function removeObsolete() {
       protectLegacy(obsolete)
       files.put({ digest: fileIndexDigest, games, legacy: [...migrate] }, indexKey)
       files.put(owned, ownerKey)
-      removed = unreferenced([...obsolete], owned, fallback)
+      // Only durable owners can keep a file on disk after this tab closes.
+      removed = unreferenced([...obsolete], owned)
       // Revoke outstanding descriptors and asset writes from other releases.
       // A later rollback to the same digest must start with a fresh token.
       for (const key of keys.result) {
@@ -265,7 +266,8 @@ export async function saved(file: Resource): Promise<ArrayBuffer | undefined> {
 }
 
 export async function remember(file: Resource, bytes: ArrayBuffer, write: CacheWrite, signal?: AbortSignal) {
-  const db = await open()
+  if (!write.token && memory.get(file.digest) === bytes) return
+  const db = write.token && await open()
   if (signal?.aborted) return
   if (db && write.token) {
     // A removal in another tab can finish while this file is on the wire.
@@ -296,13 +298,12 @@ export async function remember(file: Resource, bytes: ArrayBuffer, write: CacheW
   }
 }
 
-function sizesOf(keys: IDBValidKey[]) {
+function diskSizes(keys: IDBValidKey[]) {
   const sizes = new Map<string, number>()
   for (const pair of keys) {
     if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'number' &&
         Number.isSafeInteger(pair[1]) && pair[1] > 0) sizes.set(pair[0], pair[1])
   }
-  for (const [digest, data] of memory) sizes.set(digest, data.byteLength)
   return sizes
 }
 
@@ -319,7 +320,9 @@ async function snapshot(detailed: boolean) {
   }).catch(() => null)
   const owned = keys ? installs(read?.result) : {}
   if (keys && release && memory.size) reconcile(version, owned, legacy(release.result).protectLegacy)
-  return { sizes: sizesOf(keys ?? []), persistent: !!keys && memory.size === 0,
+  const sizes = diskSizes(keys ?? [])
+  for (const [digest, data] of memory) sizes.set(digest, data.byteLength)
+  return { sizes, persistent: !!keys && memory.size === 0,
     owned, outdated: !!keys && stale(release?.result, read?.result) }
 }
 
@@ -376,9 +379,7 @@ export async function removePackage(game: string, map?: string) {
           migrate.delete(game)
           delete games[game]
         }
-        const next = structuredClone(fallback)
-        const memoryFiles = remove(next)
-        const drop = unreferenced([...memoryFiles, ...diskFiles, ...prior], next, retained)
+        const drop = unreferenced([...diskFiles, ...prior], retained)
         protectLegacy(drop)
         const deleted = keys.result.filter(key => typeof key === 'string' ? matches(key) :
           Array.isArray(key) && typeof key[0] === 'string' && drop.has(key[0]))
