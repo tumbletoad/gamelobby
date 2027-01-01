@@ -735,6 +735,63 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     }
   },
 
+  /** After maps where everyone plays alone, friends are back on the sides they chose, and the page names the mode that is really played. */
+  async returns() {
+    const { create, close } = await serve(4, 'modes')
+    try {
+      const host = await create('Morgan', 'Dash'), guest = await invite(host, 'River'), both = [host, guest]
+      const mode = host.locator('#party-mode'), teams = host.locator('#party-teams'), dialog = host.getByRole('dialog')
+      /** Everyone sees the same mode and the same sides. Without sides everyone plays alone. */
+      const shows = (game: string, played: string, sides = '') => Promise.all(both.map(page => page.waitForFunction(wanted => [
+        document.querySelector('.stage .tag')?.textContent,
+        [...document.querySelectorAll('.stage .facts span')].slice(0, 2).map(part => part.textContent).join(', '),
+        [...document.querySelectorAll('.sides > div')].map(side => [...side.querySelectorAll('h3 span, .name')].map(part => part.textContent).join(' ')).join(', ')
+      ].join(': ') === wanted, [game, played, sides].join(': ')).catch(cause => { throw new Error(`Not everyone sees ${[game, played, sides].join(': ')}`, { cause }) })))
+      /** What the host chose, as the host and a friend read it, and what the list of maps says each of them plays. */
+      async function chosen(label: string, rows: string[]) {
+        assert.equal(await mode.locator(':checked').textContent(), label)
+        await guest.getByRole('region', { name: 'Every game', exact: true }).getByText(label, { exact: true }).waitFor()
+        await button(host, 'Change game or map').click()
+        await dialog.waitFor()
+        assert.deepEqual(await dialog.locator('.choice').evaluateAll(rows => rows.map(row => row.querySelector('span')!.textContent)), rows)
+        assert.equal(await dialog.locator('.detail .facts span').first().textContent(), rows[0], 'the details agree with the list')
+        await host.keyboard.press('Escape')
+        await dialog.waitFor({ state: 'detached' })
+      }
+
+      await shows('Dash', 'Tap race, Individual')
+      await mode.selectOption({ label: 'Team taps' })
+      await shows('Dash', 'Team taps, Two teams', 'Sun Morgan, Moon River')
+      await teams.selectOption({ label: 'Keep the same' })
+      await button(guest, 'Join Sun').click()
+      await shows('Dash', 'Team taps, Two teams', 'Sun Morgan River, Moon')
+      await chosen('Team taps', ['Team taps', 'Pairs', 'Team taps'])
+
+      // Back to what each map plays by itself. On this one everyone plays alone.
+      await mode.selectOption({ label: 'Map default' })
+      await shows('Dash', 'Tap race, Individual')
+      await chosen('Map default', ['Tap race', 'Pairs', 'Tap race'])
+      for (const page of both) await page.getByText('The default on Relay is Tap race.', { exact: true }).waitFor()
+
+      // Through another game where everyone plays alone, and then on sides with other names.
+      await chooseMap(host, 'Relay', 1)
+      await shows('Loop', 'Tap race, Individual')
+      await mode.selectOption({ label: 'Team taps' })
+      await shows('Loop', 'Team taps, Two teams', 'Red Morgan River, Blue')
+      await chooseMap(host, 'Relay')
+      await shows('Dash', 'Team taps, Two teams', 'Sun Morgan River, Moon')
+
+      // A party that does not keep its sides gets even ones again.
+      await teams.selectOption({ label: 'Reset on each map' })
+      await mode.selectOption({ label: 'Map default' })
+      await shows('Dash', 'Tap race, Individual')
+      await mode.selectOption({ label: 'Team taps' })
+      await shows('Dash', 'Team taps, Two teams', 'Sun Morgan, Moon River')
+    } finally {
+      await close()
+    }
+  },
+
   /** In a very low window a page and its launch bar scroll as one. Every page still starts at its top, with all tabs within reach. */
   async low() {
     const { create, close } = await serve(4, 'modes')
