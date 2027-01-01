@@ -1,6 +1,6 @@
 import { packageLimit } from '../sdk/catalog'
 import { groupFiles, type Resource } from '../shared/package'
-import { combine, digests, installs, summarize, unreferenced, validLibrary, type Installs } from './package-index'
+import { combine, digests, installs, legacyMaps, summarize, unreferenced, validLibrary, type Installs } from './package-index'
 import { fileIndexDigest } from './release'
 
 const name = 'gamelobby-packages-v2'
@@ -47,6 +47,15 @@ const indexKey = 'games'
 const ownerKey = 'installs'
 let cleared = 0
 let fallback: Installs = {}
+
+// A descriptor can arrive without its release index. Reserve that generation
+// for its downloads, but keep trying to fetch the verified index.
+function stale(index?: { digest?: string; pending?: string }, owners?: unknown) {
+  const release = index?.digest || index?.pending
+  // Pre-generation records with no index cannot safely be overwritten
+  // until migration accounts for their old digests.
+  return release ? release !== fileIndexDigest : !!owners && !!fileIndexDigest
+}
 
 function forget(hashes: Set<string>) {
   for (const hash of hashes) {
@@ -97,7 +106,8 @@ export async function removeObsolete() {
     const selections = files.get(ownerKey)
     const keys = files.getAllKeys()
     keys.onsuccess = () => {
-      if (read.result?.digest !== seen?.digest) return
+      if (read.result?.digest !== seen?.digest ||
+          (read.result?.pending !== seen?.pending && stale(read.result))) return
       const { games, migrate } = legacy(read.result)
       const owned = installs(selections.result)
       const obsolete = new Set(Object.values(games).flat())
@@ -108,10 +118,13 @@ export async function removeObsolete() {
         const previous = Object.hasOwn(owned, game) ? owned[game] : undefined
         const upgrade = migrate.delete(game)
         if (previous || upgrade) {
-          const selected = Object.entries(groups).filter(([map, files]) => !map ||
-            (previous && Object.hasOwn(previous.groups, map)) ||
-            (upgrade && files.some(([hash, size]) => held.get(hash) === size)))
-          const updated = { ...previous, groups: Object.fromEntries(selected) }
+          // A download can have recorded its own descriptor without ever
+          // receiving that release's complete index.
+          if (previous) for (const hash of digests(previous.groups)) obsolete.add(hash)
+          const inferred = upgrade ? legacyMaps(groups, held) : undefined
+          const selected = Object.entries(groups).filter(([map]) => !map ||
+            (previous && Object.hasOwn(previous.groups, map)) || inferred?.has(map))
+          const updated = { groups: Object.fromEntries(selected) }
           if (previous || digests(updated.groups).some(hash => held.has(hash))) owned[game] = updated
         }
         games[game] = digests(groups)
@@ -120,6 +133,11 @@ export async function removeObsolete() {
       files.put({ digest: fileIndexDigest, games, legacy: [...migrate] }, indexKey)
       files.put(owned, ownerKey)
       removed = unreferenced([...obsolete], owned, fallback)
+      // Revoke outstanding descriptors and asset writes from other releases.
+      // A later rollback to the same digest must start with a fresh token.
+      for (const key of keys.result) {
+        if (typeof key === 'string' && key.startsWith('write/') && !key.endsWith('/' + fileIndexDigest)) files.delete(key)
+      }
       deleteKeys(files, keys.result, removed)
     }
     return read
@@ -130,21 +148,23 @@ export async function removeObsolete() {
 // A core or map keeps one token until removal. Take it before requesting
 // the descriptor. Deleting the token invalidates even a writer in another tab.
 const local = new Map<string, symbol>()
-const scope = (game: string, map = '') => 'write/' + game + '/' + map
-export type CacheWrite = { game: string; map?: string; key: string; local: symbol; token?: string }
+const scope = (game: string, map?: string) => 'write/' + game + '/' + (map === undefined ? '' : map + '/')
+export type CacheWrite = { game: string; map?: string; key: string; local: symbol; token?: string; stale?: boolean }
 
 export async function beginWrite(game: string, map?: string): Promise<CacheWrite> {
   if (!/^[a-z][a-z0-9-]{0,47}$/.test(game) || (map !== undefined && !/^[a-z][a-z0-9-]{0,47}$/.test(map))) {
     throw new Error('Invalid package ID')
   }
-  const key = scope(game, map)
+  const key = scope(game, map ?? '') + fileIndexDigest
   const generation = local.get(key) ?? Symbol()
   local.set(key, generation)
   const write: CacheWrite = { game, map, key, local: generation }
   const db = await open()
   if (db) await run(db, 'readwrite', files => {
+    const release = files.get(indexKey)
     const read = files.get(key)
     read.onsuccess = () => {
+      write.stale = stale(release.result)
       if (typeof read.result === 'string') write.token = read.result
       else {
         write.token = crypto.getRandomValues(new Uint32Array(4)).join('-')
@@ -170,18 +190,26 @@ export async function claim(write: CacheWrite, groups: Resource[][], signal: Abo
   signal.throwIfAborted()
   if (local.get(write.key) !== write.local) return false
   if (db && write.token) {
+    let memoryOnly = false
     const stored = await run(db, 'readwrite', files => {
+      const release = files.get(indexKey)
       const current = files.get(write.key)
       const read = files.get(ownerKey)
       read.onsuccess = () => {
         if (signal.aborted || current.result !== write.token) return
-        const owned = combine(installs(read.result), fallback)
+        // A host can change while a tab is open. If we could not verify its
+        // replacement index, keep this selection only in this tab.
+        memoryOnly = stale(release.result, read.result)
+        if (memoryOnly) return
+        if (!release.result && fileIndexDigest) files.put({ pending: fileIndexDigest }, indexKey)
+        const owned = installs(read.result)
+        if (Object.hasOwn(fallback, game)) combine(owned, { [game]: fallback[game] })
         add(owned)
         files.put(owned, ownerKey)
       }
       return current
     }).then(token => token === write.token, () => null)
-    if (stored !== null) {
+    if (stored !== null && !memoryOnly) {
       if (stored && !signal.aborted) delete fallback[game]
       return stored
     }
@@ -193,22 +221,6 @@ export async function claim(write: CacheWrite, groups: Resource[][], signal: Abo
   add(fallback)
   forget(unreferenced(previous, fallback))
   return true
-}
-
-export async function markUsed(game: string) {
-  const when = Date.now()
-  if (Object.hasOwn(fallback, game)) fallback[game].used = when
-  const db = await open()
-  if (db) await run(db, 'readwrite', files => {
-    const read = files.get(ownerKey)
-    read.onsuccess = () => {
-      const owned = installs(read.result)
-      if (!Object.hasOwn(owned, game)) return
-      owned[game].used = when
-      files.put(owned, ownerKey)
-    }
-    return read
-  }).catch(() => {})
 }
 
 export async function saved(file: Resource): Promise<ArrayBuffer | undefined> {
@@ -233,7 +245,7 @@ export async function remember(file: Resource, bytes: ArrayBuffer, write: CacheW
     const written = await run(db, 'readwrite', files => {
       const current = files.get(write.key)
       current.onsuccess = () => {
-        if (current.result === write.token) files.put(bytes, key(file))
+        if (current.result === write.token && local.get(write.key) === write.local) files.put(bytes, key(file))
         else {
           const read = files.get(ownerKey)
           read.onsuccess = () => {
@@ -278,20 +290,20 @@ export async function packageInventory() {
   const db = await open()
   if (!db) return summarize(fallback, sizesOf([]))
   let owned: Installs = {}
-  let stale = false
+  let outdated = false
   const records = await run(db, 'readonly', files => {
     const release = files.get(indexKey)
     const read = files.get(ownerKey)
     const keys = files.getAllKeys()
     keys.onsuccess = () => {
       owned = installs(read.result)
-      stale = !!release.result?.digest && release.result.digest !== fileIndexDigest
+      outdated = stale(release.result, read.result)
     }
     return keys
   }).catch(() => [])
   const result = summarize(combine(owned, fallback), sizesOf(records))
   // When the new index is unavailable, old bytes still occupy space.
-  if (stale) for (const entry of Object.values(result)) entry.maps = []
+  if (outdated) for (const entry of Object.values(result)) entry.maps = []
   return result
 }
 
@@ -313,11 +325,12 @@ export async function removePackage(game: string, map?: string) {
   const memoryFiles = remove(next)
   let drop = unreferenced(memoryFiles, next)
   const prefix = scope(game, map)
-  const matches = (key: string) => map === undefined ? key.startsWith(prefix) : key === prefix
+  const matches = (key: string) => key.startsWith(prefix)
   if (db) {
     // When writes are blocked, verify in a fresh snapshot that only the
     // memory cache needs changing. Shared files on disk can stay in place.
     let needsWrite = false
+    let missingIndex = false
     const update = (mode: IDBTransactionMode) => run(db, mode, files => {
       const index = files.get(indexKey)
       const read = files.get(ownerKey)
@@ -325,15 +338,25 @@ export async function removePackage(game: string, map?: string) {
       keys.onsuccess = () => {
         const owned = installs(read.result)
         const diskFiles = remove(owned)
-        drop = unreferenced([...memoryFiles, ...diskFiles], next, owned)
         const { games, migrate } = legacy(index.result)
+        const pending = migrate.has(game) && Object.hasOwn(games, game)
+        // The release index may still be offline. A legacy list identifies
+        // a whole game, but cannot distinguish a map from its shared core.
+        if (pending && map !== undefined) { missingIndex = true; return }
+        const prior = pending ? games[game] : []
+        if (pending) {
+          migrate.delete(game)
+          delete games[game]
+        }
+        drop = unreferenced([...memoryFiles, ...diskFiles, ...prior], next, owned)
         for (const id of migrate) {
           if (Object.hasOwn(games, id)) for (const digest of games[id]) drop.delete(digest)
         }
         const deleted = keys.result.filter(key => typeof key === 'string' ? matches(key) :
           Array.isArray(key) && typeof key[0] === 'string' && drop.has(key[0]))
-        needsWrite = diskFiles.length > 0 || deleted.length > 0
+        needsWrite = pending || diskFiles.length > 0 || deleted.length > 0
         if (mode === 'readonly') return
+        if (pending) files.put({ digest: index.result.digest, games, legacy: [...migrate] }, indexKey)
         if (diskFiles.length) files.put(owned, ownerKey)
         for (const key of deleted) files.delete(key)
       }
@@ -344,6 +367,7 @@ export async function removePackage(game: string, map?: string) {
       await update('readonly')
       if (needsWrite) throw error
     }
+    if (missingIndex) throw new Error('Package index unavailable')
   }
   for (const key of local.keys()) if (matches(key)) local.delete(key)
   fallback = next

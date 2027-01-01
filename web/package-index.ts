@@ -2,14 +2,14 @@ import { packageLimit } from '../sdk/catalog'
 import type { PackageGroups } from '../shared/package'
 
 export type Library = Record<string, PackageGroups>
-export type Installs = Record<string, { groups: PackageGroups; used?: number }>
+export type Installs = Record<string, { groups: PackageGroups }>
 
 const id = /^[a-z][a-z0-9-]{0,47}$/
 const hash = /^[a-zA-Z0-9+/]{64}$/
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
 
-function validGroups(groups: unknown) {
+function validGroups(groups: unknown): groups is PackageGroups {
   return record(groups) && Object.hasOwn(groups, '') && Object.entries(groups).every(([map, files]) => {
     let total = 0
     const seen = new Set<string>()
@@ -33,10 +33,13 @@ export function validLibrary(value: unknown): value is Library {
 
 export function installs(value: unknown): Installs {
   if (!record(value)) return {}
-  return Object.fromEntries(Object.entries(value).filter(([game, entry]) =>
-    id.test(game) && record(entry) && validGroups(entry.groups) &&
-    (entry.used === undefined || (typeof entry.used === 'number' && Number.isSafeInteger(entry.used) && entry.used >= 0))
-  )) as Installs
+  const result: Installs = {}
+  for (const [game, entry] of Object.entries(value)) {
+    if (id.test(game) && record(entry) && validGroups(entry.groups)) {
+      result[game] = { groups: entry.groups }
+    }
+  }
+  return result
 }
 
 export function combine(owned: Installs, fallback: Installs) {
@@ -49,6 +52,26 @@ export function combine(owned: Installs, fallback: Installs) {
 
 export function digests(groups: PackageGroups) {
   return Object.values(groups).flatMap(files => files.map(([digest]) => digest))
+}
+
+// Prefer complete maps and those with a distinctive file. Retain ambiguous
+// partial owners only if a shared file would otherwise be unreachable.
+export function legacyMaps(groups: PackageGroups, held: Map<string, number>) {
+  const counts = new Map<string, number>()
+  for (const hash of digests(groups)) counts.set(hash, (counts.get(hash) ?? 0) + 1)
+  const selected = new Set<string>()
+  const covered = new Set<string>()
+  for (const [map, files] of Object.entries(groups)) {
+    if (!map || files.every(([hash, size]) => held.get(hash) === size) ||
+        files.some(([hash, size]) => held.get(hash) === size && counts.get(hash) === 1)) {
+      if (map) selected.add(map)
+      for (const [hash] of files) covered.add(hash)
+    }
+  }
+  for (const [map, files] of Object.entries(groups)) {
+    if (files.some(([hash, size]) => !covered.has(hash) && held.get(hash) === size)) selected.add(map)
+  }
+  return selected
 }
 
 export function unreferenced(candidates: string[], ...retained: Installs[]) {
@@ -66,7 +89,7 @@ type Entry = { bytes: number; coreBytes: number; maps: string[]; mapBytes: Recor
 /** Count held bytes once per game and once per group. Only a complete core and map can launch. */
 export function summarize(owned: Installs, sizes: Map<string, number>): Record<string, Entry> {
   const result: Record<string, Entry> = {}
-  for (const [game, { groups, used }] of Object.entries(owned)) {
+  for (const [game, { groups }] of Object.entries(owned)) {
     const held = new Map<string, number>()
     const entry: Entry = { bytes: 0, coreBytes: 0, maps: [], mapBytes: {} }
     for (const [map, files] of Object.entries(groups)) {
@@ -86,7 +109,6 @@ export function summarize(owned: Installs, sizes: Map<string, number>): Record<s
     if (!held.size) continue
     if (!groups[''].every(([digest, size]) => held.get(digest) === size)) entry.maps = []
     for (const bytes of held.values()) entry.bytes += bytes
-    if (used !== undefined) entry.used = used
     result[game] = entry
   }
   return result

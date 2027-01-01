@@ -94,7 +94,116 @@ export async function cacheInventory(browser, base) {
   const save = (page, game, map) => page.evaluate(([game, map]) =>
     packages.saveCore(game, new AbortController().signal, undefined, map), [game, map])
   const total = page => page.evaluate(async () => (await packages.packageStorage()).bytes)
+  async function version(text) {
+    const groups = { '': [[digest('core'), 4]], relay: [[digest(text), text.length]] }
+    const page = await release({ signal: groups })
+    const file = ([digest, bytes]) => ({ path: '', digest, bytes })
+    await page.route(base + 'play/signal/relay/package.json', route => route.fulfill({
+      json: { core: groups[''].map(file), map: groups.relay.map(file) }
+    }))
+    for (const body of ['core', text]) {
+      await page.route(new URL(fileURL(digest(body)), base).href, route => route.fulfill({ body }))
+    }
+    return page
+  }
+  const missing = page => page.evaluate(async () =>
+    (await packages.packageStorage({ gameId: 'signal', mapId: 'relay' })).remaining)
   try {
+    for (const delayed of ['descriptor', 'asset', 'rollback', 'index unavailable']) {
+      const old = await version('before')
+      const next = await version('now')
+      if (delayed === 'index unavailable') {
+        await old.route(base + 'files.json', route => route.abort())
+        await save(old, 'signal', 'relay')
+        await list(next)
+      } else {
+        await list(old)
+        if (delayed !== 'asset') await save(old, 'signal', 'relay')
+        const path = delayed !== 'asset' ? base + 'play/signal/relay/package.json'
+          : new URL(fileURL(digest('before')), base).href
+        const gate = Promise.withResolvers()
+        await old.route(path, async route => { await gate.promise; await route.fallback() }, { times: 1 })
+        const started = old.waitForRequest(path, { timeout: 5000 })
+        const pending = Promise.allSettled([save(old, 'signal', 'relay')])
+        try {
+          await started
+          await old.route(base + 'files.json', route => route.abort())
+          await list(next)
+          if (delayed === 'rollback') {
+            const restored = await version('before')
+            assert.deepEqual((await list(restored)).signal.maps, [])
+            assert.equal(await missing(restored), 6)
+            await restored.close()
+          }
+        } finally { gate.resolve() }
+        assert.equal((await pending)[0].status, 'rejected', delayed)
+      }
+      assert.deepEqual((await list(next)).signal.maps, [], delayed)
+      assert.equal(await missing(next), 3)
+      await next.evaluate(() => packages.removePackage('signal'))
+      assert.equal(await total(next), 0, delayed)
+      await next.evaluate(() => packages.clearPackageCache())
+      await old.close()
+      await next.close()
+    }
+    const before = await version('before')
+    const after = await version('now')
+    await before.route(base + 'files.json', route => route.abort())
+    await after.route(base + 'files.json', route => route.abort())
+    await save(before, 'signal', 'relay')
+    await save(after, 'signal', 'relay')
+    assert.equal(await missing(before), 0)
+    assert.equal(await missing(after), 0)
+    assert.deepEqual((await list(before)).signal.maps, ['relay'])
+    assert.equal(await total(before), 10, 'another unverified release cannot overwrite persistent files')
+    await after.evaluate(() => packages.removePackage('signal'))
+    assert.equal(await total(after), 0)
+    assert.equal(await total(before), 0)
+    await before.evaluate(() => packages.clearPackageCache())
+    await before.close()
+    await after.close()
+    // Older builds could save a descriptor without recording any index.
+    const unknown = await version('before')
+    await save(unknown, 'signal', 'relay')
+    await list(unknown)
+    await unknown.evaluate(() => new Promise((resolve, reject) => {
+      const request = indexedDB.open('gamelobby-packages-v2')
+      request.onsuccess = () => {
+        const tx = request.result.transaction('files', 'readwrite')
+        tx.objectStore('files').delete('games')
+        tx.oncomplete = () => { request.result.close(); resolve() }
+        tx.onabort = () => reject(tx.error)
+      }
+    }))
+    const offline = await version('now')
+    await offline.route(base + 'files.json', route => route.abort())
+    await save(offline, 'signal', 'relay')
+    await offline.evaluate(() => packages.removePackage('signal'))
+    assert.equal(await total(offline), 0, 'an unversioned installation keeps its owner until removal')
+    await offline.evaluate(() => packages.clearPackageCache())
+    await offline.close()
+    await unknown.close()
+    const racing = await version('race')
+    await list(racing)
+    await racing.evaluate(async () => {
+      // Start a launch in the removal transaction before its completion callback.
+      const get = IDBObjectStore.prototype.getAllKeys
+      let launching
+      IDBObjectStore.prototype.getAllKeys = function (...args) {
+        if (this.transaction.mode === 'readwrite') {
+          IDBObjectStore.prototype.getAllKeys = get
+          launching = packages.download({ gameId: 'signal', mapId: 'relay' }, new AbortController().signal)
+        }
+        return get.apply(this, args)
+      }
+      await packages.removePackage('signal')
+      if (!launching) throw new Error('Did not overlap removal')
+      await launching
+    })
+    assert.deepEqual(await list(racing), {})
+    assert.equal(await total(racing), 0, 'a refused claim cannot leave late writes')
+    await racing.evaluate(() => packages.clearPackageCache())
+    await racing.close()
     const first = await tab()
     await first.evaluate(async () => {
       await packages.download({ gameId: 'signal', mapId: 'relay' }, new AbortController().signal)
@@ -102,7 +211,7 @@ export async function cacheInventory(browser, base) {
     await save(first, 'signal', 'double')
     await save(first, 'orbit', 'relay')
     const held = await list(first)
-    assert.ok(held.signal.used > 0)
+    assert.equal(held.signal.used, undefined)
     assert.deepEqual(held.signal.maps, ['relay', 'double'])
     assert.deepEqual(held.orbit.maps, ['relay'])
     assert.ok(await total(first) < held.signal.bytes + held.orbit.bytes)
@@ -178,7 +287,7 @@ export async function cacheInventory(browser, base) {
     await save(first, 'signal', 'relay')
     await save(first, 'signal', 'double')
     await save(first, 'orbit', 'relay')
-    await first.evaluate(library => new Promise((resolve, reject) => {
+    const makeLegacy = () => first.evaluate(library => new Promise((resolve, reject) => {
       const request = indexedDB.open('gamelobby-packages-v2')
       request.onsuccess = () => {
         const tx = request.result.transaction('files', 'readwrite')
@@ -192,9 +301,20 @@ export async function cacheInventory(browser, base) {
         tx.onabort = () => reject(tx.error)
       }
     }), library)
-    const subset = { signal: library.signal }
+    await makeLegacy()
+    await first.route(base + 'files.json', route => route.abort())
+    await save(first, 'signal', 'relay')
+    await assert.rejects(first.evaluate(() => packages.removePackage('signal', 'relay')), /Package index unavailable/)
+    await first.evaluate(() => packages.removePackage('signal'))
+    await first.unroute(base + 'files.json')
+    assert.equal((await list(first)).signal, undefined, 'legacy removal survives the return of the index')
+    await save(first, 'signal', 'relay')
+    await makeLegacy()
+    const subset = { signal: structuredClone(library.signal) }
+    subset.signal.unplayed = [[digest('elsewhere'), 9], library.signal.relay[1]]
     const migrated = await release(subset)
     const recovery = (await list(migrated)).signal
+    assert.equal(recovery.mapBytes.unplayed, undefined, 'a shared sidecar does not select another map')
     assert.deepEqual(recovery.maps, ['relay'])
     assert.equal(recovery.mapBytes.double, library.signal.double[0][1])
     await migrated.evaluate(() => packages.removePackage('signal'))
@@ -245,7 +365,7 @@ export async function cacheInventory(browser, base) {
     assert.deepEqual((await list(first)).orbit, held.orbit)
     await other.evaluate(() => packages.clearPackageCache())
     assert.equal(await total(first), 0)
-    console.log('PASS  Inventory, shared legacy files, read-only storage and removal across tabs.')
+    console.log('PASS  Inventory, release races, rollback, legacy files, read-only storage and removal across tabs.')
   } finally {
     await context.close()
   }

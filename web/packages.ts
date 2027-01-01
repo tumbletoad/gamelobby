@@ -2,7 +2,7 @@ import type { Assets } from '../sdk/connect'
 import { packageLimit } from '../sdk/catalog'
 import { loadingLimitMs } from '../shared/protocol'
 import { fileURL, playURL, type LaunchFiles, type Resource } from '../shared/package'
-import { beginWrite, claim, clearPackageCache as clearFiles, inventory, markUsed, packageInventory as list,
+import { beginWrite, claim, clearPackageCache as clearFiles, inventory, packageInventory as list,
   remember, removeObsolete, removePackage as remove, saved, type CacheWrite } from './storage'
 
 /** The host supplied bytes that cannot be used as described. */
@@ -207,7 +207,6 @@ async function transfer(write: CacheWrite, groups: Resource[][],
     queue.sort((a, b) => Number(a.later) - Number(b.later) || b.file.bytes - a.file.bytes)
   } else prepare = undefined
   const total = queue.reduce((bytes, { file }) => bytes + file.bytes, 0)
-  void refresh()
   // A launch still needs the bytes even when removal revoked its cache write.
   if (!await claim(write, groups, cancel) && !collect) throw new DOMException('Download removed', 'AbortError')
   let received = 0
@@ -281,6 +280,20 @@ async function launchFiles({ gameId, mapId }: Selection, signal: AbortSignal) {
 
 type Preparation = (scripts: string[], assets: Assets) => void
 
+async function selectionFiles({ gameId, mapId }: Pick<Save, 'gameId' | 'mapId'>, signal: AbortSignal) {
+  const write = await beginWrite(gameId, mapId)
+  signal.throwIfAborted()
+  // Start migration alongside the descriptor request. A delayed response
+  // must not start a second migration back to this tab's old release.
+  const ready = refresh()
+  const groups = mapId === undefined
+    ? await coreOnly(gameId, signal)
+    : await launchFiles({ gameId, mapId }, signal)
+  if (write.stale) await ready
+  signal.throwIfAborted()
+  return { write, groups }
+}
+
 export async function download(selection: Selection, signal: AbortSignal, onProgress?: (fraction: number) => void,
     open?: Preparation) {
   // A core save can serve any map in this game. A party save serves exactly one.
@@ -289,10 +302,7 @@ export async function download(selection: Selection, signal: AbortSignal, onProg
     (saving.mapId !== undefined && saving.mapId !== selection.mapId))
   const previous = replace && replaceSave(selection.gameId, signal)
   try {
-    const result = await prepare(selection, signal, onProgress, open)
-    await markUsed(selection.gameId)
-    signal.throwIfAborted()
-    return result
+    return await prepare(selection, signal, onProgress, open)
   } finally {
     if (previous) previous.release()
   }
@@ -300,9 +310,7 @@ export async function download(selection: Selection, signal: AbortSignal, onProg
 
 async function prepare(selection: Selection, signal: AbortSignal, onProgress?: (fraction: number) => void,
     open?: Preparation) {
-  const write = await beginWrite(selection.gameId, selection.mapId)
-  signal.throwIfAborted()
-  const groups = await launchFiles(selection, signal)
+  const { write, groups } = await selectionFiles(selection, signal)
   const assets: Assets = { core: new Map(), map: new Map() }
   const scripts: string[] = []
   // A slow frame gets the complete set on its first message. For an early
@@ -355,12 +363,7 @@ export async function saveCore(gameId: string, cancel: AbortSignal, onProgress?:
   const current: Save = { gameId, mapId, controller, core: previous.core }
   saving = current
   try {
-    const write = await beginWrite(gameId, mapId)
-    signal.throwIfAborted()
-    const groups = mapId === undefined
-      ? await coreOnly(gameId, signal)
-      : await launchFiles({ gameId, mapId }, signal)
-    signal.throwIfAborted()
+    const { write, groups } = await selectionFiles(current, signal)
     validate(groups[0])
     current.core = groups[0]
     await transfer(write, groups, signal, onProgress)
@@ -391,8 +394,7 @@ export async function packageStorage(selection?: Selection) {
 /**
  * Held bytes per game, core and map, including incomplete downloads.
  * Shared files can count toward several rows. Use packageStorage for the total.
- * A map needs its full core to appear in maps. Only a successful launch download
- * sets used (epoch milliseconds). Reading the inventory never executes game code.
+ * A map needs its full core to appear in maps. The cache keeps no play times.
  */
 export async function packageInventory() {
   await refresh()

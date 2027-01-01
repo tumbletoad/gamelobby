@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { digest } from '../../scripts/site'
-import { fileURL } from '../../shared/package'
+import { fileURL, type PackageGroups } from '../../shared/package'
+import { legacyMaps } from '../../web/package-index'
 import { clearPackageCache, download, packageInventory, packageStorage, removePackage, saveCore } from '../../web/packages'
 
 const signal = new AbortController().signal
@@ -53,7 +54,37 @@ test('inventory and removal share bytes across maps and games without reading a 
   assert.equal((await packageStorage()).bytes, 0)
 })
 
-test('incomplete saves count only held bytes and a successful launch records last use', async t => {
+test('legacy inference omits redundant partial rows without orphaning an ambiguous file', () => {
+  const shared = digest('shared')
+  const groups: PackageGroups = {
+    '': [[digest('core'), 4]],
+    river: [[digest('river'), 5], [shared, 6]],
+    bank: [[digest('bank'), 4], [shared, 6]]
+  }
+  const held = new Map([[shared, 6]])
+  assert.ok(legacyMaps(groups, held).size, 'keep ownership when the shared file is all that remains')
+  held.set(digest('river'), 5)
+  assert.deepEqual([...legacyMaps(groups, held)], ['river'])
+})
+
+test('memory-only updates and rollbacks keep shared bytes until the last owner leaves', async t => {
+  const { map } = fixture(t)
+  await saveCore('other', signal, undefined, 'river')
+  const original = map[0]
+  for (const version of [original, resource('bank'), original]) {
+    map[0] = version
+    await saveCore('sample', signal, undefined, 'river')
+    assert.deepEqual((await packageInventory()).sample.maps, ['river'])
+    assert.equal((await packageStorage(river)).remaining, 0)
+    assert.equal((await packageStorage()).bytes, version === original ? 21 : 25)
+  }
+  await removePackage('sample')
+  assert.equal((await packageStorage()).bytes, 17)
+  await removePackage('other')
+  assert.equal((await packageStorage()).bytes, 0)
+})
+
+test('incomplete saves count only held bytes and a launch leaves no play time', async t => {
   const { bodies, map } = fixture(t)
   await saveCore('sample', signal)
   bodies.delete(fileURL(digest('water')))
@@ -63,10 +94,9 @@ test('incomplete saves count only held bytes and a successful launch records las
   assert.equal(partial.bytes, (await packageStorage()).bytes)
   assert.equal(partial.used, undefined)
   bodies.set(fileURL(digest('water')), 'water')
-  const start = Date.now()
   await download(river, signal)
   const { used, maps } = (await packageInventory()).sample
-  assert.ok(used && used >= start && used <= Date.now())
+  assert.equal(used, undefined)
   assert.deepEqual(maps, ['river'])
   map.push(resource('missing', 'new'))
   await assert.rejects(saveCore('sample', signal, undefined, 'river'))
