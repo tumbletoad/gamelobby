@@ -1356,18 +1356,20 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await host.locator('#party-mode').selectOption({ label: 'Deathmatch' })
       for (const page of everyone) await says(page, tooLarge, instead)
 
+      /** Every line of these words, and whether all of it is in sight. */
+      const sight = (parts: Locator) => parts.evaluateAll(nodes => nodes.flatMap((node, part) => {
+        const range = document.createRange()
+        range.selectNodeContents(node)
+        const lines = [...range.getClientRects()].filter(({ width }) => width)
+        // Words that are not there at all never come into sight either.
+        return lines.length ? lines.map(({ left, top, width, bottom }, line) => ({ line: `${part}/${line}`,
+          shows: [top + 3, bottom - 3].every(y => node.contains(document.elementFromPoint(left + width / 2, y))) })) : [{ line: `${part}`, shows: false }]
+      }))
       /** Goes on with a key until every line of these words has been in sight. */
       async function reads(page: Page, parts: Locator, key: string, at: string) {
         const seen = new Set<string>()
         for (let i = 0; i < 12; i++) {
-          const lines = await parts.evaluateAll(nodes => nodes.flatMap((node, part) => {
-            const range = document.createRange()
-            range.selectNodeContents(node)
-            const lines = [...range.getClientRects()].filter(({ width }) => width)
-            // Words that are not there at all never come into sight either.
-            return lines.length ? lines.map(({ left, top, width, bottom }, line) => ({ line: `${part}/${line}`,
-              shows: [top + 3, bottom - 3].every(y => node.contains(document.elementFromPoint(left + width / 2, y))) })) : [{ line: `${part}`, shows: false }]
-          }))
+          const lines = await sight(parts)
           for (const { line, shows } of lines) if (shows) seen.add(line)
           if (lines.length && seen.size === lines.length) return
           await page.keyboard.press(key)
@@ -1382,7 +1384,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await host.addStyleTag({ content: '.picker :is(.list, .detail) { scrollbar-width: none } @media (max-height: 321px) { .picker .list { padding-right: 17px } }' })
       const messages = detail.locator('.note, .mistake')
       // The lowest windows, phones, and both sides of every width where the picker changes its columns.
-      for (const [width, height] of [[320, 240], [521, 240], [641, 240], [320, 321], [320, 568], [360, 800], [390, 844], [412, 915], [520, 900], [521, 800], [640, 800], [641, 600], [860, 600], [861, 600]] as const) {
+      for (const [width, height] of [[320, 240], [521, 240], [641, 240], [320, 321], [320, 340], [320, 361], [320, 372], [320, 568], [360, 800], [390, 844], [412, 915], [520, 900], [521, 800], [640, 800], [641, 600], [860, 600], [861, 600]] as const) {
         const at = `in the list at ${width} x ${height}`
         await host.setViewportSize({ width, height })
         await openMaps(host, at)
@@ -1395,7 +1397,9 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         assert.deepEqual(await clashes(row), [], `every word of Counterweight has its own place ${at}`)
 
         assert.deepEqual(await messages.allTextContents(), [instead, 'Your party has 3 players. This map holds 2.'])
-        if (width <= 520 && height > 360) for (const message of await messages.all()) assert.ok(await inView(message), `${await message.textContent()} shows at once ${at}`)
+        if (width <= 520 && height >= 340) for (const message of await messages.all()) assert.ok(await inView(message), `${await message.textContent()} shows at once ${at}`)
+        // Beside the list the lines are so close that the empty edge of one can lie over the next.
+        if (width > 520 && height <= 320) assert.deepEqual((await sight(messages)).filter(({ shows }) => !shows), [], `every line shows at once ${at}`)
         await host.keyboard.press(tabKey)
         assert.ok(await detail.evaluate(node => node === document.activeElement), `the details come after the list ${at}`)
         await reads(host, messages, 'PageDown', at)
@@ -1420,6 +1424,9 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       }
       await zoe.locator('h1').focus()
       await keyboard(zoe).reach('Leave')
+      // Safari scrolls only after the key. Another key before that would keep the page where it was.
+      if (engine === 'webkit') await zoe.waitForTimeout(100)
+      assert.ok(await inView(button(zoe, 'Leave')), 'Leave shows with the keyboard at 320 x 240')
       await reads(zoe, zoe.locator('.launch .state > p:not(:empty)'), 'PageUp', 'beside Leave at 320 x 240')
 
       // With the right size everything is as usual again.

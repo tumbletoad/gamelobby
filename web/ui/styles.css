@@ -2251,6 +2251,13 @@ kbd {
   }
 }
 
+/* Room for four lines on what this party cannot do on a map. In a lower window the map itself needs it. */
+@media (max-width: 520px) and (min-height: 340px) {
+  .detail {
+    min-height: 80px;
+  }
+}
+
 /* Room for one map below the name of its game, and for two lines on what this party cannot do there. */
 @media (max-width: 520px) and (max-height: 320px) {
   .picker form {
