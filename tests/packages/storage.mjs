@@ -208,6 +208,10 @@ export async function cacheInventory(browser, base) {
     assert.equal(await missing(after), 0)
     assert.deepEqual((await list(before)).signal.maps, ['relay'])
     assert.equal(await total(before), 10, 'another unverified release cannot overwrite persistent files')
+    assert.equal(await total(after), 13)
+    assert.deepEqual((await list(after)).signal, {
+      bytes: 13, coreBytes: 4, mapBytes: { relay: 9 }, maps: ['relay']
+    }, 'count both versions of Relay but only one shared core')
     await after.evaluate(() => packages.removePackage('signal'))
     assert.equal(await total(after), 0)
     assert.equal(await total(before), 0)
@@ -401,6 +405,31 @@ export async function cacheInventory(browser, base) {
     await blocked.evaluate(() => packages.removePackage('signal', 'relay'))
     assert.equal(await total(blocked), held.signal.coreBytes)
     await blocked.evaluate(() => packages.removePackage('signal'))
+    assert.equal(await total(blocked), 0)
+    await save(blocked, 'signal', 'relay')
+    await blocked.evaluate(async () => {
+      // Finish another memory-only save before the removal callback runs.
+      const get = IDBObjectStore.prototype.getAllKeys
+      let saving
+      IDBObjectStore.prototype.getAllKeys = function (...args) {
+        IDBObjectStore.prototype.getAllKeys = get
+        Object.defineProperty(this.transaction, 'oncomplete', {
+          set(done) {
+            this.addEventListener('complete', () => {
+              saving = packages.saveCore('orbit', new AbortController().signal, undefined, 'relay')
+              saving.then(done, done)
+            })
+          }
+        })
+        return get.apply(this, args)
+      }
+      await packages.removePackage('signal')
+      if (!saving) throw new Error('Did not overlap removal')
+      await saving
+    })
+    assert.deepEqual(await list(blocked), { orbit: held.orbit }, 'a concurrent save keeps its shared files and owner')
+    assert.equal(await total(blocked), held.orbit.bytes)
+    await blocked.evaluate(() => packages.removePackage('orbit'))
     assert.equal(await total(blocked), 0)
     await save(first, 'orbit', 'relay')
     await save(blocked, 'signal', 'relay')

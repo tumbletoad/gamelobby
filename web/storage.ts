@@ -57,8 +57,11 @@ function stale(index?: { digest?: string; pending?: string }, owners?: unknown) 
   return release ? release !== fileIndexDigest : !!owners && !!fileIndexDigest
 }
 
-function forget(hashes: Set<string>) {
-  for (const hash of hashes) {
+// A selection can finish while an IndexedDB transaction commits. Always
+// check the live memory owners before evicting any of their shared files.
+function forget(candidates: string[], retained: Installs = {}) {
+  if (!memory.size || !candidates.length) return
+  for (const hash of unreferenced(candidates, fallback, retained)) {
     used -= memory.get(hash)?.byteLength ?? 0
     memory.delete(hash)
   }
@@ -149,7 +152,7 @@ export async function removeObsolete() {
     }
     return read
   })
-  forget(removed)
+  forget([...removed])
 }
 
 // A core or map keeps one token until removal. Take it before requesting
@@ -226,7 +229,7 @@ export async function claim(write: CacheWrite, groups: Resource[][], signal: Abo
   write.token = undefined
   const previous = Object.hasOwn(fallback, game) ? digests(fallback[game].groups) : []
   add(fallback)
-  forget(unreferenced(previous, fallback))
+  forget(previous)
   return true
 }
 
@@ -295,7 +298,7 @@ export async function inventory() {
 
 export async function packageInventory() {
   const db = await open()
-  if (!db) return summarize(fallback, sizesOf([]))
+  if (!db) return summarize({}, fallback, sizesOf([]), false)
   let owned: Installs = {}
   let outdated = false
   const records = await run(db, 'readonly', files => {
@@ -308,10 +311,7 @@ export async function packageInventory() {
     }
     return keys
   }).catch(() => [])
-  const result = summarize(combine(owned, fallback), sizesOf(records))
-  // When the new index is unavailable, old bytes still occupy space.
-  if (outdated) for (const entry of Object.values(result)) entry.maps = []
-  return result
+  return summarize(owned, fallback, sizesOf(records), outdated)
 }
 
 export async function removePackage(game: string, map?: string) {
@@ -328,9 +328,8 @@ export async function removePackage(game: string, map?: string) {
     return hashes
   }
   const db = await open()
-  const next = structuredClone(fallback)
-  const memoryFiles = remove(next)
-  let drop = unreferenced(memoryFiles, next)
+  let retained: Installs = {}
+  let drop = new Set<string>()
   const prefix = scope(game, map)
   const matches = (key: string) => key.startsWith(prefix)
   if (db) {
@@ -343,8 +342,8 @@ export async function removePackage(game: string, map?: string) {
       const read = files.get(ownerKey)
       const keys = files.getAllKeys()
       keys.onsuccess = () => {
-        const owned = installs(read.result)
-        const diskFiles = remove(owned)
+        retained = installs(read.result)
+        const diskFiles = remove(retained)
         const { games, migrate, protectLegacy } = legacy(index.result)
         const pending = migrate.has(game) && Object.hasOwn(games, game)
         // The release index may still be offline. A legacy list identifies
@@ -355,14 +354,16 @@ export async function removePackage(game: string, map?: string) {
           migrate.delete(game)
           delete games[game]
         }
-        drop = unreferenced([...memoryFiles, ...diskFiles, ...prior], next, owned)
+        const next = structuredClone(fallback)
+        const memoryFiles = remove(next)
+        drop = unreferenced([...memoryFiles, ...diskFiles, ...prior], next, retained)
         protectLegacy(drop)
         const deleted = keys.result.filter(key => typeof key === 'string' ? matches(key) :
           Array.isArray(key) && typeof key[0] === 'string' && drop.has(key[0]))
         needsWrite = pending || diskFiles.length > 0 || deleted.length > 0
         if (mode === 'readonly') return
         if (pending) files.put({ digest: index.result.digest, games, legacy: [...migrate] }, indexKey)
-        if (diskFiles.length) files.put(owned, ownerKey)
+        if (diskFiles.length) files.put(retained, ownerKey)
         for (const key of deleted) files.delete(key)
       }
       return keys
@@ -375,8 +376,9 @@ export async function removePackage(game: string, map?: string) {
     if (missingIndex) throw new Error('Package index unavailable')
   }
   for (const key of local.keys()) if (matches(key)) local.delete(key)
-  fallback = next
-  forget(drop)
+  // Apply just this removal to the live owners after the transaction succeeds.
+  const removed = remove(fallback)
+  forget([...drop, ...removed], retained)
 }
 
 export async function clearPackageCache() {

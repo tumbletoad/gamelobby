@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { digest } from '../../scripts/site'
 import { fileURL, type PackageGroups } from '../../shared/package'
-import { legacyMaps } from '../../web/package-index'
+import { legacyMaps, summarize } from '../../web/package-index'
 import { clearPackageCache, download, packageInventory, packageStorage, removePackage, saveCore } from '../../web/packages'
 
 const signal = new AbortController().signal
@@ -52,6 +52,27 @@ test('inventory and removal share bytes across maps and games without reading a 
   await removePackage('sample')
   assert.deepEqual(await packageInventory(), {})
   assert.equal((await packageStorage()).bytes, 0)
+})
+
+test('offline replacements count retained cores and maps but require the current files to launch', () => {
+  const files = (...names: string[]) => names.map(name => [digest(name), name.length] as [string, number])
+  const disk = { sample: { groups: {
+    '': files('old', 'art'), river: files('water', 'art'), bank: files('bank')
+  } } }
+  const memory = { sample: { groups: {
+    '': files('new', 'art'), river: files('wave', 'art')
+  } } }
+  const held = new Map(files('old', 'art', 'water', 'bank', 'wave'))
+  const read = () => summarize(disk, memory, held, true).sample
+  assert.deepEqual(read(), { bytes: 19, coreBytes: 6, mapBytes: { river: 12, bank: 4 }, maps: [] })
+  held.set(digest('new'), 3)
+  assert.deepEqual(read(), { bytes: 22, coreBytes: 9, mapBytes: { river: 12, bank: 4 }, maps: ['river'] })
+  held.delete(digest('wave'))
+  assert.deepEqual(read(), { bytes: 18, coreBytes: 9, mapBytes: { river: 8, bank: 4 }, maps: [] })
+  const sameRelease = { sample: { groups: { '': disk.sample.groups[''], river: disk.sample.groups.river } } }
+  assert.deepEqual(summarize(disk, sameRelease, held, false).sample, {
+    bytes: 15, coreBytes: 6, mapBytes: { river: 8, bank: 4 }, maps: ['river', 'bank']
+  })
 })
 
 test('legacy inference omits redundant partial rows without orphaning an ambiguous file', () => {

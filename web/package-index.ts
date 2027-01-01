@@ -86,30 +86,38 @@ export function unreferenced(candidates: string[], ...retained: Installs[]) {
 
 type Entry = { bytes: number; coreBytes: number; maps: string[]; mapBytes: Record<string, number>; used?: number }
 
-/** Count held bytes once per game and once per group. Only a complete core and map can launch. */
-export function summarize(owned: Installs, sizes: Map<string, number>): Record<string, Entry> {
+/** Count all retained versions once per digest. Only current descriptors determine readiness. */
+export function summarize(owned: Installs, fallback: Installs, sizes: Map<string, number>, outdated: boolean) {
   const result: Record<string, Entry> = {}
-  for (const [game, { groups }] of Object.entries(owned)) {
-    const held = new Map<string, number>()
+  const complete = (files: PackageGroups[string]) => files.every(([hash, size]) => sizes.get(hash) === size)
+  for (const game of new Set([...Object.keys(owned), ...Object.keys(fallback)])) {
+    const disk = Object.hasOwn(owned, game) ? owned[game].groups : {}
+    const local = Object.hasOwn(fallback, game) ? fallback[game].groups : {}
+    const groups = { ...disk, ...local }
+    const current = outdated ? local : groups
     const entry: Entry = { bytes: 0, coreBytes: 0, maps: [], mapBytes: {} }
-    for (const [map, files] of Object.entries(groups)) {
+    if (current[''] && complete(current[''])) {
+      entry.maps = Object.keys(current).filter(map => map && complete(current[map]))
+    }
+
+    const held = new Set<string>()
+    for (const map of Object.keys(groups)) {
+      const counted = new Set<string>()
       let bytes = 0
-      let complete = true
-      for (const [digest, size] of files) {
-        if (sizes.get(digest) !== size) { complete = false; continue }
-        held.set(digest, size)
-        bytes += size
+      for (const source of [disk, local]) {
+        if (!Object.hasOwn(source, map)) continue
+        for (const [digest, size] of source[map]) {
+          if (sizes.get(digest) !== size || counted.has(digest)) continue
+          counted.add(digest)
+          bytes += size
+          if (!held.has(digest)) entry.bytes += size
+          held.add(digest)
+        }
       }
       if (!map) entry.coreBytes = bytes
-      else {
-        if (bytes) entry.mapBytes[map] = bytes
-        if (complete) entry.maps.push(map)
-      }
+      else if (bytes) entry.mapBytes[map] = bytes
     }
-    if (!held.size) continue
-    if (!groups[''].every(([digest, size]) => held.get(digest) === size)) entry.maps = []
-    for (const bytes of held.values()) entry.bytes += bytes
-    result[game] = entry
+    if (held.size) result[game] = entry
   }
   return result
 }
