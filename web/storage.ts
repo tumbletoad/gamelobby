@@ -1,6 +1,6 @@
 import { packageLimit } from '../sdk/catalog'
 import { groupFiles, type Resource } from '../shared/package'
-import { combine, digests, installs, legacyMaps, summarize, unreferenced, validLibrary, type Installs } from './package-index'
+import { digests, installs, legacyMaps, summarize, unreferenced, validLibrary, type Installs } from './package-index'
 import { fileIndexDigest } from './release'
 
 const name = 'gamelobby-packages-v2'
@@ -47,6 +47,7 @@ const indexKey = 'games'
 const ownerKey = 'installs'
 let cleared = 0
 let fallback: Installs = {}
+let diskClaims = 0
 
 // A descriptor can arrive without its release index. Reserve that generation
 // for its downloads, but keep trying to fetch the verified index.
@@ -59,12 +60,20 @@ function stale(index?: { digest?: string; pending?: string }, owners?: unknown) 
 
 // A selection can finish while an IndexedDB transaction commits. Always
 // check the live memory owners before evicting any of their shared files.
-function forget(candidates: string[], retained: Installs = {}) {
+function forget(candidates: string[], retained: Installs = {}, protectLegacy?: (drop: Set<string>) => void) {
   if (!memory.size || !candidates.length) return
-  for (const hash of unreferenced(candidates, fallback, retained)) {
+  const drop = unreferenced(candidates, fallback, retained)
+  protectLegacy?.(drop)
+  for (const hash of drop) {
     used -= memory.get(hash)?.byteLength ?? 0
     memory.delete(hash)
   }
+}
+
+// Quota can leave the owner on disk and the bytes in this tab. A successful
+// snapshot can reveal a removal in another tab, unless a newer claim won.
+function reconcile(version: number, owned: Installs, protectLegacy: (drop: Set<string>) => void) {
+  if (version === diskClaims) forget([...memory.keys()], owned, protectLegacy)
 }
 
 function deleteKeys(files: IDBObjectStore, keys: IDBValidKey[], hashes: Set<string>) {
@@ -110,6 +119,7 @@ export async function removeObsolete() {
   if (!validLibrary(current)) throw new Error('Invalid package index')
   if (generation !== cleared) return
 
+  const version = diskClaims
   let removed = new Set<string>()
   await run(db, 'readwrite', files => {
     const read = files.get(indexKey)
@@ -152,7 +162,7 @@ export async function removeObsolete() {
     }
     return read
   })
-  forget([...removed])
+  if (version === diskClaims) forget([...removed])
 }
 
 // A core or map keeps one token until removal. Take it before requesting
@@ -213,14 +223,22 @@ export async function claim(write: CacheWrite, groups: Resource[][], signal: Abo
         if (memoryOnly) return
         if (!release.result && fileIndexDigest) files.put({ pending: fileIndexDigest }, indexKey)
         const owned = installs(read.result)
-        if (Object.hasOwn(fallback, game)) combine(owned, { [game]: fallback[game] })
         add(owned)
         files.put(owned, ownerKey)
       }
       return current
     }).then(token => token === write.token, () => null)
     if (stored !== null && !memoryOnly) {
-      if (stored && !signal.aborted) delete fallback[game]
+      if (stored && !signal.aborted) {
+        diskClaims++
+        // Only this selection was saved. Sibling maps may have been removed
+        // on disk by another tab while writes were blocked here.
+        if (Object.hasOwn(fallback, game)) {
+          const { groups } = fallback[game]
+          if (map !== undefined) delete groups[map]
+          if (!Object.keys(groups).some(Boolean)) delete fallback[game]
+        }
+      }
       return stored
     }
   }
@@ -288,30 +306,32 @@ function sizesOf(keys: IDBValidKey[]) {
   return sizes
 }
 
-export async function inventory() {
+async function snapshot(detailed: boolean) {
   const db = await open()
-  const keys = db && await run(db, 'readonly', files => files.getAllKeys()).catch(() => null)
-  const sizes = sizesOf(keys ?? [])
+  const version = diskClaims
+  let release: IDBRequest | undefined, read: IDBRequest | undefined
+  const keys = db && await run(db, 'readonly', files => {
+    if (detailed || memory.size) {
+      release = files.get(indexKey)
+      read = files.get(ownerKey)
+    }
+    return files.getAllKeys()
+  }).catch(() => null)
+  const owned = keys ? installs(read?.result) : {}
+  if (keys && release && memory.size) reconcile(version, owned, legacy(release.result).protectLegacy)
+  return { sizes: sizesOf(keys ?? []), persistent: !!keys && memory.size === 0,
+    owned, outdated: !!keys && stale(release?.result, read?.result) }
+}
+
+export async function inventory() {
+  const { sizes, persistent } = await snapshot(false)
   const bytes = Array.from(sizes.values()).reduce((a, b) => a + b, 0)
-  return { bytes, persistent: !!keys && memory.size === 0, has: (file: Resource) => sizes.get(file.digest) === file.bytes }
+  return { bytes, persistent, has: (file: Resource) => sizes.get(file.digest) === file.bytes }
 }
 
 export async function packageInventory() {
-  const db = await open()
-  if (!db) return summarize({}, fallback, sizesOf([]), false)
-  let owned: Installs = {}
-  let outdated = false
-  const records = await run(db, 'readonly', files => {
-    const release = files.get(indexKey)
-    const read = files.get(ownerKey)
-    const keys = files.getAllKeys()
-    keys.onsuccess = () => {
-      owned = installs(read.result)
-      outdated = stale(release.result, read.result)
-    }
-    return keys
-  }).catch(() => [])
-  return summarize(owned, fallback, sizesOf(records), outdated)
+  const { sizes, owned, outdated } = await snapshot(true)
+  return summarize(owned, fallback, sizes, outdated)
 }
 
 export async function removePackage(game: string, map?: string) {
@@ -329,7 +349,8 @@ export async function removePackage(game: string, map?: string) {
   }
   const db = await open()
   let retained: Installs = {}
-  let drop = new Set<string>()
+  const version = diskClaims
+  let protect: ((drop: Set<string>) => void) | undefined
   const prefix = scope(game, map)
   const matches = (key: string) => key.startsWith(prefix)
   if (db) {
@@ -345,6 +366,7 @@ export async function removePackage(game: string, map?: string) {
         retained = installs(read.result)
         const diskFiles = remove(retained)
         const { games, migrate, protectLegacy } = legacy(index.result)
+        protect = protectLegacy
         const pending = migrate.has(game) && Object.hasOwn(games, game)
         // The release index may still be offline. A legacy list identifies
         // a whole game, but cannot distinguish a map from its shared core.
@@ -356,7 +378,7 @@ export async function removePackage(game: string, map?: string) {
         }
         const next = structuredClone(fallback)
         const memoryFiles = remove(next)
-        drop = unreferenced([...memoryFiles, ...diskFiles, ...prior], next, retained)
+        const drop = unreferenced([...memoryFiles, ...diskFiles, ...prior], next, retained)
         protectLegacy(drop)
         const deleted = keys.result.filter(key => typeof key === 'string' ? matches(key) :
           Array.isArray(key) && typeof key[0] === 'string' && drop.has(key[0]))
@@ -378,7 +400,8 @@ export async function removePackage(game: string, map?: string) {
   for (const key of local.keys()) if (matches(key)) local.delete(key)
   // Apply just this removal to the live owners after the transaction succeeds.
   const removed = remove(fallback)
-  forget([...drop, ...removed], retained)
+  if (protect) reconcile(version, retained, protect)
+  else forget(removed)
 }
 
 export async function clearPackageCache() {

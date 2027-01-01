@@ -293,6 +293,51 @@ export async function cacheInventory(browser, base) {
     assert.deepEqual(requests, ['/files.json'])
     await next.evaluate(() => packages.clearPackageCache())
 
+    // The owner fits on disk but two assets only fit in the writer's memory.
+    // Orbit also needs the Relay asset. Only Signal needs its own core sidecar.
+    const quota = await tab()
+    const [unique, shared] = [library.signal[''][1], library.signal.relay[1]]
+    await quota.evaluate(hashes => {
+      const put = IDBObjectStore.prototype.put
+      IDBObjectStore.prototype.put = function (value, key) {
+        if (value instanceof ArrayBuffer && hashes.includes(key[0])) return this.transaction.abort()
+        return put.call(this, value, key)
+      }
+    }, [unique[0], shared[0]])
+    for (const read of ['total', 'inventory', 'remove']) {
+      await save(quota, 'signal', 'relay')
+      await save(quota, 'orbit', 'relay')
+      assert.equal(await total(quota) - await total(other), unique[1] + shared[1])
+      await other.evaluate(() => packages.removePackage('signal'))
+      if (read === 'total') assert.equal(await total(quota), held.orbit.bytes)
+      if (read === 'inventory') assert.deepEqual(await list(quota), { orbit: held.orbit })
+      if (read === 'remove') await quota.evaluate(() => packages.removePackage('signal'))
+      requests.length = 0
+      await save(quota, 'signal', 'relay')
+      assert.deepEqual(requests.filter(path => path.startsWith('/files/')), [fileURL(unique[0])],
+        read + ' must release the orphan and retain the shared asset')
+      await other.evaluate(() => packages.clearPackageCache())
+      assert.equal(await total(quota), 0, 'a successful read observes a remote clear')
+    }
+    // Saving Double after an ownership write failed must not register the
+    // local Relay selection on disk, even when Orbit later supplies its files.
+    await list(quota)
+    await quota.evaluate(() => {
+      const put = IDBObjectStore.prototype.put
+      IDBObjectStore.prototype.put = function (value, key) {
+        if (key !== 'installs') return put.call(this, value, key)
+        IDBObjectStore.prototype.put = put
+        this.transaction.abort()
+      }
+    })
+    await save(quota, 'signal', 'relay')
+    await save(quota, 'signal', 'double')
+    await save(other, 'orbit', 'relay')
+    assert.equal((await list(other)).signal.mapBytes.relay, undefined)
+    assert.deepEqual((await list(quota)).signal.maps.sort(), ['double', 'relay'])
+    await quota.evaluate(() => packages.clearPackageCache())
+    await quota.close()
+
     // The writer is in another tab, outside the reach of a local AbortSignal.
     const path = new URL(fileURL(digest('relay data')), base).href
     for (const clear of [false, true]) {

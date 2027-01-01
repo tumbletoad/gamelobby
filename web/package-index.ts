@@ -42,14 +42,6 @@ export function installs(value: unknown): Installs {
   return result
 }
 
-export function combine(owned: Installs, fallback: Installs) {
-  for (const [game, entry] of Object.entries(fallback)) {
-    const prior = Object.hasOwn(owned, game) ? owned[game] : undefined
-    owned[game] = { ...prior, ...entry, groups: { ...prior?.groups, ...entry.groups } }
-  }
-  return owned
-}
-
 export function digests(groups: PackageGroups) {
   return Object.values(groups).flatMap(files => files.map(([digest]) => digest))
 }

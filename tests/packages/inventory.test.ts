@@ -113,12 +113,12 @@ test('incomplete saves count only held bytes and a launch leaves no play time', 
   const partial = (await packageInventory()).sample
   assert.deepEqual(partial.maps, [])
   assert.equal(partial.bytes, (await packageStorage()).bytes)
-  assert.equal(partial.used, undefined)
+  assert.equal(Object.hasOwn(partial, 'used'), false)
   bodies.set(fileURL(digest('water')), 'water')
   await download(river, signal)
-  const { used, maps } = (await packageInventory()).sample
-  assert.equal(used, undefined)
-  assert.deepEqual(maps, ['river'])
+  const ready = (await packageInventory()).sample
+  assert.equal(Object.hasOwn(ready, 'used'), false)
+  assert.deepEqual(ready.maps, ['river'])
   map.push(resource('missing', 'new'))
   await assert.rejects(saveCore('sample', signal, undefined, 'river'))
   assert.deepEqual((await packageInventory()).sample.maps, [])
