@@ -233,10 +233,20 @@ async function invite(host: Page, name: string) {
   await host.locator('.board .name', { hasText: name }).waitFor()
   return page
 }
+/** Opens the list of maps with the keyboard. The last one has to be out of the page. */
+async function openMaps(host: Page, at: string) {
+  assert.equal(await host.locator('.picker').count(), 0, `the last list of maps is gone before Enter, ${at}`)
+  await button(host, 'Change game or map').press('Enter')
+  await host.getByRole('dialog').waitFor().catch(cause => { throw new Error(`Enter opens no list of maps, ${at}`, { cause }) })
+}
+/** Waits until the list of maps is out of the page. A closed dialog has no role any more, but Chrome tells the app only with its next frame, and until then its button opens nothing. */
+const mapsGone = (host: Page, after: string) =>
+  host.locator('.picker').waitFor({ state: 'detached' }).catch(cause => { throw new Error(`The list of maps stays after ${after}`, { cause }) })
 async function chooseMap(host: Page, name: string, index = 0) {
   await button(host, /^Change (game or )?map$/).click()
   await host.getByRole('dialog').locator('.choice', { hasText: name }).nth(index).click()
   await button(host, 'Use this map').click()
+  await mapsGone(host, `choosing ${name}`)
 }
 /** Waits for the game to start. Without it, what the page says instead is the reason. */
 async function playing(page: Page) {
@@ -766,7 +776,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         assert.deepEqual(await dialog.locator('.choice').evaluateAll(rows => rows.map(row => row.querySelector('span')!.textContent)), rows)
         assert.equal(await dialog.locator('.detail .facts span').first().textContent(), rows[0], 'the details agree with the list')
         await host.keyboard.press('Escape')
-        await dialog.waitFor({ state: 'detached' })
+        await mapsGone(host, `Escape with ${label}`)
       }
 
       await shows('Dash', 'Tap race, Individual')
@@ -1085,8 +1095,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       for (const size of [{ width: 640, height: 240 }, { width: 390, height: 844 }, { width: 1280, height: 600 }]) {
         const at = `at ${size.width} x ${size.height}`
         await host.setViewportSize(size)
-        await button(host, 'Change game or map').press('Enter')
-        await dialog.waitFor()
+        await openMaps(host, at)
         const rested = await scrollTo(double, -10), box = (await double.boundingBox())!, spot = [box.x + box.width / 2, box.y + box.height - 8] as const
         assert.ok(size.height > 240 || rested > 0, `the list scrolls ${at}`)
         await host.mouse.click(...spot)
@@ -1095,7 +1104,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         assert.ok(await double.getByRole('radio').isChecked(), `a press takes the map ${at}`)
         assert.deepEqual([await double.evaluate(node => node.closest('.list')!.scrollTop), await double.boundingBox()], [rested, box], `a press leaves the map where it is ${at}`)
         await host.mouse.dblclick(...spot)
-        await dialog.waitFor({ state: 'detached' })
+        await mapsGone(host, `a double click ${at}`)
         await host.locator('.stage h2', { hasText: 'Double' }).waitFor()
         await chooseLoop()
       }
@@ -1103,8 +1112,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       for (const size of [{ width: 640, height: 240 }, { width: 520, height: 240 }, { width: 320, height: 240 }, { width: 520, height: 360 }, { width: 320, height: 568 }, { width: 390, height: 667 }]) {
         const at = `in the list at ${size.width} x ${size.height}`
         await host.setViewportSize(size)
-        await button(host, 'Change game or map').press('Enter')
-        await dialog.waitFor()
+        await openMaps(host, at)
         assert.equal(await look(at), 'Relay', `it opens at the map of the party ${at}`)
         // The browser finds the radio button of this one in view, although the name of its game lies over it.
         await scrollTo(double, 0)
@@ -1123,7 +1131,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         await walk(tabKey, use, at)
         for (const control of [button(host, 'Cancel'), use]) assert.ok(await inView(control), `the buttons stay ${at}`)
         await host.keyboard.press('Escape')
-        await dialog.waitFor({ state: 'detached' })
+        await mapsGone(host, `Escape ${at}`)
       }
       await host.locator('#party-mode').selectOption({ label: 'Map default' })
 
@@ -1213,8 +1221,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
           assert.ok(await inView(row), `${names[index]} shows whole ${at}`)
         }
         await host.setViewportSize(size)
-        await button(host, 'Change game or map').press('Enter')
-        await dialog.waitFor()
+        await openMaps(host, at)
         await shows(2)
         const remarks = rows.nth(2).locator('small')
         assert.deepEqual(await remarks.allTextContents(), ['Current', 'Too small for your party'])
@@ -1246,7 +1253,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         }
         assert.equal(await scrolled(), 0, `the first map is at the top again ${at}`)
         await host.keyboard.press('Escape')
-        await dialog.waitFor({ state: 'detached' })
+        await mapsGone(host, `Escape ${at}`)
       }
     } finally {
       await close()
@@ -1298,12 +1305,11 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         await host.locator('.stage .facts span').getByText(here, { exact: true }).waitFor()
         for (const [width, height] of [[360, 800], [521, 800], [641, 600]] as const) {
           await host.setViewportSize({ width, height })
-          await button(host, 'Change game or map').press('Enter')
-          await dialog.waitFor()
+          await openMaps(host, `${there} at ${width} x ${height}`)
           assert.deepEqual(await row.locator('b, small, div > span').allTextContents(), ['Counterweight', there])
           assert.deepEqual(await clashes(row), [], `${there} has its own place at ${width} x ${height}`)
           await host.keyboard.press('Escape')
-          await dialog.waitFor({ state: 'detached' })
+          await mapsGone(host, `Escape, ${there} at ${width} x ${height}`)
         }
       }
       await host.locator('#party-mode').selectOption({ label: 'Map default' })
@@ -1352,8 +1358,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       for (const [width, height] of [[320, 240], [521, 240], [641, 240], [320, 321], [320, 568], [360, 800], [390, 844], [412, 915], [520, 900], [521, 800], [640, 800], [641, 600], [860, 600], [861, 600]] as const) {
         const at = `in the list at ${width} x ${height}`
         await host.setViewportSize({ width, height })
-        await button(host, 'Change game or map').press('Enter')
-        await dialog.waitFor()
+        await openMaps(host, at)
         // Safari scrolls only after the key.
         if (engine === 'webkit') await host.waitForTimeout(100)
         assert.ok(await row.getByRole('radio').evaluate(node => node === document.activeElement), `Counterweight has the keyboard ${at}`)
@@ -1373,7 +1378,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
           assert.ok(await inView(button(host, name)), `${name} shows ${at}`)
         }
         await host.keyboard.press('Escape')
-        await dialog.waitFor({ state: 'detached' })
+        await mapsGone(host, `Escape ${at}`)
       }
 
       // The card, for who chooses and who does not. A friend without a mouse reads the reason beside Leave.
