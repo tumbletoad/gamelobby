@@ -3091,6 +3091,38 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     assert.equal((await seen(host))[1], 0, 'a host who launches is never asked again')
   },
 
+  async readyReconnect({ create }) {
+    const host = await create('Wim')
+    const guest = await visit('Zoë', await host.getByLabel('Invite link').inputValue())
+    let line: WebSocketRoute | undefined
+    let offline = false
+    await guest.routeWebSocket('**/ws*', socket => {
+      if (offline) return void socket.close()
+      line = socket
+      socket.connectToServer()
+    })
+    await button(guest, 'Join party').click()
+    await host.locator('.board .name', { hasText: 'Zoë' }).waitFor()
+    // Let the guest finish first. The host can still see the list while its own frame waits.
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    await host.route('**/play/**', async route => { await held; await route.continue() })
+    try {
+      await button(host, 'Launch').click()
+      const row = host.locator('.loading li', { hasText: 'Zoë' })
+      await row.getByText('Ready', { exact: true }).waitFor()
+      await row.locator('svg').waitFor()
+      offline = true
+      await line!.close()
+      await row.getByText('Reconnecting').waitFor()
+      assert.equal(await row.locator('svg').count(), 0)
+      offline = false
+      await row.getByText('Ready', { exact: true }).waitFor()
+      await row.locator('svg').waitFor()
+    } finally { release() }
+    await Promise.all([playing(host), playing(guest)])
+  },
+
   async interruption({ create }) {
     const host = await create('Wim')
     const context = await newContext()

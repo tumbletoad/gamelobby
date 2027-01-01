@@ -98,7 +98,7 @@ function Loading({ lobby, room, match, state: { catalog, progress, preparation, 
   const percent = (fraction: number) => Math.floor(fraction * 100 + 1e-6)
   const own: LoadingStage = progress < 1 ? { step: 'download', percent: percent(progress) }
     : { step: 'prepare', ...(preparation !== null && { percent: percent(preparation) }) }
-  const ready = (player: Player) => room.ready.includes(player.id)
+  const ready = (player: Player) => room.ready.includes(player.id) && !room.disconnected.includes(player.id)
   const self = match.players.find(player => player.id === selfId)
   const done = !!self && ready(self)
   const words = stageText(own, !desktop)
