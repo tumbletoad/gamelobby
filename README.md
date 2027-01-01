@@ -8,6 +8,8 @@ The first game is [Arena](https://github.com/tumbletoad/gamelobby-arena/tree/mai
 
 **Played an earlier build?** Update both projects and [rebuild your saved copies](#build-from-source) before playing again. An earlier Arena loader could run out of memory if graphics recovery interrupted startup. The Windows play shortcuts reuse the last build.
 
+If setup reports an incomplete existing folder, rename that folder as a backup and run setup again.
+
 ## Join a friend
 
 Open the invitation in a desktop browser, choose a nickname and select **Join party**. For a local network invitation you can also paste the link into **Join a friend** in a matching desktop build. A one-use internet invitation opens in a browser and lasts at most ten minutes.

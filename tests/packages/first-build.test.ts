@@ -98,7 +98,7 @@ test('setup identifies missing or incompatible Arena sources before installing a
     })
     assert.equal(result.status, 1)
     assert.match(result.stderr, expected)
-    assert.match(result.stderr, /playtest\/second-edition/)
+    assert.match(result.stderr, /Get the main branch of both projects\./)
     assert.equal(existsSync(join(parent, 'ran')), false)
   }
   check([], /beside gamelobby/)
