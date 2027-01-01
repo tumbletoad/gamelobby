@@ -3,6 +3,7 @@ import { record } from './protocol'
 export const accountPath = '/accounts'
 export const accountBytes = 1024
 export const sessionMs = 8 * 60 * 60 * 1000
+const clockSkewMs = 2 * 60 * 1000
 
 export type AccountRequest =
   | { type: 'request'; email: string }
@@ -53,8 +54,10 @@ export function accountReply(value: unknown, status: number, request: AccountReq
   if (status !== 200) return
   if (request === 'request' && type === 'pending' && size === 2 && opaque(challenge)) return { type, challenge }
   if (request === 'verify' && type === 'session' && size === 3 && opaque(token) &&
-      typeof expiresAt === 'number' && Number.isSafeInteger(expiresAt) &&
-      expiresAt > Date.now() && expiresAt <= Date.now() + sessionMs) return { type, token, expiresAt }
+      typeof expiresAt === 'number' && Number.isSafeInteger(expiresAt)) {
+    const now = Date.now()
+    if (expiresAt > now && expiresAt <= now + sessionMs + clockSkewMs) return { type, token, expiresAt }
+  }
   if (size === 1 && ((request === 'status' && type === 'active') || (request === 'revoke' && type === 'revoked'))) {
     return { type }
   }

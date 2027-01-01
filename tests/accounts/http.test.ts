@@ -3,10 +3,22 @@ import { once } from 'node:events'
 import { createServer, request as httpRequest } from 'node:http'
 import { test } from 'node:test'
 import { listenAccounts } from '../../relay/accounts/http'
-import { accountBytes, accountPath, opaque, sessionMs } from '../../shared/accounts'
+import { accountBytes, accountPath, accountReply, opaque, sessionMs } from '../../shared/accounts'
 import { accountClient } from '../../web/network/accounts'
 
 const email = 'player@example.invalid'
+
+test('the client tolerates a slightly fast operator clock but still bounds the expiry', t => {
+  const now = Date.now()
+  t.mock.timers.enable({ apis: ['Date'], now })
+  function parse(expiresAt: number) {
+    return accountReply({ type: 'session', token: 'a'.repeat(64), expiresAt }, 200, 'verify')
+  }
+  assert.equal(parse(now + sessionMs + 1)?.type, 'session')
+  assert.equal(parse(now + sessionMs + 120_000)?.type, 'session')
+  assert(!parse(now + sessionMs + 120_001))
+  assert(!parse(now))
+})
 
 test('one winner across concurrent HTTP requests, resolver sees only the operator ID', async t => {
   let code = ''

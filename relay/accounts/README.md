@@ -45,6 +45,7 @@ Every body has a `type` field. Success uses HTTP 200. Invalid input, bad codes, 
 - Each code lasts five minutes from issuance. The service compares a keyed digest bound to the handle and permits five wrong guesses. Success consumes all outstanding challenges for that mailbox before issuing a session. Keep the original handle while waiting. A suppressed retry cannot redeem a previous code.
 - The service allows one delivery per minute and three per rolling 15 minutes per lowercased address. All callers share 60 deliveries per 15 minutes, eight in flight, 32 connections, and eight requests per second with a burst of 64.
 - Sessions last eight hours with no renewal. The service stores only token digests and limits active sessions to 2,048. The database holds at most 10,000 identities. Restart clears sessions, challenges, and rate limits. Only verified mappings can persist.
+- Delivery, codes, and sessions expire when either elapsed time or wall time reaches the deadline. The client accepts a session deadline up to two minutes beyond its own eight-hour estimate to allow for clock skew. The operator enforces the original deadline.
 
 ## Before public use
 

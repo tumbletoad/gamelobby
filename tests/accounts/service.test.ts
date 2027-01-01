@@ -31,7 +31,7 @@ function setup(t: TestContext, options: Partial<AccountOptions> = {}) {
     const identity = service.resolve(session.token)
     assert(identity && opaque(identity.accountId))
     assert.deepEqual(Object.keys(identity), ['accountId'])
-    return { token: session.token, id: identity.accountId, challenge }
+    return { token: session.token, id: identity.accountId, challenge, expiresAt: session.expiresAt }
   }
   return { ...service, request, verify, login, mail, advance(ms: number) { now += ms } }
 }
@@ -39,6 +39,7 @@ function setup(t: TestContext, options: Partial<AccountOptions> = {}) {
 test('one use, sibling invalidation, private identity and independent sessions', async t => {
   const s = setup(t)
   const first = s.request()
+  await flush()
   s.advance(minute)
   const a = await s.login('Player+one@EXAMPLE.INVALID')
   assert(s.mail.every(m => m.email === address && /^[0-9]{8}$/.test(m.code)))
@@ -74,10 +75,11 @@ test('suppression preserves the original handle and limits guesses, resends and 
   assert.equal(s.verify(first, code).type, 'invalid')
   s.advance(minute)
   const second = s.request()
-  s.advance(5 * minute)
   await flush()
+  s.advance(5 * minute)
   assert.equal(s.verify(second, s.mail[1].code).type, 'invalid')
   const third = s.request()
+  await flush()
   s.advance(minute)
   s.request()
   await flush()
@@ -87,6 +89,72 @@ test('suppression preserves the original handle and limits guesses, resends and 
   await s.login()
   assert.equal(s.mail.length, 4)
 })
+
+test('wall deadlines expire codes and sessions even when the monotonic clock pauses', async t => {
+  const start = Date.now()
+  t.mock.timers.enable({ apis: ['Date'], now: start })
+  const s = setup(t)
+  const session = await s.login()
+  assert.equal(session.expiresAt, start + sessionMs)
+  const challenge = s.request('other@example.invalid')
+  await flush()
+  t.mock.timers.setTime(start + 5 * minute)
+  assert.equal(s.verify(challenge, s.mail[1].code).type, 'invalid')
+  t.mock.timers.setTime(start)
+  assert.equal(s.verify(challenge, s.mail[1].code).type, 'invalid')
+  t.mock.timers.setTime(session.expiresAt - 1)
+  assert(s.resolve(session.token))
+  t.mock.timers.setTime(session.expiresAt)
+  assert(!s.resolve(session.token))
+  t.mock.timers.setTime(start)
+  assert(!s.resolve(session.token))
+})
+
+test('a backward wall clock cannot extend a code or session', async t => {
+  const start = Date.now()
+  t.mock.timers.enable({ apis: ['Date'], now: start })
+  const s = setup(t)
+  const session = await s.login()
+  const challenge = s.request('other@example.invalid')
+  await flush()
+  t.mock.timers.setTime(start - minute)
+  s.advance(5 * minute)
+  assert.equal(s.verify(challenge, s.mail[1].code).type, 'invalid')
+  s.advance(sessionMs - 5 * minute)
+  assert(!s.resolve(session.token))
+})
+
+for (const reason of ['timeout', 'shutdown', 'sleep']) {
+  test('delivery cannot activate after ' + reason, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+    let finish!: () => void
+    const wait = new Promise<void>(resolve => { finish = resolve })
+    let signal!: AbortSignal
+    let code = ''
+    const s = setup(t, { deliver: async (message, cancellation) => {
+      signal = cancellation
+      code = message.code
+      await wait
+    } })
+    const challenge = s.request()
+    await flush()
+    assert(!signal.aborted)
+    if (reason === 'timeout') {
+      t.mock.timers.tick(14_999)
+      assert(!signal.aborted)
+      t.mock.timers.tick(1)
+    } else if (reason === 'shutdown') {
+      s.close()
+    } else {
+      // The adapter can settle before the timer callback runs after wake.
+      t.mock.timers.setTime(Date.now() + 15_000)
+    }
+    if (reason !== 'sleep') assert(signal.aborted)
+    finish()
+    await flush()
+    assert.equal(s.verify(challenge, code).type, reason === 'shutdown' ? 'busy' : 'invalid')
+  })
+}
 
 test('a late adapter cannot restore a consumed challenge, and failure never verifies', async t => {
   let finish!: () => void
