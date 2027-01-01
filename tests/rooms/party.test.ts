@@ -68,11 +68,11 @@ test('only the host moves other players and stale seat changes cannot replace th
     await leader.rejected(JSON.stringify({ type: 'seat', ...bad }))
   }
   const unseat = { type: 'seat', seated: false, playerId: a.id } as const
-  const previous = selectionKey(duel, unseat)
+  const previous = selectionKey(duel, { type: 'launch' })
   const open = await edit(clients, unseat)
   assert.deepEqual(open.seats, [leader.id])
   await leader.rejected({ type: 'launch' })
-  await b.rejected({ type: 'seat', seated: true, expected: previous })
+  await b.rejected({ type: 'seat', seated: true, expected: 'other/race//default' })
   const filled = await edit(clients, { type: 'seat', seated: true }, b)
   assert.deepEqual(filled.seats, [leader.id, b.id])
   await leader.rejected({ type: 'launch', expected: previous })

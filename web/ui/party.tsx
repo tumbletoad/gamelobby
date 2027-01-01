@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Player, Team } from '../../sdk/index'
-import { selectedRoom, type Room, type SelectedRoom, type TeamPolicy } from '../../shared/protocol'
+import { seatedPlayers, selectedRoom, type Room, type SelectedRoom, type TeamPolicy } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
 import { fitSettings } from '../profile'
 import { askable, company, fallback, findGame, findMap, inputCaution, launchBlocker, modeName, partyFields, pausedAdvice, players as playerCount, seatCap, teamsAreDrawn, unevenTeams, type GameMap } from '../rules'
@@ -33,17 +33,24 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
   const isHost = room.hostId === selfId
   const host = room.players.find(player => player.id === room.hostId)
   const online = link === 'online'
+  const active = room.phase !== 'lobby'
+  const editable = online && !active
+  const seated = room.seats.includes(selfId)
   const blocker = online ? launchBlocker(room, map) : 'Connection lost. Your place is kept for a moment.'
   const { bots, alone } = company(room, game, map)
   const joining = blocker || !bots ? '' : bots === 1 ? ' 1 bot will join.' : ` ${bots} bots will join.`
-  const shuffle = !blocker && room.players.length > 1 && teamsAreDrawn(room, map) ? ' Teams are shuffled at launch.' : ''
+  const shuffle = !blocker && room.seats.length > 1 && teamsAreDrawn(room, map) ? ' Teams are shuffled at launch.' : ''
   // Nobody has to wait for a launch that cannot come. Only the host can do something about the rest.
-  const fits = room.players.length >= map.minPlayers && room.players.length <= map.maxPlayers
-  const status = blocker && (isHost || !online || !fits) ? blocker
+  const fits = room.seats.length >= map.minPlayers && room.seats.length <= map.maxPlayers
+  const status = !online ? blocker
+    : active ? room.phase === 'loading' ? 'The match is loading.' : 'Match in progress.'
+    : !seated && !isHost ? 'You are sitting out this round.'
+    : blocker && (isHost || !fits) ? blocker
+    : !seated ? 'Ready to launch. You will sit out this round.' + joining + shuffle
     : (isHost ? alone ? 'Ready to launch alone, without bots.' : 'Ready to launch.' : `Waiting for ${host?.name} to launch.`) + joining + shuffle
   const missing = fallback(catalog, map, room.modePreference)
   const lastMap = result && findMap(catalog, result.match)
-  const uneven = blocker ? '' : unevenTeams(room, game, map, selfId)
+  const uneven = blocker || active ? '' : unevenTeams(room, game, map, selfId)
   return (
     <>
     <div class="scroll"><div class="page">
@@ -62,8 +69,10 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
               <p class="about">{map.description}</p>
               {caution && <p class="mistake">{caution}</p>}
               <div class="row actions">
-                {isHost && <Button icon="swap" disabled={!online} onClick={() => setPicking(turn => turn + 1)}>{catalog.games.length > 1 ? 'Change game or map' : 'Change map'}</Button>}
-                {isHost && askable(catalog).length > 0 && <Button kind="quiet" disabled={!online} onClick={() => { setTab('match'); setTimeout(showMode) }}>Change mode</Button>}
+                {isHost && !active && <Button icon="swap" disabled={!online} onClick={() => setPicking(turn => turn + 1)}>{catalog.games.length > 1 ? 'Change game or map' : 'Change map'}</Button>}
+                {isHost && !active && askable(catalog).length > 0 && <Button kind="quiet" disabled={!online} onClick={() => { setTab('match'); setTimeout(showMode) }}>Change mode</Button>}
+                {!active && <Button kind="quiet" disabled={!online || !seated && room.seats.length >= map.maxPlayers}
+                  onClick={() => lobby.send({ type: 'seat', seated: !seated })}>{seated ? 'Sit out' : 'Take a seat'}</Button>}
                 <GuideButton lobby={lobby} state={state} game={game} map={map} />
                 {!state.desktop && <PartyDownload lobby={lobby} state={state} game={game} map={map} />}
               </div>
@@ -73,18 +82,18 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
             <header>
               <div>
                 <h2>{result ? verdict(state, result) : 'Players'}</h2>
-                <span>{result ? lastMap && [lastMap.name, modeName(lastMap, result.match.modeId)].filter(Boolean).join(', ') : `${room.players.length} of ${map.maxPlayers}`}</span>
+                <span>{result ? lastMap && [lastMap.name, modeName(lastMap, result.match.modeId)].filter(Boolean).join(', ') : `${room.seats.length} of ${map.maxPlayers}`}</span>
               </div>
               {room.result && <Segments name="view" legend="Show" value={view} onChange={setView}
                 options={[{ value: 'result', label: 'Last round' }, { value: 'players', label: 'Players' }]} />}
             </header>
             {result ? <><Results state={state} result={result} />{state.offer === result.match.id && <p class="note">Open History to save future results on this computer.</p>}</>
-              : <Roster lobby={lobby} room={room} map={map} selfId={selfId} online={online} remote={state.internet?.guests} />}
+              : <Roster lobby={lobby} room={room} map={map} selfId={selfId} online={editable} remote={state.internet?.guests} />}
           </section>
         </div>
         <div class="side">
           {!state.guest && <Invite lobby={lobby} state={state} />}
-          <Setup lobby={lobby} state={state} room={room} map={map} isHost={isHost} online={online} tab={tab} setTab={setTab} />
+          <Setup lobby={lobby} state={state} room={room} map={map} isHost={isHost} online={editable} tab={tab} setTab={setTab} />
         </div>
       </div>
     </div></div>
@@ -106,7 +115,10 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
         <div class="row">
           {!state.guest && <Button kind="quiet" icon="party" class="to-invite" onClick={showInvite}>Invite</Button>}
           <Confirm kind="quiet" icon="leave" ask="Leave the party?" onConfirm={lobby.leave}>Leave</Confirm>
-          {isHost && (
+          {isHost && active && (
+            <Confirm kind="quiet" icon="stop" ask="End for everyone?" disabled={!online} onConfirm={() => lobby.send({ type: 'return' })}>End match</Confirm>
+          )}
+          {isHost && !active && (
             <Button kind="primary" icon="play" disabled={!!blocker} onClick={lobby.launch}>
               {sameSetup(room) ? 'Rematch' : 'Launch'}
             </Button>
@@ -147,25 +159,31 @@ function rows(seated: number[], open: number): number[] {
 }
 
 function Roster({ lobby, room, map, selfId, online, remote }: RosterProps) {
-  const own = room.players.find(player => player.id === selfId)?.team
+  const players = seatedPlayers(room)
+  const waiting = room.players.filter(player => !room.seats.includes(player.id))
+  const own = players.find(player => player.id === selfId)
   // Open seats keep their rows, so a friend who joins never moves a control. Large maps show eight.
-  const seats = Math.max(room.players.length, Math.min(map.maxPlayers, 8))
+  const seats = Math.max(players.length, Math.min(map.maxPlayers, 8))
   const row = (player: Player | undefined, index: number) =>
     <Seat key={player?.id ?? index} player={player} lobby={lobby} room={room} selfId={selfId} online={online} remote={remote} />
   const fill = (seated: Player[], length: number) =>
     Array.from({ length }, (_, index) => row(seated[index], index))
+  const bench = waiting.length > 0 && <div class="sides"><div>
+    <h3>Sitting out</h3>
+    <ul>{waiting.map(row)}</ul>
+  </div></div>
   // Nobody chooses a side that is drawn at launch.
-  if (!map.teams.length || teamsAreDrawn(room, map)) return <ul class="sides">{fill(room.players, seats)}</ul>
+  if (!map.teams.length || teamsAreDrawn(room, map)) return <><ul class="sides">{fill(players, seats)}</ul>{bench}</>
 
-  const sides = map.teams.map(team => room.players.filter(player => player.team === team.id))
-  const lengths = rows(sides.map(side => side.length), seats - room.players.length)
-  return (
+  const sides = map.teams.map(team => players.filter(player => player.team === team.id))
+  const lengths = rows(sides.map(side => side.length), seats - players.length)
+  return (<>
     <div class="sides">
       {map.teams.map((team: Team, index) => (
         <div key={team.id}>
           <h3>
             <i class="swatch" style={{ background: team.color }} /><span>{team.name}</span>
-            {own !== team.id && online && (
+            {own && own.team !== team.id && online && (
               <button type="button" class="reset" aria-label={`Join ${team.name}`}
                 onClick={() => lobby.send({ type: 'team', team: team.id })}>Join</button>
             )}
@@ -174,7 +192,8 @@ function Roster({ lobby, room, map, selfId, online, remote }: RosterProps) {
         </div>
       ))}
     </div>
-  )
+    {bench}
+  </>)
 }
 
 function Seat({ player, lobby, room, selfId, online, remote }: Omit<RosterProps, 'map'> & { player?: Player }) {

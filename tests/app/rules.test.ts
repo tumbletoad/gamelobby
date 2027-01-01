@@ -11,18 +11,30 @@ const humans: GameMap = { ...sluice, teamBalance: { target: 'equal' } }
 const four: GameMap = { ...sluice, teams: ['Amber', 'Teal', 'Violet', 'Stone'].map(name => ({ id: name.toLowerCase(), name, color: '#fff' })) }
 const three: GameMap = { ...four, teams: four.teams.slice(0, 3) }
 
+test('waiting members do not change the bot estimate or team balance', () => {
+  const players = Array.from({ length: 9 }, (_, i) => ({
+    id: 'p' + i, team: i < 8 ? sluice.teams[i % 2]!.id : null, name: 'Player', settings: {}
+  }))
+  const room = { players, seats: players.slice(0, 8).map(p => p.id), hostId: 'p0', gameSettings: { bots: 8 } } as unknown as Room
+  for (const teamPolicy of [undefined, 'shuffle'] as const) {
+    room.teamPolicy = teamPolicy
+    assert.deepEqual(company(room, game, sluice), { bots: 0, alone: false })
+    assert.equal(unevenTeams(room, game, humans, 'p0'), '')
+  }
+})
+
 /** Sizes gives the players of each team. The first player is the host. */
 function say(sizes: number[], { bots = 0 as number | boolean, map = sluice, of = game, self = 0, teamPolicy = undefined as Room['teamPolicy'] } = {}): string {
   const players = sizes.flatMap((size, index) => Array(size).fill(map.teams[index]?.id ?? null))
     .map((team, index) => ({ id: 'p' + index, name: 'Player', team, settings: {} }))
-  return unevenTeams({ players, hostId: 'p0', teamPolicy, gameSettings: { bots } } as unknown as Room, of, map, 'p' + self)
+  return unevenTeams({ players, seats: players.map(p => p.id), hostId: 'p0', teamPolicy, gameSettings: { bots } } as unknown as Room, of, map, 'p' + self)
 }
 
 /** Bots that join, and whether the host stands alone. Without teams, sizes holds everyone. */
 function join(sizes: number[], bots: number | boolean, map: GameMap = sluice, of = game) {
   const players = sizes.flatMap((size, index) => Array(size).fill(map.teams[index]?.id ?? null))
     .map((team, index) => ({ id: 'p' + index, name: 'Player', team, settings: {} }))
-  const { bots: joining, alone } = company({ players, hostId: 'p0', gameSettings: { bots } } as unknown as Room, of, map)
+  const { bots: joining, alone } = company({ players, seats: players.map(p => p.id), hostId: 'p0', gameSettings: { bots } } as unknown as Room, of, map)
   return alone ? 'alone' : joining
 }
 

@@ -197,8 +197,11 @@ export function selectionKey(room: Pick<Room, 'gameId' | 'mapId' | 'modeId' | 't
                              command: Extract<Command, { type: 'setting' | 'team' | 'seat' | 'launch' }>): string {
   if (command.type === 'setting' && command.scope !== 'map') return room.gameId ?? ''
   const map = [room.gameId, room.mapId, room.modeId].join('/')
-  return command.type === 'launch' || command.type === 'seat'
-    ? [map, room.teamPolicy ?? 'default', ...room.seats].join('/') : map
+  if (command.type !== 'launch' && command.type !== 'seat') return map
+  // Two players can take different open seats on the same turn. Only a
+  // launch depends on exactly who the organizer saw in the match.
+  const rules = [map, room.teamPolicy ?? 'default']
+  return (command.type === 'launch' ? rules.concat(room.seats) : rules).join('/')
 }
 
 export function launchBlocker(room: Room, map: MapDefinition): string {

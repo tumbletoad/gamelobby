@@ -1,5 +1,5 @@
 import { accepts, preferredMode, resolveMode, type Catalog, type ComputerPlayer, type Game, type InputMethod, type Player, type Selection, type Setting, type Stat } from '../sdk/index'
-import type { LoadingReport, Room } from '../shared/protocol'
+import { seatedPlayers, type LoadingReport, type Room } from '../shared/protocol'
 import type { LoadFailure } from './frame'
 
 export { launchBlocker } from '../shared/protocol'
@@ -164,23 +164,24 @@ function filled(sizes: number[], { rule, minimum }: ReturnType<typeof filling>, 
 }
 const sum = (sizes: number[]) => sizes.reduce((total, size) => total + size, 0)
 const level = (count: number, teams: number) => Array.from({ length: teams }, (_, index) => Math.floor((count + index) / teams))
-const teamSizes = (room: Room, map: GameMap) => teamsAreDrawn(room, map) ? level(room.players.length, map.teams.length)
-  : map.teams.map(team => room.players.filter(player => player.team === team.id).length)
+const teamSizes = (room: Room, map: GameMap, players: Player[]) => teamsAreDrawn(room, map) ? level(players.length, map.teams.length)
+  : map.teams.map(team => players.filter(player => player.team === team.id).length)
 
 /** What the host can expect on launching. Bots are named only when the game says how many join. */
 export function company(room: Room, game: Game, map: GameMap): { bots: number; alone: boolean } {
-  const { players } = room, fill = filling(room, game, map)
-  const bots = sum(filled(map.teams.length ? teamSizes(room, map) : [players.length], fill, map.maxPlayers)) - players.length
+  const players = seatedPlayers(room), fill = filling(room, game, map)
+  const bots = sum(filled(map.teams.length ? teamSizes(room, map, players) : [players.length], fill, map.maxPlayers)) - players.length
   return { bots, alone: !!fill.rule && !bots && players.length === 1 }
 }
 
 /** A caution when a map that asks for equal teams would start without them, and one way to fix it. It never stops a launch.
  *  Players who move come first. Only the host can change the rule that fills the teams. */
 export function unevenTeams(room: Room, game: Game, map: GameMap, selfId: string): string {
-  const { players, hostId } = room
+  const { hostId } = room
+  const players = seatedPlayers(room)
   const { teams, teamBalance, maxPlayers } = map
   if (teamBalance?.target !== 'equal' || teams.length < 2) return ''
-  const sizes = teamSizes(room, map), fill = filling(room, game, map)
+  const sizes = teamSizes(room, map, players), fill = filling(room, game, map)
   const { rule, minimum } = fill
   // Without company it is practice, not a match with uneven teams.
   if (!minimum && players.length < 2) return ''

@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { setImmediate as turn } from 'node:timers/promises'
 import type { Browser, BrowserContext, BrowserContextOptions, Locator, Page, WebSocketRoute } from 'playwright-core'
 import { WebSocket } from 'ws'
+import { partyLimit } from '../../shared/protocol.ts'
 import { stage } from '../../scripts/stage'
 import { definition, makeFixture } from '../packages/fixture'
 import { checkWebKitPointer } from '../play/pointer.ts'
@@ -744,7 +745,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
           const named = page.locator('.stage .facts span').first()
           assert.ok(await inView(named) && await fits(named), `the mode is whole at ${size.width} x ${size.height}`)
         }
-        for (const action of [change, choose, ahead]) {
+        for (const action of [change, choose, button(host, 'Sit out'), ahead]) {
           assert.ok(await inView(action) && await fits(action), `${await action.textContent()} is whole at ${size.width} x ${size.height}`)
         }
       }
@@ -941,7 +942,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         return story
       }
       /** Everything Tab stops at, in the order of the page. What names itself by an id is a setting. */
-      const stops = ['Games', 'Party2', 'History', 'Settings', 'Change game or map', 'Change mode', 'Download now', 'Remove River', 'Invite link', 'Copy link',
+      const stops = ['Games', 'Party2', 'History', 'Settings', 'Change game or map', 'Change mode', 'Sit out', 'Download now', 'Remove River', 'Invite link', 'Copy link',
         'Match', 'party-mode', 'party-teams', 'map-goal', 'game-practice', 'game-pace', 'Invite', 'Leave', 'Launch']
       const forward = tabKey, backward = tabKey.replace('Tab', 'Shift+Tab')
       /** One press further. Whatever has the keyboard then is in view, and is named. The body has no name. */
@@ -2485,15 +2486,15 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await finish()
     const { revision } = await (await fetch(new URL('catalog.json', base))).json() as { revision: string }
     proceed()
-    const others = await Promise.all(Array.from({ length: 6 }, async (_, i) => {
+    const others = await Promise.all(Array.from({ length: partyLimit - 2 }, async (_, i) => {
       const socket = new WebSocket(base.replace('http', 'ws') + 'ws?revision=' + revision)
       await once(socket, 'open')
       socket.send(JSON.stringify({ type: 'join', name: 'Other ' + i, code: link.slice(-8) }))
       return socket
     }))
-    await row('Other 5').waitFor()
+    await row('Other ' + (partyLimit - 3)).waitFor()
     await button(app, 'History').click()
-    await host.waitForFunction(() => document.querySelectorAll('.board .name').length === 8)
+    await host.waitForFunction(limit => document.querySelectorAll('.board .name').length === limit, partyLimit)
     await release()
     await app.getByRole('alert').filter({ hasText: 'This party is full.' }).waitFor()
     assert.equal(await app.getByLabel('Join a friend').inputValue(), elsewhere)
@@ -2581,8 +2582,24 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       assert.deepEqual(await host.locator('.map .mistake').allTextContents(), ['Too small for your party'])
       await button(map('Pair'), 'Choose Pair').click()
       await on('Pair')
-      await host.getByText('Pair holds up to 2 players.').waitFor()
-      assert.equal(await button(host, 'Launch').isDisabled(), true)
+      await host.getByText('2 of 2').waitFor()
+      await heading(host, 'Sitting out').locator('..').getByText('Kai').waitFor()
+      assert.equal(await button(host, 'Launch').isEnabled(), true)
+      assert.equal(await button(guests[1]!, 'Take a seat').isDisabled(), true)
+      // The organizer can give up a place, run the round and bring everyone back.
+      await button(host, 'Sit out').click()
+      await button(guests[1]!, 'Take a seat').click()
+      await heading(host, 'Sitting out').locator('..').getByText('Pim').waitFor()
+      await button(host, 'Launch').click()
+      await Promise.all(guests.map(playing))
+      await host.getByText('Match in progress.').waitFor()
+      assert.equal(await host.locator('iframe').count(), 0)
+      await button(host, 'End match').click()
+      await button(host, 'End for everyone?').click()
+      await on('Pair')
+      await button(guests[1]!, 'Sit out').click()
+      await button(host, 'Take a seat').click()
+      await heading(host, 'Sitting out').locator('..').getByText('Kai').waitFor()
       // The guests cannot choose, so nothing there looks like their mistake.
       await maps(guests[0])
       await guests[0]!.locator('.map', { hasText: 'Pair' }).waitFor()
@@ -2590,6 +2607,9 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await guests[0]!.locator('.rail .party').click()
       await choose('Trio')
       await on('Circle')
+      // Kai explicitly sat out of Pair. The new map makes another seat available.
+      await button(guests[1]!, 'Take a seat').click()
+      await host.getByText('3 of 3').waitFor()
 
       // A map for four, chosen ahead of a fourth friend, stays with its settings.
       await maps()

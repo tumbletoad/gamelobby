@@ -806,7 +806,7 @@ export class Lobby {
     if (this.frame && this.frame.matchId !== match?.id) this.closeGame()
     // The host who launched wants to play. A launch that was refused or never arrived says nothing.
     if (match?.hostId === selfId && this.launching !== 'no' && this.state.paused) this.allow()
-    if (match || this.launching === 'unsettled') this.launching = 'no'
+    if (room.match || this.launching === 'unsettled') this.launching = 'no'
     const held = !!match && !this.frame && !!this.state.paused
     if (held !== this.state.held) this.set({ held })
     if (match && !this.frame && !held) {

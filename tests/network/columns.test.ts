@@ -5,7 +5,7 @@ import { WebSocket } from 'ws'
 import { test, type TestContext } from 'node:test'
 import { defaults, statColumns, type Catalog, type Game, type Match, type Setting } from '../../sdk/catalog.ts'
 import { validateGame } from '../../scripts/manifest.ts'
-import { Host } from '../../server/room/host.ts'
+import { Host, type Dispatch } from '../../server/room/host.ts'
 import type { ReportToHost } from '../../server/room/simulation.ts'
 import { budget } from '../../relay/operator-limits.ts'
 import { Party, type Member, type Peer } from '../../server/room/party.ts'
@@ -245,6 +245,15 @@ function restore(t: TestContext, game: Game, options: {
   advance(500)
   assert(count > 1)
   assert.deepEqual(readNotice(shelf, observed), { type: 'state', selfId: hostId, room: party.room })
+  const beforeSeats = count
+  const last = players.at(-1)!
+  for (let i = 0; i < 36; i++) {
+    assert.equal(party.act(last.id, { type: 'seat', seated: i % 2 === 1 }), undefined)
+    assert.equal(party.room.seats.includes(last.id), i % 2 === 1)
+  }
+  advance(500)
+  assert(count - beforeSeats <= 2, 'sitting out follows the same pacing as taking a seat')
+  assert.deepEqual(readNotice(shelf, observed), { type: 'state', selfId: hostId, room: party.room })
   // Launch commits the last edit immediately, before the next update is due.
   const key = game.playerSettings[0].id
   for (const value of [choice, options.west]) party.act(hostId, { type: 'setting', scope: 'player', id: key, value })
@@ -296,6 +305,32 @@ test('a guest stays in the room while forty players lose and regain a route', t 
   }
   advance(500)
   assert.deepEqual(readNotice(catalog, observed), { type: 'state', selfId: members[1].id, room: party.room })
+})
+
+test('a waiting organizer leaving during worker startup retires their timer before play', t => {
+  const game = course('route', 'choice', 'w', 0)
+  const shelf: Catalog = { ...catalog, games: [game] }
+  const host = new Host(() => ({ tickRate: 60, tick() {}, input() {} }), shelf.games)
+  const requests: string[] = []
+  const dispatch: Dispatch = message => requests.push(message.type)
+  let report!: ReportToHost
+  t.mock.method(host, 'open', (_: Match, notify: ReportToHost) => { report = notify; return dispatch })
+  const a = randomUUID(), b = randomUUID()
+  const party = new Party('ABCDEFGH', a, shelf, { game, map: game.maps[0] }, host)
+  t.after(() => party.dispose())
+  const peer: Peer = { rtt: null, write() {}, close() {} }
+  const organizer = { id: a, peer, forget() {} }
+  party.add(organizer, 'Leader')
+  party.add({ id: b, peer, forget() {} }, 'Pilot')
+  assert.equal(party.act(a, { type: 'seat', seated: false }), undefined)
+  assert.equal(party.act(a, { type: 'launch' }), undefined)
+  assert.equal(party.act(b, { type: 'ready', matchId: party.room.match!.id }), undefined)
+  assert.equal(party.room.phase, 'loading')
+  party.remove(organizer)
+  assert.equal(party.room.hostId, b)
+  assert.deepEqual(requests, ['handoff'])
+  report({ type: 'online' })
+  assert.deepEqual(requests, ['handoff', 'start'])
 })
 
 test('a changing roster publishes a new base before more readiness or score indices', t => {

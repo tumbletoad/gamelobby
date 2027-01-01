@@ -265,7 +265,8 @@ export class Party {
       // When a non-playing organizer leaves, keep the captain everyone is already loading.
       room.hostId = phase === 'loading' && !seated ? room.match!.hostId
         : room.players.find(p => this.members.get(p.id)?.peer)?.id ?? room.players[0].id
-      if (room.phase === 'playing') this.dispatch?.({ type: 'handoff' })
+      // The worker can already have the organizer's timer while it starts.
+      this.dispatch?.({ type: 'handoff' })
     }
     if (seated && room.phase === 'loading') {
       this.reset('A player left during loading. Start again when everyone is here.')
@@ -537,7 +538,8 @@ export class Party {
           if (!seated) return
           room.seats = room.seats.filter(p => p !== target.id)
           target.team = null
-          break
+          this.publishChanges()
+          return
         }
         if (!seated && command.type === 'team') return error('Take a seat first.')
         if (!seated && room.seats.length >= map.maxPlayers) return error('This map has no open seats.')

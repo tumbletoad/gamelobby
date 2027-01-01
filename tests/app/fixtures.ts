@@ -117,6 +117,12 @@ const inParty = (value: Room, patch: Partial<State> = {}): State => ({
 })
 const desktop = {} as State['desktop']
 const team = room(4)
+const waiting = room(6, 'sluice', {
+  seats: team.seats, players: [...team.players, ...people(6, false).slice(4)]
+})
+const organizer = room(5, 'sluice', {
+  seats: ['p1', 'p2', 'p3', 'p4'], players: [...people(1, false), ...people(5).slice(1)]
+})
 const browserHost: Partial<State> = { inviteUrl: 'http://192.168.1.20:4200/#join=QK7MX2RD' }
 const minutes = (n: number) => Date.now() + n * 60_000
 /** The longest name of one part a host may have. */
@@ -299,9 +305,12 @@ export const states: Record<string, State> = {
   'internet-on': inParty(team, { ...hosting, internet: { ...internet, state: 'on', links: [minutes(9)], until: minutes(110), guests: ['p1'] } }),
   'internet-ending': inParty(team, { ...hosting, internet: { ...internet, state: 'on', links: [minutes(4), minutes(9)], until: minutes(12), guests: ['p1', 'p2'] } }),
   'party-uneven': inParty(odd, { desktop, hosting: true, sharing: { on: true, addresses: ['192.168.1.20'], port: 4200, error: null } }),
-  'party-uneven-guest': inParty({ ...odd, players: odd.players.slice(0, 6).map((player, n) => ({ ...player, team: n < 4 ? 'ebb' : 'flood' })) }, { selfId: 'p1' }),
+  'party-uneven-guest': inParty({ ...odd, seats: odd.seats.slice(0, 6), players: odd.players.slice(0, 6).map((player, n) => ({ ...player, team: n < 4 ? 'ebb' : 'flood' })) }, { selfId: 'p1' }),
   'party-uneven-problem': inParty(odd, { problem: 'That map is not available any more. Choose another one.' }),
   'party-full': inParty(room(8, 'sluice', { disconnected: ['p4'], note: 'Kit left. The round was interrupted.' })),
+  'party-waiting': inParty(waiting, { selfId: 'p5' }),
+  'party-organizer': inParty({ ...organizer, phase: 'playing', startedAt: Date.now(),
+    match: matchOf({ ...organizer, hostId: 'p1', players: organizer.players.slice(1) }), ready: organizer.seats }, hosting),
   'party-guest': inParty(team, { selfId: 'p1' }),
   'party-few-seats': inParty(room(2, 'heliostat', { mapId: 'cabin', gameSettings: { ...defaults(game.settings), bots: 8 } }), { catalog: { ...catalog, games: [{ ...game, maps: [...game.maps, { ...game.maps[1]!, id: 'cabin', name: 'Cabin', maxPlayers: 6 }] }] } }),
   'party-one-bot': inParty(room(5, 'heliostat', { hostId: 'p4' })),
