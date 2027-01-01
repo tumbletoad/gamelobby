@@ -77,7 +77,14 @@ function legacy(index: { games?: unknown; legacy?: unknown } | undefined) {
     /^[a-z][a-z0-9-]{0,47}$/.test(game) && Array.isArray(files) &&
     files.every(hash => typeof hash === 'string' && /^[a-zA-Z0-9+/]{64}$/.test(hash))))
   const migrate = new Set<string>(Array.isArray(index?.legacy) ? index.legacy : Object.keys(games))
-  return { games, migrate }
+  // Only unresolved legacy games need the entire file list protected.
+  // For migrated games the selected groups determine ownership.
+  function protectLegacy(candidates: Set<string>) {
+    for (const id of migrate) {
+      if (Object.hasOwn(games, id)) for (const digest of games[id]) candidates.delete(digest)
+    }
+  }
+  return { games, migrate, protectLegacy }
 }
 
 // Different hosts can take turns at the same address. Only replace what we
@@ -108,7 +115,7 @@ export async function removeObsolete() {
     keys.onsuccess = () => {
       if (read.result?.digest !== seen?.digest ||
           (read.result?.pending !== seen?.pending && stale(read.result))) return
-      const { games, migrate } = legacy(read.result)
+      const { games, migrate, protectLegacy } = legacy(read.result)
       const owned = installs(selections.result)
       const obsolete = new Set(Object.values(games).flat())
       const held = sizesOf(keys.result)
@@ -129,7 +136,7 @@ export async function removeObsolete() {
         }
         games[game] = digests(groups)
       }
-      for (const list of Object.values(games)) for (const hash of list) obsolete.delete(hash)
+      protectLegacy(obsolete)
       files.put({ digest: fileIndexDigest, games, legacy: [...migrate] }, indexKey)
       files.put(owned, ownerKey)
       removed = unreferenced([...obsolete], owned, fallback)
@@ -338,7 +345,7 @@ export async function removePackage(game: string, map?: string) {
       keys.onsuccess = () => {
         const owned = installs(read.result)
         const diskFiles = remove(owned)
-        const { games, migrate } = legacy(index.result)
+        const { games, migrate, protectLegacy } = legacy(index.result)
         const pending = migrate.has(game) && Object.hasOwn(games, game)
         // The release index may still be offline. A legacy list identifies
         // a whole game, but cannot distinguish a map from its shared core.
@@ -349,9 +356,7 @@ export async function removePackage(game: string, map?: string) {
           delete games[game]
         }
         drop = unreferenced([...memoryFiles, ...diskFiles, ...prior], next, owned)
-        for (const id of migrate) {
-          if (Object.hasOwn(games, id)) for (const digest of games[id]) drop.delete(digest)
-        }
+        protectLegacy(drop)
         const deleted = keys.result.filter(key => typeof key === 'string' ? matches(key) :
           Array.isArray(key) && typeof key[0] === 'string' && drop.has(key[0]))
         needsWrite = pending || diskFiles.length > 0 || deleted.length > 0

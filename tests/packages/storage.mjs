@@ -94,14 +94,22 @@ export async function cacheInventory(browser, base) {
   const save = (page, game, map) => page.evaluate(([game, map]) =>
     packages.saveCore(game, new AbortController().signal, undefined, map), [game, map])
   const total = page => page.evaluate(async () => (await packages.packageStorage()).bytes)
-  async function version(text) {
+  async function version(text, shared = false) {
     const groups = { '': [[digest('core'), 4]], relay: [[digest(text), text.length]] }
+    if (shared) {
+      groups.relay.push([digest('art'), 3])
+      groups.bank = [[digest('bank'), 4], [digest('art'), 3]]
+    }
     const page = await release({ signal: groups })
-    const file = ([digest, bytes]) => ({ path: '', digest, bytes })
-    await page.route(base + 'play/signal/relay/package.json', route => route.fulfill({
-      json: { core: groups[''].map(file), map: groups.relay.map(file) }
-    }))
-    for (const body of ['core', text]) {
+    const file = ([digest, bytes], index) => ({ path: index ? 'art' : '', digest, bytes })
+    const headers = { 'GameLobby-Files': digest(JSON.stringify({ signal: groups })) }
+    await page.route(base + 'cores.json', route => route.fulfill({ headers, json: { signal: groups[''].map(file) } }))
+    for (const map of Object.keys(groups).filter(Boolean)) {
+      await page.route(base + 'play/signal/' + map + '/package.json', route => route.fulfill({
+        headers, json: { core: groups[''].map(file), map: groups[map].map(file) }
+      }))
+    }
+    for (const body of ['core', text, 'bank', 'art']) {
       await page.route(new URL(fileURL(digest(body)), base).href, route => route.fulfill({ body }))
     }
     return page
@@ -109,6 +117,50 @@ export async function cacheInventory(browser, base) {
   const missing = page => page.evaluate(async () =>
     (await packages.packageStorage({ gameId: 'signal', mapId: 'relay' })).remaining)
   try {
+    // Relay drops its art. Bank can keep it only if the player saved Bank too.
+    for (const saved of [false, true]) {
+      const old = await version('relay', true)
+      await save(old, 'signal', 'relay')
+      if (saved) await save(old, 'signal', 'bank')
+      const next = await release({ signal: {
+        '': [[digest('core'), 4]], relay: [[digest('relay'), 5]], bank: [[digest('bank'), 4], [digest('art'), 3]]
+      } })
+      const { signal } = await list(next)
+      assert.deepEqual(signal.maps, saved ? ['relay', 'bank'] : ['relay'])
+      assert.equal(signal.bytes, saved ? 16 : 9)
+      assert.equal(await total(next), signal.bytes, 'an unsaved map cannot retain superseded files')
+      await next.evaluate(() => packages.removePackage('signal'))
+      assert.equal(await total(next), 0)
+      await next.evaluate(() => packages.clearPackageCache())
+      await old.close()
+      await next.close()
+    }
+    // Keep the page, then let its descriptor requests reach the other build.
+    for (const map of ['relay', undefined]) {
+      const page = await version('before')
+      await save(page, 'signal', 'relay')
+      const original = await list(page)
+      await page.unroute(base + 'play/signal/relay/package.json')
+      await page.unroute(base + 'cores.json')
+      await page.unroute(base + 'files.json')
+      requests.length = 0
+      await assert.rejects(save(page, 'signal', map), /Game files changed/)
+      assert.deepEqual(requests, [map ? '/play/signal/relay/package.json' : '/cores.json'])
+      if (map) {
+        await page.route(base + 'play/signal/relay/package.json', async route => {
+          const response = await route.fetch()
+          await route.fulfill({ json: await response.json() }) // An older host sends no release header.
+        })
+        await assert.rejects(page.evaluate(() =>
+          packages.download({ gameId: 'signal', mapId: 'relay' }, new AbortController().signal)), /Game files changed/)
+      }
+      assert.deepEqual(await list(page), original)
+      assert.equal(await total(page), 10)
+      await page.evaluate(() => packages.removePackage('signal'))
+      assert.equal(await total(page), 0, 'a host restart cannot strand the previous selection')
+      await page.evaluate(() => packages.clearPackageCache())
+      await page.close()
+    }
     for (const delayed of ['descriptor', 'asset', 'rollback', 'index unavailable']) {
       const old = await version('before')
       const next = await version('now')
@@ -205,6 +257,7 @@ export async function cacheInventory(browser, base) {
     await racing.evaluate(() => packages.clearPackageCache())
     await racing.close()
     const first = await tab()
+    await save(first, 'signal')
     await first.evaluate(async () => {
       await packages.download({ gameId: 'signal', mapId: 'relay' }, new AbortController().signal)
     })

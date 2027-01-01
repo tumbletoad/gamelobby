@@ -388,6 +388,9 @@ async function upgrade(signal, orbit) {
   assert.equal(await round(false), 'relay')
   const onlyOrbit = (await packages('orbit')).core[1].digest
   assert.deepEqual(visited.splice(0), [fileURL(onlyOrbit)], 'only the other game’s unique file should transfer')
+  await changeMap(1)
+  assert.equal(await round(false), 'double')
+  assert.deepEqual(visited.splice(0), [], 'Orbit can save Double using the files already held for Signal')
   await waitForFile(original.core[1].digest, true)
 
   const finish = await beginGameBuild(signal.root)

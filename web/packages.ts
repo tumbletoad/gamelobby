@@ -2,6 +2,7 @@ import type { Assets } from '../sdk/connect'
 import { packageLimit } from '../sdk/catalog'
 import { loadingLimitMs } from '../shared/protocol'
 import { fileURL, playURL, type LaunchFiles, type Resource } from '../shared/package'
+import { fileIndexDigest } from './release'
 import { beginWrite, claim, clearPackageCache as clearFiles, inventory, packageInventory as list,
   remember, removeObsolete, removePackage as remove, saved, type CacheWrite } from './storage'
 
@@ -263,11 +264,18 @@ function replaceSave(gameId: string, signal: AbortSignal) {
   return { core, release: () => hold.abort() }
 }
 
+function checkRelease(response: Response) {
+  if (fileIndexDigest && response.headers.get('GameLobby-Files') !== fileIndexDigest) {
+    throw new VerificationError('Game files changed. Reload the lobby.')
+  }
+}
+
 async function launchFiles({ gameId, mapId }: Selection, signal: AbortSignal) {
   const route = playURL(gameId, mapId)
   const files: LaunchFiles = await retryDrop(signal, async () => {
     const descriptor = await fetch(route + 'package.json', { ...request, signal, cache: 'no-store' })
     if (!descriptor.ok) throw new Error('Game package not found')
+    checkRelease(descriptor)
     try { return await descriptor.json() }
     catch (error) {
       if (error instanceof SyntaxError) throw new VerificationError('Invalid file list')
@@ -341,6 +349,7 @@ async function prepare(selection: Selection, signal: AbortSignal, onProgress?: (
 async function coreFiles(signal: AbortSignal): Promise<Record<string, Resource[]>> {
   const response = await fetch('/cores.json', { ...request, signal, cache: 'no-store' })
   if (!response.ok) throw new Error('Game list unavailable')
+  checkRelease(response)
   const cores = await response.json()
   if (!cores || typeof cores !== 'object' || Array.isArray(cores)) throw new Error('Invalid game list')
   for (const files of Object.values(cores)) validate(files as Resource[])

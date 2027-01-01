@@ -50,6 +50,10 @@ function singleRange(range: string, size: number) {
 
 export async function serveSite(root: URL, names: readonly string[] = []) {
   const routes: Record<string, Route> = JSON.parse(await readFile(new URL('routes.json', root), 'utf8'))
+  // Site filenames encode the SHA-384 digest of the decoded bytes. Bind
+  // descriptors to the index served by this host, even after a restart.
+  const index = /^site\/([\w-]{64})(?:\.gz)?$/.exec(routes['/files.json']?.file)?.[1]
+    ?.replaceAll('-', '+').replaceAll('_', '/')
   return function serve(req: IncomingMessage, res: ServerResponse) {
     if (!allowedHost(req.headers.host, names)) {
       res.writeHead(421, { 'Cache-Control': 'no-store' }).end()
@@ -74,6 +78,7 @@ export async function serveSite(root: URL, names: readonly string[] = []) {
     res.writeHead(range ? 206 : 200, {
       'Content-Type': asset.type.startsWith('text/') ? asset.type + '; charset=utf-8' : asset.type,
       'Content-Length': range ? range.end - range.start + 1 : gzip ? asset.stored : asset.bytes,
+      ...(index && (path === '/cores.json' || path.endsWith('/package.json')) && { 'GameLobby-Files': index }),
       ...(seekable && { 'Accept-Ranges': 'bytes' }),
       ...(range && { 'Content-Range': `bytes ${range.start}-${range.end}/${asset.bytes}` }),
       'X-Content-Type-Options': 'nosniff',
