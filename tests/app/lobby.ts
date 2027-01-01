@@ -581,6 +581,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     try {
       const host = await create('Morgan', 'Dash'), guest = await invite(host, 'River'), third = await invite(host, 'Kit')
       const both = [host, guest], everyone = [host, guest, third]
+      // After scrolling, Safari lays its scroll bar over the edge of the page for a while, and then finds the page itself in front of what is whole there.
+      if (engine === 'webkit') for (const page of everyone) await page.addStyleTag({ content: '.scroll { scrollbar-width: none }' })
       const asked = everyone.map(page => {
         const files: string[] = []
         page.on('request', request => { if (new URL(request.url()).pathname.startsWith('/files/')) files.push(request.url()) })
@@ -715,9 +717,34 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         for (const name of ['River', 'Kit']) await team(page, far!).getByText(name).waitFor()
       }
 
+      // On a phone the teams come right after the mode, also with the keyboard. The choice, what comes of it and what a friend reads all show whole.
+      const phones = [host, third]
+      for (const page of phones) await page.setViewportSize({ width: 390, height: 844 })
+      await mode.press(tabKey)
+      await host.locator('#party-teams:focus').waitFor()
+      // Safari scrolls only after the key.
+      if (engine === 'webkit') await host.waitForTimeout(100)
+      assert.ok(await inView(teams), 'the teams are in view at 390 x 844')
+      const spare = await teams.evaluate((node: HTMLSelectElement) => {
+        // As wide as its longest answer needs.
+        const free = node.cloneNode(true) as HTMLSelectElement
+        free.style.cssText = 'position: absolute; width: max-content; max-width: none'
+        node.after(free)
+        const spare = node.offsetWidth - free.offsetWidth
+        free.remove()
+        return spare
+      })
+      assert.ok(spare >= 0, `every answer about teams shows whole at 390 x 844, ${spare} px to spare`)
       // Teams that are drawn at launch have no sides before it, and everyone hears why.
       await teams.selectOption({ label: 'Shuffle each match' })
-      await host.getByText('Ready to launch. Teams are shuffled at launch.', { exact: true }).waitFor()
+      const drawn = host.getByText('Ready to launch. Teams are shuffled at launch.', { exact: true })
+      await drawn.waitFor()
+      assert.ok(await inView(teams) && await inView(drawn) && await fits(drawn), 'the teams and what comes of them are in view together at 390 x 844')
+      const answer = travels(third).getByText('Shuffle each match', { exact: true })
+      await answer.waitFor()
+      await answer.evaluate(node => node.scrollIntoView({ block: 'nearest' }))
+      assert.ok(await inView(answer) && await fits(answer), 'a friend reads how teams are made at 390 x 844')
+      for (const page of phones) await page.setViewportSize({ width: 1280, height: 800 })
       for (const page of [guest, third]) await page.getByText('Waiting for Morgan to launch. Teams are shuffled at launch.', { exact: true }).waitFor()
       for (const page of everyone) assert.equal(await page.locator('.sides h3').count(), 0)
       await button(host, 'Launch').click()
@@ -2089,6 +2116,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     assert.deepEqual(await list.locator('option').allTextContents(), ['Wi-Fi, 192.168.1.20', 'Ethernet, 10.0.0.5', 'wg0 (VPN or tunnel), 100.101.102.103'])
     await leads(home.address)
     // In a very low window the button for the link ends up at the edge of the page. The line around its focus still shows on all sides.
+    // Safari lays its scroll bar over that edge for a while.
+    if (engine === 'webkit') await page.addStyleTag({ content: '.content { scrollbar-width: none }' })
     const usual = page.viewportSize()!
     for (const width of [640, 520, 861]) {
       await page.setViewportSize({ width, height: 240 })
