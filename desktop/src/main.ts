@@ -45,6 +45,7 @@ function run() {
   const lobby = createLobby(join(import.meta.dirname, 'lobby/server.mjs'), ports, {
     // An open page reconnects by itself after a restart. It may be in a friend's party.
     started() {
+      lobby.post({ type: 'sharing-port', port: sharing.state().port })
       internet?.started()
       // Only a party this page made may use the timer.
       if (__TIMER__) lobby.post({ type: 'timer-setup', ...__TIMER__, localKey })
@@ -55,7 +56,10 @@ function run() {
       if (message.type === 'internet-state' || message.type === 'internet-link') internet?.received(message as FromHost)
     }
   })
-  const sharing = createSharing(shareHost, sharePort, lobby.port, state => page.send('sharing', state))
+  const sharing = createSharing(shareHost, sharePort, lobby.port, state => {
+    lobby.post({ type: 'sharing-port', port: state.port })
+    page.send('sharing', state)
+  })
   const internet = setup && createInternet(setup, {
     post: lobby.post, changed: state => page.send('internet', state), write: text => clipboard.writeText(text)
   })

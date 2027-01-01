@@ -216,7 +216,7 @@ function Invite({ lobby, state: { inviteUrl, hosting, sharing, network, internet
         <div class="setting">
           <div>
             <label for="invite-sharing">Open to your network</label>
-            <p>{sharing?.on ? 'Friends on the same network can join with this link.' : 'Turn this on to get a link for friends on the same network.'}</p>
+            <p>{sharing?.on ? 'Friends on your network can join with this link. Keep it on for their next match.' : 'Turn this on so friends on your network can join and load games.'}</p>
             {sharing?.error && <p class="mistake">{sharing.error}</p>}
           </div>
           <Switch id="invite-sharing" checked={!!sharing?.on} onChange={on => void lobby.share(on)} />

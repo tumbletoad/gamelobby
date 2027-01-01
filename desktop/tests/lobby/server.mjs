@@ -23,6 +23,7 @@ const tell = (state, rest) => process.parentPort.postMessage({ type: 'internet-s
   state: { state, error: null, links: [], until: null, guests: [], ...rest } })
 process.parentPort?.on('message', ({ data }) => {
   if (data.type === 'timer-setup') return void timers.push(data)
+  if (data.type === 'sharing-port') return
   heard.push(data)
   if (data.type === 'internet-open') data.code.startsWith('X') ? tell('off', { error: 'refused' }) : tell('on', { until: Date.now() + 7_200_000 })
   if (data.type === 'internet-close') tell('off')

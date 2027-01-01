@@ -34,8 +34,10 @@ export function createSharing(host: string, port: number, target: () => number, 
     }
     listener = server
     const bound = server.address()
+    // Even when the OS picked the port, existing pages need the same origin when sharing resumes.
+    if (bound && typeof bound === 'object') port = bound.port
     const live = () => update({ on: true, ...reach(host, lanNetworks(networkInterfaces())),
-      port: bound && typeof bound === 'object' ? bound.port : port, error: null })
+      port, error: null })
     // Networks come and go. Keep the invitation the page shows current.
     watch = setInterval(live, 5000)
     return live()

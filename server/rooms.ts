@@ -34,8 +34,10 @@ interface Seat {
 }
 
 export function attachRooms(server: Server, catalog: Catalog, source: AuthoritySource,
-    extraNames: readonly string[] = []): RoomHost & { setupTimer(data: unknown): boolean } {
+    extraNames: readonly string[] = []): RoomHost & { setupTimer(data: unknown): boolean; setupSharing(data: unknown): boolean } {
   const rooms = new Map<string, Party>()
+  // Only the desktop has a switchable listener in front of this server.
+  let sharedPort: number | null | undefined
   const sessions = new Map<string, Seat>()
   let timer: ReturnType<typeof timerSetup>
   const host = new Host(source, catalog.games, captain => {
@@ -64,7 +66,9 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
       ws.on('error', () => ws.terminate())
       const revision = new URLSearchParams(request.url?.split('?')[1]).get('revision')
       if (revision !== catalog.revision) return ws.close(4001, revisionChanged)
-      connect(ws, undefined, desktopMarker(request))
+      // The forwarder preserves the Host header. A browser needs this origin again on every launch.
+      const port = Number(/:(\d+)$/.exec(request.headers.host ?? '')?.[1] ?? 80)
+      connect(ws, undefined, desktopMarker(request), port === request.socket.localPort ? undefined : port)
     })
   })
   const refresh = setInterval(() => {
@@ -82,9 +86,10 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
     sockets.close()
   })
 
-  function connect(socket: WebSocket, scope?: Scope, marker?: string) {
+  function connect(socket: WebSocket, scope?: Scope, marker?: string, networkPort?: number) {
     const route = ++nextRoute
     const peer = link(socket)
+    if (networkPort !== undefined) peer.canLoad = () => sharedPort === undefined || sharedPort === networkPort
     // A recovering stream can deliver many seconds of valid input at once.
     // Limit game work separately from policing sustained connection floods.
     const allowAny = allowance(2 * inputRate, inputRate * reconnectWindow / 1000 + 128)
@@ -205,6 +210,12 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
   }
 
   return {
+    setupSharing(data) {
+      if (!record(data) || data.type !== 'sharing-port') return false
+      const port = data.port
+      if (port === null || typeof port === 'number' && Number.isInteger(port) && port > 0 && port <= 65535) sharedPort = port
+      return true
+    },
     setupTimer(data) {
       if (!record(data) || data.type !== 'timer-setup') return false
       timer ??= timerSetup(data)

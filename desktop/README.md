@@ -66,6 +66,8 @@ The list only changes the address in the link. It does not limit who can connect
 
 If a friend gets no answer, check that both are on the same network and not on a guest network that keeps devices apart. The link does not work across the internet.
 
+Turning sharing off lets connected players finish the match. Turn it back on before launching another match with those friends. Their browsers need to reach this computer again to load the game, even if they already have the map.
+
 ### Over the internet
 
 This is an experiment, and off for everyone without a relay: a small service that you or somebody you trust runs. Its operator gives you an address and a key. Put them in `internet.json` in the app's data folder and start the app again. On Windows that is `%APPDATA%\GameLobby`.

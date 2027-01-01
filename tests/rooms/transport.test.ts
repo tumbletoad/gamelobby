@@ -2,10 +2,11 @@ import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
 import { test } from 'node:test'
 import { WebSocket } from 'ws'
+import { createSharing } from '../../desktop/src/sharing.ts'
 import { allowedHost, link, roundTripEstimator } from '../../server/room/transport.ts'
 import { attachRooms } from '../../server/rooms.ts'
 import { controlLimit, inputLimit, matchHeader, packet, revisionChanged } from '../../shared/protocol.ts'
-import { lobby, play, service } from './support.ts'
+import { catalog, Client, lobby, play, service, state } from './support.ts'
 
 test('an isolated stall cannot inflate later shot latency, but a sustained path change is reflected', () => {
   const sample = roundTripEstimator()
@@ -27,6 +28,51 @@ test('the socket accepts same-host HTTP and HTTPS and rejects foreign and opaque
   await connect(`https://${host}`)
   for (const origin of ['null', 'https://other.invalid', 'http://127.0.0.1', `ftp://${host}`, `http://${host}/`]) {
     await assert.rejects(connect(origin))
+  }
+})
+
+test('a seated LAN guest keeps the socket but needs the listener back for the next launch', async t => {
+  const { leader, server, rooms, code, games } = await lobby(t, 1)
+  const address = server.address()
+  assert(address && typeof address === 'object')
+  server.on('request', (_, response) => response.end('frame'))
+  const sharing = createSharing('127.0.0.1', 0, () => address.port, ({ port }) => {
+    assert.ok(rooms.setupSharing({ type: 'sharing-port', port }))
+  })
+  const { port } = await sharing.set(true)
+  assert.ok(port)
+  const origin = 'http://127.0.0.1:' + port
+  const socket = new WebSocket('ws://127.0.0.1:' + port + '/ws?revision=' + encodeURIComponent(catalog.revision), { origin })
+  const guest = new Client(socket)
+  const clients = [leader, guest]
+  const frame = async () => (await fetch(origin + '/play/example/solo/', { headers: { Connection: 'close' } })).text()
+  try {
+    await once(socket, 'open')
+    guest.send({ type: 'join', name: 'Jo', code })
+    await state(clients, 'lobby')
+    assert.equal(await frame(), 'frame')
+    await sharing.set(false)
+    server.closeIdleConnections()
+    await assert.rejects(frame, /fetch failed/)
+    leader.send({ type: 'launch' })
+    const refusal = await leader.next()
+    assert(!(refusal instanceof Uint8Array) && refusal.type === 'error')
+    assert.match(refusal.message, /Open to your network/)
+    assert.equal(games.length, 0)
+    assert.deepEqual(await guest.drain(), [], 'the guest never entered loading')
+    assert.equal((await sharing.set(true)).port, port)
+    assert.equal(await frame(), 'frame')
+    await play(clients)
+    await sharing.set(false)
+    leader.send({ type: 'return' })
+    await state(clients, 'lobby')
+    await leader.rejected({ type: 'launch' })
+    guest.send({ type: 'leave' })
+    await leader.state('lobby')
+    await play([leader])
+  } finally {
+    socket.terminate()
+    await sharing.set(false)
   }
 })
 

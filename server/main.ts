@@ -41,7 +41,7 @@ server.listen(port, host, () => {
     // Ordinary Node hosts have no publisher and take no Internet configuration.
     const publisher = createPublisher(rooms, catalog.revision, event => parent.postMessage(event))
     parent.on('message', ({ data }) => {
-      if (!rooms.setupTimer(data)) publisher.receive(data)
+      if (!rooms.setupTimer(data) && !rooms.setupSharing(data)) publisher.receive(data)
     })
     server.once('close', () => publisher.close())
     parent.postMessage({ type: 'listening', port: address.port })

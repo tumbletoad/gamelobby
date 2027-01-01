@@ -59,6 +59,15 @@ try {
   await shot(host, 'party')
   await shot(guest, 'party-guest')
 
+  const sharing = host.getByRole('switch', { name: 'Open to your network' })
+  await sharing.uncheck()
+  await host.getByLabel('Invite link').waitFor({ state: 'detached' })
+  await button(host, 'Launch').click()
+  await host.getByRole('alert').filter({ hasText: 'Open to your network' }).waitFor()
+  await heading(guest, "Morgan's party").waitFor()
+  await sharing.check()
+  assert.equal(await host.getByLabel('Invite link').inputValue(), link)
+
   if (process.platform === 'win32') await apps[0].reveal()
   await button(host, 'Launch').click()
   await Promise.all([playing(host), playing(guest)])

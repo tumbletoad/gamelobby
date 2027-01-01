@@ -46,7 +46,7 @@ export function Preferences({ lobby, state }: { lobby: Lobby; state: State }) {
           <div class="setting">
             <div>
               <label for="sharing">Open to your network</label>
-              <p>Friends on the same network can join with a link. Turning this off stops new visitors. Anyone already here stays.</p>
+              <p>Friends on your network can join with a link. If you turn this off, they stay connected but need it back on for the next match.</p>
               {sharing?.error && <p class="mistake">{sharing.error}</p>}
             </div>
             <Switch id="sharing" checked={!!sharing?.on} onChange={on => void lobby.share(on)} />

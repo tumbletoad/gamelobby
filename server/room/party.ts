@@ -14,6 +14,8 @@ import type { Dispatch, Host } from './host'
 import type { Report } from './simulation'
 
 export interface Peer {
+  /** Existing sockets can outlive the listener serving the game files. */
+  canLoad?(): boolean
   write(message: Notice | LiveNotice | LoadingNotice | Uint8Array, serializedState?: string): void
   close(code: number): void
   rtt: number | null
@@ -518,6 +520,9 @@ export class Party {
       case 'launch': {
         const reason = launchBlocker(room, map)
         if (reason) return error(reason)
+        for (const { peer } of this.members.values()) {
+          if (peer?.canLoad?.() === false) return error('Turn on “Open to your network” on the hosting computer so friends can load the game.')
+        }
         this.launch()
         break
       }
