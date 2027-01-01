@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Player, Team } from '../../sdk/index'
-import type { Room, TeamPolicy } from '../../shared/protocol'
+import { selectedRoom, type Room, type SelectedRoom, type TeamPolicy } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
 import { fitSettings } from '../profile'
 import { askable, company, fallback, findGame, findMap, inputCaution, launchBlocker, modeName, partyFields, pausedAdvice, players as playerCount, seatCap, teamsAreDrawn, unevenTeams, type GameMap } from '../rules'
@@ -21,6 +21,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
   const [tab, setTab] = useState<Tab>('match')
   const { catalog, selfId, link, problem, paused } = state
   const ending = useEnding(state.internet)
+  if (!selectedRoom(room)) return <Notice text="Waiting for a game." mistake={false} />
   const game = findGame(catalog, room.gameId)
   const map = findMap(catalog, room)
   if (!game || !map) return <Notice text="This party plays something your version does not have. Reload GameLobby." />
@@ -281,7 +282,7 @@ const tabs = [{ value: 'match', label: 'Match' }, { value: 'you', label: 'You' }
 type Tab = (typeof tabs)[number]['value']
 
 function Setup({ lobby, state, room, map, isHost, online, tab, setTab }:
-  { lobby: Lobby; state: State; room: Room; map: GameMap; isHost: boolean; online: boolean; tab: Tab; setTab: (tab: Tab) => void }) {
+  { lobby: Lobby; state: State; room: SelectedRoom; map: GameMap; isHost: boolean; online: boolean; tab: Tab; setTab: (tab: Tab) => void }) {
   const game = findGame(state.catalog, room.gameId)!
   const { profile, selfId } = state
   const editable = isHost && online

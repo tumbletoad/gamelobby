@@ -62,7 +62,8 @@ export function trackSources(party: number) {
       const source = sources.get(key) ?? {
         open: 0, seen: performance.now(),
         connects: budget(16, 4 * each), requests: budget(100, 1000),
-        attempts: budget(8, 32 + 16 * party), bytes: budget(2 ** 20, 2 ** 25)
+        // One admission and one upgrade per guest, with spare attempts for reconnects.
+        attempts: budget(8, 32 + 2 * party), bytes: budget(2 ** 20, 2 ** 25)
       }
       if (sources.size < 4096) sources.set(key, source)
       if (!sources.has(key) || sockets.size >= 8 * each || source.open >= each || !source.connects()) {

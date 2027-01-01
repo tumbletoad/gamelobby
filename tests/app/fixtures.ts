@@ -1,6 +1,6 @@
 import type { Catalog, GuideSection, Match, Player, Setting, SharedKey } from '../../sdk/index'
 import { defaults } from '../../sdk/index'
-import type { Room } from '../../shared/protocol'
+import type { SelectedRoom as Room } from '../../shared/protocol'
 import type { Internet } from '../../desktop/bridge'
 import { otherBuild, type State } from '../../web/lobby'
 import { loadAdvice } from '../../web/rules'
@@ -97,7 +97,7 @@ function room(count: number, mapId = 'sluice', patch: Partial<Room> = {}): Room 
   const players = people(count, map.teams.length > 0)
   return {
     code: 'QK7MX2RD', hostId: 'p0', players, gameId: 'arena', mapId, gameSettings: defaults(game.settings), mapSettings: defaults(map.settings),
-    phase: 'lobby', match: null, ready: [], disconnected: [], ping: Object.fromEntries(players.map((player, i) => [player.id, i * 9 + 1])),
+    phase: 'lobby', seats: players.map(p => p.id), match: null, ready: [], disconnected: [], ping: Object.fromEntries(players.map((player, i) => [player.id, i * 9 + 1])),
     scores: {}, teamScores: {}, startedAt: null, result: null, note: '', ...patch
   }
 }

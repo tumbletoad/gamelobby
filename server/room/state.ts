@@ -1,5 +1,5 @@
 import { statColumns, type Catalog, type Match, type Setting, type Settings } from '../../sdk/catalog'
-import { selectionRules, stateLimit, type Room } from '../../shared/protocol'
+import { selectedRoom, selectionRules, stateLimit, type Room } from '../../shared/protocol'
 
 // Both ends already have this release's field and option order. Use it for
 // large rooms so even long translated choices need only one index per player.
@@ -31,7 +31,9 @@ function compact(catalog: Catalog, room: Room) {
       [id, columns.map(column => row[column.id] ?? null)]))
   }
   return {
-    ...roster(room), match: match && roster(match),
+    ...(selectedRoom(room) ? roster(room) : room), match: match && roster(match),
+    seats: room.seats.map(id => room.players.findIndex(p => p.id === id)),
+    ping: room.players.map(p => room.ping[p.id]),
     result: result && { ...result, match: roster(result.match), stats }
   }
 }

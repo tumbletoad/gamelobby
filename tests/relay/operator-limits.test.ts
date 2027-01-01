@@ -14,7 +14,7 @@ import { readSettings } from '../../relay/operator-settings.ts'
 import { listenRelay, SetupError } from '../../relay/service.ts'
 import { paired } from '../../relay/wire.ts'
 import { preloadHeader } from '../../shared/package.ts'
-import { inputLimit } from '../../shared/protocol.ts'
+import { guestLimit, inputLimit } from '../../shared/protocol.ts'
 import { large, random, reason, relay, release, tls } from './operator-support.ts'
 
 test('a budget refills with time, holds at its burst and charges nothing for a refusal', t => {
@@ -288,14 +288,15 @@ test('a flood or an oversized packet ends that guest only', async t => {
   assert.equal(host.code, undefined)
 })
 
-test('offers stay within the seats of the release, and a freed one can be used again', async t => {
-  const { publish, http, admit } = await relay(t) // Four players, so three guests
+test('offers can exceed map capacity but stay within the guest pool and reuse freed slots', async t => {
+  const { publish, http, admit } = await relay(t)
   const host = await publish()
-  const offers = [await host.offer(), await host.offer(), await host.offer()]
+  const offers = []
+  for (let i = 0; i < guestLimit; i++) offers.push(await host.offer())
   host.tell({ type: 'offer', slot: random() })
   await host.hear('busy')
   const passes = await Promise.all(offers.map(({ invite }) => admit(invite)))
-  assert.equal(new Set(passes.map(({ cookie }) => cookie.split('=')[0])).size, 3)
+  assert.equal(new Set(passes.map(({ cookie }) => cookie.split('=')[0])).size, guestLimit)
   host.tell({ type: 'revoke', slot: offers[1].slot })
   const { invite } = await host.offer()
   const next = await admit(invite)

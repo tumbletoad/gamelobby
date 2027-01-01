@@ -4,11 +4,10 @@ import { test } from 'node:test'
 import { loadingIdleMs, loadingLimitMs, reconnectWindow } from '../../shared/protocol.ts'
 import { lobby, play, launch, service, state } from './support.ts'
 
-test('invitations isolate parties, cap seating, reject repeated membership and late joins', async t => {
+test('invitations isolate parties and reject repeated membership and late joins', async t => {
   const { connect, leader, clients, code } = await lobby(t, 8)
   const outsider = await connect()
   assert.equal(await outsider.rejected({ type: 'join', name: 'Extra', code: 'missing' }), 'room-not-found')
-  assert.equal(await outsider.rejected({ type: 'join', name: 'Extra', code }), 'room-full')
   outsider.send({ type: 'create', name: 'New host' })
   const other = await outsider.state('lobby')
   assert.notEqual(other.code, code)
@@ -74,8 +73,11 @@ test('launch validates capacity and team representation, including solo games wi
   const { clients, leader } = await lobby(t, 3)
   const [, guest, third] = clients
   leader.send({ type: 'select', gameId: 'example', mapId: 'duel' })
+  assert.deepEqual((await state(clients, 'lobby')).seats, [leader.id, guest.id])
+  leader.send({ type: 'launch' })
+  assert.deepEqual((await state(clients, 'loading')).match?.players.map(p => p.id), [leader.id, guest.id])
+  leader.send({ type: 'return' })
   await state(clients, 'lobby')
-  await leader.rejected({ type: 'launch' })
   leader.send({ type: 'select', gameId: 'example', mapId: 'sides' })
   assert.deepEqual((await state(clients, 'lobby')).players.map(p => p.team), ['sun', 'sea', 'sun'])
   await guest.rejected({ type: 'team', team: 'other' })

@@ -1,0 +1,182 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { matchHeader, packet, partyLimit, selectionKey, type Control } from '../../shared/protocol.ts'
+import { lobby, service, state, type Client } from './support.ts'
+
+const choose = (mapId: string) => ({ type: 'select', gameId: 'example', mapId } as const)
+
+async function edit(clients: Client[], command: Control, sender = clients[0]) {
+  sender.send(command)
+  return state(clients, 'lobby')
+}
+
+test('friends can gather, reconnect and hand over before choosing a game', async t => {
+  const { connect } = await service(t)
+  const host = await connect(), guest = await connect()
+  const empty = await edit([host], { type: 'create', name: 'First', settings: { kit: 'swift' } })
+  assert.equal(empty.gameId, undefined)
+  assert.equal(empty.mapId, undefined)
+  assert.deepEqual(empty.seats, [])
+  assert.deepEqual(empty.gameSettings, {})
+  assert.deepEqual(empty.players[0].settings, {})
+  await host.rejected({ type: 'launch' })
+  await host.rejected({ type: 'mode', modeId: 'pairs' })
+  await host.rejected({ type: 'setting', scope: 'player', id: 'kit', value: 'swift' })
+  await host.rejected({ type: 'seat', seated: true })
+  await host.rejected({ type: 'team', team: 'sun' })
+  const joined = await edit([host, guest], { type: 'join', name: 'Second', code: empty.code }, guest)
+  assert.deepEqual(joined.seats, [])
+  await guest.rejected(choose('solo'))
+  const named = await edit([host, guest], { type: 'rename', name: 'Pilot' }, guest)
+  guest.socket.terminate()
+  assert.deepEqual((await host.state()).disconnected, [guest.id])
+  const back = await connect()
+  back.send({ type: 'resume', token: guest.token })
+  assert.deepEqual(await state([host, back], 'lobby'), named)
+  assert.equal(back.id, guest.id)
+  assert.notEqual(back.token, guest.token)
+  host.send({ type: 'leave' })
+  assert.equal((await back.state()).hostId, back.id)
+  const selected = await edit([back], choose('solo'))
+  assert.deepEqual(selected.seats, [back.id])
+  assert.deepEqual(selected.players[0].settings, { kit: 'plain' })
+})
+
+test('the party cap is independent of every map in the catalog', async t => {
+  const { connect, code } = await lobby(t, 1)
+  for (let i = 1; i < partyLimit; i++) {
+    const next = await connect()
+    next.send({ type: 'join', name: 'Guest ' + i, code })
+    const room = await next.state('lobby')
+    assert.equal(room.players.length, i + 1)
+    assert.equal(room.seats.length, Math.min(i + 1, 8))
+  }
+  const last = await connect()
+  assert.equal(await last.rejected({ type: 'join', name: 'Extra', code }), 'room-full')
+})
+
+test('only the host moves other players and stale seat changes cannot replace the roster', async t => {
+  const { clients, leader } = await lobby(t, 3)
+  const [, a, b] = clients
+  const duel = await edit(clients, choose('duel'))
+  assert.deepEqual(duel.seats, [leader.id, a.id])
+  await b.rejected({ type: 'seat', seated: true })
+  await b.rejected({ type: 'seat', seated: false, playerId: a.id })
+  await b.rejected({ type: 'team', team: 'sun' })
+  await leader.rejected({ type: 'seat', seated: true, playerId: 'stranger' })
+  for (const bad of [{ seated: 1 }, { seated: false, team: 'sun' }, { seated: true, playerId: 7 }]) {
+    await leader.rejected(JSON.stringify({ type: 'seat', ...bad }))
+  }
+  const unseat = { type: 'seat', seated: false, playerId: a.id } as const
+  const previous = selectionKey(duel, unseat)
+  const open = await edit(clients, unseat)
+  assert.deepEqual(open.seats, [leader.id])
+  await leader.rejected({ type: 'launch' })
+  await b.rejected({ type: 'seat', seated: true, expected: previous })
+  const filled = await edit(clients, { type: 'seat', seated: true }, b)
+  assert.deepEqual(filled.seats, [leader.id, b.id])
+  await leader.rejected({ type: 'launch', expected: previous })
+  const sides = await edit(clients, choose('sides'))
+  assert.deepEqual(sides.seats, filled.seats)
+  assert.equal(sides.players[1].team, null)
+  const moved = await edit(clients, { type: 'seat', seated: true, playerId: a.id, team: 'sea' })
+  assert.deepEqual(moved.seats, [leader.id, b.id, a.id])
+  assert.deepEqual(moved.players.map(p => p.team), ['sun', 'sea', 'sea'])
+  const switched = await edit(clients, { type: 'seat', seated: true, playerId: b.id, team: 'sun' })
+  assert.equal(switched.players[2].team, 'sun')
+  assert.deepEqual(switched.seats, moved.seats)
+  leader.send({ type: 'launch' })
+  const round = await state(clients, 'loading')
+  assert.deepEqual(round.match?.players.map(p => p.id), moved.seats)
+  assert.equal(await b.rejected({ type: 'seat', seated: false }), 'in-progress')
+})
+
+test('an organizer outside the match cannot load, fail, steer or receive game traffic', async t => {
+  const { clients, leader, connect, games } = await lobby(t, 3)
+  const [, a, b] = clients
+  await edit(clients, { type: 'seat', seated: false })
+  leader.send({ type: 'launch' })
+  const start = await state(clients, 'loading')
+  const matchId = start.match!.id
+  assert.equal(start.hostId, leader.id)
+  assert.equal(start.match!.hostId, a.id)
+  assert.deepEqual(start.match!.players, start.players.slice(1))
+  leader.send({ type: 'progress', matchId, percent: 89 })
+  leader.send({ type: 'ready', matchId })
+  leader.send({ type: 'failed', matchId })
+  assert.deepEqual(await leader.drain(), [])
+  await a.rejected({ type: 'return' })
+  leader.socket.terminate()
+  const present = [a, b]
+  assert.deepEqual((await state(present, 'loading')).disconnected, [leader.id])
+  for (const c of present) {
+    c.send({ type: 'ready', matchId })
+    const update = await state(present, 'loading')
+    assert.equal(update.loading, undefined)
+    assert(!update.ready.includes(leader.id))
+  }
+  await state(present, 'playing')
+  const back = await connect()
+  back.send({ type: 'resume', token: leader.token })
+  const all = [back, ...present]
+  const playing = await state(all, 'playing')
+  assert.equal(playing.hostId, back.id)
+  assert.deepEqual(playing.seats, [a.id, b.id])
+  const [game] = games
+  assert.deepEqual(game.events, [])
+  back.data(matchId, 17)
+  await back.drain()
+  assert.deepEqual(game.inputs, [])
+  game.output.send(Uint8Array.of(1), back.id)
+  const snapshot = Uint8Array.of(2)
+  game.output.send(snapshot)
+  for (const c of present) assert.deepEqual(await c.next(), packet(matchHeader(matchId), snapshot))
+  assert.deepEqual(await back.drain(), [])
+  game.output.finish({ [a.id]: 5 }, {}, a.id)
+  const result = await state(all, 'lobby')
+  assert.equal(result.result?.winner, a.id)
+  assert.deepEqual(result.seats, [a.id, b.id])
+  assert.deepEqual(result.players, start.players)
+  assert.equal(result.hostId, back.id)
+})
+
+test('a waiting organizer can leave during loading without costing the players their match', async t => {
+  const { clients, leader, games } = await lobby(t, 3)
+  const [, guest, player] = clients
+  await edit(clients, { type: 'seat', seated: false })
+  await edit(clients, { type: 'seat', seated: false }, guest)
+  await edit(clients, { type: 'seat', seated: true }, guest)
+  leader.send({ type: 'launch' })
+  const loading = await state(clients, 'loading')
+  const matchId = loading.match!.id
+  leader.send({ type: 'leave' })
+  const present = [guest, player]
+  const transfer = await state(present, 'loading')
+  assert.equal(transfer.hostId, player.id)
+  assert.deepEqual(transfer.match, loading.match)
+  for (const c of present) {
+    c.send({ type: 'ready', matchId })
+    await state(present, 'loading')
+  }
+  assert.equal((await state(present, 'playing')).match!.id, matchId)
+  assert.deepEqual(games[0].events, [])
+  player.send({ type: 'return' })
+  await state(present, 'lobby')
+})
+
+test('overflow and sitting out are different, and keep restores merged teams after a seat change', async t => {
+  const { clients } = await lobby(t, 4)
+  const four = await edit(clients, choose('four'))
+  await edit(clients, { type: 'teams', policy: 'keep' })
+  await edit(clients, choose('duel'))
+  // The third player chooses to keep waiting even if the next map has space.
+  clients[2].send({ type: 'seat', seated: false })
+  assert.deepEqual(await clients[2].drain(), [])
+  const sides = await edit(clients, choose('sides'))
+  assert.deepEqual(sides.seats, [clients[0].id, clients[1].id, clients[3].id])
+  await edit(clients, { type: 'seat', seated: true }, clients[2])
+  await edit(clients, { type: 'seat', seated: false }, clients[3])
+  await edit(clients, { type: 'seat', seated: true }, clients[3])
+  const restored = await edit(clients, choose('four'))
+  assert.deepEqual(restored.players, four.players)
+})

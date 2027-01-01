@@ -24,13 +24,18 @@ export function validTeamPolicy(value: unknown): value is TeamPolicy {
   return value === 'default' || value === 'keep' || value === 'shuffle'
 }
 
-export interface Room extends Selection, RoundInfo {
+export interface Room extends Omit<Selection, 'gameId' | 'mapId'>, RoundInfo {
+  /** Both absent until the first choice. The SDK only sees a complete Selection. */
+  gameId?: string
+  mapId?: string
   code: string
   hostId: string
   /** The party can prefer a mode that this map does not offer. Only modeId enters a match. */
   modePreference?: string
   teamPolicy?: TeamPolicy
   players: Player[]
+  /** Party member IDs in play order. Only these members take part in the round. */
+  seats: string[]
   phase: 'lobby' | 'loading' | 'playing'
   match: Match | null
   ready: string[]
@@ -45,6 +50,17 @@ export interface Room extends Selection, RoundInfo {
   note: string
 }
 
+export type SelectedRoom = Room & Selection
+
+export function selectedRoom(room: Room): room is SelectedRoom {
+  return room.gameId !== undefined && room.mapId !== undefined
+}
+
+export function seatedPlayers({ players, seats }: Room): Player[] {
+  const byId = new Map(players.map(p => [p.id, p]))
+  return seats.map(id => byId.get(id)!)
+}
+
 export type Command =
   | { type: 'create'; name: string; gameId?: string; mapId?: string; settings?: Settings }
   | { type: 'join'; name: string; code: string; settings?: Settings }
@@ -55,6 +71,7 @@ export type Command =
   | { type: 'rename'; name: string }
   | { type: 'remove'; playerId: string }
   | { type: 'team'; team: string; expected?: string }
+  | { type: 'seat'; seated: boolean; playerId?: string; team?: string; expected?: string }
   | { type: 'launch'; expected?: string }
   | { type: 'return' }
   | { type: 'leave' }
@@ -160,9 +177,10 @@ export function validName(name: string): boolean {
     !/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(name)
 }
 
-export function partyLimit(catalog: Catalog): number {
-  return Math.max(0, ...catalog.games.flatMap(g => g.maps.map(m => m.maxPlayers)))
-}
+/** The SDK admits up to 64 players. A party can also gather around a smaller game. */
+export const partyLimit = 64
+/** Internet invitations share a bounded pool of guest streams, independent of the selected map. */
+export const guestLimit = 32
 
 /** A transmitted selection is exact, even when it belongs to a previous round. */
 export function selectionRules(catalog: Catalog, value: { gameId?: unknown; mapId?: unknown; modeId?: unknown }) {
@@ -175,14 +193,17 @@ export function selectionRules(catalog: Catalog, value: { gameId?: unknown; mapI
 }
 
 /** Only guard choices that depend on the rules the player saw. Catalog IDs cannot contain a slash. */
-export function selectionKey(room: Pick<Room, 'gameId' | 'mapId' | 'modeId' | 'teamPolicy'>,
-                             command: Extract<Command, { type: 'setting' | 'team' | 'launch' }>): string {
-  if (command.type === 'setting' && command.scope !== 'map') return room.gameId
+export function selectionKey(room: Pick<Room, 'gameId' | 'mapId' | 'modeId' | 'teamPolicy' | 'seats'>,
+                             command: Extract<Command, { type: 'setting' | 'team' | 'seat' | 'launch' }>): string {
+  if (command.type === 'setting' && command.scope !== 'map') return room.gameId ?? ''
   const map = [room.gameId, room.mapId, room.modeId].join('/')
-  return command.type === 'launch' ? map + '/' + (room.teamPolicy ?? 'default') : map
+  return command.type === 'launch' || command.type === 'seat'
+    ? [map, room.teamPolicy ?? 'default', ...room.seats].join('/') : map
 }
 
-export function launchBlocker({ players, disconnected, teamPolicy }: Room, map: MapDefinition): string {
+export function launchBlocker(room: Room, map: MapDefinition): string {
+  const { disconnected, teamPolicy } = room
+  const players = seatedPlayers(room)
   const missing = map.minPlayers - players.length
   if (missing > 0) return `Needs ${missing} more ${missing === 1 ? 'player' : 'players'}.`
   if (players.length > map.maxPlayers) return `${map.name} holds up to ${map.maxPlayers} players.`

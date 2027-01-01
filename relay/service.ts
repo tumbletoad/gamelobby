@@ -7,7 +7,7 @@ import type { Duplex } from 'node:stream'
 import type { Catalog } from '../sdk/catalog'
 import { serveSite, type Route } from '../server/assets'
 import { preloadHeader } from '../shared/package'
-import { partyLimit } from '../shared/protocol'
+import { guestLimit } from '../shared/protocol'
 import { createOperator, same, type Slot } from './operator'
 import { budget, trackSources, type Source } from './operator-limits'
 import { envelopeLimit, handshakeMs, httpsOrigin, parseInvite, secret, type AdmissionReply } from './wire'
@@ -44,9 +44,8 @@ async function readRelease(root: URL) {
   try {
     const [catalog, routes]: [Catalog, Record<string, Route>] = await Promise.all(
       ['catalog.json', 'routes.json'].map(async name => JSON.parse(await readFile(new URL(name, root), 'utf8')))) as never
-    const capacity = Math.min(32, partyLimit(catalog) - 1)
-    if (/^[\w-]{64}$/.test(catalog.revision) && capacity > 0 &&
-        [...publicPaths, '/catalog.json'].every(path => Object.hasOwn(routes, path))) return { catalog, routes, capacity }
+    if (/^[\w-]{64}$/.test(catalog.revision) && catalog.games.some(g => g.maps.length) &&
+        [...publicPaths, '/catalog.json'].every(path => Object.hasOwn(routes, path))) return { catalog, routes }
   } catch {
     // The same answer as for a release that can be read but is incomplete.
   }
@@ -64,15 +63,15 @@ export async function listenRelay(root: URL, { origin, bind, key, certificate, p
   if (port === '0' && (hostname !== '127.0.0.1' || bind !== '127.0.0.1')) {
     throw new SetupError('Only a loopback test can leave the port open.')
   }
-  const { catalog, routes, capacity } = await readRelease(root)
+  const { catalog, routes } = await readRelease(root)
   const releaseBytes = Object.values(routes).reduce((sum, route) => sum + route.bytes, 0)
   const serve = await serveSite(root, [hostname])
 
-  const sources = trackSources(capacity + 1)
+  const sources = trackSources(guestLimit + 1)
   const publicBytes = budget(2 ** 22, 2 ** 27)
   const downloads = new Map<ServerResponse, { cookies: string; slot: Slot }>()
   const operator = createOperator({
-    revision: catalog.revision, capacity, releaseBytes, routeCount: Object.keys(routes).length,
+    revision: catalog.revision, capacity: guestLimit, releaseBytes, routeCount: Object.keys(routes).length,
     revoked() {
       for (const [res, { cookies }] of downloads) if (!visitors(cookies).length) res.destroy()
     }

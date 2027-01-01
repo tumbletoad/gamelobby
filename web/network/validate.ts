@@ -18,7 +18,7 @@ const resultFields = new Set([...scoreFields, 'winner', 'stats'])
 const loadingFields = new Set(['type', 'base', 'ready', 'loading', 'ping'])
 const liveFields = new Set(['type', 'base', 'ping', 'scores', 'teamScores'])
 const roomFields = new Set([...selectedFields, ...scoreFields, 'code', 'phase', 'ready', 'loading', 'disconnected', 'ping',
-  'startedAt', 'result', 'note', 'modePreference', 'teamPolicy'])
+  'startedAt', 'result', 'note', 'modePreference', 'teamPolicy', 'seats'])
 
 function only(value: Record<string, unknown>, fields: Set<string>) {
   return Object.keys(value).every(key => fields.has(key))
@@ -29,12 +29,13 @@ function sameSettings(a: Settings, b: Settings) {
   return Object.keys(a).every(key => a[key] === b[key])
 }
 
-function validRoster(players: unknown, game: Game, map: MapDefinition, max: number): players is Player[] {
+function validRoster(players: unknown, game: Game | undefined, map: MapDefinition | undefined, max: number,
+                     seats?: string[]): players is Player[] {
   return Array.isArray(players) && players.length > 0 && players.length <= max &&
     players.every(p => record(p) && only(p, playerFields) && typeof p.id === 'string' && uuid.test(p.id) &&
       typeof p.name === 'string' && validName(p.name) &&
-      (map.teams.length ? map.teams.some(team => team.id === p.team) : p.team === null) &&
-      validSettings(game.playerSettings, p.settings)) &&
+      (map?.teams.length && (!seats || seats.includes(p.id)) ? map.teams.some(team => team.id === p.team) : p.team === null) &&
+      validSettings(game?.playerSettings ?? [], p.settings)) &&
     new Set(players.map(p => p.id)).size === players.length
 }
 
@@ -62,38 +63,46 @@ function resultFits(catalog: Catalog, value: unknown): value is Result {
 function validRoom(catalog: Catalog, value: unknown, selfId: string): value is Room {
   if (!record(value) || !only(value, roomFields) || typeof value.code !== 'string' || !/^[A-Z0-9]{8}$/.test(value.code) ||
       typeof value.note !== 'string' || value.note.length > 512) return false
-  const selected = selection(catalog, value)
-  if (!selected) return false
-  const { game, map } = selected
-  const { modePreference, teamPolicy } = value
+  const { modePreference, teamPolicy, seats } = value
+  if (!Array.isArray(seats) || seats.length > partyLimit) return false
   if (modePreference !== undefined && (typeof modePreference !== 'string' || !hasMode(catalog, modePreference))) return false
-  if (value.modeId !== preferredMode(selected.original, modePreference) ||
-      teamPolicy !== undefined && !validTeamPolicy(teamPolicy)) return false
+  const selected = selection(catalog, value)
+  if (selected) {
+    if (seats.length > selected.map.maxPlayers || value.modeId !== preferredMode(selected.original, modePreference)) return false
+  } else if (value.gameId !== undefined || value.mapId !== undefined || value.modeId !== undefined ||
+      seats.length || !validSettings([], value.gameSettings) || !validSettings([], value.mapSettings)) return false
+  if (teamPolicy !== undefined && !validTeamPolicy(teamPolicy)) return false
   const { players, hostId, match, phase, ready, disconnected, ping, scores, teamScores, startedAt, result } = value
   const info = { computerPlayers: value.computerPlayers, practice: value.practice }
   if (phase !== 'playing' && (info.computerPlayers !== undefined || info.practice !== undefined)) return false
-  if (!validRoster(players, game, map, partyLimit(catalog))) return false
+  if (!validRoster(players, selected?.game, selected?.map, partyLimit, seats)) return false
   const ids = new Set(players.map(p => p.id))
   const subset = (list: unknown): list is string[] => Array.isArray(list) && list.length <= ids.size &&
     new Set(list).size === list.length && list.every(id => ids.has(id))
   if (!ids.has(selfId) || typeof hostId !== 'string' || !ids.has(hostId) ||
-      !subset(disconnected) || disconnected.includes(selfId) || !subset(ready) ||
+      !subset(seats) || !subset(disconnected) || disconnected.includes(selfId) ||
+      !subset(ready) || ready.some(id => !seats.includes(id)) ||
       !record(ping) || Object.keys(ping).length !== ids.size || !Object.entries(ping).every(([id, n]) =>
         ids.has(id) && (n === null || (typeof n === 'number' && Number.isSafeInteger(n) && n >= 0)))) return false
   if (value.loading !== undefined) {
     if (phase !== 'loading' || !record(value.loading) || !Object.entries(value.loading).every(([id, report]) =>
-      ids.has(id) && !ready.includes(id) && record(report) && Object.keys(report).length === 2 &&
+      seats.includes(id) && !ready.includes(id) && record(report) && Object.keys(report).length === 2 &&
       (report.step === 'download' || report.step === 'prepare') && validPercent(report.percent))) return false
   }
   if (phase === 'lobby') {
     return match === null && startedAt === null && ready.length === 0 &&
       validScores(scores, []) && validScores(teamScores, []) && (result === null || resultFits(catalog, result))
   }
-  if (!validMatch(catalog, match) || match.gameId !== game.id || match.mapId !== map.id ||
+  if (!selected || !validMatch(catalog, match)) return false
+  const { game, map } = selected
+  const remaining = match.players.filter(p => ids.has(p.id))
+  if (remaining.length !== seats.length || seats.length < map.minPlayers ||
+      !remaining.every((p, index) => p.id === seats[index]) ||
+      match.gameId !== game.id || match.mapId !== map.id ||
       match.modeId !== value.modeId || result !== null ||
       !sameSettings(match.gameSettings, value.gameSettings as Settings) ||
       !sameSettings(match.mapSettings, value.mapSettings as Settings) ||
-      !players.every(p => match.players.some(m => m.id === p.id && p.team === m.team && p.name === m.name &&
+      !remaining.every(m => players.some(p => m.id === p.id && p.team === m.team && p.name === m.name &&
         sameSettings(p.settings, m.settings))) ||
       !validRoundInfo(info, match, map) ||
       !validScores(scores, scoreRoster(match, info)) || !validScores(teamScores, map.teams)) return false
@@ -101,9 +110,10 @@ function validRoom(catalog: Catalog, value: unknown, selfId: string): value is R
     const sizes = map.teams.map(t => match.players.filter(p => p.team === t.id).length)
     if (Math.max(...sizes) - Math.min(...sizes) > 1) return false
   }
-  if (phase === 'loading') return startedAt === null && hostId === match.hostId && players.length === match.players.length &&
+  if (phase === 'loading') return startedAt === null && seats.length === match.players.length &&
+    match.hostId === (seats.includes(hostId) ? hostId : seats[0]) &&
     !Object.keys(scores).length && !Object.keys(teamScores).length
-  return phase === 'playing' && ready.length === ids.size && Number.isSafeInteger(startedAt)
+  return phase === 'playing' && ready.length === seats.length && Number.isSafeInteger(startedAt)
 }
 
 /** One reader per socket. An interrupted or replaced connection needs a full
@@ -140,7 +150,7 @@ function expand(catalog: Catalog, room: unknown) {
     if (!record(selection)) return
     const rules = selectionRules(catalog, selection)
     const { players } = selection
-    if (!rules || !Array.isArray(players) || players.length > partyLimit(catalog)) return
+    if (!rules || !Array.isArray(players) || players.length > partyLimit) return
     const { game, map } = rules
     selection.gameSettings = settings(game.settings, selection.gameSettings)
     selection.mapSettings = settings(map.settings, selection.mapSettings)
@@ -151,14 +161,20 @@ function expand(catalog: Catalog, room: unknown) {
     return statColumns(game, map)
   }
 
-  if (!record(room) || !roster(room) || (room.match !== null && !roster(room.match))) return false
+  if (!record(room) || (room.gameId !== undefined && !roster(room)) || (room.match !== null && !roster(room.match))) return false
+  const { players, seats } = room
+  if (!Array.isArray(players) || players.length > partyLimit ||
+      !players.every(p => record(p) && typeof p.id === 'string' && uuid.test(p.id)) ||
+      !Array.isArray(seats) || seats.length > partyLimit) return false
+  room.seats = seats.map(i => Number.isInteger(i) ? players[i]?.id : null)
+  room.ping = column(players, room.ping, true)
   if (room.result === null) return true
   if (!record(room.result)) return false
   const columns = roster(room.result.match)
   if (!columns) return false
   const rows = room.result.stats
   if (rows !== undefined) {
-    if (!record(rows) || Object.keys(rows).length > partyLimit(catalog)) return false
+    if (!record(rows) || Object.keys(rows).length > partyLimit) return false
     for (const [id, row] of Object.entries(rows)) {
       const scores = column(columns, row)
       if (!scores) return false

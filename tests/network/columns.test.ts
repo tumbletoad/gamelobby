@@ -11,7 +11,7 @@ import { budget } from '../../relay/operator-limits.ts'
 import { Party, type Member, type Peer } from '../../server/room/party.ts'
 import { link } from '../../server/room/transport.ts'
 import { stateEncoder } from '../../server/room/state.ts'
-import { controlLimit, stateLimit, validResult, type Room } from '../../shared/protocol.ts'
+import { controlLimit, stateLimit, validResult, type Room, type SelectedRoom } from '../../shared/protocol.ts'
 import { noticeReader, readNotice } from '../../web/network/validate.ts'
 
 // Test the edges of the authoring API together. A legal selection can be
@@ -39,13 +39,13 @@ function course(id: string, kind: 'choice' | 'number', west = 'w', teamCount = 6
 
 const one = course('ridge', 'choice'), two = course('lake', 'number')
 const catalog: Catalog = { games: [one, two], protocolVersion: 2, revision: 'tests' }
-function lobby(game: Game): Room {
+function lobby(game: Game): SelectedRoom {
   const map = game.maps[0]
   const players = map.teams.map(({ id }, i) => ({
     id: randomUUID(), team: id, name: String(i).padStart(2, '0') + '🏔'.repeat(22), settings: defaults(game.playerSettings)
   }))
   return {
-    code: 'ABCDEFGH', phase: 'lobby', players, hostId: players[0].id, match: null, result: null,
+    code: 'ABCDEFGH', phase: 'lobby', players, seats: players.map(p => p.id), hostId: players[0].id, match: null, result: null,
     gameId: game.id, mapId: map.id, gameSettings: defaults(game.settings), mapSettings: defaults(map.settings),
     scores: {}, teamScores: {}, ready: [], disconnected: [], startedAt: null, note: '',
     ping: Object.fromEntries(players.map(p => [p.id, null]))
@@ -95,6 +95,14 @@ test('compressed settings restore exact choices and the base for subsequent prog
   const read = noticeReader(catalog)
   const text = stateEncoder(catalog, room, base).message(hostId)
   assert.deepEqual(read(text), { type: 'state', selfId: hostId, room })
+  for (const index of [-1, 1, 64, 0.1, '0', null]) {
+    const changed = JSON.parse(text)
+    changed.room.seats[0] = index
+    assert.equal(readNotice(catalog, JSON.stringify(changed)), null)
+  }
+  const missing = JSON.parse(text)
+  missing.room.ping.pop()
+  assert.equal(readNotice(catalog, JSON.stringify(missing)), null)
   const ping = players.map(() => null)
   const loading = players.map(() => null)
   const ready = [players[1].id]
@@ -349,6 +357,7 @@ test('a guest rejoining in play sees the frozen humans and bots, then a live sco
   const room = lobby(race)
   const { hostId, players, gameId, mapId, gameSettings, mapSettings } = room
   const bot = { id: 'bot-glide', name: 'Glide', team: players.pop()!.team }
+  room.seats.pop()
   room.ping = Object.fromEntries(players.map(p => [p.id, null]))
   room.phase = 'playing'
   room.startedAt = 123

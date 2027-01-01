@@ -263,7 +263,7 @@ test('an owner who reconnects last can queue ready and send input as soon as pla
   let ownerId = '', matchId = '', drops = 0
   const errors: string[] = []
   const owner = connectRoom(catalog, {
-    onOpen() { if (!ownerId) owner.send({ type: 'create', name: 'Owner' }) },
+    onOpen() { if (!ownerId) owner.send({ type: 'create', gameId: 'example', name: 'Owner' }) },
     onEvent(event) {
       if (event.type === 'error') errors.push(event.code)
       if (event.type !== 'state') return

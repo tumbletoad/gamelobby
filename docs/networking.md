@@ -36,14 +36,16 @@ The host computer runs one trusted simulation worker per active match. Changing 
 
 | Phase | GameLobby | Your game |
 | --- | --- | --- |
-| Party | The leader picks a game, map, preferred mode, team policy and shared settings. Each player controls their own settings and can choose a side unless the host chose shuffle. | Describe the choices in the manifest. No network traffic from the game yet. |
-| Loading | Freeze the active mode, roster and settings in a new match. Every client must verify the core and the chosen map. The host waits for every seat to be connected and ready. | Report measurable preparation with `session.progress` if useful. Call `session.ready()` when play can start. |
+| Party | Friends can gather before choosing a game. The leader picks the game, map and rules. Members can take a seat or sit out. The leader can also move them. | Describe the choices in the manifest. No network traffic from the game yet. |
+| Loading | Freeze the active mode, roster and settings in a new match. Each seated player verifies the core and the chosen map. The host waits for every seat to be connected and ready. | Report measurable preparation with `session.progress` if useful. Call `session.ready()` when play can start. |
 | Playing | Start the worker and keep the original scoring roster even if a player leaves. No late joins. | Send the first board from tick 1. Output during construction is ignored. Trust only the seat identity supplied to `input` and validate every player command. Decide what an unattended player does and how to restore a returning player. |
 | Back in the party | Show a valid result or explain an interruption. Keep the remaining players together. | Finish once. Release resources in `dispose`. Leave the next map to GameLobby. |
 
+Party membership is separate from the game's roster. If eight friends choose a six-player map, six can play while the other two stay in the party. Those waiting can follow the score and see the result. They receive no game packets and cannot issue game commands. The party leader can sit out and still launch or end a match. In that case the first seated player becomes the game's `match.hostId`. This gives them no control over the party.
+
 A new guest who tries to join during a round receives `in-progress`. GameLobby tries again while the invitation stays open and valid. This guest has no seat yet and receives no game traffic. Players who reconnect in time keep their original seats.
 
-While loading, fresh progress from any seat or a new ready seat renews a two-minute idle timer. There is also a ten-minute deadline for the whole launch. A game reporting 100% still has to call `ready()`. A player leaving during loading cancels the launch.
+While loading, fresh progress from any seat or a new ready seat renews a two-minute idle timer. There is also a ten-minute deadline for the whole launch. A game reporting 100% still has to call `ready()`. A seated player leaving during loading cancels the launch. A waiting member can leave without interrupting play.
 
 If the connection drops, **keep the page open**. Refreshing discards your seat credentials. The [page](../web/network.ts) has 15 seconds from detecting the loss to start another attempt. The [host](../server/room/party.ts) holds a disconnected seat for 15 seconds from its own detection. These clocks can start at different times. A reply already in flight can arrive after the page’s deadline and still count if it beats the next one-second connection check.
 
@@ -73,11 +75,15 @@ Even an empty socket queue can hide a busy simulation. The [worker queues](../se
 
 The [room protocol](../shared/protocol.ts) is internal to GameLobby. Games receive only their own payload. The transport prefixes each binary message with the 16 bytes of the match UUID. The receiver checks the size and current match before passing it on.
 
+Send `{ "type": "create", "name": "Pilot" }` to start without a game. A party can hold 64 members. The room omits both game and map IDs until the host chooses a map. Check `selectedRoom(room)` before reading the game's rules. `room.players` includes the whole party. `room.seats` lists member IDs in play order, capped by the active map. In compressed `columns` messages the seat list uses indices into the party roster and ping follows roster order.
+
+Send `{ "type": "seat", "seated": true }` to play or set `seated` to `false` to sit out. The host can include a `playerId` to move someone else. A seat request can include a team unless the host chose shuffle. A smaller map keeps the first seats in order. When space opens on a later map, the service seats waiting members in party order. Anyone who chose to sit out stays out until seated again. The [browser exercise](../tests/network/browser.ts) tests the two roles with a small scoring game.
+
 The host chooses `{ "type": "mode", "modeId": "deathmatch" }` or passes `null` to restore map defaults. The first command needs a known alternative somewhere in the catalog. A room can retain that `modePreference` on a map without it. Resolve only the preference with `preferredMode`. Check the actual `modeId` against the original map on both ends. Keep the field absent for a default.
 
 The host sets `{ "type": "teams", "policy": "keep" }`, `"shuffle"` or `"default"` in the lobby. The room omits a default policy. The service remembers sides by seat and team index, even through an individual round, a handover or a reconnect. A shuffle deals the human roster as evenly as possible at launch. The roster in the frozen match is authoritative. Both preferences stay in the room.
 
-The lobby includes an `expected` key on settings, team changes and launches. [selectionKey](../shared/protocol.ts) uses the game ID for game and player settings, adds the map and active mode for map settings and team choices, and checks the team policy too for launch. An edit that arrives after its selection changed is refused. Older messages can omit the key.
+The lobby includes an `expected` key on settings, team changes, seat requests and launches. [selectionKey](../shared/protocol.ts) uses the game ID for game and player settings and adds the map and active mode for map settings and team choices. Seat requests and launches also check the team policy and seat order. An edit that arrives after its selection changed is refused. Older messages can omit the key.
 
 If the next retry would fall at the deadline, the page can try once more when the browser reports it is [back online](https://developer.mozilla.org/en-US/docs/Web/API/Window/online_event). The original timer stays in place. The signal cannot interrupt an attempt or prove the host is reachable. The page resumes play only after the host confirms the original seat. If the connection check gives up after the extra attempt, the page sends `leave` on any still-open paired connection. That can close an otherwise empty party. If the message cannot get through, the host applies its normal timeout.
 

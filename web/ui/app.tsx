@@ -12,7 +12,7 @@ import { Invited, Start } from './start'
 
 export function App({ lobby, state }: { lobby: Lobby; state: State }) {
   const { room, page, profile, guest, waiting, invited, rounds, guide, held, interrupted } = state
-  const inMatch = !!room?.match && room.phase !== 'lobby'
+  const inMatch = !!room?.match && room.phase !== 'lobby' && room.seats.includes(state.selfId)
   const inviting = !room && (!!guest || page === 'party' && !!invited)
   // Without a party its page has other faces: a start, an invitation and a link that was used.
   const shown = inMatch ? 'match' : page !== 'party' || room ? page : guest ? `guest ${guest.used}` : inviting ? 'invited' : 'start'
