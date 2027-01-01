@@ -45,7 +45,6 @@ let used = 0
 
 const indexKey = 'games'
 const ownerKey = 'installs'
-const epochKey = 'removals'
 let cleared = 0
 let fallback: Installs = {}
 
@@ -63,10 +62,13 @@ function deleteKeys(files: IDBObjectStore, keys: IDBValidKey[], hashes: Set<stri
 }
 
 // Older releases recorded all game digests, without map boundaries.
-function legacy(value: unknown): Record<string, string[]> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
-  return Object.fromEntries(Object.entries(value).filter(([game, files]) => /^[a-z][a-z0-9-]{0,47}$/.test(game) &&
-    Array.isArray(files) && files.every(hash => typeof hash === 'string' && /^[a-zA-Z0-9+/]{64}$/.test(hash))))
+function legacy(index: { games?: unknown; legacy?: unknown } | undefined) {
+  const value = index?.games
+  const games: Record<string, string[]> = Object.fromEntries(Object.entries(value ?? {}).filter(([game, files]) =>
+    /^[a-z][a-z0-9-]{0,47}$/.test(game) && Array.isArray(files) &&
+    files.every(hash => typeof hash === 'string' && /^[a-zA-Z0-9+/]{64}$/.test(hash))))
+  const migrate = new Set<string>(Array.isArray(index?.legacy) ? index.legacy : Object.keys(games))
+  return { games, migrate }
 }
 
 // Different hosts can take turns at the same address. Only replace what we
@@ -96,14 +98,12 @@ export async function removeObsolete() {
     const keys = files.getAllKeys()
     keys.onsuccess = () => {
       if (read.result?.digest !== seen?.digest) return
-      const games = legacy(read.result?.games)
+      const { games, migrate } = legacy(read.result)
       const owned = installs(selections.result)
       const obsolete = new Set(Object.values(games).flat())
       const held = sizesOf(keys.result)
       // Old indexes include every game in a release. Infer ownership from held
       // files only once, including for libraries that return on a later visit.
-      const prior = read.result?.legacy
-      const migrate = new Set<string>(Array.isArray(prior) ? prior : Object.keys(games))
       for (const [game, groups] of Object.entries(current)) {
         const previous = Object.hasOwn(owned, game) ? owned[game] : undefined
         const upgrade = migrate.delete(game)
@@ -119,7 +119,7 @@ export async function removeObsolete() {
       for (const list of Object.values(games)) for (const hash of list) obsolete.delete(hash)
       files.put({ digest: fileIndexDigest, games, legacy: [...migrate] }, indexKey)
       files.put(owned, ownerKey)
-      removed = unreferenced([...obsolete], fallback)
+      removed = unreferenced([...obsolete], owned, fallback)
       deleteKeys(files, keys.result, removed)
     }
     return read
@@ -127,13 +127,39 @@ export async function removeObsolete() {
   forget(removed)
 }
 
-// Record the selection before its first asset. An interrupted download can
-// then be measured or removed without requesting the descriptor again.
-export async function claim(game: string, map: string | undefined, groups: Resource[][],
-    signal: AbortSignal): Promise<number | null> {
+// A core or map keeps one token until removal. Take it before requesting
+// the descriptor. Deleting the token invalidates even a writer in another tab.
+const local = new Map<string, symbol>()
+const scope = (game: string, map = '') => 'write/' + game + '/' + map
+export type CacheWrite = { game: string; map?: string; key: string; local: symbol; token?: string }
+
+export async function beginWrite(game: string, map?: string): Promise<CacheWrite> {
   if (!/^[a-z][a-z0-9-]{0,47}$/.test(game) || (map !== undefined && !/^[a-z][a-z0-9-]{0,47}$/.test(map))) {
     throw new Error('Invalid package ID')
   }
+  const key = scope(game, map)
+  const generation = local.get(key) ?? Symbol()
+  local.set(key, generation)
+  const write: CacheWrite = { game, map, key, local: generation }
+  const db = await open()
+  if (db) await run(db, 'readwrite', files => {
+    const read = files.get(key)
+    read.onsuccess = () => {
+      if (typeof read.result === 'string') write.token = read.result
+      else {
+        write.token = crypto.getRandomValues(new Uint32Array(4)).join('-')
+        files.put(write.token, key)
+      }
+    }
+    return read
+  }).catch(() => { write.token = undefined })
+  return write
+}
+
+// Record the selection before its first asset. An interrupted download can
+// then be measured or removed without requesting the descriptor again.
+export async function claim(write: CacheWrite, groups: Resource[][], signal: AbortSignal) {
+  const { game, map } = write
   function add(owned: Installs) {
     if (!Object.hasOwn(owned, game)) owned[game] = { groups: {} }
     const entry = owned[game]
@@ -142,28 +168,31 @@ export async function claim(game: string, map: string | undefined, groups: Resou
   }
   const db = await open()
   signal.throwIfAborted()
-  if (db) {
-    const epoch = await run(db, 'readwrite', files => {
-      const current = files.get(epochKey)
+  if (local.get(write.key) !== write.local) return false
+  if (db && write.token) {
+    const stored = await run(db, 'readwrite', files => {
+      const current = files.get(write.key)
       const read = files.get(ownerKey)
       read.onsuccess = () => {
-        if (signal.aborted) return
+        if (signal.aborted || current.result !== write.token) return
         const owned = combine(installs(read.result), fallback)
         add(owned)
         files.put(owned, ownerKey)
       }
       return current
-    }).catch(() => null)
-    if (epoch !== null) {
-      if (!signal.aborted) delete fallback[game]
-      return epoch ?? 0
+    }).then(token => token === write.token, () => null)
+    if (stored !== null) {
+      if (stored && !signal.aborted) delete fallback[game]
+      return stored
     }
   }
   signal.throwIfAborted()
+  if (local.get(write.key) !== write.local) return false
+  write.token = undefined
   const previous = Object.hasOwn(fallback, game) ? digests(fallback[game].groups) : []
   add(fallback)
   forget(unreferenced(previous, fallback))
-  return null
+  return true
 }
 
 export async function markUsed(game: string) {
@@ -195,16 +224,16 @@ export async function saved(file: Resource): Promise<ArrayBuffer | undefined> {
   if (result instanceof ArrayBuffer) return result
 }
 
-export async function remember(file: Resource, bytes: ArrayBuffer, epoch: number | null = 0, signal?: AbortSignal) {
+export async function remember(file: Resource, bytes: ArrayBuffer, write: CacheWrite, signal?: AbortSignal) {
   const db = await open()
   if (signal?.aborted) return
-  if (db && epoch !== null) {
+  if (db && write.token) {
     // A removal in another tab can finish while this file is on the wire.
     // Recheck ownership only when a removal actually intervened.
     const written = await run(db, 'readwrite', files => {
-      const current = files.get(epochKey)
+      const current = files.get(write.key)
       current.onsuccess = () => {
-        if ((current.result ?? 0) === epoch) files.put(bytes, key(file))
+        if (current.result === write.token) files.put(bytes, key(file))
         else {
           const read = files.get(ownerKey)
           read.onsuccess = () => {
@@ -216,6 +245,7 @@ export async function remember(file: Resource, bytes: ArrayBuffer, epoch: number
     }).then(() => true, () => false)
     if (written || signal?.aborted) return
   }
+  if (local.get(write.key) !== write.local && unreferenced([file.digest], fallback).size) return
   used -= memory.get(file.digest)?.byteLength ?? 0
   memory.set(file.digest, bytes)
   used += bytes.byteLength
@@ -266,38 +296,56 @@ export async function packageInventory() {
 }
 
 export async function removePackage(game: string, map?: string) {
-  const candidates: string[] = []
-  function remove(owned: Installs) {
-    if (!Object.hasOwn(owned, game)) return
+  function remove(owned: Installs): string[] {
+    if (!Object.hasOwn(owned, game)) return []
     const { groups } = owned[game]
     if (map === undefined) {
-      candidates.push(...digests(groups))
       delete owned[game]
-    } else if (map && Object.hasOwn(groups, map)) {
-      for (const [digest] of groups[map]) candidates.push(digest)
-      delete groups[map]
+      return digests(groups)
     }
+    if (!map || !Object.hasOwn(groups, map)) return []
+    const hashes = groups[map].map(([digest]) => digest)
+    delete groups[map]
+    return hashes
   }
   const db = await open()
   const next = structuredClone(fallback)
-  remove(next)
-  let drop = unreferenced(candidates, next)
-  if (db) await run(db, 'readwrite', files => {
-    const current = files.get(epochKey)
-    const read = files.get(ownerKey)
-    read.onsuccess = () => {
-      const owned = installs(read.result)
-      remove(owned)
-      drop = unreferenced(candidates, next, owned)
-      files.put(owned, ownerKey)
-      files.put((current.result ?? 0) + 1, epochKey)
-      if (drop.size) {
-        const keys = files.getAllKeys()
-        keys.onsuccess = () => deleteKeys(files, keys.result, drop)
+  const memoryFiles = remove(next)
+  let drop = unreferenced(memoryFiles, next)
+  const prefix = scope(game, map)
+  const matches = (key: string) => map === undefined ? key.startsWith(prefix) : key === prefix
+  if (db) {
+    // When writes are blocked, verify in a fresh snapshot that only the
+    // memory cache needs changing. Shared files on disk can stay in place.
+    let needsWrite = false
+    const update = (mode: IDBTransactionMode) => run(db, mode, files => {
+      const index = files.get(indexKey)
+      const read = files.get(ownerKey)
+      const keys = files.getAllKeys()
+      keys.onsuccess = () => {
+        const owned = installs(read.result)
+        const diskFiles = remove(owned)
+        drop = unreferenced([...memoryFiles, ...diskFiles], next, owned)
+        const { games, migrate } = legacy(index.result)
+        for (const id of migrate) {
+          if (Object.hasOwn(games, id)) for (const digest of games[id]) drop.delete(digest)
+        }
+        const deleted = keys.result.filter(key => typeof key === 'string' ? matches(key) :
+          Array.isArray(key) && typeof key[0] === 'string' && drop.has(key[0]))
+        needsWrite = diskFiles.length > 0 || deleted.length > 0
+        if (mode === 'readonly') return
+        if (diskFiles.length) files.put(owned, ownerKey)
+        for (const key of deleted) files.delete(key)
       }
+      return keys
+    })
+    try { await update('readwrite') }
+    catch (error) {
+      await update('readonly')
+      if (needsWrite) throw error
     }
-    return read
-  })
+  }
+  for (const key of local.keys()) if (matches(key)) local.delete(key)
   fallback = next
   forget(drop)
 }
@@ -305,12 +353,13 @@ export async function removePackage(game: string, map?: string) {
 export async function clearPackageCache() {
   cleared++
   const db = await open()
-  if (db) await run(db, 'readwrite', files => {
-    const current = files.get(epochKey)
-    files.clear()
-    current.onsuccess = () => files.put((current.result ?? 0) + 1, epochKey)
-    return current
-  })
+  if (db) {
+    try { await run(db, 'readwrite', files => files.clear()) }
+    catch (error) {
+      if ((await run(db, 'readonly', files => files.count())) > 0) throw error
+    }
+  }
+  local.clear()
   fallback = {}
   memory.clear()
   used = 0

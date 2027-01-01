@@ -37,7 +37,8 @@ export async function overlappingReleases(browser, base) {
     const late = update(old)
     await started
     await update(next)
-    await next.evaluate(file => storage.remember(file, new TextEncoder().encode('two').buffer), file)
+    await next.evaluate(async file =>
+      storage.remember(file, new TextEncoder().encode('two').buffer, await storage.beginWrite('signal')), file)
     gate.resolve()
     await late
     assert.ok(await held(old), 'a delayed reply must leave a newer tab’s download alone')
@@ -85,6 +86,11 @@ export async function cacheInventory(browser, base) {
     return page
   }
   const list = page => page.evaluate(() => packages.packageInventory())
+  async function release(games) {
+    const page = await tab(JSON.stringify(games))
+    await page.route(base + 'files.json', route => route.fulfill({ json: games }))
+    return page
+  }
   const save = (page, game, map) => page.evaluate(([game, map]) =>
     packages.saveCore(game, new AbortController().signal, undefined, map), [game, map])
   const total = page => page.evaluate(async () => (await packages.packageStorage()).bytes)
@@ -140,29 +146,106 @@ export async function cacheInventory(browser, base) {
       assert.equal(await total(first), kept?.coreBytes ?? 0, 'late bytes do not reappear after removal')
     }
 
+    // The other tab can also remove the selection before its first asset.
+    for (const action of ['map', 'game', 'core', 'clear', 'unrelated']) {
+      const core = action === 'core'
+      const descriptor = base + (core ? 'cores.json' : 'play/signal/relay/package.json')
+      const gate = Promise.withResolvers()
+      await first.route(descriptor, async route => { await gate.promise; await route.continue() }, { times: 1 })
+      const started = first.waitForRequest(descriptor, { timeout: 5000 })
+      const pending = Promise.allSettled([save(first, 'signal', core ? undefined : 'relay')])
+      try {
+        await started
+        if (action === 'clear') await other.evaluate(() => packages.clearPackageCache())
+        else if (action === 'unrelated') await other.evaluate(() => packages.removePackage('signal', 'double'))
+        else if (action === 'map') await other.evaluate(() => packages.removePackage('signal', 'relay'))
+        else await other.evaluate(() => packages.removePackage('signal'))
+      } finally { gate.resolve() }
+      const [result] = await pending
+      if (action === 'unrelated') {
+        assert.equal(result.status, 'fulfilled')
+        assert.deepEqual((await list(first)).signal.maps, ['relay'])
+      } else {
+        assert.equal(result.status, 'rejected')
+        assert.match(result.reason.message, /Download removed/)
+        assert.equal(await total(first), 0)
+        assert.deepEqual(await list(first), {})
+      }
+      await other.evaluate(() => packages.clearPackageCache())
+    }
+
     // Simulate the old, game-only ownership list and a partial map.
     await save(first, 'signal', 'relay')
     await save(first, 'signal', 'double')
-    await first.evaluate(groups => new Promise((resolve, reject) => {
+    await save(first, 'orbit', 'relay')
+    await first.evaluate(library => new Promise((resolve, reject) => {
       const request = indexedDB.open('gamelobby-packages-v2')
       request.onsuccess = () => {
         const tx = request.result.transaction('files', 'readwrite')
         const store = tx.objectStore('files')
-        const hashes = Object.values(groups).flat().map(([hash]) => hash)
-        store.put({ digest: 'previous', games: { signal: hashes } }, 'games')
+        const games = Object.fromEntries(Object.entries(library).map(([id, groups]) =>
+          [id, Object.values(groups).flat().map(([hash]) => hash)]))
+        store.put({ digest: 'previous', games }, 'games')
         store.delete('installs')
-        store.delete(groups.double[1])
+        store.delete(library.signal.double[1])
         tx.oncomplete = () => { request.result.close(); resolve() }
         tx.onabort = () => reject(tx.error)
       }
-    }), library.signal)
-    const migrated = await tab()
+    }), library)
+    const subset = { signal: library.signal }
+    const migrated = await release(subset)
     const recovery = (await list(migrated)).signal
     assert.deepEqual(recovery.maps, ['relay'])
     assert.equal(recovery.mapBytes.double, library.signal.double[0][1])
     await migrated.evaluate(() => packages.removePackage('signal'))
-    assert.equal(await total(migrated), 0)
-    console.log('PASS  Local inventory, shared maps, a changed release and removal across tabs.')
+    // Both games used the same Double script. It must survive until the
+    // other game returns and we find out whether it still needs that script.
+    const pendingBytes = held.orbit.bytes + library.signal.double[0][1]
+    assert.equal(await total(migrated), pendingBytes)
+    const updated = structuredClone(subset)
+    delete updated.signal.double
+    const interim = await release(updated)
+    assert.deepEqual(await list(interim), {})
+    assert.equal(await total(interim), pendingBytes)
+    const returned = structuredClone(library)
+    delete returned.signal.double
+    delete returned.orbit.double
+    const latest = await release(returned)
+    assert.deepEqual((await list(latest)).orbit, held.orbit, 'the absent legacy game keeps its shared files')
+    assert.equal(await total(latest), held.orbit.bytes, 'the old script has no remaining owner')
+    await first.evaluate(() => packages.clearPackageCache())
+
+    const blocked = await tab()
+    await blocked.evaluate(() => {
+      const transaction = IDBDatabase.prototype.transaction
+      IDBDatabase.prototype.transaction = function (...args) {
+        if (args[1] === 'readwrite') throw new DOMException('Rejected write', 'QuotaExceededError')
+        return transaction.apply(this, args)
+      }
+    })
+    await save(blocked, 'signal', 'relay')
+    assert.deepEqual((await list(blocked)).signal.maps, ['relay'])
+    await blocked.evaluate(() => packages.removePackage('signal', 'relay'))
+    assert.equal(await total(blocked), held.signal.coreBytes)
+    await blocked.evaluate(() => packages.removePackage('signal'))
+    assert.equal(await total(blocked), 0)
+    await save(first, 'orbit', 'relay')
+    await save(blocked, 'signal', 'relay')
+    await blocked.evaluate(() => packages.removePackage('signal'))
+    assert.deepEqual(await list(blocked), { orbit: held.orbit })
+    assert.equal(await total(blocked), held.orbit.bytes)
+    await assert.rejects(blocked.evaluate(() => packages.removePackage('orbit')), /Rejected write/)
+    await assert.rejects(blocked.evaluate(() => packages.clearPackageCache()), /Rejected write/)
+    assert.deepEqual((await list(first)).orbit, held.orbit)
+    // At quota, deletes may still work while even a small metadata put fails.
+    await other.evaluate(() => {
+      IDBObjectStore.prototype.put = function () { queueMicrotask(() => this.transaction.abort()) }
+    })
+    await assert.rejects(other.evaluate(() => packages.removePackage('orbit')))
+    assert.deepEqual((await list(first)).orbit, held.orbit)
+    await other.evaluate(() => packages.clearPackageCache())
+    assert.equal(await total(first), 0)
+    console.log('PASS  Inventory, shared legacy files, read-only storage and removal across tabs.')
   } finally {
     await context.close()
   }

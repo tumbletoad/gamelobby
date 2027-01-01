@@ -75,7 +75,7 @@ test('incomplete saves count only held bytes and a successful launch records las
   assert.deepEqual(await packageInventory(), {})
 })
 
-test('clear and selective removal stop pending saves and launch reads, even before a descriptor arrives', async t => {
+test('removal stops the save but lets the launch finish without restoring its files', async t => {
   t.after(clearPackageCache)
   for (const clear of [false, true]) {
     let release!: () => void, begin!: () => void
@@ -96,10 +96,11 @@ test('clear and selective removal stop pending saves and launch reads, even befo
     if (clear) await clearPackageCache()
     else await removePackage('sample', 'river')
     release()
-    for (const result of await pending) {
-      assert.equal(result.status, 'rejected')
-      assert.equal(result.reason.name, 'AbortError')
-    }
+    const [save, launch] = await pending
+    assert.equal(save.status, 'rejected')
+    assert.equal(save.reason.name, 'AbortError')
+    assert.equal(launch.status, 'fulfilled')
+    assert.deepEqual(launch.value.scripts, ['core', 'map'])
     const held = await packageInventory()
     assert.deepEqual(held.sample?.maps ?? [], [])
     assert.equal((await packageStorage()).bytes, held.sample?.coreBytes ?? 0)
