@@ -142,6 +142,17 @@ async function prepare() {
   crew.settings.push({ id: 'bots', label: 'Fill with bots up to', kind: 'number', default: 3, min: 0, max: 8, step: 1 },
     { id: 'pairs', label: 'Fill by four up to', kind: 'number', default: 0, min: 0, max: 8, step: 4 })
   await stage(join(out, 'caps'), [await makeFixture(join(out, 'games/crew'), crew)])
+  // A game and one of its maps with a guide, another map and another game without.
+  const guided = definition('signal'), [, second] = guided.maps
+  guided.guide = [{ title: 'The idea', text: 'Tap first.' }, { title: 'Moves', entries: [
+    { name: 'Tap', image: 'cover.png', text: 'The only move.', uses: [{ key: 'tap', text: 'One point.' }] }, { name: 'Lean', text: 'For looks.', uses: [{ key: 'lean', text: 'Leans over.' }] }] }]
+  second!.guide = [{ title: 'Pairs', text: 'Two points for each tap.' }]
+  // The same map has another mode, to which that does not apply.
+  Object.assign(second!, { modeName: 'Two by two', modes: [{ id: 'calm', name: 'Calm', description: 'Nobody is in a hurry.', format: 'Individual', teams: [], settings: [...relay.settings,
+    { id: 'pace', label: 'Pace', kind: 'choice', default: 'slow', options: [{ value: 'slow', label: 'Slow', description: 'One tap a second.' }, { value: 'free', label: 'Free' }] }] }] })
+  const echo = Object.assign(definition('echo'), { name: 'Echo', guide: [{ title: 'Listen', text: 'Tap when it sounds.' },
+    { title: 'Sounds', entries: Array.from({ length: 32 }, (_, i) => ({ name: `Sound ${i + 1}`, text: 'Comes from behind you, a little later than the one before it.' })) }] })
+  await stage(join(out, 'guides'), [await makeFixture(join(out, 'games/guided'), guided), games[1]!, await makeFixture(join(out, 'games/echo'), echo)])
   // Two games that share a mode, each with sides of its own, and a map that does not have it.
   const [dash, loop] = ['dash', 'loop'].map((id, index) => {
     const teams = (index ? ['Red', 'Blue'] : ['Sun', 'Moon']).map((name, n) => ({ id: name.toLowerCase(), name, color: n ? '#215898' : '#b41c14' }))
@@ -4069,6 +4080,401 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(guest, 'End match').click()
     await button(guest, 'End for everyone?').click()
     await heading(guest, 'Your party').waitFor()
+  },
+
+  async guide() {
+    const host = await serve(4, 'guides')
+    const page = await host.open('Noor')
+    const panel = page.getByRole('complementary', { name: 'Guide' })
+    const focused = () => page.evaluate(() => document.activeElement?.textContent)
+    const open = async (within: Page | Locator = page) => { await button(within, 'Guide').click(); await panel.waitFor() }
+    const { press, reach, back } = keyboard(page)
+    /** Every stop of the keyboard, both ways round. Nothing under the guide may be among them. */
+    async function stops() {
+      const seen = new Set<string>()
+      for (const key of [tabKey, tabKey.replace('Tab', 'Shift+Tab')]) for (let i = 0; i < 45; i++) {
+        await press(key)
+        const [name, covered] = await page.evaluate(() => {
+          const at = document.activeElement!, { left, top, width, height } = at.getBoundingClientRect()
+          // The turn of the browser itself.
+          if (at === document.body) return ['', false] as const
+          const over = document.elementFromPoint(left + width / 2, top + height / 2)
+          return [at.tagName === 'IFRAME' ? 'the game' : (at.getAttribute('aria-label') || at.textContent)!.trim(), !at.closest('.guide-panel') && !!over?.closest('.guide-panel')] as const
+        })
+        assert.equal(covered, false, `${name} has the keyboard under the guide`)
+        seen.add(name)
+      }
+      return seen
+    }
+
+    // The library shows all of it, and nothing for a game without one.
+    const signal = await openGame(page, 'Signal')
+    await open(signal)
+    assert.deepEqual(await panel.getByRole('navigation').getByRole('button').allTextContents(), ['The idea', 'Moves', 'Double'])
+    assert.deepEqual(await panel.locator('kbd').allTextContents(), ['Space', 'L'])
+    assert.ok(await panel.locator('img').evaluate((image: HTMLImageElement) => image.decode().then(() => image.naturalWidth > 0)))
+    await panel.getByRole('navigation').getByRole('button', { name: 'Double' }).click()
+    assert.equal(await focused(), 'Double')
+    await page.keyboard.press('Escape')
+    await panel.waitFor({ state: 'detached' })
+    assert.equal(await focused(), 'Guide', 'the focus returns to the button')
+    assert.equal(await button(await openGame(page, 'Orbit'), 'Guide').count(), 0)
+
+    // In a narrow window it covers the page, which the keyboard then cannot reach.
+    await createParty(page, 'Signal')
+    await heading(page, 'Your party').waitFor()
+    await page.setViewportSize({ width: 720, height: 540 })
+    await open()
+    assert.equal(await button(page, 'Launch').isVisible(), false)
+    await button(panel, 'Close guide').click()
+    await button(page, 'Launch').waitFor()
+    assert.equal(await focused(), 'Guide')
+    await press('Enter')
+    await panel.waitFor()
+    const only = await stops()
+    assert.ok(only.has('Close guide') && !only.has('Launch') && !only.has('Settings'), 'the keyboard stays in the guide')
+    // The last stop can have been the browser itself, and Escape is for what has the focus.
+    await reach('Close guide')
+    await press('Escape')
+    await panel.waitFor({ state: 'detached' })
+
+    // With room for both the page moves over. All of it stays in view and works.
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await back('Guide')
+    await press('Enter')
+    await panel.waitFor()
+    const both = await stops()
+    for (const name of ['Close guide', 'Launch', 'Leave', 'Settings']) assert.ok(both.has(name), name + ' is within reach')
+    assert.ok(await inView(button(page, 'Launch')))
+
+    // The guide of this map is not the one the library offers. The first press brings that.
+    await back('Games')
+    await press('Enter')
+    await openGame(page, 'Signal')
+    assert.equal(await button(page, 'Guide').getAttribute('aria-expanded'), 'false')
+    await reach('Guide')
+    await press('Enter')
+    await panel.getByRole('navigation').getByRole('button', { name: 'Double' }).waitFor()
+    assert.equal(await button(page, 'Guide').getAttribute('aria-expanded'), 'true')
+    await press('Enter')
+    await panel.waitFor({ state: 'detached' })
+    await page.locator('.rail .party').click()
+
+    // A browser that blocks the window leaves the panel where it is.
+    await open()
+    await page.evaluate(() => { const { open } = window; window.open = () => { window.open = open; return null } })
+    await button(panel, 'Open in a window').click()
+    await panel.getByRole('alert').filter({ hasText: 'Your browser blocked the window' }).waitFor()
+
+    const [own] = await Promise.all([page.waitForEvent('popup'), button(panel, 'Open in a window').click()])
+    own.on('pageerror', error => { failed = true; console.error('FAIL  guide', error.message) })
+    own.on('console', message => { if (message.type() === 'error') { failed = true; console.error('FAIL  guide', message.text()) } })
+    await panel.waitFor({ state: 'detached' })
+    await heading(own, 'Signal guide').waitFor()
+    assert.equal(await own.title(), 'Signal guide · GameLobby')
+    assert.ok(await own.locator('img').evaluate((image: HTMLImageElement) => image.decode().then(() => image.naturalWidth > 0)))
+    const look = (page: Page) => page.evaluate(() => getComputedStyle(document.body).color + getComputedStyle(document.querySelector('h1')!).fontFamily)
+    await own.waitForFunction(() => document.styleSheets.length > 0)
+    assert.equal(await look(own), await look(page), 'both look alike')
+    assert.equal(await own.locator('kbd').first().evaluate(node => getComputedStyle(node).borderWidth), '1px 1px 2px')
+    assert.equal(await heading(own, 'Double').count(), 0, 'only the chosen map counts')
+
+    // It follows the map, the keys and the theme of the lobby.
+    await chooseMap(page, 'Double')
+    await heading(own, 'Double').waitFor()
+    const key = own.locator('kbd').first()
+    await page.getByRole('radio', { name: 'You' }).check()
+    await page.getByRole('button', { name: /^Tap:/ }).click()
+    await page.keyboard.press('KeyJ')
+    await key.filter({ hasText: 'J' }).waitFor()
+    await button(page, 'Settings').click()
+    await page.getByRole('radio', { name: 'Dark' }).check()
+    await own.locator('html[data-theme=dark]').waitFor()
+    assert.equal(await look(own), await look(page))
+    await page.locator('.rail .party').click()
+
+    // Asking again fills the same window. Loading it again does not empty it.
+    await button(page, 'Guide').click()
+    assert.equal(await panel.count(), 0)
+    assert.equal(page.context().pages().length, 2)
+    await own.reload().catch(() => {})
+    await heading(own, 'Double').waitFor()
+    await own.waitForFunction(() => document.styleSheets.length > 0)
+    assert.deepEqual([await key.textContent(), await look(own)], ['J', await look(page)])
+    // It goes along to the library and back to the party.
+    await button(await openGame(page, 'Signal'), 'Guide').click()
+    await own.getByText('This map in Two by two', { exact: true }).waitFor()
+    await page.locator('.rail .party').click()
+    await own.getByText('On this map in Two by two', { exact: true }).waitFor()
+
+    // It stays during a round, where the same key changes too.
+    await button(page, 'Launch').click()
+    await playing(page)
+    await button(page, 'Preferences').click()
+    await page.getByRole('button', { name: /^Tap:/ }).click()
+    await page.keyboard.press('KeyK')
+    await key.filter({ hasText: 'K' }).waitFor()
+    await button(page, 'Close').click()
+    await own.close()
+
+    // Without the window the button opens the panel beside the round, in the place of Preferences. The keys go back to the game.
+    await button(page, 'Preferences').click()
+    await open()
+    await page.getByRole('complementary', { name: 'Preferences' }).waitFor({ state: 'detached' })
+    await heading(page, 'Double').last().waitFor()
+    await page.keyboard.press('Escape')
+    await panel.waitFor({ state: 'detached' })
+    const playingAgain = () => page.waitForFunction(() => document.activeElement?.tagName === 'IFRAME')
+    await playingAgain()
+
+    // A game under the guide hears nothing. Whichever way the guide closes, the next key is for the game.
+    await game(page).locator('body').evaluate(body => addEventListener('keydown', event => { body.dataset.keys = (body.dataset.keys ?? '') + event.code + ' ' }))
+    const heard = () => game(page).locator('body').evaluate(body => { const { keys = '' } = body.dataset; delete body.dataset.keys; return keys.replaceAll(/(Shift|Alt|Tab)[a-zA-Z]* /g, '').trim() })
+    await press('KeyD')
+    assert.equal(await heard(), 'KeyD')
+    await page.setViewportSize({ width: 720, height: 540 })
+    await button(page, 'Guide').focus()
+    await press('Enter')
+    await panel.waitFor()
+    assert.equal((await stops()).has('the game'), false)
+    await press('KeyD')
+    assert.equal(await heard(), '')
+    await back('Guide')
+    await press('Enter')
+    await panel.waitFor({ state: 'detached' })
+    await playingAgain()
+    await press('KeyA')
+    assert.equal(await heard(), 'KeyA')
+    // Beside the guide the game has the rest of the window, and keys once the player turns to it. It loses them when it gets covered.
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await open()
+    const [frame, aside] = [await page.locator('iframe').boundingBox(), await panel.boundingBox()]
+    assert.equal(frame!.x + frame!.width, aside!.x)
+    assert.ok((await stops()).has('the game'))
+    await page.locator('iframe').focus()
+    await page.setViewportSize({ width: 720, height: 540 })
+    await page.waitForFunction(() => document.activeElement?.tagName !== 'IFRAME')
+    await press('KeyS')
+    assert.equal(await heard(), '')
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await button(page, 'Guide').click()
+    await panel.waitFor({ state: 'detached' })
+    await playingAgain()
+    await press('KeyW')
+    assert.equal(await heard(), 'KeyW')
+
+    // A panel that is open at launch goes when play starts.
+    await button(page, 'End match').click()
+    await button(page, 'End for everyone?').click()
+    await open()
+    await reach('Launch', tabKey.replace('Tab', 'Shift+Tab'))
+    await press('Enter')
+    await playing(page)
+    await panel.waitFor({ state: 'detached' })
+
+    // The window closes with the lobby. Leaving the party does not close it.
+    await open()
+    const [last] = await Promise.all([page.waitForEvent('popup'), button(panel, 'Open in a window').click()])
+    await heading(last, 'Double').waitFor()
+    await button(page, 'Leave').click()
+    await button(page, 'Leave the party?').click()
+    await heading(page, 'Games').waitFor()
+    assert.equal(last.isClosed(), false)
+    await Promise.all([last.waitForEvent('close'), page.reload()])
+
+    // A screen to touch has no second window.
+    const phone = await (await newContext({ viewport: { width: 390, height: 844 }, ...engine !== 'firefox' && { isMobile: true }, hasTouch: true })).newPage()
+    await phone.goto(host.base)
+    await button(await openGame(phone, 'Signal'), 'Guide').click()
+    await phone.getByRole('complementary', { name: 'Guide' }).waitFor()
+    if (engine === 'chromium') assert.equal(await button(phone, 'Open in a window').count(), 0)
+
+    // In another mode the guide tells what that one is about, beside what holds for the whole game.
+    const wide = { width: 1280, height: 800 }, narrow = { width: 720, height: 540 }
+    const ada = await host.create('Ada'), hers = ada.getByRole('complementary', { name: 'Guide' }), keys = keyboard(ada)
+    const says = (text: string) => hers.getByText(text, { exact: true })
+    await chooseMap(ada, 'Double')
+    await button(ada, 'Guide').click()
+    for (const text of ['On this map in Two by two', 'Two points for each tap.', 'Tap first.']) await says(text).waitFor()
+    await button(ada, 'Change mode').click()
+    await ada.locator('#party-mode').selectOption({ label: 'Calm' })
+    for (const text of ['On this map in Calm', 'Nobody is in a hurry.', 'One tap a second.', 'Tap first.']) await says(text).waitFor()
+    assert.equal(await says('Two points for each tap.').count(), 0)
+    // The library describes the standard mode of every map, and names it.
+    await ada.locator('.rail .games').click()
+    await button(await openGame(ada, 'Signal'), 'Guide').click()
+    for (const text of ['This map in Two by two', 'Two points for each tap.']) await says(text).waitFor()
+    assert.equal(await says('Nobody is in a hurry.').count(), 0)
+    // Back in the party the guide is about its map and mode again, without another press.
+    await ada.locator('.rail .party').click()
+    await says('On this map in Calm').waitFor()
+    assert.equal(await says('Two points for each tap.').count(), 0)
+    assert.equal(await button(ada, 'Guide').getAttribute('aria-expanded'), 'true')
+    // Also when it was open on another game.
+    await ada.locator('.rail .games').click()
+    await button(await openGame(ada, 'Echo'), 'Guide').click()
+    await says('Tap when it sounds.').waitFor()
+    await ada.locator('.rail .party').click()
+    await says('On this map in Calm').waitFor()
+    assert.equal(await says('Tap when it sounds.').count(), 0)
+
+    // A dialog that was open before the window got narrow stays in front of the guide, and works.
+    await button(ada, /^Change (game or )?map$/).click()
+    await ada.getByRole('dialog').waitFor()
+    await ada.setViewportSize(narrow)
+    for (const name of ['Cancel', 'Use this map']) await button(ada, name).click({ trial: true })
+    await keys.press('ArrowUp', 'Enter')
+    await mapsGone(ada, 'Enter in a narrow window')
+    await says('On this map in Calm').waitFor({ state: 'detached' })
+    await keys.reach('Close guide')
+    await keys.press('Enter')
+    await hers.waitFor({ state: 'detached' })
+    await ada.setViewportSize(wide)
+
+    // What a player has to do comes before what they read. In a narrow window the guide makes way, and the question has the keyboard.
+    const zoe = await invite(ada, 'Zoë'), reading = zoe.getByRole('complementary', { name: 'Guide' }), hands = keyboard(zoe)
+    const stopped = 'Signal reports a graphics problem on this device.'
+    async function asks(text: string) {
+      await reading.waitFor({ state: 'detached' })
+      await zoe.getByRole('alert').filter({ hasText: text }).waitFor()
+      await zoe.waitForFunction(() => document.activeElement?.matches('.loading .notice'))
+    }
+    await button(ada, 'Launch').click()
+    await Promise.all([playing(ada), playing(zoe)])
+    await zoe.setViewportSize(narrow)
+    await button(zoe, 'Guide').click()
+    await reading.waitFor()
+    // Nobody can press this under the guide. A game reports it by itself. Its frame goes at once, so this answers first.
+    await game(zoe).locator('#graphics').evaluate((node: HTMLElement) => { setTimeout(() => node.click(), 50) })
+    await asks(stopped)
+    await button(ada, 'End match').click()
+    await button(ada, 'End for everyone?').click()
+    await Promise.all([heading(ada, 'Your party').waitFor(), heading(zoe, "Ada's party").waitFor()])
+
+    // The next launch waits for this player. A key that was meant for the guide does not start the game.
+    await button(zoe, 'Guide').click()
+    await reading.waitFor()
+    await button(ada, 'Launch').click()
+    await asks('Your party is waiting for you.')
+    await hands.press('Space', tabKey)
+    assert.equal(await hands.place(), 'Start game')
+    await hands.press('Enter')
+    await Promise.all([playing(ada), playing(zoe)])
+
+    // With room for both they stand beside each other until the window gets narrow.
+    await zoe.setViewportSize(wide)
+    await button(zoe, 'Guide').click()
+    await reading.waitFor()
+    await game(zoe).locator('#graphics').click()
+    await zoe.getByRole('alert').filter({ hasText: stopped }).waitFor()
+    assert.ok(await reading.isVisible())
+    await zoe.setViewportSize(narrow)
+    await asks(stopped)
+  },
+
+  /** A friend launches while this player reads. The first key after that is for the game. */
+  async reader() {
+    const { create } = await serve(4, 'guides')
+    const ada = await create('Ada'), zoe = await invite(ada, 'Zoë')
+    const panel = zoe.getByRole('complementary', { name: 'Guide' }), { press, reach, place } = keyboard(zoe)
+    let arrive = () => {}, gate = Promise.resolve()
+    await zoe.route('**/play/**', async route => { await gate; await route.continue() })
+    /** Loading lasts until the player has done what they do meanwhile. */
+    async function begin(meanwhile = async () => {}) {
+      gate = new Promise(done => { arrive = done })
+      await button(ada, 'Launch').click()
+      await zoe.locator('.matchbar').waitFor()
+      await meanwhile()
+      arrive()
+      await Promise.all([playing(ada), playing(zoe)])
+      await panel.waitFor({ state: 'detached' })
+    }
+    async function end() {
+      await button(ada, 'End match').click()
+      await button(ada, 'End for everyone?').click()
+      await Promise.all([heading(ada, 'Your party').waitFor(), heading(zoe, "Ada's party").waitFor()])
+    }
+    const read = async () => { await button(zoe, 'Guide').click(); await panel.waitFor() }
+    const plays = async (key: string, after: string) => {
+      // The app hands over the keyboard with a timer, right after the key or press that caused it.
+      await zoe.waitForFunction(() => document.activeElement?.tagName === 'IFRAME', null, { timeout: 8000 })
+        .catch(async cause => { throw new Error(`The game misses ${key} ${after}. ${await place() || 'Nothing'} has the keyboard`, { cause }) })
+      await press(key)
+      await game(zoe).locator(`body[data-key=${key}]`).waitFor()
+    }
+    for (const [at, width, height] of [['a narrow', 720, 540], ['a wide', 1280, 800]] as const) {
+      const hears = async (after: string) => {
+        await plays('KeyD', `in ${at} window, ${after}`)
+        await end()
+      }
+      await zoe.setViewportSize({ width, height })
+      await read()
+      await begin()
+      await hears('with a guide that was open in the party')
+      await begin(async () => { await reach('Guide'); await press('Enter'); await panel.waitFor() })
+      await hears('with a guide that was opened during loading')
+
+      // A question or Preferences that the player opened meanwhile keeps the keyboard.
+      await read()
+      await begin(async () => { await reach('Leave'); await press('Enter') })
+      assert.equal(await place(), 'Leave the party?', `the question keeps the keyboard in ${at} window`)
+      await end()
+      await read()
+      await begin(async () => { await reach('Preferences'); await press('Enter'); await zoe.locator('.sheet').waitFor() })
+      assert.equal(await zoe.evaluate(() => !!document.activeElement?.closest('.sheet')), true, `Preferences keep the keyboard in ${at} window`)
+      await press('Escape')
+      await hears('after Preferences')
+    }
+
+    // The guide in a window of its own takes the keyboard along only while the player is there.
+    const detach = async () => {
+      const [own] = await Promise.all([zoe.waitForEvent('popup'), button(panel, 'Open in a window').click()])
+      await panel.waitFor({ state: 'detached' })
+      return own
+    }
+    // A window gets no styles while the page that opens it has its requests intercepted.
+    await zoe.unroute('**/play/**')
+    await begin()
+    await read()
+    const beside = await detach()
+    await plays('KeyA', 'after the guide moved to its window')
+    await button(zoe, 'Guide').click()
+    await zoe.bringToFront()
+    await plays('KeyD', 'with the window of the guide still open')
+    await button(zoe, 'Guide').focus()
+    await press('Enter')
+    await zoe.bringToFront()
+    await plays('KeyS', 'after the keyboard brought the window forward')
+    // Open Preferences come first.
+    await button(zoe, 'Preferences').click()
+    await button(zoe, 'Guide').click()
+    await zoe.bringToFront()
+    assert.equal(await zoe.evaluate(() => !!document.activeElement?.closest('.sheet')), true, 'Preferences keep the keyboard')
+    await press('Escape')
+    await plays('KeyA', 'after Preferences beside the window of the guide')
+    await button(zoe, 'Guide').click()
+    await beside.close()
+    await plays('Space', 'after the window of the guide closed')
+    assert.equal(await panel.count(), 0, 'Space does not open the guide again')
+    await end()
+
+    // The window goes on where the player was reading.
+    await button(await openGame(zoe, 'Echo'), 'Guide').click()
+    const top = () => {
+      const edge = document.querySelector('.reading')!.getBoundingClientRect().top
+      return [...document.querySelectorAll('.entries li')].find(entry => entry.getBoundingClientRect().bottom > edge + 1)?.querySelector('h3')?.textContent
+    }
+    await panel.getByRole('heading', { name: 'Sound 12', exact: true }).evaluate(name => name.closest('li')!.scrollIntoView())
+    assert.equal(await zoe.evaluate(top), 'Sound 12')
+    const further = await detach()
+    await further.waitForFunction(() => document.querySelector('.reading')?.scrollTop)
+    assert.equal(await further.evaluate(top), 'Sound 12')
+    await further.close()
+    // From the top it starts at the top.
+    await button(zoe, 'Guide').click()
+    const whole = await detach()
+    await whole.waitForFunction(() => document.styleSheets.length > 0)
+    assert.equal(await whole.evaluate(() => document.querySelector('.reading')!.scrollTop), 0)
   },
 
   async keys({ open }) {

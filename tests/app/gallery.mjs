@@ -52,9 +52,9 @@ function measure() {
     }
     scroller.scrollTop = from
   }
-  const lost = [...scope.querySelectorAll('button, input:not([aria-hidden]), select, h1, h2, h3, progress, li, .unit:not(:empty), .tally b')].filter(node => {
-    // The match bar drops its title when teams or a question need the room. An open game can be taller than the window, and its parts are checked.
-    if (!node.checkVisibility({ visibilityProperty: true }) || node.matches('.matchbar h1, .game.open')) return false
+  const lost = [...scope.querySelectorAll('button, input:not([aria-hidden]), select, h1, h2, h3, progress, li, .entries :is(h3, h4, kbd, dd), .unit:not(:empty), .tally b')].filter(node => {
+    // The match bar drops its title when teams or a question need the room. An open game and an entry of a guide can be taller than the window, and their parts are checked.
+    if (!node.checkVisibility({ visibilityProperty: true }) || node.matches('.matchbar h1, .game.open, .entries li')) return false
     node.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     const box = node.getBoundingClientRect()
     return box.top < -1 || box.left < -1 || box.right > innerWidth + 1 || box.bottom > innerHeight + 1 || !shown(node)
@@ -81,6 +81,12 @@ function measure() {
     const text = document.createRange()
     text.selectNodeContents(size)
     if (size.checkVisibility() && text.getBoundingClientRect().right > size.parentElement.getBoundingClientRect().right + 1) lost.push('the size ' + size.textContent)
+  }
+  // What a key does has room for its words, and the page beside a guide is not under it.
+  for (const text of scope.querySelectorAll('.guide dd')) if (text.clientWidth < 100) lost.push('the words of ' + text.textContent)
+  const guide = scope.querySelector('.guide-panel')?.getBoundingClientRect()
+  for (const node of guide ? scope.querySelectorAll('.content, .loading, .launch .button') : []) {
+    if (node.checkVisibility({ visibilityProperty: true }) && node.getBoundingClientRect().right > guide.left + 1) lost.push(`${node.className} beside the guide`)
   }
   // A name keeps enough letters to tell people apart, and a bot is always marked as one.
   for (const name of scope.querySelectorAll('.tally .name, .scores tbody:has(.self) tr:not(.team) th span')) {
@@ -145,7 +151,9 @@ const sizes = { desktop: [1280, 800], minimum: [720, 540], wide: [2560, 1300], p
   // 1280 by 720 at 200% zoom
   zoomed: [640, 360],
   // Two columns with little room, only for tables and the library.
-  laptop: [960, 640], window: [1080, 690], beside: [1124, 800], narrow: [320, 640] }
+  laptop: [960, 640], window: [1080, 690], beside: [1124, 800], narrow: [320, 640],
+  // The smallest window of the guide at 200% zoom.
+  least: [180, 200] }
 const browser = await launch()
 const faults = []
 try {
@@ -164,14 +172,15 @@ try {
     const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme })
     page.on('pageerror', error => faults.push(`${size}: ${error.message}`))
     for (const name of names) {
-      if (['laptop', 'window'].includes(size) && !/^(results|library)/.test(name) || ['beside', 'narrow'].includes(size) && !name.startsWith('library')) continue
+      if (['laptop', 'window'].includes(size) && !/^(results|library|guide)/.test(name) || size === 'least' && !name.startsWith('guide-page') || ['beside', 'narrow'].includes(size) && !name.startsWith('library')) continue
       // Some states have a second view behind a button.
       const second = { 'modes-default': 'Change map', 'modes-fallback': 'Change map', 'party-teams': 'Change map', 'party-alone': 'Change map', 'party-shelf': 'Change game or map', 'match-names': 'Leave', 'match-four': 'Leave', 'match-bots': 'End match', 'match-duel': 'End match', 'match-unsaved': 'Preferences', 'match-internet': 'Preferences' }[name]
       for (const press of second ? ['', second] : ['']) {
         const label = `${name}${press ? '-' + press.split(' ')[0].toLowerCase() : ''}-${size}${theme === 'dark' ? '-dark' : ''}`
         await page.goto(`${base}?state=${name}&theme=${theme}`)
         // The download shows once the storage has answered, and takes the most room. The desktop app has every file already.
-        if (await page.evaluate(() => globalThis.fetches)) {
+        // The page of the guide has no party, and in a narrow window the guide covers it.
+        if (await page.evaluate(() => globalThis.fetches && document.querySelector('.stage')?.checkVisibility({ visibilityProperty: true }))) {
           await page.locator('.stage .ahead button').waitFor({ timeout: 8000 }).catch(() => faults.push(`${label}: never shows the download`))
         }
         if (press) await page.getByRole('button', { name: press, exact: true }).click()

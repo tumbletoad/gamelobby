@@ -82,7 +82,7 @@ For a percentage, declare `{ "id": "accuracy", "label": "Accuracy", "format": "p
 
 ### Write a guide
 
-Tell a new player in a few minutes what they need for the first round. Put the sections in reading order in `guide` on the game. Put what matters only on one map in `guide` on that map. A section has a `title` with a `text`, a list of `entries` or both.
+Tell a new player in a few minutes what they need for the first round. Put the sections in reading order in `guide` on the game. What you write there has to hold in every mode. Put what matters only on one map in `guide` on that map. If the map has `modes`, these sections are about its default mode only. A section has a `title` with a `text`, a list of `entries` or both.
 
 ```json
 "guide": [
@@ -95,6 +95,10 @@ Tell a new player in a few minutes what they need for the first round. Put the s
 ```
 
 An `image` is a file in `art/`, like the lobby previews. Use a square picture of 512 pixels with a transparent background. Refer to the local key setting in `uses` so a guide reader can show the player’s current binding even after a remap.
+
+Players open the guide with **Guide** in the library, in the party and during a round. It can stay open beside the game in a window of its own. In a party the chosen map's part comes first. If the party plays another mode there, its `description` and its settings take the place of the map's sections. In the library the parts of all maps follow the game's, each in its default mode and under its name. Pictures are 72 to 96 pixels wide there, so keep their shapes simple.
+
+A choice in the `settings` of the game, the map or the mode gets a section of its own if its options have a `description`. Choices in `playerSettings` and `localSettings` get none. So do not repeat in the guide what bots do on each level. The button appears only when the game or the map has a `guide`.
 
 ### Use the roster from the match
 
@@ -287,7 +291,7 @@ The SDK rounds down to whole percentages and ignores repeats, steps backwards an
 
 ### During play
 
-The game receives keyboard focus at the start and when the player closes Preferences during play. A shooter still needs an explicit click to capture the mouse. Ask for `unadjustedMovement`, so the system adds no acceleration. After each capture call `session.input({ raw })` with whether you got it. GameLobby says so beside the sensitivity. Catch errors when an optional feature is unavailable and provide a fallback. Report a fatal error with `session.failed()`. Avoid putting player names or secrets into exceptions.
+The game receives keyboard focus at the start and when the player closes Preferences or the guide during play. A shooter still needs an explicit click to capture the mouse. Ask for `unadjustedMovement`, so the system adds no acceleration. After each capture call `session.input({ raw })` with whether you got it. GameLobby says so beside the sensitivity. Catch errors when an optional feature is unavailable and provide a fallback. Report a fatal error with `session.failed()`. Avoid putting player names or secrets into exceptions.
 
 The loader verifies SHA-384 digests even when reusing local files. Files are stored by content in IndexedDB when possible. Switching to another library at the same address keeps downloads for games that are temporarily absent. When a game changes, the lobby can discard an older file once no saved core or map needs it. Files saved before the lobby tracked which games use them can remain until you clear them. Browsers can [evict site data](https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria). Blocked or full storage falls back to memory.
 

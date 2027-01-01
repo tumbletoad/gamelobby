@@ -2,8 +2,10 @@ import { h, render } from 'preact'
 import type { Lobby } from '../../web/lobby'
 import { fitSettings } from '../../web/profile'
 import { App } from '../../web/ui/app'
+import { GuidePage } from '../../web/ui/guide'
 import '../../web/ui/styles.css'
 import '../../web/ui/library.css'
+import '../../web/ui/guide.css'
 import { states } from './fixtures'
 
 const query = new URLSearchParams(location.search)
@@ -19,4 +21,6 @@ const lobby = new Proxy({}, {
 }) as Lobby
 // A browser in a party can fetch the next game ahead. The desktop app has them all.
 Object.assign(window, { calls, names: Object.keys(states), fetches: !state.desktop && state.page === 'party' && state.room?.phase === 'lobby' })
-render(h(App, { lobby, state }), document.getElementById('app')!)
+const page = query.get('state')?.startsWith('guide-page')
+render(page ? h(GuidePage, { lobby, state, guide: state.guide! }) : h(App, { lobby, state }), document.getElementById('app')!)
+if (page) document.documentElement.dataset.theme = state.profile.theme

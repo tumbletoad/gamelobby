@@ -49,6 +49,8 @@ export interface DesktopBridge {
     /** Also what earlier versions left behind under other ports. False when some may still be there. */
     clearHistory(): Promise<boolean>
   }
+  /** Brings the window of the guide forward, if it is open. A page cannot do that here by itself. */
+  showGuide(): void
   setTheme(theme: Theme): void
   setPlaying(playing: boolean, fullscreen: boolean): void
 }

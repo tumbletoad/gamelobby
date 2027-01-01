@@ -6,6 +6,7 @@ import type { Lobby, State } from '../lobby'
 import { contenders, findGame, findMap, modeName, stagePercent, stageText, stoppedAdvice, pausedAdvice, type Contender, type LoadingStage } from '../rules'
 import { Button, DeviceFields, Facts, Notice } from './controls'
 import { Confirm } from './confirm'
+import { GuideButton } from './guide'
 import { Icon } from './icons'
 import { InternetSharing } from './internet'
 import { KeyList } from './keys'
@@ -17,7 +18,11 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
   const { catalog, link, selfId, interrupted } = state
   const game = findGame(catalog, match.gameId)
   const fields = game?.localSettings ?? []
+  const map = findMap(catalog, match)
   const isHost = room.hostId === selfId
+  const reading = !!state.guide && !state.guide.page
+  // Both have the same place.
+  useLayoutEffect(() => { if (reading) setOpen(false) }, [reading])
   const sharing = state.internet && state.internet.state !== 'off' ? state.internet : null
   /** The keys belong to a running game. Before that, focus returns to where it came from. */
   function close() {
@@ -33,7 +38,7 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
     <>
       <header class="matchbar">
         <Mark />
-        <h1 tabIndex={-1}>{findMap(catalog, match)?.name}</h1>
+        <h1 tabIndex={-1}>{map?.name}</h1>
         {room.phase === 'playing' && <Elapsed key={match.id} />}
         <div class="report">
           {link === 'reconnecting' ? <span class="mistake" role="alert">Connection lost. Trying again</span>
@@ -43,8 +48,13 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
             </>}
         </div>
         {(fields.length > 0 || sharing) && !interrupted && (
-          <Button id="open-preferences" kind="quiet" icon="settings" expanded={open} onClick={() => open ? close() : setOpen(true)}>Preferences</Button>
+          <Button id="open-preferences" kind="quiet" icon="settings" hint="Preferences" expanded={open} onClick={() => {
+            if (open) return close()
+            if (reading) lobby.closeGuide()
+            setOpen(true)
+          }}>Preferences</Button>
         )}
+        {game && map && <GuideButton lobby={lobby} state={state} game={game} map={map} />}
         {isHost && <Confirm kind="quiet" icon="stop" ask="End for everyone?" disabled={link !== 'online'} onConfirm={() => lobby.send({ type: 'return' })}>End match</Confirm>}
         <Confirm kind="quiet" icon="leave" ask="Leave the party?" onConfirm={lobby.leave}>Leave</Confirm>
       </header>

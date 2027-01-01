@@ -16,6 +16,13 @@ interface FrameOptions {
   onInput?: (raw: boolean) => void
 }
 
+/** Gives the keyboard to the game, from any button that had it. Open Preferences and a question come first. */
+export function focusGame() {
+  const at = document.activeElement, sheet = document.querySelector<HTMLElement>('.sheet')
+  if (at?.matches('iframe, .asking') || sheet?.contains(at)) return
+  ;(sheet ?? document.querySelector('iframe'))?.focus({ preventScroll: true })
+}
+
 export function mountGame(match: Match, selfId: string, send: (msg: Command) => void,
     localSettings: Settings, options: FrameOptions = {}) {
   const route = playURL(match.gameId, match.mapId)
@@ -25,7 +32,7 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
   frame.sandbox.add('allow-scripts', 'allow-pointer-lock')
   frame.referrerPolicy = 'no-referrer'
   frame.src = route
-  frame.style.cssText = 'position:fixed;left:0;width:100%;border:0;background:#101316'
+  frame.style.cssText = 'position:fixed;left:0;width:calc(100% - var(--beside, 0px));border:0;background:#101316'
   function capture(engaged: boolean) {
     app.hidden = engaged
     frame.style.top = engaged ? '0' : 'var(--bar, 48px)'
@@ -188,7 +195,8 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
       if (loading.signal.aborted) return
       started = true
       port?.postMessage({ type: 'start' })
-      if (!document.activeElement?.closest('.sheet')) frame.focus({ preventScroll: true })
+      // Under the guide this does nothing. The game gets it when the guide is gone.
+      focusGame()
     },
     setLocalSettings(settings: Settings) {
       if (loading.signal.aborted) return

@@ -5,6 +5,7 @@ import { megabytes, openingMap, partySizes, playedWith, players, tooSmall, type 
 import { Confirm } from './confirm'
 import { Button } from './controls'
 import { failure, GameDownload, MapDownload } from './downloads'
+import { GuideButton } from './guide'
 import { Icon } from './icons'
 
 /** What a press on a game or map does for this player. Nothing for a guest, whose host chooses. */
@@ -95,6 +96,7 @@ export function GameDetail({ game, lobby, state, choosing, titled, cached, filte
         <div class="row">
           {choosing && <Button kind="primary" disabled={choosing.busy} onClick={() => choosing.choose(game, start)}>{choosing.verb === 'Choose' ? stays ? 'Back to your party' : 'Choose game' : choosing.verb}</Button>}
           {!desktop && (cached ? <Remove game={game} lobby={lobby} saving={saving} /> : <GameDownload game={game} lobby={lobby} state={state} />)}
+          <GuideButton game={game} lobby={lobby} state={state} />
           <Star game={game} lobby={lobby} state={state} words />
         </div>
         {!choosing ? <p class="note">The host chooses the game.</p>

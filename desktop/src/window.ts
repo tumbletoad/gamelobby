@@ -6,11 +6,13 @@ import { minimum, placement } from './placement.ts'
 
 // '1' never shows, maximizes or resizes the window to the screen.
 // 'desktop' also never shows it, but allows fullscreen because a private desktop holds the window.
-const hidden = process.env.GAMELOBBY_HIDDEN
+export const hidden = process.env.GAMELOBBY_HIDDEN
 const themes: Theme[] = ['system', 'light', 'dark']
 const isTheme = (value: unknown): value is Theme => themes.includes(value as Theme)
 
 type Saved = { bounds?: unknown; maximized?: unknown; theme?: unknown }
+
+export const background = () => nativeTheme.shouldUseDarkColors ? '#1c1f1e' : '#eef0ef'
 
 /** With flags the page's bridge offers more. They hold no values. */
 export function createWindow(flags: string[]) {
@@ -25,7 +27,6 @@ export function createWindow(flags: string[]) {
 
   let playing = false
   let entered = false
-  const background = () => nativeTheme.shouldUseDarkColors ? '#1c1f1e' : '#eef0ef'
   const text = () => nativeTheme.shouldUseDarkColors ? '#eef1ef' : '#1a1d1c'
   // Windows has no call to remove its buttons. Without color they show only under the cursor.
   const overlay = () => playing
