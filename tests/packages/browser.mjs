@@ -15,7 +15,7 @@ import { preparation } from './preparation.mjs'
 import { authorChecks } from './verify.mjs'
 import { makeFixture } from './fixture.ts'
 import { restart } from './restart.mjs'
-import { overlappingReleases } from './storage.mjs'
+import { cacheInventory, overlappingReleases } from './storage.mjs'
 
 const scratch = await realpath(tmpdir())
 const temp = await mkdtemp(join(scratch, 'gamelobby-test-'))
@@ -602,6 +602,7 @@ try {
   if (engine === 'webkit') pointerAvailable = await checkWebKitPointer(browser)
   await preparation(browser, service.base)
   await overlappingReleases(browser, service.base)
+  await cacheInventory(browser, service.base)
   await overlap()
   await delayedStart()
   await preferencesDuringLoad()

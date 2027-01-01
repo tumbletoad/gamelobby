@@ -2,7 +2,7 @@ import { build } from 'esbuild'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { protocolVersion, type Catalog, type Game } from '../sdk/catalog'
-import type { Resource } from '../shared/package'
+import type { PackageGroups, Resource } from '../shared/package'
 import { derivedTypes, digest, Site } from './site'
 import { packageGame } from './package'
 
@@ -82,7 +82,7 @@ export async function stage(out: string, registrations: { id: string; root: stri
 
   const games: Game[] = []
   const cores: Record<string, Resource[]> = Object.create(null)
-  const inventory: Record<string, string[]> = Object.create(null)
+  const inventory: Record<string, PackageGroups> = Object.create(null)
   const packages: { revision: string; authority: string }[] = []
   if (!registrations.length) throw new Error('Register at least one game')
   for (const { id, root, sdk } of registrations) {
