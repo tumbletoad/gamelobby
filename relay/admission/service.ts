@@ -1,0 +1,176 @@
+import { createHash, createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
+import { partyLimit } from '../../shared/protocol'
+import { budget } from '../operator-limits'
+
+export type Principal = ({ accountId: string } | { visitorId: string }) & {
+  /** Recheck this exact session and identity at the operator. */
+  current: () => boolean
+}
+
+export interface Access {
+  accountsOnly: boolean
+  password?: string
+}
+
+interface Options {
+  listingId: string
+  signal: AbortSignal
+  clock?: () => number
+}
+
+interface Approval {
+  alias: string
+  current: () => boolean
+  elapsed: number
+  wall: number
+}
+
+const lifetimeMs = 30_000
+const digest = (token: string) => createHash('sha256').update(token).digest('hex')
+
+// Bound queued work across listings, including checks whose listing has closed.
+let jobs = 0
+async function derive(password: unknown, salt: Buffer) {
+  if (jobs >= 16 || typeof password !== 'string' || password.length === 0 || password.length > 128 ||
+      /[\ud800-\udfff]/u.test(password)) return
+  jobs++
+  try {
+    return await new Promise<Buffer>((resolve, reject) => {
+      scrypt(password, salt, 32, { N: 16384, r: 8, p: 5 }, (error, key) => error ? reject(error) : resolve(key))
+    })
+  } catch {
+    return undefined
+  } finally {
+    jobs--
+  }
+}
+
+function active(current: () => boolean) {
+  try {
+    return current() === true
+  } catch {
+    return false
+  }
+}
+
+export function createAdmission({ listingId, signal, clock = () => performance.now() }: Options) {
+  if (typeof listingId !== 'string' || !/^[a-f0-9]{32}$/.test(listingId)) throw new Error('Invalid listing')
+  const key = randomBytes(32)
+  const pending = new Map<string, Approval>()
+  const members = new Set<string>()
+  const banned = new Set<string>()
+  // A full party must be able to finish password checks inside one approval lifetime.
+  const attempt = budget(1, partyLimit)
+  const changePassword = budget(1, 4)
+  let policy: { accountsOnly: boolean; proof?: { salt: Buffer; hash: Buffer } } | undefined
+  let revision = 0
+  let closed = signal.aborted
+
+  function revoke() {
+    revision++
+    policy?.proof?.hash.fill(0)
+    policy = undefined
+    pending.clear()
+  }
+
+  function close() {
+    closed = true
+    signal.removeEventListener('abort', close)
+    revoke()
+    members.clear()
+    banned.clear()
+    key.fill(0)
+  }
+  if (!closed) signal.addEventListener('abort', close, { once: true })
+
+  async function setAccess(access: Access) {
+    if (closed || signal.aborted) return false
+    revoke()
+    if (typeof access?.accountsOnly !== 'boolean') return false
+    const { accountsOnly, password } = access
+    if (password === undefined) {
+      policy = { accountsOnly }
+      return true
+    }
+    if (!changePassword()) return false
+    const version = revision
+    const salt = randomBytes(16)
+    const hash = await derive(password, salt)
+    if (!hash || version !== revision || signal.aborted) return false
+    policy = { accountsOnly, proof: { salt, hash } }
+    return true
+  }
+
+  function prune(alias?: string) {
+    const elapsed = clock()
+    const wall = Date.now()
+    let outstanding = 0
+    for (const [id, entry] of pending) {
+      if (elapsed >= entry.elapsed || wall >= entry.wall) pending.delete(id)
+      else if (entry.alias === alias) outstanding++
+    }
+    return outstanding
+  }
+
+  async function approve(principal: Principal, password?: unknown) {
+    const access = policy
+    if (!access || signal.aborted || !principal || typeof principal !== 'object') return
+    let subject: string
+    if ('accountId' in principal) {
+      if ('visitorId' in principal || typeof principal.accountId !== 'string' || !/^[a-f0-9]{64}$/.test(principal.accountId)) return
+      subject = 'account:' + principal.accountId
+    } else {
+      if (access.accountsOnly || typeof principal.visitorId !== 'string' || !/^[\w-]{16,128}$/.test(principal.visitorId)) return
+      subject = 'visitor:' + principal.visitorId
+    }
+    const alias = createHmac('sha256', key).update(subject).digest('base64url')
+    const { current } = principal
+    if (banned.has(alias) || !active(current)) return
+    if (access.proof) {
+      if (!attempt()) return
+      const hash = await derive(password, access.proof.salt)
+      if (!hash || !timingSafeEqual(hash, access.proof.hash) || !active(current)) return
+    } else if (password !== undefined) return
+    if (access !== policy || signal.aborted || banned.has(alias) || prune(alias) >= 4 || pending.size >= 256) return
+    const token = randomBytes(32).toString('base64url')
+    pending.set(digest(token), { alias, current, elapsed: clock() + lifetimeMs, wall: Date.now() + lifetimeMs })
+    return token
+  }
+
+  function redeem(approvals: readonly string[]) {
+    if (!policy || !Array.isArray(approvals) || !approvals.length || approvals.length > partyLimit) return
+    prune()
+    const group = new Map<string, Approval>()
+    const aliases = new Set<string>()
+    for (const token of approvals) {
+      if (typeof token !== 'string' || token.length !== 43 || !/^[\w-]+$/.test(token)) return
+      const id = digest(token)
+      const entry = pending.get(id)
+      if (!entry || aliases.has(entry.alias) || banned.has(entry.alias)) return
+      group.set(id, entry)
+      aliases.add(entry.alias)
+    }
+    for (const entry of group.values()) if (!active(entry.current)) return
+
+    // A session check can take time, withdraw the listing, or invalidate another approval.
+    // No callbacks or yields between this final pass and committing the whole group.
+    prune()
+    if (signal.aborted) return
+    let size = members.size
+    for (const [id, entry] of group) {
+      if (pending.get(id) !== entry || banned.has(entry.alias)) return
+      if (!members.has(entry.alias) && ++size > 2048) return
+    }
+    for (const id of group.keys()) pending.delete(id)
+    for (const alias of aliases) members.add(alias)
+    return [...aliases]
+  }
+
+  function ban(alias: string) {
+    if (signal.aborted || typeof alias !== 'string' || alias.length !== 43 || !members.has(alias)) return false
+    banned.add(alias)
+    return true
+  }
+
+  return { listingId, setAccess, approve, redeem, ban, close }
+}
