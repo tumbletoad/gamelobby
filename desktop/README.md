@@ -56,7 +56,7 @@ The tests need no lobby build and no Arena. They use `playwright-core` and `ws` 
 
 1. Create a party and turn on **Open to your network**. The first time, Windows may ask whether GameLobby may use the network. Allow it for private networks only.
 2. Send the link from **Copy link**. It holds this computer's address, for example `http://192.168.1.20:4201/#join=ABCDEFGH`.
-3. A friend on the same network opens the link in a browser, with nothing to install. Or they paste the whole link under **Join a friend** in their own app, which needs the same build with the same games. If it differs, the app says so and offers **Open in browser**, where the party works with the host's own files.
+3. A friend on the same network opens the link in a browser, with nothing to install. Or they paste the whole link under **Join a friend** on the **Party** page of their own app, which needs the same build with the same games. If it differs, the app says so and offers **Open in browser**, where the party works with the host's own files.
 
 A browser on such a link has no WebGPU, because plain HTTP is not a [secure context](https://developer.mozilla.org/en-US/docs/Web/API/GPU). Games then use WebGL 2. The desktop app has both.
 

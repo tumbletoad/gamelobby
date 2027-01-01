@@ -195,6 +195,12 @@ test('key choices are physical, local and leave Escape and modifier shortcuts av
   }
 })
 
+test('the first release is a day that exists', () => {
+  const game = definition()
+  for (const released of ['2026-02-28', '2028-02-29']) assert.equal(validateGame({ ...game, released }).released, released)
+  for (const released of ['2026-02-29', '2026-02-31', '2026-04-31', '2026-13-01', '26-01-01']) assert.throws(() => validateGame({ ...game, released }), /released/)
+})
+
 test('input options describe complete alternatives and can be omitted', () => {
   const game = definition()
   assert.equal(validateGame(game).inputs, undefined)
@@ -273,4 +279,20 @@ test('the first diagnostic points to the broken setting or the second use of an 
   reject(g => { g.maps[1].stats = g.stats }, '/maps/1/stats/0/id', /Duplicate stat ID/)
   reject(g => { g.localSettings.push({ ...g.localSettings[0], id: 'alternate' }) },
     '/localSettings/2/default', /Duplicate key binding/)
+})
+
+test('a game can say what players look for, and nothing that means nothing', () => {
+  const reject = (change: object, where = {}) => {
+    const game = definition()
+    Object.assign(game, change)
+    Object.assign(game.maps[0], where)
+    assert.throws(() => validateGame(game), ManifestError, JSON.stringify([change, where]))
+  }
+  const game = Object.assign(definition(), { tags: ['Co-op', 'Turn-based', 'Café'], platforms: ['windows', 'ios'], minutes: [5, 10], developer: 'Lantern Row', released: '2026-12-31' })
+  Object.assign(game.maps[0], { minutes: [5, 5] })
+  assert.equal(validateGame(game), game)
+  for (const tags of [[], ['Fast', 'Fast'], [' Fast'], ['x'.repeat(25)], ['<b>']]) reject({ tags })
+  for (const platforms of [[], ['amiga'], ['linux', 'linux']]) reject({ platforms })
+  for (const minutes of [[5], [0, 5], [10, 5], [1, 601], [1.5, 2], 5]) { reject({ minutes }); reject({}, { minutes }) }
+  for (const released of ['2026', '2026-13-01', '31-12-2026']) reject({ released })
 })

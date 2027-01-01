@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
+import { createParty, enterName } from '../../tests/app/steps.ts'
 
 const { values: options } = parseArgs({ options: {
   lan: { type: 'boolean', default: false }, players: { type: 'string', default: '0' },
@@ -37,8 +38,8 @@ const app = await launch({ env: {
 
 async function host() {
   const { page } = await app.attach()
-  await page.getByLabel('Your name').fill('Host')
-  await page.getByRole('button', { name: 'Create party', exact: true }).first().click()
+  await enterName(page, 'Host')
+  await createParty(page)
   await page.getByRole('switch', { name: 'Open to your network' }).check()
   // A computer without a network shows no link, but loopback still works there.
   const { port, addresses } = await (await page.waitForFunction(async () => {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { loadingIdleMs, loadingLimitMs } from '../../shared/protocol.ts'
 import { fileURL } from '../../shared/package.ts'
+import { createParty, enterName } from '../app/steps.ts'
 
 // Fire just the chosen loading deadline. A jump on the browser's clock would
 // also expire the connection and could return the party for the wrong reason.
@@ -89,11 +90,11 @@ export async function preparation(browser, base) {
   }))
   try {
     await host.goto(base)
-    await host.getByLabel('Your name').fill('Piper')
-    await host.getByRole('button', { name: 'Create party' }).first().click()
+    await enterName(host, 'Piper')
+    await createParty(host)
     const invite = await host.getByLabel('Invite link').inputValue()
     await guest.goto(invite)
-    await guest.getByLabel('Your name').fill('Sol')
+    await enterName(guest, 'Sol')
     await guest.getByRole('button', { name: 'Join party', exact: true }).click()
     await guest.getByRole('heading', { name: /'s party$/ }).waitFor()
     for (const outcome of ['cancel', 'corrupt', ...deadlines, 'finish']) {

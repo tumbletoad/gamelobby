@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Game } from '../../sdk/index'
 import { choice, type Lobby, type State } from '../lobby'
+import { downloadRange } from '../library'
 import { packageStorage } from '../packages'
 import { megabytes, type GameMap } from '../rules'
 import { Confirm } from './confirm'
 import { Button } from './controls'
+import { Icon } from './icons'
 
 /** Looks at the stored files now, after every change and when the player returns. Null until the first answer about this choice. */
 function useStored(lobby: Lobby, files: number, gameId = '', mapId = '') {
@@ -63,12 +65,13 @@ export function Downloads({ lobby, state: { catalog, saving, cores, files, deskt
 
 type AheadProps = { game: Game; lobby: Lobby; saving: State['saving']; held: boolean }
 
-const failure = 'The download did not finish.'
+export const failure = (saving: State['saving']) => saving?.full ? 'This browser has no room for every map. Download the one you want to play.' : saving?.outdated ? 'The host has other files now. Reload GameLobby and try again.' : 'The download did not finish.'
 const sizes = 'Sizes show the space on this device. A download can be smaller.'
 
 /** One game a browser can fetch before the first match. */
 function Ahead({ game, lobby, saving, held }: AheadProps) {
-  const own = saving?.gameId === game.id ? saving : null
+  // A failed map, or a failed game with all its maps, asks for more than this row offers to try again.
+  const own = saving?.gameId === game.id && (saving.state === 'busy' || !saving.mapId && !saving.all) ? saving : null
   const kept = held && own?.state !== 'busy'
   // The button leaves when the game is there. A player who was on it stays in the same place.
   const row = useRef<HTMLDivElement>(null)
@@ -80,38 +83,69 @@ function Ahead({ game, lobby, saving, held }: AheadProps) {
       <div>
         <span>{game.name}</span>
         <p>{megabytes(game.coreBytes)}. Maps download when you play them, or ahead in a party.</p>
-        {own?.state === 'failed' && !kept && <p class="mistake" role="alert">{failure}</p>}
+        {own?.state === 'failed' && !kept && <p class="mistake" role="alert">{failure(own)}</p>}
       </div>
       <div class="row">
         {kept ? <span ref={status} class="value" role="status" tabIndex={-1}>Downloaded</span>
-          : <Fetch game={game} lobby={lobby} saving={saving} />}
+          : <Fetch game={game} lobby={lobby} saving={own || saving?.state === 'busy' ? saving : null} />}
       </div>
     </div>
   )
 }
 
+/** A game with all its maps, beside its other actions. It leaves when everything is here. */
+export function GameDownload({ game, lobby, state: { saving, kept } }: { game: Game; lobby: Lobby; state: State }) {
+  const own = saving?.gameId === game.id && !saving.mapId && (saving.state === 'busy' || saving.all) ? saving : null
+  const held = kept[game.id]
+  if (own?.state !== 'busy' && held && game.maps.every(map => held.maps.includes(map.id))) return null
+  return (
+    <div class="ahead">
+      {!own?.full && <Fetch game={game} lobby={lobby} saving={own ?? (saving?.state === 'busy' ? { ...saving, gameId: '' } : null)} start={() => void lobby.saveAll(game.id)}
+        // Maps can share files, so the rest is often smaller than their sizes together.
+        label={held ? 'Download the rest' : `Download${game.maps.length > 1 ? ' all' : ''} · ${megabytes(downloadRange(game)[1])}`} />}
+      {own?.state === 'failed' && <p class="mistake" role="alert">{failure(own)}</p>}
+    </div>
+  )
+}
+
+/** One map, with the game itself when that is not here yet. */
+export function MapDownload({ game, map, lobby, saving }: { game: Game; map: GameMap; lobby: Lobby; saving: State['saving'] }) {
+  const own = saving?.gameId === game.id && saving.mapId === map.id ? saving : null
+  const active = own?.state === 'busy'
+  const label = active ? `Cancel the ${map.name} download` : `Download ${map.name}`
+  return (
+    <button type="button" class="star" aria-label={label} title={label} disabled={!active && saving?.state === 'busy'}
+      onClick={() => active ? lobby.cancelSaving() : void lobby.saveGame(game.id, map.id, false)}>
+      <Icon name={active ? 'close' : own ? 'warning' : 'download'} />
+    </button>
+  )
+}
+
 /** The same for the game and map this party plays, so the launch waits less. It leaves when both are here. */
-export function PartyDownload({ lobby, state: { catalog, saving, ready, files }, game: current, map }: { lobby: Lobby; state: State; game: Game; map: GameMap }) {
+export function PartyDownload({ lobby, state: { catalog, saving: any, ready, files }, game: current, map }: { lobby: Lobby; state: State; game: Game; map: GameMap }) {
   const known = useStored(lobby, files, current.id, map.id)
   const box = useRef<HTMLDivElement>(null)
   const here = !!box.current?.contains(document.activeElement)
-  // It can also be only a game: from Settings, or because the host chose another map since. Its name tells which.
-  const game = saving?.state === 'busy' && catalog.games.find(other => other.id === saving.gameId) || current
+  // One that failed for another map, or from another page, is no business of the party.
+  const saving = any?.state === 'failed' && (any.gameId !== current.id || !any.party && any.mapId !== map.id) ? null : any
+  const game = saving && catalog.games.find(other => other.id === saving.gameId) || current
   const own = saving?.gameId === game.id ? saving : null
+  // It can also be another map, or only a game: from another page, or because the host chose another map since. Its name tells which.
+  const other = own && own.mapId !== map.id && (game.maps.find(({ id }) => id === own.mapId)?.name ?? game.name)
   const wanted = !!own || !!known && ready !== choice(current.id, map.id)
   useLayoutEffect(() => { if (here && !wanted) document.querySelector<HTMLElement>('.stage h2')?.focus({ preventScroll: true }) }, [wanted])
   if (!wanted) return null
   return (
     <div class="ahead" ref={box}>
-      {own?.state === 'busy' && !own.mapId && <span>{game.name}</span>}
+      {own?.state === 'busy' && other && <span>{other}</span>}
       <Fetch game={game} lobby={lobby} saving={saving} mapId={map.id}
         label={`Download now · ${megabytes(known?.remaining ?? current.coreBytes + map.bytes)}`} />
-      {own?.state === 'failed' && <p class="mistake" role="alert">{failure}</p>}
+      {own?.state === 'failed' && <p class="mistake" role="alert">{failure(own)}</p>}
     </div>
   )
 }
 
-function Fetch({ game, lobby, saving, label, mapId }: Omit<AheadProps, 'held'> & { label?: string; mapId?: string }) {
+function Fetch({ game, lobby, saving, label, mapId, start = () => void lobby.saveGame(game.id, mapId) }: Omit<AheadProps, 'held'> & { label?: string; mapId?: string; start?: () => void }) {
   const own = saving?.gameId === game.id ? saving : null
   const active = own?.state === 'busy'
   const failed = own?.state === 'failed'
@@ -124,8 +158,8 @@ function Fetch({ game, lobby, saving, label, mapId }: Omit<AheadProps, 'held'> &
       {active && <progress value={own!.progress} aria-label={`Downloading ${game.name}`} />}
       {active && <span class="value">{Math.round(own!.progress * 100)}%</span>}
       <span class="place" ref={place}><Button key={active ? 'cancel' : 'fetch'} label={active ? `Cancel the ${game.name} download` : failed ? `Try again: ${game.name}` : label ?? `Download ${game.name}`}
-        hint={mapId && !active && !failed ? sizes : undefined} disabled={!active && saving?.state === 'busy'}
-        onClick={() => active ? lobby.cancelSaving() : void lobby.saveGame(game.id, mapId)}>
+        hint={label && !active && !failed ? sizes : undefined} disabled={!active && saving?.state === 'busy'}
+        onClick={() => active ? lobby.cancelSaving() : start()}>
         {active ? 'Cancel' : failed ? 'Try again' : label ?? 'Download'}
       </Button></span>
     </>

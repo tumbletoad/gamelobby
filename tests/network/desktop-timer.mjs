@@ -9,6 +9,7 @@ import { parseArgs } from 'node:util'
 import { connectRoom } from '../../web/network.ts'
 import { arena } from '../play/arena.mjs'
 import { button, label } from '../play/seat.mjs'
+import { createParty, enterName } from '../app/steps.ts'
 
 const { values } = parseArgs({ options: {
   exe: { type: 'string' }, dist: { type: 'string', default: 'dist' },
@@ -48,7 +49,7 @@ try {
   }))
   app = await launch({ data })
   const { page } = await app.attach()
-  await label(page, 'Your name').fill('Captain')
+  await enterName(page, 'Captain')
   assert.equal(await page.evaluate(() => !!window.gamelobby.internet), values.internet)
   const origin = new URL(page.url()).origin
   assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
@@ -83,7 +84,7 @@ try {
       }
     }
   })
-  await page.locator('.game', { hasText: 'Arena' }).getByRole('button', { name: 'Create party' }).click()
+  await createParty(page, 'Arena')
   await wait('a local room', () => code)
   guest = connectRoom(catalog, {
     onOpen() { if (!id) guest.send({ type: 'join', name: 'Guest', code }) },

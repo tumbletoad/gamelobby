@@ -12,7 +12,7 @@ If setup reports an incomplete existing folder, rename that folder as a backup a
 
 ## Join a friend
 
-Open the invitation in a desktop browser, choose a nickname and select **Join party**. For a local network invitation you can also paste the link into **Join a friend** in a matching desktop build. A one-use internet invitation opens in a browser and lasts at most ten minutes.
+Open the invitation in a desktop browser, choose a nickname and select **Join party**. For a local network invitation you can also paste the link into **Join a friend** on the **Party** page of a matching desktop build. A one-use internet invitation opens in a browser and lasts at most ten minutes.
 
 If GameLobby says a round is underway, leave the invitation open. It will try again for you. Waiting keeps your link unused, but someone else can still take the last place. If the link expires, ask your friend for a new one. If your connection drops after you join, keep the tab open. GameLobby tries to reconnect for 15 seconds. Refreshing loses your seat.
 
@@ -22,7 +22,7 @@ While your friends gather, select **Download now** in the browser party to save 
 
 ## Start a party
 
-1. Open GameLobby. Choose a nickname and select **Create party** on Arena.
+1. Open GameLobby. Find Arena in **Games** and select **Create party**. Choose a nickname when it asks.
 2. To invite friends on the same private network, turn on **Open to your network** in the desktop app and select **Copy link**. The host can choose **Change map**. When the library includes several games, the button reads **Change game or map**. The host sets the match rules. Each player can change their own controls.
 3. Select **Launch**. Browsers fetch any missing files for the game and the chosen map. Once everyone is ready, play starts together. For your first solo game keep the default bots.
 4. Click the game to capture the mouse. If your browser refuses, press Enter to use the free mouse controls. Move with WASD, jump with Space, slide with Left Shift, fire with the mouse, use the Ram with E and throw a charge with G. Hold Tab for standings. Press Escape for the lobby bar and **Preferences**. See [Arena's controls](https://github.com/tumbletoad/gamelobby-arena/tree/main#controls).

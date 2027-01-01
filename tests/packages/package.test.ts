@@ -47,6 +47,19 @@ test('count the core and maps independently, including template and nested asset
   }
 })
 
+test('count a file once when the core or several maps use it', async t => {
+  const { dist, packageIt } = await setup(t)
+  const size = async (path: string) => (await stat(join(dist, path))).size
+  const { game: { maps: [relay, double] } } = await packageIt()
+  await cp(join(dist, 'core/media/fixture.bin'), join(dist, 'maps/relay/again.bin'))
+  for (const id of [relay.id, double.id]) await writeFile(join(dist, 'maps', id, 'terrain.bin'), Buffer.alloc(5000, 'terrain'))
+  const { game, files } = await packageIt()
+  assert.deepEqual(game.maps.map(({ bytes }) => bytes).slice(0, 2), [relay.bytes + 5000, double.bytes + 5000])
+  assert.equal(game.sharedBytes, 5000)
+  const unique = [...new Map(Object.values(files).flat()).values()].reduce((sum, bytes) => sum + bytes, 0)
+  assert.equal(game.coreBytes + game.maps.reduce((sum, { bytes }) => sum + bytes, 0) - game.sharedBytes!, unique + await size('index.html'))
+})
+
 test('different modes on one map share every download and bind to the same SDK receipt', async t => {
   const { dist, packageIt } = await setup(t)
   const root = dirname(dist)

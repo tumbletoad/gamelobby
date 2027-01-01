@@ -104,6 +104,8 @@ export function partySizes(maps: Pick<GameMap, 'minPlayers' | 'maxPlayers'>[]): 
   return `${words.length ? words.join(', ') + ' or ' : ''}${end} ${end === '1' ? 'player' : 'players'}`
 }
 
+export const players = (map: Pick<GameMap, 'minPlayers' | 'maxPlayers'>) => partySizes([map])
+
 const inputNames: Record<InputMethod, string> = {
   'keyboard-mouse': 'keyboard and mouse', keyboard: 'keyboard', pointer: 'mouse', gamepad: 'gamepad', touch: 'touch'
 }

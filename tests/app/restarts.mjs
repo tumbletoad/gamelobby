@@ -10,6 +10,7 @@ import { join, resolve } from 'node:path'
 import { stage as stageLobby } from '../../scripts/stage.ts'
 import { stage as stageApp } from '../../desktop/scripts/build.mjs'
 import { makeFixture } from '../packages/fixture.ts'
+import { createParty, enterName, nameField } from './steps.ts'
 
 const electron = createRequire(resolve('desktop/package.json'))('electron')
 await mkdir('.audit', { recursive: true })
@@ -69,7 +70,7 @@ const history = async page => {
   return { on: await page.getByRole('switch', { name: 'Keep a history' }).isChecked(), rounds: await page.locator('.rounds li').count() }
 }
 async function play(page) {
-  await page.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+  await createParty(page, 'Signal')
   await button(page, 'Launch').click()
   const game = page.frameLocator('iframe')
   await game.locator('body[data-started="true"]').waitFor({ timeout: 20_000 })
@@ -97,7 +98,7 @@ try {
 
   await run(usual, async page => {
     await off(page).waitFor()
-    assert.equal(await page.getByLabel('Your name').inputValue(), 'Noor')
+    assert.equal(await (await nameField(page)).inputValue(), 'Noor')
     assert.deepEqual(await stored(page), {})
     assert.deepEqual(await history(page), { on: false, rounds: 1 })
     await page.locator('.rail .games').click()
@@ -113,7 +114,7 @@ try {
   try {
     for (const port of [usual, other]) taken.push(await listen(port))
     await run(usual, async page => {
-      assert.equal(await page.getByLabel('Your name').inputValue(), 'Noor')
+      assert.equal(await (await nameField(page)).inputValue(), 'Noor')
       assert.equal((await history(page)).on, false)
       await page.getByRole('switch', { name: 'Keep a history' }).check()
     }, { elsewhere: true })
@@ -160,18 +161,18 @@ try {
   await run(other, page => page.evaluate(entry => { localStorage.setItem('gamelobby.round.7.a', entry); localStorage.setItem('gamelobby.profile', '{"name":"Old name"}') }, round(7)))
   await rm(saved)
   await uncleared(async page => {
-    assert.equal(await page.getByLabel('Your name').inputValue(), 'Old name')
+    assert.equal(await (await nameField(page)).inputValue(), 'Old name')
     assert.deepEqual(await history(page), { on: false, rounds: 1 })
   })
   await run(usual, async page => {
-    await page.getByLabel('Your name').fill('Ada')
+    await enterName(page, 'Ada')
     assert.deepEqual(await history(page), { on: false, rounds: 0 })
     await page.getByRole('switch', { name: 'Keep a history' }).check()
     await clearOld(page)
   })
   for (const port of [other, usual]) await run(port, async page => {
     assert.deepEqual(await stored(page), {})
-    assert.equal(await page.getByLabel('Your name').inputValue(), 'Ada')
+    assert.equal(await (await nameField(page)).inputValue(), 'Ada')
     assert.deepEqual(await history(page), { on: true, rounds: 0 }, 'nothing came back, and the choice stays')
     assert.equal(await old(page).count(), 1)
   })
@@ -188,7 +189,7 @@ try {
   })
   await run(other, async page => {
     assert.deepEqual(await stored(page), {})
-    assert.equal(await page.getByLabel('Your name').inputValue(), 'Ada')
+    assert.equal(await (await nameField(page)).inputValue(), 'Ada')
     assert.deepEqual(await history(page), { on: true, rounds: 0 })
   })
   await run(usual, async page => { await history(page); await page.getByRole('switch', { name: 'Keep a history' }).uncheck() })
@@ -199,8 +200,7 @@ try {
   await run(usual, async page => {
     await page.getByRole('alert').filter({ hasText: 'could not be read' }).waitFor()
     assert.equal((await history(page)).on, false)
-    await page.locator('.rail .games').click()
-    const field = page.getByLabel('Your name')
+    const field = await nameField(page)
     const read = await page.evaluate(() => { const from = performance.now(); for (let n = 0; n < 50; n++) gamelobby.saved.read(); return (performance.now() - from) / 50 })
     await page.evaluate(() => {
       window.pauses = []
@@ -217,7 +217,7 @@ try {
   await run(usual, async page => assert.deepEqual(await history(page), { on: false, rounds: 0 }))
   // The game's frame has no way in, and neither has a call the page cannot make.
   await run(usual, async page => {
-    await page.getByLabel('Your name').fill('Noor')
+    await enterName(page, 'Noor')
     await play(page)
     const refused = await page.evaluate(() => [gamelobby.saved.write({ other: 'x' }), gamelobby.saved.write({ 'gamelobby.round.9.a': '{}' }), gamelobby.saved.write(null), gamelobby.saved.keepHistory('yes')])
     assert.deepEqual(refused, [false, false, false, false])

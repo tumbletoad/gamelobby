@@ -83,6 +83,10 @@ function playerCount(field: Setting | undefined) {
     [field.min, field.max, field.step, field.default].every(Number.isInteger)
 }
 
+function checkMinutes(minutes: [number, number] | undefined, path: string) {
+  if (minutes && minutes[0] > minutes[1]) throw new ManifestError(path + '/minutes', 'must run from the shorter round to the longer one')
+}
+
 function validateRules(source: GameDefinition, gameStats: Set<string>, rules: ModeDefinition,
                        maxPlayers: number, path: string) {
   if (statColumns(source, rules).length > statLimit) {
@@ -114,6 +118,7 @@ function validateRules(source: GameDefinition, gameStats: Set<string>, rules: Mo
       }
     }
   }
+  checkMinutes(rules.minutes, path)
   settings(rules.settings, path + '/settings')
 }
 
@@ -121,6 +126,11 @@ function validateRules(source: GameDefinition, gameStats: Set<string>, rules: Mo
 export function validateGame(source: unknown): GameDefinition {
   if (!validator(source)) throw structuralError(validator.errors![0])
   checkId('game', source.id, '/id')
+  checkMinutes(source.minutes, '')
+  // The schema knows the shape of a date, but not how long a month is.
+  if (source.released && new Date(source.released).toISOString().slice(0, 10) !== source.released) {
+    throw new ManifestError('/released', 'must be a day that exists')
+  }
   distinct('map', source.maps, '/maps')
   for (const group of ['settings', 'playerSettings', 'localSettings'] as const) {
     settings(source[group], '/' + group)

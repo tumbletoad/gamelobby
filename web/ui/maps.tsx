@@ -1,9 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Catalog, Selection } from '../../sdk/index'
 import type { Room } from '../../shared/protocol'
-import { fallback, findGame, findMap, megabytes, tooSmall, wished } from '../rules'
+import { fallback, findGame, findMap, megabytes, players, tooSmall, wished } from '../rules'
 import { Button, Facts } from './controls'
-import { players } from './games'
 
 type Choice = Pick<Selection, 'gameId' | 'mapId'>
 

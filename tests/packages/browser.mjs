@@ -16,6 +16,7 @@ import { authorChecks } from './verify.mjs'
 import { makeFixture } from './fixture.ts'
 import { restart } from './restart.mjs'
 import { cacheInventory, overlappingReleases } from './storage.mjs'
+import { createParty, enterName, nameField } from '../app/steps.ts'
 
 const scratch = await realpath(tmpdir())
 const temp = await mkdtemp(join(scratch, 'gamelobby-test-'))
@@ -134,13 +135,13 @@ async function overlap() {
   })
   try {
     await page.goto(service.base)
-    await page.getByLabel('Your name').fill('Piper')
+    await enterName(page, 'Piper')
     await button('Settings').click()
     const started = page.waitForRequest('**' + held)
     await button('Download Signal').click()
     await started
     await button('Games').click()
-    await button('Create party').first().click()
+    await createParty(page)
     for (const file of map) assert.ok(!requests.includes(fileURL(file.digest)))
     assert.equal(await page.locator('iframe').count(), 0)
     const fetchingMap = page.waitForResponse('**' + fileURL(map[0].digest))
@@ -187,8 +188,8 @@ async function partyRestart(type, options) {
         })
       }
       await page.goto(service.base)
-      await page.getByLabel('Your name').fill('Piper')
-      await button('Create party').first().click()
+      await enterName(page, 'Piper')
+      await createParty(page)
       const save = page.getByRole('button', { name: /^Download now/ })
       await page.getByRole('heading', { name: 'Relay', level: 2, exact: true }).waitFor()
       await save.waitFor()
@@ -249,8 +250,8 @@ async function delayedStart() {
   })
   try {
     await page.goto(service.base)
-    await page.getByLabel('Your name').fill('Piper')
-    await button('Create party').first().click()
+    await enterName(page, 'Piper')
+    await createParty(page)
     await button('Launch').click()
     const fixture = page.frameLocator('iframe')
     await fixture.locator('body[data-map]').waitFor({ state: 'attached' })
@@ -287,8 +288,8 @@ async function preferencesDuringLoad() {
   })
   try {
     await page.goto(service.base)
-    await page.getByLabel('Your name').fill('Piper')
-    await button('Create party').first().click()
+    await enterName(page, 'Piper')
+    await createParty(page)
     // Orbit waits for all its files before beginning preparation.
     await changeMap(2)
     await button('Launch').click()
@@ -358,8 +359,8 @@ async function upgrade(signal, orbit) {
   const packages = async game => (await fetch(base + 'play/' + game + '/double/package.json')).json()
   const enter = async () => {
     await page.goto(service.base)
-    await page.getByLabel('Your name').fill('Piper')
-    await button('Create party').first().click()
+    await enterName(page, 'Piper')
+    await createParty(page)
     await button('Launch').waitFor()
   }
   async function round(revised) {
@@ -481,8 +482,8 @@ async function exercise(url, secure) {
   await button('Settings').click()
   await saved.waitFor()
   await button('Games').click()
-  await page.getByLabel('Your name').fill('Piper')
-  await button('Create party').first().click()
+  await enterName(page, 'Piper')
+  await createParty(page)
   const invite = await page.getByLabel('Invite link').inputValue()
   assert.deepEqual(visited.splice(0), [], 'Browsing and choosing a map must not fetch game code')
   await play('signal', 'relay', 'Launch', true)
@@ -520,13 +521,13 @@ async function exercise(url, secure) {
   await page.unrouteAll({ behavior: 'wait' })
   await button('Leave').click()
   await button('Leave the party?').click()
-  await button('Create party').first().waitFor()
+  await page.getByRole('heading', { name: 'Games', exact: true }).waitFor()
   // Before the ownership index, a saved file could belong to another library.
   const legacy = 'x'.repeat(64)
   await corrupt({ digest: legacy, bytes: 42 })
   await page.reload()
-  assert.equal(await page.getByLabel('Your name').inputValue(), 'Piper')
-  await button('Create party').first().click()
+  assert.equal(await (await nameField(page)).inputValue(), 'Piper')
+  await createParty(page)
   await play('signal', 'relay', 'Launch')
   assert.deepEqual(visited.splice(0), [fileURL(relay.map[0].digest)], 'Recover the bad file after reload')
   verifyingFailure = false
@@ -560,7 +561,7 @@ async function exercise(url, secure) {
   other.setDefaultTimeout(10_000)
   try {
     await other.goto(await page.getByLabel('Invite link').inputValue())
-    await other.getByLabel('Your name').fill('Sol')
+    await enterName(other, 'Sol')
     await other.getByRole('button', { name: 'Join party', exact: true }).click()
     await other.getByRole('heading', { name: /'s party$/ }).waitFor()
     await button('Rematch').click()

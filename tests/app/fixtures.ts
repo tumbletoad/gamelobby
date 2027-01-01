@@ -4,6 +4,8 @@ import type { Room } from '../../shared/protocol'
 import type { Internet } from '../../desktop/bridge'
 import { otherBuild, type State } from '../../web/lobby'
 import { loadAdvice } from '../../web/rules'
+import { firstView } from '../../web/library'
+import { library } from './shelf'
 
 // Neutral stand-ins, so the gallery never depends on a game's build.
 function scene(sky: string, far: string, near: string): string {
@@ -36,7 +38,7 @@ export const catalog: Catalog = {
         ['jump', 'Jump', 'Space'], ['dash', 'Dash', 'ShiftLeft'], ['fire', 'Fire', 'Mouse0'], ['alternate', 'Alternate fire', 'Mouse2'],
         ['ram', 'Ram', 'KeyE'], ['next', 'Next weapon', 'WheelDown'], ['previous', 'Previous weapon', 'WheelUp'], ['board', 'Show scores', 'Tab']] as const).map(([id, label, key]) => ({ id, label, kind: 'key' as const, default: key }))
     ],
-    inputs: ['keyboard-mouse'],
+    inputs: ['keyboard-mouse'], tags: ['Fast', 'Bots', 'Competitive'], platforms: ['windows', 'macos', 'linux'], minutes: [5, 10], developer: 'GameLobby', released: '2026-12-27',
     stats: [{ id: 'kills', label: 'Kills' }, { id: 'deaths', label: 'Deaths' }, { id: 'damage', label: 'Damage' }, { id: 'accuracy', label: 'Accuracy', format: 'percent' }],
     maps: [
       { id: 'sluice', name: 'Sluice', format: 'Two teams', minPlayers: 1, maxPlayers: 8, bytes: 21_300_000,
@@ -77,8 +79,8 @@ const scores = { p0: 14, p1: 19, p2: 7, p3: 11 }
 const stats = Object.fromEntries(Object.entries(scores).map(([id, n]) => [id, { kills: n, deaths: 20 - n, damage: n * 137, accuracy: 20 + n, turns: n % 5, held: n * 9 }]))
 
 const alone: State = {
-  catalog, page: 'games', link: 'offline', room: null, selfId: '', invited: '', waiting: false, pasted: '', inviteUrl: '', hosting: false, problem: '', offer: '', progress: 0, preparation: null, saving: null, interrupted: null, paused: '', held: false,
-  profile: { name: 'Morgan', theme: 'light', fullscreen: true, games: {} }, rounds: [], recording: true, cleared: false, unsaved: false, cores: [], ready: '', files: 0, desktop: null, sharing: null, network: '',
+  catalog, page: 'games', view: firstView, link: 'offline', room: null, selfId: '', invited: '', waiting: false, pasted: '', inviteUrl: '', hosting: false, problem: '', offer: '', progress: 0, preparation: null, saving: null, interrupted: null, paused: '', held: false,
+  profile: { name: 'Morgan', theme: 'light', fullscreen: true, favorites: [], games: {} }, rounds: [], recording: true, cleared: false, unsaved: false, cores: [], kept: {}, keptBytes: 0, fleeting: false, ready: '', files: 0, desktop: null, sharing: null, network: '',
   internet: null, created: false, guest: null, elsewhere: ''
 }
 const inParty = (value: Room, patch: Partial<State> = {}): State => ({
@@ -143,6 +145,27 @@ const words: Catalog = { ...catalog, games: [{ ...game, settings: [
 const bots = ['Wolfram Winterwarmbloed W', 'Mimosa', 'Wendelmoet Wijdewormer Wm'].map((name, n) => ({ id: `bot-${n}`, name, team: null }))
 const botScores = { 'bot-0': 31, 'bot-1': 28, 'bot-2': 22 }
 
+/** A shelf that somebody has used for a while. */
+const many = library(catalog.games)
+const size = (id: string, count: number) => {
+  const { coreBytes, maps } = many.games.find(game => game.id === id)!
+  const own = maps.slice(0, count)
+  return { bytes: coreBytes + own.reduce((sum, map) => sum + map.bytes, 0), coreBytes, maps: own.map(map => map.id), mapBytes: Object.fromEntries(own.map(map => [map.id, map.bytes])) }
+}
+const day = 86_400_000
+const held: State['kept'] = {
+  arena: size('arena', 2), 'apex-apricots': size('apex-apricots', 2), cairn: size('cairn', 3),
+  'umami-court': size('umami-court', 0), metronome: size('metronome', 1)
+}
+const away: State['kept'] = { 'salt-road': { bytes: 124_000_000, coreBytes: 40_000_000, maps: ['harbour'], mapBytes: { harbour: 84_000_000 } }, 'night-bus': { bytes: 60_000_000, coreBytes: 60_000_000, maps: [], mapBytes: {} } }
+const browsing = (view: Partial<State['view']> = {}): State => ({
+  ...alone, catalog: many, view: { ...firstView, ...view }, profile: { ...alone.profile, favorites: ['cairn', 'apex-apricots', 'two-keys', 'checkmates', 'arena'] },
+  cores: ['arena', 'apex-apricots', 'cairn', 'umami-court', 'metronome'],
+  kept: held, keptBytes: Object.values(held).reduce((sum, { bytes }) => sum + bytes, 0),
+  rounds: (['Arena', 'Apex & Apricots', 'Cairn', 'Metronome'] as const).map((game, n) => ({ at: Date.now() - [1, 3, 20, 70][n]! * day, game, map: 'Anywhere', outcome: 'won' as const, score: 3, stats: [] }))
+})
+const pick = ({ room, link, selfId }: State) => ({ room, link, selfId })
+
 export const states: Record<string, State> = {
   'party-words': inParty({ ...team, gameSettings: { ...team.gameSettings, speed: 250, pace: 250, order: 'a', late: true } }, { catalog: words }),
   'modes-default': inParty(inMode(4, 'sluice', undefined), { ...hosting, catalog: moded }),
@@ -162,15 +185,42 @@ export const states: Record<string, State> = {
   'history-desktop': { ...alone, page: 'history', desktop, rounds },
   games: alone,
   'games-desktop': { ...alone, desktop },
-  'games-other-build': { ...alone, desktop, elsewhere: '192.168.1.20:4201', problem: otherBuild('192.168.1.20:4201') },
+  'games-other-build': { ...alone, page: 'party', desktop, elsewhere: '192.168.1.20:4201', problem: otherBuild('192.168.1.20:4201') },
   shelf: { ...alone, catalog: shelf },
+  'library-home': browsing(),
+  'library-home-open': browsing({ open: 'again/cairn' }),
+  'library-home-party': { ...browsing(), ...pick(inParty(room(5))) },
+  'library-explore': browsing({ tab: 'explore' }),
+  'library-open': browsing({ tab: 'explore', open: 'apex-apricots' }),
+  'library-filtered': browsing({ tab: 'explore', seats: 4, minutes: 20, picked: { feature: ['Co-op'], input: ['gamepad', 'touch'] }, sort: 'size' }),
+  // One of its maps does not hold that many.
+  'library-filtered-open': browsing({ tab: 'explore', open: 'apex-apricots', seats: 8 }),
+  'library-nothing': browsing({ tab: 'explore', text: 'racing', seats: 16, picked: { platform: ['ios'] } }),
+  'library-favorites': browsing({ tab: 'favorites' }),
+  'library-favorites-none': { ...browsing({ tab: 'favorites' }), profile: alone.profile },
+  'library-cached': browsing({ tab: 'cached', sort: 'played', down: true }),
+  // This browser played other games on another host.
+  'library-cached-others': { ...browsing({ tab: 'cached' }), kept: { arena: held.arena!, ...away }, keptBytes: held.arena!.bytes + 184_000_000 },
+  'library-fleeting': { ...browsing({ tab: 'cached' }), fleeting: true },
+  'library-cached-only-others': { ...browsing({ tab: 'cached' }), cores: [], kept: away, keptBytes: 184_000_000 },
+  // One of the maps was stopped halfway.
+  'library-cached-open': { ...browsing({ tab: 'cached', sort: 'played', down: true, open: 'apex-apricots' }), kept: { ...held, 'apex-apricots': { ...held['apex-apricots']!, mapBytes: { ...held['apex-apricots']!.mapBytes, 'cider-hill': 9_400_000 } } } },
+  'library-saving': { ...browsing({ tab: 'explore', open: 'apex-apricots' }), saving: { gameId: 'apex-apricots', mapId: 'cider-hill', party: false, progress: 0.37, state: 'busy' } },
+  'library-saving-all': { ...browsing({ tab: 'explore', open: 'blink-blink' }), saving: { gameId: 'blink-blink', all: ['one', 'two'], party: false, progress: 0.62, state: 'busy' } },
+  'library-saving-failed': { ...browsing({ tab: 'explore', open: 'blink-blink' }), saving: { gameId: 'blink-blink', all: ['one', 'two'], party: false, progress: 0, state: 'failed' } },
+  'library-saving-full': { ...browsing({ tab: 'explore', open: 'blink-blink' }), saving: { gameId: 'blink-blink', all: ['one', 'two'], party: false, progress: 0, state: 'failed', full: true } },
+  'library-saving-map-failed': { ...browsing({ tab: 'explore', open: 'apex-apricots' }), saving: { gameId: 'apex-apricots', mapId: 'cider-hill', party: false, progress: 0, state: 'failed', outdated: true } },
+  'library-saving-outdated': { ...browsing({ tab: 'explore', open: 'blink-blink' }), saving: { gameId: 'blink-blink', all: ['one', 'two'], party: false, progress: 0, state: 'failed', outdated: true } },
+  'library-guest': { ...browsing({ tab: 'explore', open: 'arena' }), ...pick(inParty(room(4))), selfId: 'p1' },
+  'library-desktop': { ...browsing({ tab: 'explore', open: 'arena' }), desktop },
+  start: { ...alone, page: 'party' },
   'party-shelf': inParty(four, { catalog: shelf }),
   'games-sizes': inParty({ ...room(3, 'heliostat'), mapId: 'circuit-2' }, { catalog: sizes, page: 'games' }),
-  newcomer: { ...alone, profile: { ...alone.profile, name: '' }, problem: 'No answer from 192.168.1.20:4200. Check that you are on the same network and that your friend is still sharing.' },
-  invited: { ...alone, invited: 'QK7MX2RD', profile: { ...alone.profile, name: '' } },
-  'guest-waiting': { ...alone, link: 'connecting', waiting: true, guest: { host: internet.operator, used: false } },
-  'invited-waiting': { ...alone, link: 'connecting', invited: 'QK7MX2RD', waiting: true },
-  'games-waiting': { ...alone, link: 'connecting', waiting: true, pasted: 'http://192.168.1.20:4200/#join=QK7MX2RD', desktop },
+  newcomer: { ...alone, page: 'party', profile: { ...alone.profile, name: '' }, problem: 'No answer from 192.168.1.20:4200. Check that you are on the same network and that your friend is still sharing.' },
+  invited: { ...alone, page: 'party', invited: 'QK7MX2RD', profile: { ...alone.profile, name: '' } },
+  'guest-waiting': { ...alone, page: 'party', link: 'connecting', waiting: true, guest: { host: internet.operator, used: false } },
+  'invited-waiting': { ...alone, page: 'party', link: 'connecting', invited: 'QK7MX2RD', waiting: true },
+  'games-waiting': { ...alone, page: 'party', link: 'connecting', waiting: true, pasted: 'http://192.168.1.20:4200/#join=QK7MX2RD', desktop },
   settings: { ...alone, page: 'settings', desktop, sharing: { on: false, addresses: [], port: null, error: null } },
   'settings-saving': { ...alone, page: 'settings', catalog: shelf, saving: { gameId: 'arena', party: false, progress: 0.42, state: 'busy' } },
   'settings-failed': { ...alone, cores: ['arena'], page: 'settings', catalog: shelf, saving: { gameId: 'circuit', party: false, progress: 0, state: 'failed' } },
@@ -178,8 +228,8 @@ export const states: Record<string, State> = {
   'party-teams': inParty(team, { desktop, hosting: true, sharing: { on: true, addresses: ['192.168.1.20'], port: 4200, error: null } }),
   'party-networks': inParty(team, { ...hosting, network: '10.20.30.0/24', inviteUrl: 'http://10.20.30.40:4200/#join=QK7MX2RD', sharing: { on: true, addresses: ['192.168.1.20', '10.20.30.40', '100.101.102.103'], port: 4200, error: null, networks: [
     { address: '192.168.1.20', name: 'Wi-Fi', kind: 'network', subnet: '192.168.1.0/24' }, { address: '10.20.30.40', name: 'Ethernet at the office behind the desk', kind: 'network', subnet: '10.20.30.0/24' }, { address: '100.101.102.103', name: 'Tailscale', kind: 'vpn', subnet: '100.101.102.103/32' }] } }),
-  'guest-link': { ...alone, catalog: { ...catalog, revision: '', games: [] }, guest: { host: unbroken, used: false }, problem: 'The party did not answer. Try again in a moment.' },
-  'guest-used': { ...alone, guest: { host: internet.operator, used: true }, problem: 'The host stopped Internet sharing.' },
+  'guest-link': { ...alone, page: 'party', catalog: { ...catalog, revision: '', games: [] }, guest: { host: unbroken, used: false }, problem: 'The party did not answer. Try again in a moment.' },
+  'guest-used': { ...alone, page: 'party', guest: { host: internet.operator, used: true }, problem: 'The host stopped Internet sharing.' },
   'guest-party': inParty(team, { selfId: 'p1', inviteUrl: '', guest: { host: internet.operator, used: true } }),
   'internet-off': inParty(team, { ...hosting, internet: { ...internet, operator: unbroken, error: 'unreachable' } }),
   'internet-on': inParty(team, { ...hosting, internet: { ...internet, state: 'on', links: [minutes(9)], until: minutes(110), guests: ['p1'] } }),

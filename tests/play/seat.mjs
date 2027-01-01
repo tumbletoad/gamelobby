@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { inputLimit, loadingLimitMs, matchHeader, readPacket, snapshotLimit } from '../../shared/protocol.ts'
+import { enterName } from '../app/steps.ts'
 
 export const button = (page, name) => page.getByRole('button', { name, exact: true })
 export const label = (page, name) => page.getByLabel(name, { exact: true })
@@ -141,7 +142,7 @@ export async function visit(browser, url, name, { driver, lag, captures, viewpor
     }
   }
   await page.goto(url)
-  await label(page, 'Your name').fill(name)
+  await enterName(page, name)
 
   async function picture(step) {
     if (!captures) return

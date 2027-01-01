@@ -21,6 +21,7 @@ import { arena } from './arena.mjs'
 import { playThroughExpiry } from './expiry.mjs'
 import { startOperator } from './operator.mjs'
 import { button, exercise, scoreTable, visit, changeMap } from './seat.mjs'
+import { createParty, enterName } from '../app/steps.ts'
 
 const { values } = parseArgs({ options: {
   dist: { type: 'string', default: 'dist' }, fixture: { type: 'boolean' },
@@ -91,7 +92,7 @@ async function afterUpdate(link, host) {
     if (new URL(r.url()).pathname === '/admit') replies.push(r.status())
   })
   await page.goto(link)
-  await page.getByLabel('Your name').fill('Kit')
+  await enterName(page, 'Kit')
   const reload = page.waitForEvent('load')
   await Promise.all([reload, button(page, 'Join party').click()])
   await page.getByRole('heading', { name: 'You are invited' }).waitFor()
@@ -142,8 +143,8 @@ async function rehearse() {
   })
   checkInterrupted()
   console.log('Chrome', browser.version(), values.fixture ? 'test game' : 'Arena')
-  await host.getByLabel('Your name').fill('Morgan')
-  await button(host, 'Create party').first().click()
+  await enterName(host, 'Morgan')
+  await createParty(host)
   if (!values.fixture) {
     await changeMap(host).click()
     await host.getByRole('dialog').locator('.choice', { hasText: 'Heliostat' }).click()
@@ -233,7 +234,7 @@ async function rehearse() {
       other.on('pageerror', e => errors.push(e.message))
       try {
         await other.goto(link)
-        await other.getByLabel('Your name').fill('Jules')
+        await enterName(other, 'Jules')
         const [refusal] = await Promise.all([other.waitForResponse(admission), button(other, 'Join party').click()])
         assert.equal(refusal.status(), 409)
         const reply = await refusal.json()
@@ -339,7 +340,7 @@ async function rehearse() {
   const decorated = new URL(await copyLink())
   decorated.search = '?source=message'
   await late.goto(decorated.href)
-  await late.getByLabel('Your name').fill('Jules')
+  await enterName(late, 'Jules')
   await toggle(host).uncheck()
   await replacement.getByRole('heading', { name: 'Ask for a new link' }).waitFor()
   assert.equal(room.phase, 'lobby')
