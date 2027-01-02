@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
+import { listingId as listingPattern } from '../../shared/directory'
 import { partyLimit } from '../../shared/protocol'
 import { budget, type Budget } from '../operator-limits'
 
@@ -55,7 +56,7 @@ function active(current: () => boolean) {
 }
 
 export function createAdmission({ listingId, signal, clock = () => performance.now() }: Options) {
-  if (typeof listingId !== 'string' || !/^[a-f0-9]{32}$/.test(listingId)) throw new Error('Invalid listing')
+  if (typeof listingId !== 'string' || !listingPattern.test(listingId)) throw new Error('Invalid listing')
   const key = randomBytes(32)
   const scope = randomBytes(12).toString('base64url')
   const pending = new Map<string, Approval>()
@@ -185,5 +186,9 @@ export function createAdmission({ listingId, signal, clock = () => performance.n
     return true
   }
 
-  return { listingId, setAccess, approve, redeem, ban, close }
+  return {
+    listingId, setAccess, approve, redeem, ban, close,
+    // Let queued checks detect replacement even if the next password is identical.
+    get accessRevision() { return policy && !signal.aborted ? revision : undefined }
+  }
 }

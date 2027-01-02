@@ -3,11 +3,41 @@
 The trusted operator owns one [admission handle](service.ts) per live listing.
 The handle runs in memory in one Node process. It opens no listener.
 
-## Operator API
+## Visitor sessions
 
-- `createAdmission({ listingId, signal, clock? })` takes the directory's 32-character lowercase
-  hex ID and the host approval signal. The optional clock returns monotonic milliseconds.
-  Keep the same handle across lease renewals and map changes.
+Call [`createVisits(resolve)`](visits.ts) once per trusted operator and share the service across listings.
+Pass the account service's synchronous resolver. Keep visitors, consent objects and session
+checks inside that operator. Never send them to a device.
+
+1. For each authenticated connection, call `visits.visitor(source, signal, account?)` once.
+   Supply a stable, opaque source key from the operator (1 to 128 characters). Abort the
+   connection signal on disconnect. Omit the account token for a new random guest identity.
+   An invalid token or exhausted budget returns `undefined`.
+2. On each visitor's consent, call `await visitor.approve(gate, password?)`. Keep the returned
+   opaque object with that visitor. A refusal returns `undefined`. Discard stale objects.
+3. Check roster and capacity, then call `redeemVisits(gate, consents)` with the original objects.
+   Failure returns `undefined` without consuming the group. Success returns ordered
+   `{ alias, current }` entries. Install the group without yielding. Only the alias may go to the host.
+4. Use `visitor.current()` or the returned `current()` to recheck the same connection and account
+   session. The room handles duplicate attendance and disconnection. Call `visits.close()`
+   to invalidate every visitor. Close the listing handles separately.
+
+| Limit | Per source | Across the operator |
+| --- | ---: | ---: |
+| Live visitors | 128 | 1,024 |
+| New sessions | 128 burst, 8/s | 1,024 burst, 32/s |
+| Pending requests | 64 | 128 |
+| Approval requests | 128 burst, 4/s | 512 burst, 16/s |
+
+Each visitor can have one request in progress. Eight password checks can run at once.
+The rest wait in arrival order for up to 15 seconds. The service never retries. It drops
+requests for replaced or closed gates before starting work. Running checks finish, but stale
+results are discarded. Transports must independently authenticate connections and protect secrets.
+
+## Listing handle
+
+- After reserving a listing, pass its lease to `createAdmission({ listingId: lease.id, signal: lease.signal })`.
+  An optional `clock` returns monotonic milliseconds. Keep the handle across lease renewals and map changes.
 - `await gate.setAccess({ accountsOnly, password? })` enables joins on success.
   Omit the password for open access. A password contains 1 to 128 UTF-16 code units of well-formed text.
   Every call immediately revokes outstanding approvals and pending checks. Only the latest call
@@ -21,22 +51,15 @@ The handle runs in memory in one Node process. It opens no listener.
   A server-specific prefix catches foreign aliases but cannot prove membership. A `true` result
   blocks pending approvals and future sessions until shutdown. Disconnect the member separately.
   At 2,048 bans the handle keeps existing bans and returns `false` for new ones.
-- `gate.close()` or host revocation permanently clears the handle. Close it on withdrawal or
-  lease expiry. A new handle has different aliases and no prior bans.
+- `gate.close()` permanently clears the handle. The lease signal closes it on withdrawal, expiry,
+  revocation or directory shutdown. A new handle has different aliases and no prior bans.
 
 ## Trust and limits
 
-Build each principal from the operator's own session. For an account, capture the 64-character
-hex `accountId` from `resolve(token)` and pass `{ accountId, current: () => resolve(token)?.accountId === accountId }`.
-For a guest, use `{ visitorId, current }` with a private operator-generated ID of 16 to 128 base64url
-characters. Check that the same visitor session is still active. A new guest identity can bypass
-a guest ban. Use accounts-only access when moderation must follow an account.
-
-The synchronous `current` check runs at approval and redemption. Keep it local and side-effect free.
-Never trust claims from party messages or device IDs. Keep addresses, credentials, approvals,
-and principals out of host and game messages. Only the moderation alias may go to the host.
-Check the roster and capacity before redemption. Install the entire group without yielding.
-The room owns seat allocation, duplicate attendance checks, and continued session enforcement.
+The visitor service builds each principal from the operator's own session. The gate checks
+the exact session at approval and redemption. Never trust claims from party messages or
+device IDs. Keep addresses, credentials, approvals and principals out of host and game messages.
+A new guest identity can bypass a guest ban. Use accounts-only access for account moderation.
 
 Each listing allows 256 pending approvals, four per identity. Each identity gets five password
 checks and recovers one every 12 seconds. The listing allows a burst of 64 checks and four
