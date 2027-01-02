@@ -4,6 +4,7 @@ import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { chromium, firefox, webkit } from 'playwright-core'
+import { testChannel } from './chromium.ts'
 import { makeFixture } from '../packages/fixture.ts'
 import { beginGameBuild } from '../../sdk/build.mjs'
 import { stage } from '../../scripts/stage.ts'
@@ -189,7 +190,7 @@ try {
   ])
   service = await host(out, '127.0.0.1', url => files.push(url))
   browser = await { chromium, firefox, webkit }[engine].launch(engine === 'chromium'
-    ? { channel: process.env.BROWSER_CHANNEL || 'chrome' } : {})
+    ? { channel: testChannel() } : {})
   await play(browser, service.base, files)
   console.log('PASS ', engine, browser.version(), 'First Touch keyboard and pointer, team match, rematch, race, new key, reconnect and game switch.')
 } finally {

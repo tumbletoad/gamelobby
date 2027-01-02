@@ -8,6 +8,7 @@ import { build } from 'esbuild'
 import { chromium, firefox, webkit, type Page } from 'playwright-core'
 import type { Room } from '../../shared/protocol.ts'
 import { catalog } from '../rooms/support.ts'
+import { testChannel } from '../play/chromium.ts'
 import { bundleHost } from './bundle.ts'
 import type {} from './client.ts'
 
@@ -22,7 +23,7 @@ async function check() {
   if (!engine) throw new Error('Choose chrome, firefox or webkit.')
   const bundle = await build({ entryPoints: ['tests/network/client.ts'], platform: 'browser', bundle: true, write: false })
   const { attach, authority, cleanup } = await bundleHost()
-  const browsers = await engine.launch({ headless: true, ...(name === 'chrome' && { channel: 'chrome' }) })
+  const browsers = await engine.launch({ headless: true, ...(name === 'chrome' && { channel: testChannel() }) })
   const routes = new Map<string, Duplex>()
   const errors: string[] = []
   const server = createServer((request, response) => {

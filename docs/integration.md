@@ -115,7 +115,7 @@ The first command prints a local address. Open it in your browser and create a p
 
 The second opens two independent Chrome windows and brings both into the same party. Each has a separate cache, preferences and history. **Player 1** chooses the settings and launches the match. Change a binding for Player 2, play to a result, then switch maps with the party still together. You can ask for one to four automatic players, up to the map’s capacity. Without `--map` the party starts on the first map. You can change it in the lobby.
 
-Add `--verify` to check a built game before inviting anyone. With Chrome installed, run the following command from GameLobby.
+Add `--verify` to check a built game before inviting anyone. On Windows, [install the headless shell](../README.md#develop-and-test) first. On other systems, install Chrome. Run the following command from GameLobby.
 
 ```sh
 npm run try:game -- ../gamelobby-arena --trust-game arena --map heliostat --verify
