@@ -32,9 +32,12 @@ export async function revision(origin: string, fetch: typeof globalThis.fetch): 
     const res = await fetch(origin + path, {
       redirect: 'error', credentials: 'omit', cache: 'no-store', signal: stop.signal
     })
-    // An older lobby has the revision only in its catalog.
-    if (res.status === 404 && path !== '/catalog.json') return read('/catalog.json', 1_000_000)
-    if (!res.ok || !res.body) return null
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => {})
+      // An older lobby has the revision only in its catalog.
+      return res.status === 404 && path === '/revision.json' ? read('/catalog.json', 1_000_000) : null
+    }
+    if (!res.body) return null
     const reader = res.body.getReader()
     stop.signal.addEventListener('abort', () => void reader.cancel().catch(() => {}))
     const chunks: Uint8Array[] = []

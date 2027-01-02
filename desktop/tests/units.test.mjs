@@ -41,6 +41,21 @@ test('reads the revision of a lobby with any number of games, and of an older on
   assert.equal(await revision('http://host', host({})), null)
 })
 
+test('stops reading an error response before trying an older lobby', async () => {
+  const events = []
+  const host = status => async url => {
+    const path = new URL(url).pathname
+    events.push(path)
+    if (path === '/catalog.json') return Response.json({ revision: 'one' })
+    return new Response(new ReadableStream({ cancel() { events.push('cancel') } }), { status })
+  }
+  assert.equal(await revision('http://host', host(404)), 'one')
+  assert.deepEqual(events, ['/revision.json', 'cancel', '/catalog.json'])
+  events.length = 0
+  assert.equal(await revision('http://host', host(503)), null)
+  assert.deepEqual(events, ['/revision.json', 'cancel'])
+})
+
 test('refuses anything else', () => {
   for (const text of [
     '', 'ABCDEFGH', '192.168.1.20:4200/#join=ABCDEFGH', 'ftp://host/#join=ABCDEFGH', 'file:///c:/#join=ABCDEFGH',
