@@ -5,6 +5,7 @@ import { pipeline } from 'node:stream/promises'
 import timers from 'node:timers/promises'
 import { createGunzip } from 'node:zlib'
 import { preloadHeader, validPreloadRate } from '../shared/package'
+import { createDirectoryReader, type Community } from './directory'
 import { allowedHost } from './room/transport'
 
 /** Built at the same time as the catalog. Only a game document has script hashes. */
@@ -67,7 +68,8 @@ function singleRange(range: string, size: number) {
   return { start, end: Math.min(last, size - 1) }
 }
 
-export async function serveSite(root: URL, names: readonly string[] = []) {
+export async function serveSite(root: URL, names: readonly string[] = [], community?: Community) {
+  const directory = community && createDirectoryReader(community)
   const routes: Record<string, Route> = JSON.parse(await readFile(new URL('routes.json', root), 'utf8'))
   // Site filenames encode the SHA-384 digest of the decoded bytes. Bind
   // descriptors to the index served by this host, even after a restart.
@@ -80,6 +82,10 @@ export async function serveSite(root: URL, names: readonly string[] = []) {
     }
     // Look up an exact route. Request strings never become filesystem paths.
     const path = req.url?.split('?')[0] ?? ''
+    if (directory && path === '/servers') {
+      void directory(req, res).catch(() => res.destroy())
+      return
+    }
     if (!Object.hasOwn(routes, path) || (req.method !== 'GET' && req.method !== 'HEAD')) {
       res.writeHead(404, { 'Cache-Control': 'no-store' }).end()
       return

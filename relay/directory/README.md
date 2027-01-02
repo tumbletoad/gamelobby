@@ -20,6 +20,25 @@ returns `{ ok: true, servers }` for a successful query, including an empty array
 On failure, `{ ok: false, reason }` distinguishes `unreachable`, `incompatible`, `invalid`, `busy`, and `cancelled`.
 The viewer checks the full catalog revision before accepting any rows, even an empty list.
 
+## Read from the lobby
+
+Pass `{ origin, catalog }` as the third argument to [`serveSite`](../../server/assets.ts).
+Use the directory’s exact `http://127.0.0.1:<port>` origin with a nonzero port other than 80.
+Bind the lobby to `127.0.0.1` on a separate port. Without this option the lobby has no directory route.
+Keep this option off behind a TCP forwarder, including desktop LAN sharing. Forwarded connections
+can look local to the lobby. Use a separate, unshared listener for local requests.
+
+Call `listServers(location.origin, catalog, filter, signal)` from the lobby. A browser can send
+loopback cookies across ports. The lobby ignores cookies, rejects authorization headers and
+builds a fresh request from the game and optional mode. This request goes directly to the
+loopback service, even with an HTTP proxy configured. It forwards no browser headers or redirects.
+The lobby and game keep their usual content security policies.
+
+The route accepts `GET /servers?gameId=example` with an optional `&modeId=pairs` filter.
+It returns a checked list, `409` for a release mismatch, `429` for a busy reader or directory
+and `502` for other upstream failures. Each lobby handler allows four simultaneous queries
+and eight queries per second with a burst of 32. Closing a pending read cancels the upstream request.
+
 ## Trusted operator
 
 After authenticating a host, call `open(owner, publication)` in the directory process.
