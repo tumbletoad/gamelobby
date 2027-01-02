@@ -259,15 +259,61 @@ test('a stale listing is refused on rotation even if an old permit was approved'
   await play([owner])
   games[0].output.finish({})
   await owner.state('lobby')
+  const [update] = await lists()
+  assert.equal(update.id, server.id)
+  assert.equal(update.mapId, 'coop')
+  assert(!update.modeId)
   const changed = { ok: false, reason: 'changed' }
   assert.deepEqual(hosting.inspect(server), changed)
   assert.deepEqual(hosting.join(server, [permit]), changed)
-  const update = host.refresh()!
-  assert.equal(update.mapId, 'coop')
-  assert(!update.modeId)
+  assert.deepEqual(await lists(), [update])
   assert.deepEqual(hosting.join(update, [permit]), refused)
   assert.deepEqual(hosting.inspect({ ...update, password: true }), changed)
   assert.deepEqual(hosting.inspect({ ...update, players: 2, space: update.space - 1 }), { ok: true, server: update })
+})
+
+function busyDirectory(t: TestContext, directory: Awaited<ReturnType<typeof listenDirectory>>) {
+  let attempts = 0
+  const hosting = createHosting({ catalog, directory: {
+    reserve(...args) {
+      const lease = directory.reserve(...args)
+      if (lease) return { ...lease, renew: value => ++attempts !== 2 && lease.renew(value) }
+    }
+  } })
+  t.after(hosting.close)
+  return { hosting, attempts: () => attempts }
+}
+
+test('a busy directory delays rotation without letting old selections force more writes', async t => {
+  const { directory, publisher, lists } = await local(t)
+  const { owner, offer, games } = await dedicated(t)
+  owner.send({ type: 'queue-add', gameId: 'example', mapId: 'coop', position: 'end' })
+  await owner.state('lobby')
+  const { hosting, attempts } = busyDirectory(t, directory)
+  assert(await hosting.publish(publisher.signal, offer()!, { accountsOnly: false }))
+  await owner.state('lobby')
+  const [first] = await lists()
+  await play([owner])
+  let now = performance.now()
+  t.mock.method(performance, 'now', () => now)
+  games[0].output.finish({})
+  await owner.state('lobby')
+  assert.equal(attempts(), 2)
+  assert.deepEqual(await lists(), [first])
+  now += 999
+  for (let i = 0; i < 10; i++) {
+    assert.deepEqual(hosting.inspect(first), { ok: false, reason: 'changed' })
+    hosting.check()
+  }
+  assert.equal(attempts(), 2)
+  now++
+  hosting.check()
+  assert.equal(attempts(), 3)
+  const [updated] = await lists()
+  assert.equal(updated.id, first.id)
+  assert.equal(updated.mapId, 'coop')
+  assert.deepEqual(hosting.inspect(updated), { ok: true, server: updated })
+  t.mock.restoreAll()
 })
 
 test('abort, expiry, explicit close and shutdown all end visits and directory visibility', async t => {
@@ -353,35 +399,32 @@ test('an approval cannot be transferred between hosts or operators even for iden
 
 test('a busy renewal retries on the next sweep, then returns to ten-second renewals', async t => {
   const { directory, publisher, lists } = await local(t)
-  const { owner, offer } = await dedicated(t)
-  let attempts = 0
-  const hosting = createHosting({ catalog, directory: {
-    reserve(...args) {
-      const lease = directory.reserve(...args)
-      if (lease) return { ...lease, renew: value => ++attempts !== 2 && lease.renew(value) }
-    }
-  } })
-  t.after(hosting.close)
+  const { owner, offer, games } = await dedicated(t)
+  const { hosting, attempts } = busyDirectory(t, directory)
   const host = await hosting.publish(publisher.signal, offer()!, { accountsOnly: false })
   assert(host)
   await owner.state('lobby')
-  assert.equal(attempts, 1)
+  // A one-map rotation has no new destination to publish.
+  await play([owner])
+  games[0].output.finish({})
+  await owner.state('lobby')
+  assert.equal(attempts(), 1)
   let now = performance.now() + 10_000
   t.mock.method(performance, 'now', () => now)
   hosting.check()
-  assert.equal(attempts, 2)
+  assert.equal(attempts(), 2)
   now += 999
   hosting.check()
-  assert.equal(attempts, 2)
+  assert.equal(attempts(), 2)
   now++
   hosting.check()
-  assert.equal(attempts, 3)
+  assert.equal(attempts(), 3)
   now += 9999
   hosting.check()
-  assert.equal(attempts, 3)
+  assert.equal(attempts(), 3)
   now++
   hosting.check()
-  assert.equal(attempts, 4)
+  assert.equal(attempts(), 4)
   assert.equal((await lists())[0].id, host.id)
   t.mock.restoreAll()
 })
