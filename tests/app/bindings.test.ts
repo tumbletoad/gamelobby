@@ -35,6 +35,8 @@ test('a game gets its own choice first, then the one for its kind, then its defa
 test('a value that a field does not take makes way for the next one', () => {
   assert.equal(values(profile({ [shooter]: { forward: 'WheelUp' } })).go, 'KeyW', 'nobody can hold a wheel')
   assert.equal(values(profile({ [shooter]: { forward: 'KeyZ' }, one: { go: 'WheelUp' } })).go, 'KeyZ')
+  const refused = (go: unknown) => hold(one, profile({ one: { go: go as string } })).find(({ field }) => field.id === 'go')!.refused
+  assert.deepEqual([refused('WheelUp'), refused('KeyZ'), refused('Escape'), refused(null)], ['WheelUp', undefined, undefined, undefined], 'and only that is worth a word')
   assert.equal(values(profile({ [shooter]: { jump: 'Escape' }, one: { hop: 7 } })).hop, 'Space')
   const aim = (wish: unknown) => values(profile({ [shooter]: { sensitivity: wish as number } })).aim
   assert.deepEqual([aim(2.5), aim(1.6), aim(9), aim(0.1), aim('2'), aim(NaN)], [2.5, 1.5, 4, 0.5, 1, 1], 'a number goes to the nearest step')

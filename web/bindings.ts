@@ -105,6 +105,8 @@ export interface Held {
   based: boolean
   /** Worked out from what they chose, so entering the same is a new choice. */
   derived?: boolean
+  /** The key they chose before this game wanted one to hold. It counts for nothing until a player chooses again. */
+  refused?: string
 }
 
 /** Everything a game gets, from what the player chose and what the game declares. Nothing it works out is ever stored, so the order in
@@ -120,7 +122,7 @@ function resolve(game: Game, profile: Pick<Profile, 'games'>, own: Choices | und
     const name = sharedIn(field), wish = name && game.controls && choiceFor(profile, game.controls, name), chosen = own?.[field.id]
     const near = field.kind === 'number' && typeof wish === 'number' ? snap(field, wish) : wish
     const based = accepts(field, near), follows = based ? near : field.default, first = start[field.id]
-    return accepts(field, chosen) ? { field, value: chosen, follows, own: true, based } : { field, value: !based && accepts(field, first) ? first : follows, follows, own: false, based }
+    return accepts(field, chosen) ? { field, value: chosen, follows, own: true, based } : { field, value: !based && accepts(field, first) ? first : follows, follows, own: false, based, ...field.kind === 'key' && acceptsKey(chosen) && { refused: chosen } }
   })
 }
 export const valuesOf = (held: Held[]): Settings => Object.fromEntries(held.map(({ field, value }) => [field.id, value]))

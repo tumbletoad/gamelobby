@@ -70,6 +70,8 @@ const turn = (field: Setting, value: Value, dpi?: number) => !!dpi && sharedIn(f
 const acceleration = (field: Setting, raw?: boolean) => raw !== undefined && sharedIn(field) === 'sensitivity' && (raw ? 'Mouse acceleration is off in the game.' : 'This browser did not let the game turn off mouse acceleration.')
 
 const refusal = (game: string, field: Setting, wish: Value, { field: own, value }: Held) => `${game} cannot use ${display(field, wish)} and uses ${display(own, value)}.`
+/** The same for a key from before the game wanted one to hold. */
+const outdated = (game: Game, one: Held) => one.refused && refusal(game.name, one.field, one.refused, one)
 const resetBase = (label: string, kind: ControlProfile) => `Reset ${label} for ${kinds[kind].every.toLowerCase()} to the default of each game`
 
 function Dpi({ lobby, state }: Shown) {
@@ -178,8 +180,8 @@ function troublesOf(lobby: Lobby, state: State, game: Game, held: Held[], one: H
 
 /** The cell for the game itself. In one column it always shows the value. */
 function OwnCell({ lobby, game, one, id, empty, two }: { lobby: Lobby; game: Game; one: Held; id: string; empty?: boolean; two?: boolean }) {
-  const { field, value, follows, own, derived } = one, name = said(nameOf(game, field))
-  return <Cell id={id} field={field} label={two ? `${name} in ${game.name}` : name} value={value} empty={empty} chosen={own} derived={derived} plain={two} about={`${id}_about`}
+  const { field, value, follows, own, derived, refused } = one, name = said(nameOf(game, field))
+  return <Cell id={id} field={field} label={two ? `${name} in ${game.name}` : name} value={value} empty={empty} chosen={own || !!refused} derived={derived} plain={two} about={`${id}_about`}
     undo={`Reset ${name} to ${display(field, follows)}`} onChange={next => lobby.setLocal(game.id, { [field.id]: next })} />
 }
 
@@ -219,11 +221,11 @@ function GameView({ lobby, state, game }: Shown & { game: Game }) {
             const differs = one.value !== base, name = nameOf(game, one.field)
             return (
               <Row key={field.id} id={id} name={name} troubles={troubles(field, one, base, id)}
-                notes={[about(one.field, name), turn(field, one.value, dpi), acceleration(field, state.raw[game.id]),
+                notes={[about(one.field, name), turn(field, one.value, dpi), acceleration(field, state.raw[game.id]), outdated(game, one) ||
                   differs && !one.own && (choice !== undefined ? refusal(game.name, field, base, one) : one.value !== one.field.default ? `${game.name} keeps ${display(one.field, one.value)} from before.` : `${game.name} starts with ${display(one.field, one.value)}.`)]}>
                 <Cell id={`every-${field.id}`} field={field} label={`${said(name)} in ${kinds[kind!].every.toLowerCase()}`} value={base} chosen={choice !== undefined} plain about={`${id}_about`}
                   undo={resetBase(said(name), kind!)} onChange={next => lobby.setLocal(placeOf(kind!), { [field.id]: next })} />
-                <OwnCell lobby={lobby} game={game} one={one} id={id} empty={!differs && !one.own} two />
+                <OwnCell lobby={lobby} game={game} one={one} id={id} empty={!differs && !one.own && !one.refused} two />
               </Row>
             )
           })}
@@ -237,7 +239,7 @@ function GameView({ lobby, state, game }: Shown & { game: Game }) {
           {alone.map(one => {
             const id = `own-${one.field.id}`, name = nameOf(game, one.field)
             return (
-              <Row key={id} id={id} name={name} notes={[about(one.field, name)]} troubles={troublesOf(lobby, state, game, held, one, id)}>
+              <Row key={id} id={id} name={name} notes={[about(one.field, name), outdated(game, one)]} troubles={troublesOf(lobby, state, game, held, one, id)}>
                 <OwnCell lobby={lobby} game={game} one={one} id={id} />
               </Row>
             )
@@ -286,7 +288,7 @@ export function GameControls({ lobby, state, game, scope }: Shown & { game: Game
   const [all, setAll] = useState(false)
   const [first] = useState(() => new Set<string>())
   const rows = ordered.map(one => ({ one, troubles: troublesOf(lobby, state, game, controls, one, `${scope}-${one.field.id}`) }))
-  for (const { one, troubles } of rows) if (one.own || one.based || one.field.kind !== 'key' || keys.indexOf(one) < firstKeys || troubles.length) first.add(one.field.id)
+  for (const { one, troubles } of rows) if (one.own || one.based || one.refused || one.field.kind !== 'key' || keys.indexOf(one) < firstKeys || troubles.length) first.add(one.field.id)
   const shown = rows.filter(({ one }) => all || first.has(one.field.id))
   return (
     <>
@@ -297,7 +299,7 @@ export function GameControls({ lobby, state, game, scope }: Shown & { game: Game
             const id = `${scope}-${one.field.id}`, name = nameOf(game, one.field)
             return (
               <Row key={id} id={id} name={name} troubles={troubles}
-                notes={[about(one.field, name), turn(one.field, one.value, dpiOf(state.profile)), acceleration(one.field, state.raw[game.id])]}>
+                notes={[about(one.field, name), turn(one.field, one.value, dpiOf(state.profile)), acceleration(one.field, state.raw[game.id]), outdated(game, one)]}>
                 <OwnCell lobby={lobby} game={game} one={one} id={id} />
               </Row>
             )

@@ -225,6 +225,8 @@ const foundry = { ...shooter, id: 'foundry', name: 'Foundry Nights', localSettin
 export const tuned: Catalog = { ...shelf, games: [shooter, foundry, { ...shelf.games[1]!, controls: 'racing', localSettings: shooter.localSettings.filter(({ id }) => /forward|back|left|right|jump|volume/.test(id)) }, shelf.games[2]!] }
 const tuning = (place: string, games: State['profile']['games'] = {}, patch: Partial<State> = {}): State =>
   ({ ...alone, page: 'settings', catalog: tuned, tuning: place, profile: { ...alone.profile, games }, ...patch })
+/** One shooter wants a key for its jump that somebody can hold. */
+const holdsJump = { catalog: { ...tuned, games: [shooter, { ...foundry, localSettings: foundry.localSettings.map((field): Setting => field.id === 'jump' ? { ...field, hold: true } as Setting : field) }] } }
 /** Jump went to the key that throws in every shooter, and one game keeps a few keys of its own. */
 const habits: State['profile']['games'] = { '@mouse': { local: { dpi: 800 } }, '@shooter': { local: { jump: 'KeyG', sensitivity: 1.6, forward: 'KeyE' } },
   arena: { local: { dash: 'Mouse4', fov: 106, invert: true, zoom: 0.82 } }, foundry: { local: { jump: 'Space' } } }
@@ -300,7 +302,8 @@ export const states: Record<string, State> = {
   'controls-old': { ...tuning('arena', { arena: { aim: 'old', local: { zoomSensitivity: 150 } } }), catalog: { ...tuned, games: [{ ...shooter, localSettings: shooter.localSettings.map(field => field.id === 'zoom' ? { ...field, id: 'zoomSensitivity' } : field) }, foundry] } },
   'controls-racing': tuning('circuit', { '@racing': { local: { forward: 'ArrowUp' } } }),
   // The second game came later, and there a jump lasts.
-  'controls-refused': tuning('@shooter', { '@shooter': { local: { jump: 'WheelUp' } } }, { catalog: { ...tuned, games: [shooter, { ...foundry, localSettings: foundry.localSettings.map((field): Setting => field.id === 'jump' ? { ...field, hold: true } as Setting : field) }] } }),
+  'controls-refused': tuning('@shooter', { '@shooter': { local: { jump: 'WheelUp' } } }, holdsJump),
+  'controls-outdated': tuning(foundry.id, { [foundry.id]: { local: { jump: 'WheelUp' } } }, holdsJump),
   'controls-alone': tuning('command', { command: { local: { fire: 'KeyE', jump: 'KeyJ' } } }),
   'match-controls': inParty({ ...team, phase: 'playing', match: matchOf(team), teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }, { catalog: tuned, raw: { arena: false }, profile: { ...alone.profile, games: habits } }),
   'party-empty': { ...browsing(), ...inParty(gathering(3), hosting), catalog: many, profile: { ...alone.profile, favorites: ['cairn', 'apex-apricots'] } },
