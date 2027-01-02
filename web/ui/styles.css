@@ -2030,7 +2030,8 @@ kbd {
   }
 }
 
-@media (max-width: 860px) {
+/* Keep the map name and mode together until the picker has room for four columns. */
+@media (max-width: 930px) {
   .choice {
     grid-template-columns: auto minmax(0, 1fr);
   }
@@ -2130,7 +2131,11 @@ kbd {
 
   .launch > .row {
     max-width: 100%;
-    flex-wrap: wrap;
+  }
+
+  .launch > .row .button {
+    gap: 6px;
+    padding-inline: 8px;
   }
 
   .launch > .row:has(.primary) {
@@ -2259,6 +2264,11 @@ kbd {
 
 /* Keep the words and their focus rings inside the party on narrow screens. */
 @media (max-width: 430px) {
+  .launch > .row {
+    flex-basis: 12em;
+    flex-wrap: wrap;
+  }
+
   .launch > .row .button {
     min-width: 0;
     padding-inline: 6px;

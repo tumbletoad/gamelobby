@@ -1054,7 +1054,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       }
 
       // System fonts on Linux can make the same three buttons wider than the whole row.
-      await host.addStyleTag({ content: '.launch > .row .button { letter-spacing: 1.5px } .content { scrollbar-width: none; border-right: 17px solid transparent }' })
+      await host.addStyleTag({ content: '.content { scrollbar-width: none; border-right: 17px solid transparent }' })
       const actions = host.locator('.launch > .row .button:visible')
       async function fitsRow() {
         for (const action of await actions.all()) {
@@ -1066,15 +1066,18 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
           assert.ok(fits, `${await action.textContent()} and its focus ring fit with wide text`)
         }
       }
-      for (const width of [320, 361, 375, 430, 431, 521, 640, 641]) {
-        await host.setViewportSize({ width, height: 240 })
-        assert.equal(await actions.count(), 3)
-        await fitsRow()
-        await askToLeave(host)
-        await fitsRow()
-        await host.keyboard.press('Escape')
-        await button(host, 'Leave').waitFor()
-        await button(host, 'Invite').waitFor()
+      for (const spacing of [0.5, 1.5]) {
+        await host.addStyleTag({ content: `.launch > .row .button { letter-spacing: ${spacing}px }` })
+        for (const width of [320, 361, 375, 430, 431, 521, 640, 641]) {
+          await host.setViewportSize({ width, height: 240 })
+          assert.equal(await actions.count(), 3)
+          await fitsRow()
+          await askToLeave(host)
+          await fitsRow()
+          await host.keyboard.press('Escape')
+          await button(host, 'Leave').waitFor()
+          await button(host, 'Invite').waitFor()
+        }
       }
     } finally {
       await close()
@@ -1206,7 +1209,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         const { height } = (await notice.boundingBox())!
         assert.ok(height <= 48, `the notice stays compact ${at}, ${height}`)
         const warning = notice.locator('p')
-        assert.match(await warning.innerText(), /Changes are lost on close/)
+        assert.match(await warning.innerText(), /Closing GameLobby discards changes/)
         assert.ok(await fits(warning), `the full warning is readable ${at}`)
         assert.equal(await look(`${at} under a new notice`), 'loop-local-volume', `the keyboard stays ${at}`)
         const last = host.locator('.content :is(button, input, select):not(:disabled, [tabindex="-1"])').last(), dismiss = button(host, 'Dismiss')
@@ -1410,11 +1413,15 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       }
 
       // A scroll bar that lies over the edge for a while is then in front of what is whole there.
-      // In the lowest windows the list keeps free what a scroll bar takes that has a width of its own, as on Windows.
-      await host.addStyleTag({ content: '.picker :is(.list, .detail) { scrollbar-width: none } @media (max-height: 321px) { .picker .list { padding-right: 17px } }' })
+      // Reserve a classic scrollbar in the lowest windows and test the column transition with a wider font.
+      await host.addStyleTag({ content: `
+        .picker :is(.list, .detail) { scrollbar-width: none }
+        @media (max-height: 321px), (min-width: 860px) { .picker .list { padding-right: 17px } }
+        @media (min-width: 860px) { .choice b { letter-spacing: 1px } }
+      ` })
       const messages = detail.locator('.note, .mistake')
       // The lowest windows, phones, and both sides of every width where the picker changes its columns.
-      for (const [width, height] of [[320, 240], [521, 240], [641, 240], [320, 321], [320, 340], [320, 361], [320, 372], [320, 568], [360, 800], [390, 844], [412, 915], [520, 900], [521, 800], [640, 800], [641, 600], [860, 600], [861, 600]] as const) {
+      for (const [width, height] of [[320, 240], [521, 240], [641, 240], [320, 321], [320, 340], [320, 361], [320, 372], [320, 568], [360, 800], [390, 844], [412, 915], [520, 900], [521, 800], [640, 800], [641, 600], [860, 600], [861, 600], [930, 600], [931, 600]] as const) {
         const at = `in the list at ${width} x ${height}`
         await host.setViewportSize({ width, height })
         await openMaps(host, at)
