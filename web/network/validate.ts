@@ -2,7 +2,7 @@ import {
   hasMode, preferredMode, statColumns, validSettings, type Setting, type Catalog, type Game, type MapDefinition
 } from '../../sdk/catalog'
 import {
-  partyLimit, record, scoreRoster, selectionRules, stateLimit, tokenPattern, validName, validPercent, validResult,
+  partyLimit, queueLimit, record, scoreRoster, selectionRules, stateLimit, tokenPattern, validName, validPercent, validResult,
   validRoundInfo, validScores, validTeamPolicy,
   type ErrorEvent, type Match, type Notice, type Player, type Result, type Room, type Settings, type StateNotice
 } from '../../shared/protocol'
@@ -17,8 +17,9 @@ const scoreFields = ['match', 'scores', 'teamScores', 'computerPlayers', 'practi
 const resultFields = new Set([...scoreFields, 'winner', 'stats'])
 const loadingFields = new Set(['type', 'base', 'ready', 'loading', 'ping'])
 const liveFields = new Set(['type', 'base', 'ping', 'scores', 'teamScores'])
+const queueFields = new Set(['id', 'gameId', 'mapId', 'modeId', 'addedBy', 'addedById'])
 const roomFields = new Set([...selectedFields, ...scoreFields, 'code', 'phase', 'ready', 'loading', 'disconnected', 'ping',
-  'startedAt', 'result', 'note', 'modePreference', 'teamPolicy', 'seats'])
+  'startedAt', 'result', 'note', 'modePreference', 'teamPolicy', 'seats', 'queue', 'autoNext', 'advanceAt'])
 
 function only(value: Record<string, unknown>, fields: Set<string>) {
   return Object.keys(value).every(key => fields.has(key))
@@ -60,15 +61,34 @@ function resultFits(catalog: Catalog, value: unknown): value is Result {
   return validResult(value as unknown as Result, game, map)
 }
 
+function validQueue(catalog: Catalog, value: Record<string, unknown>, preference?: string) {
+  const { queue, autoNext, advanceAt } = value
+  if (!Array.isArray(queue) || queue.length > queueLimit || typeof autoNext !== 'boolean') return false
+  if (advanceAt !== undefined && (!autoNext || value.phase !== 'lobby' || !queue.length || !value.result ||
+      typeof advanceAt !== 'number' || !Number.isSafeInteger(advanceAt) || advanceAt < 0)) return false
+  const seen = new Set<string>()
+  for (const item of queue) {
+    if (!record(item) || !only(item, queueFields) || typeof item.id !== 'string' || !uuid.test(item.id) ||
+        seen.has(item.id) || typeof item.addedById !== 'string' || !uuid.test(item.addedById) ||
+        typeof item.addedBy !== 'string' || !validName(item.addedBy)) return false
+    const rules = selectionRules(catalog, item)
+    if (!rules || item.modeId !== preferredMode(rules.original, preference)) return false
+    seen.add(item.id)
+  }
+  const head = queue[0]
+  return head?.gameId === value.gameId && head?.mapId === value.mapId && head?.modeId === value.modeId
+}
+
 function validRoom(catalog: Catalog, value: unknown, selfId: string): value is Room {
   if (!record(value) || !only(value, roomFields) || typeof value.code !== 'string' || !/^[A-Z0-9]{8}$/.test(value.code) ||
       typeof value.note !== 'string' || value.note.length > 512) return false
   const { modePreference, teamPolicy, seats } = value
   if (!Array.isArray(seats) || seats.length > partyLimit) return false
   if (modePreference !== undefined && (typeof modePreference !== 'string' || !hasMode(catalog, modePreference))) return false
+  if (!validQueue(catalog, value, modePreference)) return false
   const selected = selection(catalog, value)
   if (selected) {
-    if (seats.length > selected.map.maxPlayers || value.modeId !== preferredMode(selected.original, modePreference)) return false
+    if (seats.length > selected.map.maxPlayers) return false
   } else if (value.gameId !== undefined || value.mapId !== undefined || value.modeId !== undefined ||
       seats.length || !validSettings([], value.gameSettings) || !validSettings([], value.mapSettings)) return false
   if (teamPolicy !== undefined && !validTeamPolicy(teamPolicy)) return false

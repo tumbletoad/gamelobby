@@ -62,6 +62,13 @@ test('a late edit or launch cannot silently target another map, mode or team pol
     host.send({ type: 'seat', seated: true })
     assert.deepEqual((await confirmed('Sixth')).seats, changed.seats)
     assert.equal(errors.length, 6)
+
+    host.send({ type: 'queue-add', gameId: 'example', mapId: 'solo', position: 'front' })
+    host.send({ type: 'launch' })
+    const replaced = await confirmed('Seventh')
+    assert.equal(replaced.queue.length, 2)
+    assert.equal(replaced.phase, 'lobby')
+    assert.equal(errors.length, 7)
   } finally {
     // This client is outside service.connect. Close it before the service waits for its server.
     host.close()

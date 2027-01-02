@@ -32,6 +32,18 @@ export function parseCommand(text: string): Control | null {
       return typeof token === 'string' && tokenPattern.test(token) ? { type, token } : null
     case 'select':
       return typeof gameId === 'string' && typeof mapId === 'string' ? { type, gameId, mapId } : null
+    case 'queue-add': {
+      const { position } = value
+      return typeof gameId === 'string' && typeof mapId === 'string' && (position === 'front' || position === 'end')
+        ? { type, gameId, mapId, position } : null
+    }
+    case 'queue-remove': return typeof id === 'string' ? { type, id } : null
+    case 'queue-move': {
+      const { beforeId } = value
+      return typeof id === 'string' && (beforeId === null || typeof beforeId === 'string')
+        ? { type, id, beforeId } : null
+    }
+    case 'auto-next': return typeof value.enabled === 'boolean' ? { type, enabled: value.enabled } : null
     case 'mode': return modeId === null || typeof modeId === 'string' ? { type, modeId } : null
     case 'teams': return validTeamPolicy(policy) ? { type, policy } : null
     case 'setting':

@@ -97,6 +97,7 @@ function room(count: number, mapId = 'sluice', patch: Partial<Room> = {}): Room 
   const players = people(count, map.teams.length > 0)
   return {
     code: 'QK7MX2RD', hostId: 'p0', players, gameId: 'arena', mapId, gameSettings: defaults(game.settings), mapSettings: defaults(map.settings),
+    autoNext: false, queue: [{ id: 'q0', gameId: 'arena', mapId, addedById: 'p0', addedBy: players[0].name }],
     phase: 'lobby', seats: players.map(p => p.id), match: null, ready: [], disconnected: [], ping: Object.fromEntries(players.map((player, i) => [player.id, i * 9 + 1])),
     scores: {}, teamScores: {}, startedAt: null, result: null, note: '', ...patch
   }
