@@ -8,12 +8,15 @@ export interface Profile {
   name: string
   theme: Theme
   fullscreen: boolean
+  /** How fast the next game downloads while a round runs, in KiB per second. 0 leaves it alone. */
+  ahead: number
   /** Game IDs, the newest last. */
   favorites: string[]
   /** What the player chose per game, and never a default. The choices for a kind of game and for the mouse stand here too, see `placeOf`. */
   games: Record<string, { player?: Settings; /** Null is a reset, see `Choices`. */ local?: Record<string, Value | null>; /** Who somebody was when Arena changed, see `markPlayer`. */ aim?: 'old' | 'new' }>
 }
 
+export const aheadRates = [0, 128, 256, 512]
 export const profileKey = 'gamelobby.profile'
 /** As many characters as a party takes. Some take two places in a string, and half of one is no character. */
 const nameLimit = 24
@@ -53,10 +56,11 @@ export function found(from: Store = store): 'nothing' | 'damaged' | 'profile' {
 }
 
 /** Only the fields and shapes that this version knows. */
-const fit = ({ name, theme, fullscreen, favorites, games }: Record<string, unknown>): Profile => ({
+const fit = ({ name, theme, fullscreen, ahead, favorites, games }: Record<string, unknown>): Profile => ({
   name: typeof name === 'string' ? fitName(name)[0] : '',
   theme: theme === 'light' || theme === 'dark' ? theme : 'system',
   fullscreen: fullscreen !== false,
+  ahead: aheadRates.includes(ahead as number) ? ahead as number : 256,
   favorites: Array.isArray(favorites) ? [...new Set(favorites.filter(id => typeof id === 'string'))] : [],
   games: Object.fromEntries(Object.entries(isRecord(games) ? games : {}).flatMap(([id, entry]) => isRecord(entry) ? [[id, { ...entry, ...Object.fromEntries(oddParts(entry).map(part => [part, undefined])) }]] : []))
 })

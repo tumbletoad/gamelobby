@@ -7,6 +7,7 @@ import { contenders, findGame, findMap, modeName, stagePercent, stageText, stopp
 import { GameControls } from './bindings'
 import { Button, Facts, Notice } from './controls'
 import { Confirm } from './confirm'
+import { NextDownload } from './downloads'
 import { GuideButton } from './guide'
 import { Icon } from './icons'
 import { InternetSharing } from './internet'
@@ -48,7 +49,7 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
               <Scoreline state={state} room={room} match={match} />
             </>}
         </div>
-        {(fields.length > 0 || sharing) && !interrupted && (
+        {(fields.length > 0 || sharing || !state.desktop) && !interrupted && (
           <Button id="open-preferences" kind="quiet" icon="settings" hint="Preferences" expanded={open} onClick={() => {
             if (open) return close()
             if (reading) lobby.closeGuide()
@@ -89,6 +90,12 @@ function Sheet({ lobby, sharing, state, game, onClose }: { lobby: Lobby; sharing
       {state.unsaved && <Unsaved lobby={lobby} />}
       <div>
         {sharing && <InternetSharing lobby={lobby} internet={sharing} />}
+        {!state.desktop && (
+          <section class="fields" aria-label="Downloads">
+            <header><h3>Downloads</h3></header>
+            <NextDownload lobby={lobby} state={state} />
+          </section>
+        )}
         {game && <GameControls scope="match" lobby={lobby} state={state} game={game} />}
         <Button onClick={onClose}>Close</Button>
       </div>

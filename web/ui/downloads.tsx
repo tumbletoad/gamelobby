@@ -3,7 +3,8 @@ import type { Game } from '../../sdk/index'
 import { choice, type Lobby, type State } from '../lobby'
 import { downloadRange } from '../library'
 import { packageStorage } from '../packages'
-import { megabytes, type GameMap } from '../rules'
+import { aheadRates } from '../profile'
+import { findMap, megabytes, type GameMap } from '../rules'
 import { Confirm } from './confirm'
 import { Button } from './controls'
 import { Icon } from './icons'
@@ -33,8 +34,33 @@ function useStored(lobby: Lobby, files: number, gameId = '', mapId = '') {
   return held?.chosen === chosen ? held : null
 }
 
+/** The same limit in Settings and beside the game that uses the connection. */
+export function NextDownload({ lobby, state: { catalog, profile, ahead, room, kept } }: { lobby: Lobby; state: State }) {
+  const next = room?.phase === 'playing' && room.queue[1]
+  const map = next && findMap(catalog, next)
+  let about = profile.ahead ? 'If ping rises sharply, the download pauses until the round ends.'
+    : 'The next map waits for you to download it or for its round to start.'
+  if (next && map) {
+    if (ahead?.gameId === next.gameId && ahead.mapId === next.mapId) about = `Downloading ${map.name} · ${Math.floor(ahead.progress * 100)}%`
+    else if (kept[next.gameId]?.maps.includes(next.mapId)) about = `${map.name} is ready.`
+    else if (profile.ahead && lobby.preloadPaused) about = `${map.name} paused until the round ends to protect your connection.`
+  }
+  return (
+    <div class="setting">
+      <div>
+        <label for="ahead">Download the next map during a round</label>
+        <p id="ahead-about">{about}</p>
+      </div>
+      <select id="ahead" class="field" value={String(profile.ahead)} aria-describedby="ahead-about" onChange={event => lobby.remember({ ahead: Number(event.currentTarget.value) })}>
+        {aheadRates.map(rate => <option key={rate} value={rate}>{rate ? `Up to ${rate} KB/s` : 'Off'}</option>)}
+      </select>
+    </div>
+  )
+}
+
 /** What the games keep on this device, and a way to get the space back. */
-export function Downloads({ lobby, state: { catalog, saving, cores, files, desktop } }: { lobby: Lobby; state: State }) {
+export function Downloads({ lobby, state }: { lobby: Lobby; state: State }) {
+  const { catalog, saving, cores, files, desktop } = state
   const held = useStored(lobby, files)
   const [failed, setFailed] = useState(false)
   const active = saving?.state === 'busy'
@@ -46,6 +72,7 @@ export function Downloads({ lobby, state: { catalog, saving, cores, files, deskt
       {!desktop && catalog.games.map(game => (
         <Ahead key={game.id} game={game} lobby={lobby} saving={saving} held={cores.includes(game.id)} />
       ))}
+      {!desktop && <NextDownload lobby={lobby} state={state} />}
       <div class="setting">
         <div>
           <span>Game files</span>

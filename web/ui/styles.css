@@ -1497,6 +1497,15 @@ progress:indeterminate::-moz-progress-bar {
   width: 180px;
 }
 
+#ahead {
+  width: auto;
+  justify-self: end;
+}
+
+#ahead-about {
+  overflow-wrap: anywhere;
+}
+
 /* Leave room for both the longest team policy and the platform's own arrow. */
 #party-teams {
   width: max-content;

@@ -17,7 +17,7 @@ const made = (id: string, localSettings = fields, controls: Game['controls'] = '
 const one = made('one'), two = made('two'), games = [one, two]
 const shooter = placeOf('shooter')
 const profile = (stored: Record<string, Settings> = {}): Profile =>
-  ({ name: '', theme: 'system', fullscreen: true, favorites: [], games: Object.fromEntries(Object.entries(stored).map(([id, local]) => [id, { local }])) })
+  ({ name: '', theme: 'system', fullscreen: true, ahead: 256, favorites: [], games: Object.fromEntries(Object.entries(stored).map(([id, local]) => [id, { local }])) })
 const values = (of: Profile, game = one) => valuesOf(hold(game, of))
 const set = (of: Profile, games: Game[], place: string, choices: Choices) => apply(of, choose(games, place, choices))
 const met = (all: Held[], row: Held, before?: Settings) => clash(one, all, row, before)

@@ -26,7 +26,7 @@ While your friends gather, select **Download now** in the browser party to save 
 2. To invite friends on the same private network, turn on **Open to your network** in the desktop app and select **Copy link**. The host can choose **Change map**. When the library includes several games, the button reads **Change game or map**. The host sets the match rules. Each player can change their own controls.
 3. Check who has a place. **Sit out** keeps you in the party. Use **Join round** when a place opens, or ask the host to move you. The host can select **Launch** even when sitting out. Only players in the round need to load the game. For your first solo game keep the default bots.
 4. Click the game to capture the mouse. If your browser refuses, press Enter to use the free mouse controls. Move with WASD, jump with Space, slide with Left Shift, fire with the mouse, use the Ram with E and throw a charge with G. Hold Tab for standings. Press Escape for the lobby bar and **Preferences**. See [Arena's controls](https://github.com/tumbletoad/gamelobby-arena/tree/main#controls).
-5. After the round, compare scores, choose **Rematch** or pick another map. Everyone in the party can add a game to **Up next**. The host keeps the order and can let the next round start automatically.
+5. After the round, compare scores, choose **Rematch** or pick another map. Everyone in the party can add a game to **Up next**. The host keeps the order and can let the next round start automatically. In a browser the next map downloads slowly while you play. Change the speed or turn it off in **Settings → Downloads** or in **Preferences** during a round.
 
 ### Choose a mode and teams
 

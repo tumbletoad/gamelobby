@@ -42,6 +42,8 @@ const key = ({ digest, bytes }: Resource) => [digest, bytes]
 // memory. A failed cache write must never prevent a match.
 const memory = new Map<string, ArrayBuffer>()
 let used = 0
+/** A partial transfer can displace a complete map before it finishes or gets cancelled. */
+export let memoryEvictions = 0
 
 const indexKey = 'games'
 const ownerKey = 'installs'
@@ -302,6 +304,7 @@ export async function remember(file: Resource, bytes: ArrayBuffer, write: CacheW
   for (const [hash, entry] of memory) {
     if (used <= 2 * packageLimit) break
     memory.delete(hash)
+    memoryEvictions++
     used -= entry.byteLength
   }
 }
