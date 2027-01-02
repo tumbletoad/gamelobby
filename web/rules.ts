@@ -254,10 +254,13 @@ export function loadAdvice(name: string, reason: Exclude<LoadFailure, 'graphics'
   }
 }
 
-/** For a player whose game stopped while the round goes on for the others. */
-export const stoppedAdvice = (name: string, reason: LoadFailure) => reason === 'graphics'
-  ? `${name} reports a graphics problem on this device. Wait for the result or leave.`
-  : 'The game stopped on this device. You can stay for the result or leave.'
+/** A viewer can stop watching and stay in the party. */
+export function stoppedAdvice(name: string, reason: LoadFailure, watching = false) {
+  const action = watching ? 'stop watching' : 'leave'
+  return reason === 'graphics'
+    ? `${name} reports a graphics problem on this device. Wait for the result or ${action}.`
+    : `The game stopped on this device. You can stay for the result or ${action}.`
+}
 
 /** The game says so and GameLobby cannot check it, so it only keeps the next game from starting here by itself.
  *  Another tab or the app next to it does not share the pause. */

@@ -1113,7 +1113,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await seen(third, 1)
       // After a graphics problem the games pause here, and watching again asks first.
       await game(third).locator('#graphics').click()
-      await third.getByRole('alert').filter({ hasText: 'graphics problem' }).waitFor()
+      await third.getByRole('alert').filter({ hasText: 'graphics problem on this device. Wait for the result or stop watching.' }).waitFor()
       await button(third, 'Stop watching').click()
       await button(third, 'Watch').click()
       await third.locator('.loading').getByRole('button', { name: 'Watch' }).click()
@@ -1123,7 +1123,22 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       const late = await visit('Ash', host.url())
       await button(late, 'Join party').click()
       await late.getByText('A round is in progress.').waitFor()
-      await button(late, 'Watch').click()
+      // Hold the next ordinary join until we can check the keyboard focus on both sides of the refusal.
+      const watch = button(late, 'Watch')
+      await watch.focus()
+      let release!: () => void
+      const hold = new Promise<void>(resolve => { release = resolve })
+      await late.routeWebSocket('**/ws*', socket => {
+        const server = socket.connectToServer()
+        socket.onMessage(async message => { await hold; server.send(message) })
+      })
+      try {
+        await watch.and(late.locator('[aria-disabled="true"]')).waitFor()
+        assert.ok(await watch.evaluate(node => node === document.activeElement))
+      } finally { release() }
+      await watch.and(late.locator(':not([aria-disabled="true"])')).waitFor()
+      assert.ok(await watch.evaluate(node => node === document.activeElement))
+      await late.keyboard.press('Enter')
       await watches(late)
       await seen(late, 1)
       for (let taps = 0; taps < 2; taps++) await tap()
