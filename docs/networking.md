@@ -106,6 +106,65 @@ A departure during loading or a drop below the map minimum during play restarts 
 
 The owner can remove an attendee even during play. The operator must first confirm the block against its own record of that attendee. Closing the server or losing its owner beyond the reconnect window ends all visits. A visitor never inherits control. Account checks, access policy, file distribution and routing to other machines are separate from this room interface.
 
+### Visit a public server with friends
+
+A private party keeps its invitation, queue, seats and team choices throughout the visit.
+The [operator](../relay/hosting/README.md) must be available to this lobby. The Example game
+exercises the following messages over separate connections in the [group tests](../tests/hosting/groups.test.ts).
+
+1. The leader sends `propose` with the selected `server` listing. This stops the countdown.
+   The lobby receives `room.proposal` with an ID, the listing, an expiry time and an answer per respondent.
+2. Each member, including the leader, sends `answer` with the proposal `id` and a `choice` of
+   `play`, `watch` or `pass`. Watching requires support from the game. A player can change their answer.
+   The connection numbers each play or watch request. Only the member who sent it gets the matching
+   `visit` notice. The app receives a one-use invitation through `onVisit`. Start the separate operator
+   connection immediately and keep the private one open.
+3. Members see each other's choices and whether access is `needed`, `approved` or `refused`.
+   Keep passwords, account sessions and tickets out of room commands and shared state.
+   The leader sends `confirm` with the proposal ID once everyone has answered and every visitor has approval.
+   Nobody moves if the group does not fit. Change a choice or wait for space and try again.
+4. On success, `room.visiting` lists the proposal ID, the original listing and private IDs of members away.
+   The public server assigns its own IDs. Return with `back` and the visit ID. The leader can add
+   `all: true` to recall the group. Private launch waits until everyone returns.
+
+While the proposal is open, a private launch leaves everyone's answers and approvals intact and
+returns an error. To start a private game the leader must first send `cancel-proposal` with the
+proposal ID. The auto-next setting stays on if selected, but the stopped countdown never resumes.
+Changing a name, changing membership, reconnecting or losing the server also ends a pending proposal. It expires
+after 90 seconds. After confirmation, a private reconnect keeps the visit. A new leader inherits
+recall for the remaining members. Leaving the private party does not end a public game.
+
+### Open a visitor connection
+
+The [local operator](../relay/hosting/README.md#connect-a-local-lobby) serves one trusted release.
+Read listings at the lobby's own `GET /servers?gameId=…`, optionally with `&modeId=…`.
+Keep the operator origin from trusted configuration for opening a protected visit. A server row
+contains no address. Keep the private party connection open for invitations and recall.
+
+1. Open a separate same-origin WebSocket at `/visit?revision=…`. Send a [visit request](../shared/visit.ts)
+   within eight seconds, in one text frame of at most 4,096 bytes. Include `type: "visit"`, the
+   configured `operator`, the selected `server` row, `name` and `choice` of `play` or `watch`.
+   Only a party visitor adds `party` with the proposal `id` and the member's one-use `ticket`.
+2. Save the `key` in the `route` reply in memory. A protected server also requires a `challenge`.
+   Open the operator's `/access#<challenge>` in a separate tab with `noopener,noreferrer`.
+   Never forward a link, put credentials in the socket URL or copy them into the party.
+   The operator sends a `pulse` every 3.5 seconds while awaiting approval or confirmation.
+   A pending visit expires after 90 seconds or when its proposal ends, whichever comes first.
+3. A party visitor receives `waiting` once after approval. The leader then confirms the group.
+   A solo visitor proceeds directly. The public room sends `session` followed by a full `state`.
+   Acknowledge the token with `session-ack`. The host assigns the public identity, name and
+   initial role. A watcher remains in `watchOnly` even after turning off the view.
+4. To reconnect, send `recover` with the saved `key` on a new visitor socket. Wait for `paired`,
+   then send `resume` with the latest public room token. Require a replacement token, acknowledge
+   it and check the new state against the same public identity and server. The key alone cannot
+   recover a seat. Discard both credentials when leaving.
+
+The [Example game tests](../tests/hosting/operator.test.ts) cover recovery and denial.
+Close code 4002 ends the visit deliberately. Codes 4010 through 4016 mean, in order, unavailable
+server, changed selection, full room, refused access, cancelled or expired request, busy operator
+and reconnecting owner. Retry a busy operator within the recovery window. A group can retry confirmation
+with its existing approvals while the room is full or the owner is reconnecting.
+
 ### Show who is ready
 
 Every connected member can report on the current choice, even while sitting out. The host can still launch at any time the map allows. Neither signal counts as a loaded game.

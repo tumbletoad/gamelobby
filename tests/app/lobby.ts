@@ -4063,12 +4063,23 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     for (let tap = 0; tap < 3; tap++) await game(page).getByText('Tap').click()
     await heading(page, 'You win').or(page.locator('.scores')).first().waitFor()
 
+    // The guest has a game open beside the party, which could start one here.
+    await page.setViewportSize({ width: 1920, height: 1032 })
+    await toPage(page, 'games')
+    await page.locator('.library .game h3 button').first().click()
+    await button(page.locator('.documents'), 'Panel').click()
+    await toPage(page, 'party')
+    await page.locator('.documents .game-page').waitFor()
+    await button(page.locator('.documents'), 'Panel').focus()
+
     // The host stops sharing. The guest learns why, the party goes on.
     void line!.close({ code: 4004 })
     await heading(page, 'Ask for a new link').waitFor()
     await page.getByRole('alert').filter({ hasText: 'stopped Internet sharing' }).waitFor()
     assert.equal(await join.count(), 0)
     assert.equal(await active(), 'H1')
+    assert.equal(await page.locator('.documents').count() + await button(page, 'Create party').count(), 0, 'what the guest had open went with the party')
+    await page.setViewportSize({ width: 1280, height: 800 })
     await heading(host, 'Your party').waitFor()
     // Without a link there is no lobby here, although the games may still load.
     await page.reload()
@@ -4786,6 +4797,29 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         assert.ok(await inView(last), `and is in view, ${how}`)
       }
       assert.ok(await button(page, 'Show fewer').isVisible(), `the controls stay open, ${how}`)
+
+      // A key that somebody is about to choose, and a slider in the middle of a drag.
+      const key = page.locator('.binding .key').first()
+      await key.click()
+      for (const wide of [true, false]) {
+        await cross(wide)
+        assert.equal(await key.textContent(), 'Press a key', `it still waits for the key, ${how}`)
+      }
+      await page.keyboard.press('k')
+      await page.waitForFunction(() => document.querySelector('.binding .key')!.textContent === 'K')
+      const slider = page.locator('.setup .number input[type=range]').first(), number = page.locator('.setup .number').first().getByRole('spinbutton')
+      await slider.scrollIntoViewIfNeeded()
+      const was = await number.getAttribute('aria-valuenow'), bar = (await slider.boundingBox())!
+      await page.mouse.move(bar.x + bar.width / 2, bar.y + bar.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(bar.x + bar.width * 0.8, bar.y + bar.height / 2, { steps: 4 })
+      const chosen = await slider.inputValue()
+      assert.notEqual(chosen, was)
+      await cross(true)
+      await page.mouse.up()
+      await page.waitForFunction(chosen => document.querySelector('.setup .number [role=spinbutton]')!.getAttribute('aria-valuenow') === chosen, chosen, { timeout: 3000 })
+        .catch(async () => assert.fail(`the slider keeps its value, ${how}: ${await number.getAttribute('aria-valuenow')} instead of ${chosen}, was ${was}`))
+      assert.equal(await slider.inputValue(), chosen)
       await page.context().close()
     }
   },
@@ -4941,14 +4975,16 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         await page.waitForFunction(count => document.querySelectorAll('.undo').length === count, resets + 2)
         assert.ok(Math.abs(await end() - before) < 0.1, 'the key keeps its place')
         // The same key where there is nothing to undo.
-        const [beside, alone] = await key.evaluate(node => {
+        const { beside, alone, over } = await key.evaluate(node => {
           const size = () => { const { x, width } = node.getBoundingClientRect(); return [x, width] }, undo = node.closest('.cell')!.querySelector('.undo')!, beside = size(), none = document.createElement('i')
+          const a = node.getBoundingClientRect(), b = undo.getBoundingClientRect(), over = a.right > b.left && b.right > a.left && a.bottom > b.top && b.bottom > a.top
           undo.replaceWith(none)
           const alone = size()
           none.replaceWith(undo)
-          return [beside, alone]
+          return { beside, alone, over }
         })
         assert.deepEqual(beside, alone, 'the way back takes no room from the key')
+        assert.ok(!over, 'the way back lies beside the key')
       }
       await edit(page.locator('#every-sensitivity'), '2.5', page.locator('#every-jump'), 'KeyJ')
       await check('controls of every shooter with a choice')

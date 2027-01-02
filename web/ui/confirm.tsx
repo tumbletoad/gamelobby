@@ -6,17 +6,20 @@ import type { IconName } from './icons'
 let withdraw = () => {}
 
 /** The first press asks, the second acts. Escape, a press or focus elsewhere, another question or a moment of rest withdraws it. */
-export function Confirm({ ask, onConfirm, children, icon, kind, label, disabled }: {
-  ask: string; onConfirm: () => void; children?: ComponentChildren; icon?: IconName; kind?: 'plain' | 'quiet'; label?: string; disabled?: boolean
+export function Confirm({ ask, onConfirm, children, icon, kind, label, hint, disabled }: {
+  ask: string; onConfirm: () => void; children?: ComponentChildren; icon?: IconName; kind?: 'plain' | 'quiet'; label?: string; hint?: string; disabled?: boolean
 }) {
   const [asking, setAsking] = useState(false)
   const button = useRef<HTMLElement | null>(null)
   // A withdrawn question can stay in view for the rest of a press. It no longer acts from the moment this is false.
   const open = useRef(false)
   const rushed = useRef(false)
+  const room = useRef(0)
   if (asking && disabled) setAsking(false)
   useLayoutEffect(() => {
     if (!asking) return
+    const node = button.current!
+    node.style.minWidth = `${room.current}px`
     const began = performance.now()
     const presses = new Set<number>(), space = -1
     let late = false, here = false
@@ -58,6 +61,8 @@ export function Confirm({ ask, onConfirm, children, icon, kind, label, disabled 
       }, 100)
     }
     const listeners = new AbortController(), options = { capture: true, signal: listeners.signal }
+    // What was measured for it belongs to the old window.
+    window.addEventListener('resize', () => { node.style.minWidth = '' }, options)
     window.addEventListener('pointerdown', event => {
       rushed.current = event.pointerType === 'touch' && performance.now() - began < 500
       press(event.pointerId, event.target)
@@ -79,11 +84,12 @@ export function Confirm({ ask, onConfirm, children, icon, kind, label, disabled 
     window.addEventListener('blur', event => { if (event.target === window) forget() }, options)
     return () => {
       for (const timer of [rest, limit, settling]) clearTimeout(timer)
+      node.style.minWidth = ''
       listeners.abort()
     }
   }, [asking])
   return (
-    <Button kind={kind} icon={icon} disabled={disabled} label={asking ? undefined : label} class={asking ? 'asking' : ''}
+    <Button kind={kind} icon={icon} disabled={disabled} label={asking ? undefined : label} hint={asking ? undefined : hint} class={asking ? 'asking' : ''}
       onClick={event => {
         // Nobody read the question between the two clicks of a double-click, two quick taps, or while holding Enter.
         if (event.detail > 1) return
@@ -96,6 +102,7 @@ export function Confirm({ ask, onConfirm, children, icon, kind, label, disabled 
           return answered ? onConfirm() : undefined
         }
         button.current = event.currentTarget as HTMLElement
+        room.current = roomFor(button.current)
         withdraw()
         withdraw = () => { open.current = false; setAsking(false) }
         open.current = true
@@ -105,4 +112,11 @@ export function Confirm({ ask, onConfirm, children, icon, kind, label, disabled 
       {asking ? ask : children}
     </Button>
   )
+}
+
+/** In a narrow window Invite makes way for the question. The question takes all of that room, so nothing beside or above it moves. */
+function roomFor(node: HTMLElement): number {
+  const own = node.getBoundingClientRect(), row = node.parentElement!
+  const invite = row.querySelector('.to-invite')?.getBoundingClientRect()
+  return own.width + (invite?.width && invite.top === own.top ? invite.width + parseFloat(getComputedStyle(row).columnGap) : 0)
 }

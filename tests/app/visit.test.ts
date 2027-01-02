@@ -25,7 +25,7 @@ class Route {
   static OPEN = 1
   static all: Route[] = []
   readyState = 0
-  sent: { type: string }[] = []
+  sent: { type: string; request?: number }[] = []
   onopen!: () => void
   onclose!: (event: { code: number }) => void
   onmessage!: (event: { data: string }) => void
@@ -77,13 +77,15 @@ async function joined(lobby: InstanceType<typeof Lobby>, home: Route, id: string
   server.state(there, inside)
   return server
 }
-const told = (route: Route, from = 0) => route.sent.slice(from).filter(({ type }) => type === 'answer' || type === 'back')
+// Request numbers belong to the transport. Compare the choices visible to the party.
+const told = (route: Route, from = 0) => route.sent.slice(from)
+  .filter(({ type }) => type === 'answer' || type === 'back').map(({ request, ...choice }) => choice)
 
 test('whoever watches keeps the guide beside the round, and whoever waits has it in the lobby', async t => {
-  const { lobby } = await party(t)
+  const { lobby } = await party(t), first = uuid()
   /** The news of a round without the game itself, which needs a page. */
-  const round = (phase: 'loading' | 'playing', watches: boolean) => {
-    const { players, ...own } = room([me, friend]), match = { ...own, id: uuid(), players: players.slice(1) } as unknown as Room['match']
+  const round = (phase: 'loading' | 'playing', watches: boolean, id = first) => {
+    const { players, ...own } = room([me, friend]), match = { ...own, id, players: players.slice(1) } as unknown as Room['match']
     const next = { ...own, players, phase, match, seats: [friend], sittingOut: [me], spectators: watches ? [me] : [] }
     Object.assign(lobby.state, lobby['turnDocuments'](lobby.state.room, next), { room: next })
   }
@@ -93,10 +95,44 @@ test('whoever watches keeps the guide beside the round, and whoever waits has it
   assert.deepEqual(reads(), [true, false])
   round('playing', true)
   assert.deepEqual(reads(), [true, false], 'nobody needs the keys who only looks')
+  round('loading', true, uuid())
+  assert.deepEqual(reads(), [false, false], 'a later round starts without it, also for who missed the lobby between the two')
+  round('playing', true)
+  lobby.openGuide('example', 'solo')
   lobby.closeGuide()
   round('playing', false)
   lobby.openGuide('example', 'solo')
   assert.deepEqual(reads(), [false, true])
+})
+
+test('a guide beside a round on a server stays there when the player goes home', async t => {
+  for (const calls of [false, true]) {
+    const { lobby, home } = await party(t)
+    // No game has to run for this.
+    lobby.state.paused = 'example'
+    lobby.visit(listing, 'play')
+    await Promise.resolve()
+    const server = Route.all[1]!
+    server.open()
+    const during = (own: Room): Room => ({ ...own, phase: 'loading', match: {
+      id: uuid(), hostId: own.hostId, players: own.players.filter(({ id }) => own.seats.includes(id)), gameId: own.gameId!, mapId: own.mapId!, gameSettings: own.gameSettings, mapSettings: own.mapSettings
+    } })
+    server.state(there, inside)
+    // The server knows this player by the name they came with.
+    server.state(there, during({ ...inside, players: inside.players.map(player => ({ ...player, name: 'Player 1' })) }))
+    lobby.openGuide('example', 'solo')
+    assert.ok(lobby.state.guide, 'the panel is open')
+    // Either the player goes, or a round of the party needs them.
+    if (calls) home.state(me, during(room([me, friend])))
+    else lobby.leave()
+    assert.equal(lobby.state.room?.publicServer, undefined)
+    assert.equal(lobby.state.guide, null, 'no panel comes along')
+    if (!calls) home.state(me, during(room([me, friend])))
+    assert.equal(lobby.state.room?.phase, 'loading')
+    assert.equal(lobby.state.guide, null, 'the next round opens none by itself')
+    lobby.leave()
+    t.mock.timers.reset()
+  }
 })
 
 test('a player visits a server while the party waits, and comes back to it as it is by then', async t => {

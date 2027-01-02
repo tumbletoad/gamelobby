@@ -1,9 +1,23 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { SelectedRoom } from '../../shared/protocol'
-import { mapParts } from '../../web/guide'
+import { guideDocument, mapParts } from '../../web/guide'
 import { findMap } from '../../web/rules'
 import { catalog, moded, states } from './fixtures'
+
+test('a redraw can meet a guide that closed, loaded again or went to a different site', () => {
+  const blank = {} as Document
+  const page = { document: blank, closed: false } as Window
+  assert.equal(guideDocument(page), blank)
+  const next = {} as Document
+  Object.assign(page, { document: next })
+  assert.equal(guideDocument(page), next)
+  Object.assign(page, { closed: true })
+  assert.equal(guideDocument(page), undefined)
+  Object.assign(page, { closed: false })
+  Object.defineProperty(page, 'document', { get() { throw new DOMException('Other origin', 'SecurityError') } })
+  assert.equal(guideDocument(page), undefined)
+})
 
 const game = moded.games[0]!, [sluice, heliostat] = game.maps
 /** A party of four on Sluice that plays Team deathmatch. */

@@ -643,3 +643,9 @@
     max-width: none;
   }
 }
+
+@container library (max-width: 17.5rem) {
+  .browse .tabs button span {
+    margin-left: 0.125rem;
+  }
+}

@@ -367,6 +367,8 @@ export const states: Record<string, State> = {
   'server-watcher-lost': visiting('p5', { watchOnly: ['p5'] }, { seats: ['p0', 'p1', 'p2', 'p3', 'p4'] }, { catalog: shown, link: 'reconnecting' }),
   // Somebody came only to watch and stopped. The owner cannot give them a place either.
   'server-watcher': visiting('p5', { watchOnly: ['p4', 'p5'] }, { seats: ['p0', 'p1', 'p2', 'p3'], spectators: ['p4'] }, { catalog: { ...moded, games: moded.games.map(game => ({ ...game, spectators: true as const })) } }),
+  // Nobody can take their advice before a place is free.
+  'server-watcher-full': visiting('p5', { watchOnly: ['p5'], places: 5 }, { seats: ['p0', 'p1', 'p2', 'p3', 'p4'] }, { catalog: shown }),
   'server-playing': visiting('p0', { waiting: ['p4', 'p5'] }, { seats: ['p0', 'p1', 'p2', 'p3'], phase: 'playing', match: matchOf(room(4)), teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }, { catalog: shown }),
   'server-refused': visiting('p0', {}, { seats: ['p0', 'p1', 'p2', 'p3'], phase: 'playing', match: matchOf(room(4)), teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }, { catalog: shown, problem: 'The server could not block this player.' }),
   // Somebody who can only watch, in a game without a view for that.
@@ -380,13 +382,22 @@ export const states: Record<string, State> = {
   'visit-full': proposed('p0', 0, { p0: { choice: 'play', access: 'approved' }, p1: { choice: 'play', access: 'approved' } }),
   'visit-ready': proposed('p0', 3, { p0: answers.p0!, p1: answers.p1!, p2: answers.p0!, p3: answers.p0!, p4: { choice: 'watch', access: 'approved' } }),
   // The server did not let this player in.
+  // Friends without a place wait for the leader as well.
+  'visit-asked-out': { ...proposed('p4', 3, {}), room: { ...room(5, 'heliostat'), seats: ['p0', 'p1', 'p2'], sittingOut: ['p4'], spectators: ['p3'], proposal: { id: 'plan', server: listed[3]!, expiresAt: 0, answers: {} } } },
+  'visit-asked-watching': { ...proposed('p3', 3, {}), room: { ...room(5, 'heliostat'), seats: ['p0', 'p1', 'p2'], sittingOut: ['p3', 'p4'], spectators: ['p3'], proposal: { id: 'plan', server: listed[3]!, expiresAt: 0, answers: {} } } },
+  // The leader has no place in the next round, so their bar holds the most buttons.
+  'visit-crowded': { ...proposed('p0', 3, { p0: { choice: 'play', access: 'approved' } }), room: { ...room(9, 'sluice'), seats: people(9).slice(1).map(({ id }) => id), sittingOut: ['p0'], proposal: { id: 'plan', server: listed[3]!, expiresAt: 0, answers: { p0: { choice: 'play', access: 'approved' } } } } },
   'visit-failed': proposed('p2', 3, answers, { stranded: 'plan', problem: 'This server is full.' }),
   'visit-failed-leader': proposed('p0', 3, { ...answers, p0: { choice: 'play', access: 'needed' } }, { stranded: 'plan', problem: 'The connection to the server was lost.' }),
   'visit-failed-elsewhere': { ...browsing({ tab: 'explore' }), ...pick(proposed('p2', 3, answers)), stranded: 'plan' },
   'visit-pass': proposed('p1', 3, { p0: answers.p0!, p1: answers.p1!, p2: answers.p0!, p3: answers.p0!, p4: answers.p0! }),
   'visit-away': inParty({ ...room(5, 'heliostat'), visiting: { id: '', server: listed[3]!, members: ['p0', 'p1', 'p2', 'p3'] } }, { selfId: 'p4', catalog: moded }),
+  'visit-away-out': inParty({ ...room(5, 'heliostat'), seats: ['p0', 'p1', 'p2', 'p3'], sittingOut: ['p4'], visiting: { id: '', server: listed[3]!, members: ['p0', 'p1', 'p2', 'p3'] } }, { selfId: 'p4', catalog: moded }),
   'visit-away-leader': inParty({ ...room(5, 'heliostat'), visiting: { id: '', server: listed[0]!, members: ['p1'] } }, { ...hosting, catalog: moded }),
   'visit-sign-in': proposed('p2', listed.findIndex(({ password }) => password), answers, { going: { server: listed.find(({ password }) => password)!, access: 'http://127.0.0.1:1/' } }),
+  // Who came along to watch goes back with the others, or alone.
+  'visit-watcher': visiting('p5', { watchOnly: ['p5'] }, { seats: ['p0', 'p1', 'p2', 'p3'] }, { catalog: shown, home: { room: { ...room(5, 'heliostat'), visiting: { id: '', server: listed[0]!, members: ['p0', 'p1'] } }, selfId: 'p0', link: 'online' } }),
+  'visit-watcher-alone': visiting('p5', { watchOnly: ['p5'] }, { seats: ['p0', 'p1', 'p2', 'p3'] }, { catalog: shown, home: { room: room(1, 'heliostat'), selfId: 'p0', link: 'online' } }),
   'visit-playing': visiting('p4', { rotating: true }, { result: between, advanceAt: Date.now() + 8000 }, { due: 8000, home: { room: { ...room(5, 'heliostat'), visiting: { id: '', server: listed[0]!, members: ['p0', 'p1', 'p3'] } }, selfId: 'p0', link: 'online' } }),
   'visit-playing-many': visiting('p4', { rotating: true }, { result: between, advanceAt: Date.now() + 8000 }, { due: 8000, home: { room: { ...crowd, visiting: { id: '', server: listed[0]!, members: ['p0', 'p1', 'p3'] } }, selfId: 'p0', link: 'online' } }),
   // On another page, while the operator asks this player something.
@@ -449,6 +460,7 @@ export const states: Record<string, State> = {
   'party-watch-next': inParty(room(6, 'sluice', { seats: ['p0', 'p1', 'p3'], spectators: ['p4'], sittingOut: ['p2', 'p4', 'p5'] }), { selfId: 'p2', catalog: shown }),
   'party-watch-countdown': inParty(room(5, 'sluice', { seats: ['p0', 'p1', 'p3', 'p4'], spectators: ['p2'], autoNext: true, advanceAt: 1, result: { match: matchOf(room(5, 'heliostat')), scores, teamScores: {}, winner: 'p1' } }), { selfId: 'p2', catalog: shown, due: Infinity }),
   'party-watch-running': inParty({ ...room(5, 'sluice', { seats: ['p0', 'p1', 'p3'], spectators: ['p4'], phase: 'playing', teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }), match: watched }, { selfId: 'p2', catalog: shown }),
+  'party-loading-out': inParty({ ...room(5, 'sluice', { seats: ['p1', 'p2', 'p3'], sittingOut: ['p0', 'p4'], phase: 'loading' }), match: matchOf({ ...room(4), players: room(4).players.slice(1), hostId: 'p1' }) }, { catalog: shown }),
   'match-watching': inParty({ ...room(5, 'sluice', { seats: ['p0', 'p1', 'p3'], spectators: ['p2', 'p4'], phase: 'playing', teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }), match: watched }, { selfId: 'p4', catalog: shown, started: true, prepared: true }),
   'match-watching-late': inParty({ ...room(5, 'sluice', { seats: ['p0', 'p1', 'p3'], spectators: ['p4'], phase: 'playing', teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }), match: watched }, { selfId: 'p4', catalog: shown, progress: 0.38 }),
   // Many friends and a small map. Whoever does not play still fits.

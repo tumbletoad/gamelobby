@@ -2,6 +2,7 @@ import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 import type { IncomingMessage, Server } from 'node:http'
 import { WebSocket, WebSocketServer } from 'ws'
 import type { Catalog } from '../sdk/catalog'
+import { isVisitCommand } from '../shared/proposal'
 import {
   allowance, inputLimit, inputRate, partyLimit, reconnectWindow, record, revisionChanged, validName, type Control, type ErrorEvent
 } from '../shared/protocol'
@@ -10,8 +11,10 @@ import { Host, type AuthoritySource } from './room/host'
 import { badName, choice, error, Party, type Member } from './room/party'
 import { desktopMarker, publish, sameMarker, type RoomHost, type Scope } from './room/publication'
 import { offerServer, type PublicOffer } from './room/public'
+import type { StartGroup } from './room/visits'
 import { timerSetup } from './room/timer'
 import { allowedOrigin, link } from './room/transport'
+import { localVisitor, visitorListener, type CommunityVisits } from './visitor'
 export type { GuestSlot, Publication, RoomHost } from './room/publication'
 
 /** People on this computer, over all rooms. */
@@ -37,11 +40,21 @@ interface Seat {
 }
 
 export function attachRooms(server: Server, catalog: Catalog, source: AuthoritySource,
-    extraNames: readonly string[] = []): RoomHost & {
+    extraNames: readonly string[] = [], visits?: StartGroup | CommunityVisits): RoomHost & {
       setupTimer(data: unknown): boolean
       setupSharing(data: unknown): boolean
       publicOffer(code: string, playerId: string, localKey: string): PublicOffer | undefined
     } {
+  const community = typeof visits === 'object' ? visits : undefined
+  if (community && community.catalog.revision !== catalog.revision) throw new Error('Different operator release')
+  const localMembers = new Set<string>()
+  const startGroup: StartGroup | undefined = visits && (request => {
+    if (!request.members.every(member => localMembers.has(member.id))) {
+      return 'Everyone must open the local lobby before visiting a server together.'
+    }
+    return typeof visits === 'function' ? visits(request) : visits.startGroup(request)
+  })
+  const visitors = community && visitorListener(community)
   const rooms = new Map<string, Party>()
   // Only the desktop has a switchable listener in front of this server.
   let sharedPort: number | null | undefined
@@ -69,13 +82,22 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
     verifyClient: ({ req }: { req: IncomingMessage }) => sockets.clients.size < 256 && allowedOrigin(req, extraNames)
   })
   server.on('upgrade', (request, socket, head) => {
+    if (visitors && community && request.url?.split('?')[0] === '/visit') {
+      return visitors.handleUpgrade(request, socket, head, ws => {
+        ws.on('error', () => ws.terminate())
+        if (request.url !== '/visit?revision=' + catalog.revision) return ws.close(4001, revisionChanged)
+        // Ambient loopback cookies and request headers remain with the lobby.
+        community.acceptVisit(ws)
+      })
+    }
     sockets.handleUpgrade(request, socket, head, ws => {
       ws.on('error', () => ws.terminate())
       const revision = new URLSearchParams(request.url?.split('?')[1]).get('revision')
       if (revision !== catalog.revision) return ws.close(4001, revisionChanged)
       // The forwarder preserves the Host header. A browser needs this origin again on every launch.
       const port = Number(/:(\d+)$/.exec(request.headers.host ?? '')?.[1] ?? 80)
-      connect(ws, undefined, desktopMarker(request), port === request.socket.localPort ? undefined : port)
+      connect(ws, undefined, desktopMarker(request), port === request.socket.localPort ? undefined : port,
+        !!visits && localVisitor(request, community))
     })
   })
   const refresh = setInterval(() => {
@@ -91,9 +113,10 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
     pending.clear()
     rooms.clear()
     sockets.close()
+    visitors?.close()
   })
 
-  function connect(socket: WebSocket, scope?: Scope, marker?: string, networkPort?: number) {
+  function connect(socket: WebSocket, scope?: Scope, marker?: string, networkPort?: number, local = false) {
     routed.add(socket)
     const route = ++nextRoute
     const peer = link(socket)
@@ -128,7 +151,7 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
         if (allowInput()) seat.party.input(seat.member.id, raw, peer.rtt ?? 0)
         return
       }
-      const command = parseCommand(raw.toString())
+      const command = parseCommand(raw.toString(), catalog)
       const problem = command ? receive(command) : error('Invalid request.')
       if (problem) {
         peer.write(problem)
@@ -138,6 +161,8 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
 
     function bind(next: Seat, used?: string) {
       seat = next
+      if (local) localMembers.add(seat.member.id)
+      else localMembers.delete(seat.member.id)
       seat.route = route
       clearTimeout(idle)
       acknowledge(seat)
@@ -155,6 +180,7 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
       const member: Member = {
         id, peer,
         forget() {
+          localMembers.delete(id)
           acknowledge(seat!)
           sessions.delete(seat!.token)
           if (!party.room.players.length) rooms.delete(party.room.code)
@@ -179,6 +205,7 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
         if (command.type === 'create' || command.type === 'join' || command.type === 'resume') {
           return error('Leave your current room first.')
         }
+        if (visits && !local && isVisitCommand(command)) return error('Public server visits are unavailable here.')
         return seat.party.act(seat.member.id, command)
       }
       if (command.type === 'resume') {
@@ -207,7 +234,7 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
         const empty = command.gameId === undefined && command.mapId === undefined
         const selected = empty ? undefined : choice(catalog, command.gameId, command.mapId)
         if (!empty && !selected) return error('That game or map is unavailable.')
-        party = new Party(invitation(rooms), id, catalog, selected, host)
+        party = new Party(invitation(rooms), id, catalog, selected, host, startGroup)
         rooms.set(party.room.code, party)
       } else {
         const target = rooms.get(command.code)

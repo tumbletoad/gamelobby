@@ -491,6 +491,7 @@
 
 .table h3 {
   font: var(--type-card);
+  overflow-wrap: anywhere;
   padding: 1rem 1rem 0.375rem;
 }
 
@@ -651,8 +652,11 @@
   background: var(--bad-tint);
 }
 
+/* A key with two words can take two lines, as high as one field. */
 .cell .key {
-  padding-inline: 0.5rem;
+  padding: 0.1875rem 0.25rem;
+  line-height: 1.125rem;
+  white-space: normal;
 }
 
 /* Only this game has it. */
@@ -795,13 +799,6 @@
 
   .two .bind:not(.titles) > div:first-child {
     grid-column: 1 / -1;
-  }
-
-  /* A key with two words takes two lines, as high as one field. */
-  .two .cell .key {
-    padding: 0.1875rem 0.25rem;
-    line-height: 1.125rem;
-    white-space: normal;
   }
 
   .table .bind {

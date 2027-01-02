@@ -49,7 +49,7 @@ export interface QueueEntry {
 
 export type VisitCommand =
   | { type: 'propose'; server: ServerListing }
-  | { type: 'answer'; id: string; choice: ProposalAnswer['choice'] }
+  | { type: 'answer'; id: string; choice: ProposalAnswer['choice']; request?: number }
   | { type: 'cancel-proposal' | 'confirm'; id: string }
   | { type: 'back'; id: string; all?: true }
 
@@ -112,6 +112,7 @@ export function seatedPlayers({ players, seats }: Room): Player[] {
 }
 
 export type Command =
+  | VisitCommand
   | { type: 'create'; name: string; gameId?: string; mapId?: string; settings?: Settings }
   | { type: 'join'; name: string; code: string; settings?: Settings; spectator?: true }
   | { type: 'select'; gameId: string; mapId: string; expected?: string }
@@ -172,9 +173,10 @@ export type Event =
   | DataEvent
 
 // These messages stay inside the transport. The app and game never receive a seat credential.
-export type Control = Exclude<Command, { type: 'data' }> | VisitCommand | { type: 'resume'; token: string } | { type: 'session-ack' }
+export type Control = Exclude<Command, { type: 'data' }> | { type: 'resume'; token: string } | { type: 'session-ack' }
 export type StateNotice = Extract<Event, { type: 'state' }> & { base?: string }
 export type Notice = StateNotice | ErrorEvent | { type: 'session'; token: string } | { type: 'pulse' }
+  | { type: 'visit'; id: string; request: number; ticket: string }
 
 /** All three columns replace their previous values. The last full playing
  * state fixes the order of current players, scoring players and map teams. */
@@ -290,6 +292,8 @@ export function needsTeams(room: Room, map: MapDefinition) {
 }
 
 export function launchBlocker(room: Room, map: MapDefinition): string {
+  if (room.proposal) return 'Cancel the server invitation before starting a round.'
+  if (room.visiting) return 'Bring the party back from the server before starting a round.'
   const { disconnected } = room
   const players = seatedPlayers(room)
   const missing = map.minPlayers - players.length

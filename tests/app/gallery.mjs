@@ -182,7 +182,7 @@ function measure() {
   if (ends.length && Math.max(...ends) < scope.querySelector('.scores').getBoundingClientRect().right - size(12)) lost.push('the scores at the edge')
   lost.push(...away)
   // Whoever returns from a round sees that there is a result without scrolling. A party without a game has to pick one first.
-  const table = !document.querySelector('.ideas') && document.querySelector('.stacked tbody tr, .scores:not(.stacked) thead'), footer = document.querySelector('.launch')
+  const table = !document.querySelector('.ideas') && document.querySelector('.board > header h2')?.textContent !== 'Getting ready' && document.querySelector('.stacked tbody tr, .scores:not(.stacked) thead'), footer = document.querySelector('.launch')
   // In the narrowest window, the heading is enough. Its words are really there then, and whole.
   const brief = innerWidth <= size(320), result = brief ? table && document.querySelector('.board > header h2') : table
   if (table && footer && brief) {
@@ -200,13 +200,19 @@ const sizes = { desktop: [1280, 800], minimum: [720, 540], wide: [2560, 1300], f
   // Two columns with little room, only for tables, the library and controls.
   laptop: [960, 640], window: [1080, 690], beside: [1124, 800], narrow: [320, 640],
   // The smallest window of the guide at 200% zoom.
-  least: [180, 200] }
+  least: [180, 200],
+  // Just too wide for the smallest buttons.
+  between: [432, 844],
+  // And the first one with the tabs beside the page, where the page is narrower than the window.
+  above: [641, 480],
+  // As low, with the tabs below the page, and both ends of that layout. Only for what follows a round.
+  squat: [520, 480], lowest: [520, 441], taller: [520, 640] }
 /** Who won, as the page says it. In the narrowest window that is all there is room for, so a heading about something else would hide it. */
 const winners = { 'visit-playing': 'River wins', 'results-teams': 'Flood wins', 'results-solo': 'You win', 'results-bot': 'Vesper (bot) wins' }
 /** What somebody on an open server never sees, because its host refuses it. */
 const refused = 'Create party, Play next, Add to queue, Change map, Change game or map, Change mode, Skip, Invite, Ready, Sit out, Wait for a place'.split(', ')
 /** Presses that an open server takes in its own way, and the last thing the lobby hears. */
-const presses = { 'server-seated': [['Watch'], { type: 'spectate', spectating: true, expected: 'q0' }], 'library-visiting': [['Stop'], { type: 'return' }], 'server-playing-players': [['Block River', 'Block River?'], { type: 'remove', playerId: 'p1' }] }
+const presses = { 'visit-ready': [['Cancel visit'], { type: 'cancel-proposal', id: 'plan' }], 'server-seated': [['Watch'], { type: 'spectate', spectating: true, expected: 'q0' }], 'library-visiting': [['Stop'], { type: 'return' }], 'server-playing-players': [['Block River', 'Block River?'], { type: 'remove', playerId: 'p1' }] }
 const browser = await launch()
 const faults = []
 try {
@@ -225,8 +231,9 @@ try {
     const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme })
     page.on('pageerror', error => faults.push(`${size}: ${error.message}`))
     for (const name of names) {
+      if (['squat', 'lowest', 'taller'].includes(size) && !/^(party-countdown|party-countdown-out|results-rotated|results-teams)$/.test(name)) continue
       if (['full', 'widest'].includes(size) && !/^(party-(teams|queue|empty|watch-running)|results-teams|server-(own|next)|servers|visit-(asked|away))$/.test(name)) continue
-      if (['laptop', 'window'].includes(size) && !/^(results|library|guide|documents|settings|controls|servers|visit)/.test(name) || size === 'least' && !name.startsWith('guide-page') || size === 'beside' && !/^(library|documents)/.test(name) || size === 'narrow' && !winners[name] && !/^(library|documents|settings|controls|match-controls|servers|visit)/.test(name)) continue
+      if (['laptop', 'window'].includes(size) && !/^(results|library|guide|documents|settings|controls|servers|visit)/.test(name) || size === 'least' && !name.startsWith('guide-page') || ['between', 'above'].includes(size) && !/^(visit|party)/.test(name) || size === 'beside' && !/^(library|documents)/.test(name) || size === 'narrow' && !winners[name] && !/^(library|documents|settings|controls|match-controls|servers|visit)/.test(name)) continue
       // Some states have a second view behind a button.
       const second = { 'modes-default': 'Change map', 'modes-fallback': 'Change map', 'party-teams': 'Change map', 'party-alone': 'Change map', 'party-shelf': 'Change game or map', 'match-names': 'Leave', 'match-four': 'Leave', 'match-bots': 'End match', 'match-duel': 'End match', 'match-unsaved': 'Preferences', 'match-controls': 'Preferences', 'settings-downloads': 'Maps in Arena', 'match-internet': 'Preferences', 'server-playing': 'Players', 'server-refused': 'Players' }[name]
       for (const press of second ? ['', second] : ['']) {
@@ -243,6 +250,38 @@ try {
           return image.decode().catch(() => {})
         })))
         await page.screenshot({ path: new URL(`${label}.png`, shots).pathname.replace(/^\/(\w:)/, '$1') })
+        // The question in place of Leave is narrower than the buttons it stands for. Nothing beside it may move, at any width.
+        if (size === 'desktop' && theme !== 'dark' && /^(visit-ready|visit-asked|party-countdown|party-loading-out)$/.test(name)) {
+          const bar = () => page.evaluate(() => [document.querySelector('.launch'), document.querySelector('.launch .state')].map(node => { const { x, y, height } = node.getBoundingClientRect(); return [x, y, height].map(Math.round).join() }).join(' and '))
+          const leave = page.getByRole('button', { name: 'Leave', exact: true })
+          // A low window has Invite in this bar at more widths.
+          for (const height of [720, 420]) for (let width = 430; width <= 1150; width += 24) {
+            await page.setViewportSize({ width, height })
+            const before = await bar()
+            await leave.click()
+            await page.getByRole('button', { name: 'Leave the party?' }).waitFor()
+            const asked = await bar()
+            if (before !== asked) faults.push(`${label}: the question moves the bar at ${width} x ${height} from ${before} to ${asked}`)
+            await page.keyboard.press('Escape')
+            await leave.waitFor()
+          }
+          // The window can change while the question is open. What was measured for it then counts no more.
+          await page.setViewportSize({ width: 740, height: 720 })
+          await leave.click()
+          await page.setViewportSize({ width: 320, height: 640 })
+          const question = page.getByRole('button', { name: 'Leave the party?' })
+          if (await question.evaluate(node => node.style.minWidth || node.getBoundingClientRect().right > innerWidth)) faults.push(`${label}: the question keeps the width of the old window`)
+          await page.keyboard.press('Escape')
+          await leave.waitFor()
+          await page.setViewportSize({ width, height })
+        }
+        // Only the leader can bring the party back. A friend at home reads who to wait for, also without a place in the round.
+        const back = { 'visit-away': 'Waiting for Morgan to bring the party back from the server.', 'visit-away-out': 'Waiting for Morgan to bring the party back from the server.', 'visit-away-leader': 'Bring the party back from the server before starting a round.' }[name]
+        if (back) {
+          const said = await page.locator('#launch-status').innerText()
+          if (!said.startsWith(back)) faults.push(`${label}: says ${said}`)
+        }
+        for (const bare of await page.locator('.matchbar button').evaluateAll(all => all.filter(node => !node.title && !node.matches('.asking') && ![...node.querySelectorAll('span')].some(words => words.getBoundingClientRect().width > 2)).map(node => node.textContent))) faults.push(`${label}: no hint at ${bare}`)
         // The weapons, and what only one game has, stand at the end of its page.
         if (/^controls-(game|defaults)$/.test(name)) {
           await page.locator('.table').evaluate(group => group.scrollIntoView({ block: 'end' }))
@@ -304,9 +343,24 @@ try {
           if (cut.length || !/Arena/.test(words) || !/Server /.test(words)) faults.push(`${label}: does not say which server, ${cut.join(', ') || words.replaceAll('\n', ' ')}`)
         }
         if (name === 'servers-party' && !await page.getByText('1 free, party of 4', { exact: true }).count()) faults.push(`${label}: cannot compare free places with party size`)
+        // Nothing starts while the party still answers. The leader can end that from the bar, and the others hear whom they wait for.
+        if (/^visit-(asked|asked-out|asked-watching|password|full|ready|crowded|failed|failed-leader|pass|sign-in)$/.test(name)) {
+          const leads = /^visit-(password|full|ready|crowded|failed-leader)$/.test(name), cancel = page.locator('.launch').getByRole('button', { name: 'Cancel visit', exact: true })
+          const launch = page.locator('#launch')
+          if (await cancel.count() !== Number(leads) || leads && (!await cancel.isEnabled() || await launch.isEnabled())) faults.push(`${label}: does not keep the round waiting for the visit`)
+          const out = await page.locator('.launch .row').getByRole('button').evaluateAll(all => all.filter(node => { const { left, right } = node.getBoundingClientRect(), page = node.closest('.content').getBoundingClientRect(); return left < page.left - 1 || right > page.right + 1 }).map(node => node.textContent))
+          if (out.length) faults.push(`${label}: cannot reach ${out} beside Launch`)
+          if (!/failed$/.test(name) && !await page.getByText(leads ? 'Cancel the visit before starting a round.' : /^Waiting for .+ to decide about the server\./).count()) faults.push(`${label}: does not say why no round starts`)
+        }
+        // Whoever only watches hears what they can really do to play.
+        const advice = { 'server-watcher': 'Leave and rejoin as a player.', 'server-watcher-full': 'Rejoin as a player once a place is free.', 'server-blind': 'Leave and rejoin as a player.', 'visit-watcher': 'Choose Play on the next visit of your party.', 'visit-watcher-alone': 'Go back and rejoin as a player.' }[name]
+        if (advice) {
+          const status = page.locator('#launch-status')
+          if (!(await status.innerText()).endsWith(advice)) faults.push(`${label}: visitor cannot tell how to play`)
+          if (size === 'phone' && name !== 'server-blind' && await page.locator('.launch > .row').evaluate(row => row.getBoundingClientRect().width > row.firstElementChild.getBoundingClientRect().width + 1)) faults.push(`${label}: one button takes room from the words beside it`)
+        }
         if (/^server-|-visiting$/.test(name)) {
           if (name === 'server-watcher-lost' && !await page.getByText('Reconnecting to the server.').count()) faults.push(`${label}: reserves a place for a spectator`)
-          if (name === 'server-watcher' && !await page.getByText('Leave and rejoin as a player.').count()) faults.push(`${label}: visitor cannot tell how to play`)
           if (name === 'server-reserve') {
             if (await page.locator('.launch .primary').count() !== 1 || !await page.locator('.launch #place.primary').count()) faults.push(`${label}: joining the next round should stand out`)
             await page.getByRole('button', { name: 'Join next round' }).click()

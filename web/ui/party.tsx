@@ -47,7 +47,11 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
   const seated = room.seats.includes(selfId), watching = room.spectators.includes(selfId), full = room.seats.length >= map.maxPlayers
   const out = !seated && !watching && room.sittingOut.includes(selfId)
   const next = out ? 'You are sitting out.' : 'You are waiting for a place.'
-  const blocker = !online ? (seated ? lost : reconnecting) : !resting ? room.phase === 'loading' ? 'The round is loading.' : `A round is running. ${next}` : launchBlocker(room, map)
+  // Nothing starts while the party still answers about a server. Only the leader can end that.
+  const asked = resting ? room.proposal : undefined
+  const blocker = !online ? (seated ? lost : reconnecting) : !resting ? room.phase === 'loading' ? 'The round is loading.' : `A round is running. ${next}`
+    : asked ? isHost ? 'Cancel the visit before starting a round.' : `Waiting for ${host?.name} to decide about the server.`
+    : room.visiting && !isHost ? `Waiting for ${host?.name} to bring the party back from the server.` : launchBlocker(room, map)
   const watchHint = online && game.spectators && !seated && !out && !watching ? ' Watching takes you off the waiting list.' : ''
   const { bots, alone } = company(room, game, map)
   const coming = room.advanceAt !== undefined
@@ -58,7 +62,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
   const ready = room.readyUp.includes(selfId), friends = room.seats.filter(id => id !== selfId), others = friends.filter(id => room.readyUp.includes(id)).length
   const hosts = alone && seated ? 'Ready to launch alone, without bots.' : (seated ? 'Ready to launch.' : watching ? 'Ready to launch. You will watch.' : 'Ready to launch without you.') +
     (!others ? '' : others === friends.length ? ' Everyone is ready.' : ` ${others} of ${friends.length} friends ${others === 1 ? 'is' : 'are'} ready.`)
-  const status = coming && online ? startText(room, selfId) : blocker && (isHost || seated || !open || !fits) ? blocker
+  const status = coming && online ? startText(room, selfId) : blocker && (isHost || seated || asked || room.visiting || !open || !fits) ? blocker
     : (isHost ? hosts : seated ? `${ready ? 'You are ready. ' : ''}Waiting for ${host?.name} to launch.` : watching ? 'You will watch this round.' : out ? 'You are sitting out.' : full ? 'All places are taken. You are waiting for one.' : 'You are not in this round.') + joining + shuffle
   const missing = fallback(catalog, map, room.modePreference)
   const { id: entry, addedById } = room.queue[0]!, waiting = room.queue.length - 1
@@ -96,7 +100,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
             </Notice>
           )}
           {problem && <Notice text={problem} onClose={lobby.dismiss} />}
-          {(!problem || coming) && <div class="next">{coming && online && due !== null && <Countdown due={due} />}<p id="launch-status" role="status" tabIndex={-1}>{status}{watchHint}</p></div>}
+          {(!problem || coming || asked && isHost) && <div class="next">{coming && online && due !== null && <Countdown due={due} />}<p id="launch-status" role="status" tabIndex={-1}>{status}{watchHint}</p></div>}
           {/* Beside Launch, so it is in view wherever the page is scrolled. */}
           <p class="missing" role="status">{missing}</p>
           <p class="uneven" role="status">{uneven}</p>
@@ -110,6 +114,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
           {!isHost && seated && open && <Button key={`${ready} ${readyKey}`} id="ready" kind={ready ? 'plain' : 'primary'} icon={ready ? undefined : 'check'} disabled={!ready && !!paused} onClick={clickOnce(() => lobby.readyUp(!ready, readyKey))}>{ready ? 'Not ready' : 'Ready'}</Button>}
           <PlaceAction lobby={lobby} room={room} map={map} selfId={selfId} online={online} />
           {game.spectators && !seated && !resting && <Button kind="primary" icon="watch" disabled={!online} onClick={clickOnce(() => lobby.send({ type: 'spectate', spectating: true }))}>Watch</Button>}
+          {isHost && asked && <Button id="cancel-visit" disabled={!online} onClick={clickOnce(() => lobby.send({ type: 'cancel-proposal', id: asked.id }))}>Cancel visit</Button>}
           {isHost && resting && (
             <Button key={launchKey} id="launch" kind="primary" icon="play" disabled={!!blocker} onClick={clickOnce(() => lobby.launch(launchKey))}>
               {coming ? 'Launch now' : sameSetup(room) ? 'Rematch' : 'Launch'}
@@ -124,7 +129,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
 }
 
 /** What is there to read when one of these buttons is gone. */
-const beside: Record<string, string> = { launch: '#launch-status', ready: '#launch-status', stop: '#launch-status', skip: '.stage h2' }
+const beside: Record<string, string> = { launch: '#launch-status', ready: '#launch-status', stop: '#launch-status', 'cancel-visit': '#launch-status', 'cancel-proposal': '#launch-status', skip: '.stage h2' }
 
 /** A button for one round leaves with it. The keyboard goes to the same button for the next round, and after Stop to the words, where a second press starts nothing. Once a round starts App begins at the top. */
 function useFocusAcrossRounds(resting: boolean) {

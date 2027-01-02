@@ -67,6 +67,25 @@ function screen(answers: Record<string, boolean> = { '(any-pointer: coarse)': tr
   return { page: page as unknown as Window, root, point, turn }
 }
 
+test('closing a guide only clears the timer in the document that opened it', t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  Object.assign(globalThis, { window: screen().page })
+  t.after(() => { Reflect.deleteProperty(globalThis, 'window') })
+
+  for (const replaced of [false, true]) {
+    const { page } = screen()
+    let cleared = 0
+    page.clearInterval = id => { cleared++; clearInterval(id) }
+    const stop = followScale(page, undefined)
+    if (replaced) {
+      Object.assign(page.document, { defaultView: null })
+      Object.defineProperty(page, 'document', { get() { throw new Error('Other origin') } })
+    }
+    stop()
+    assert.equal(cleared, replaced ? 0 : 1)
+  }
+})
+
 test('a move to another screen without a resize or any other event reaches the lobby and its guide', t => {
   t.mock.timers.enable({ apis: ['setInterval'] })
   const { page, root } = screen(), guide = screen()

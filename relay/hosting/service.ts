@@ -64,11 +64,21 @@ export function createHosting({ catalog, directory, resolve }: Options) {
     }
   }
 
-  function inspect(selection: ServerListing): Inspection {
+  function capacity(room: PublicServer, server: ServerListing, people: number, players: number): Refusal | undefined {
+    if (!room.ownerConnected()) return { ok: false, reason: 'reconnecting' }
+    if (people > server.space || players + server.players > server.places) return { ok: false, reason: 'full' }
+  }
+
+  function inspect(selection: ServerListing, solo?: 'play' | 'watch'): Inspection {
     if (!validListing(catalog, selection)) return refused
-    const server = live.get(selection.id)?.publication.current()
-    if (!server) return { ok: false, reason: 'gone' }
+    const host = live.get(selection.id)
+    const server = host?.publication.current()
+    if (!host || !server) return { ok: false, reason: 'gone' }
     if (!sameDestination(server, selection)) return { ok: false, reason: 'changed' }
+    if (solo) {
+      const problem = capacity(host.room, server, 1, solo === 'play' ? 1 : 0)
+      if (problem) return problem
+    }
     return { ok: true, server }
   }
 
@@ -123,8 +133,8 @@ export function createHosting({ catalog, directory, resolve }: Options) {
     }
     const arrivals = group.map(item => item.arrival)
     const players = arrivals.filter(a => !a.spectator).length
-    if (!room.ownerConnected()) return { ok: false, reason: 'reconnecting' }
-    if (arrivals.length > server.space || players + server.players > server.places) return { ok: false, reason: 'full' }
+    const problem = capacity(room, server, arrivals.length, players)
+    if (problem) return problem
     if (!room.accepts(arrivals)) return refused
     const occupants = redeemVisits(publication.gate, group.map(item => item.consent), aliases =>
       !aliases.some(alias => publication.occupied.has(alias)) && inspect(server).ok && room.accepts(arrivals))

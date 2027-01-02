@@ -251,6 +251,13 @@ export function readNotice(catalog: Catalog, text: string, base?: StateNotice): 
   if (!record(value)) return null
   switch (value.type) {
     case 'pulse': return { type: 'pulse' }
+    case 'visit':
+      if (Object.keys(value).length === 4 && typeof value.id === 'string' && uuid.test(value.id) &&
+          typeof value.request === 'number' && Number.isSafeInteger(value.request) && value.request >= 0 &&
+          typeof value.ticket === 'string' && tokenPattern.test(value.ticket)) {
+        return { type: 'visit', id: value.id, request: value.request, ticket: value.ticket }
+      }
+      return null
     case 'session':
       if (typeof value.token === 'string' && tokenPattern.test(value.token)) {
         return { type: 'session', token: value.token }

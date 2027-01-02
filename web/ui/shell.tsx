@@ -6,7 +6,7 @@ import { Button, Notice } from './controls'
 import { Icon, type IconName } from './icons'
 import { Crew } from './members'
 import { Coming } from './queue'
-import { Going, VisitAsked } from './visit'
+import { focusVisit, Going, VisitAsked } from './visit'
 
 /** Seats around one table, the last one yours. The same drawing as desktop/icon/icon.svg. */
 export function Mark() {
@@ -73,7 +73,7 @@ export function News({ lobby, state, elsewhere, onLeave }: { lobby: Lobby; state
     <>
       {unsaved && <Unsaved lobby={lobby} />}
       {elsewhere && isComing(state) && <Coming lobby={lobby} state={state} room={room!} />}
-      {elsewhere && plan && (!answered || stranded === plan.id) && <VisitAsked room={room} stranded={answered} onOpen={() => { onLeave?.(); lobby.show('party') }} />}
+      {elsewhere && plan && (!answered || stranded === plan.id) && <VisitAsked room={room} stranded={answered} onOpen={() => { onLeave?.(); lobby.show('party'); focusVisit() }} />}
       {going && (going.access || !plan) && <Going lobby={lobby} going={going} />}
     </>
   )

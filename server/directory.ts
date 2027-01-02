@@ -11,7 +11,7 @@ export interface Community {
 }
 
 // A connection to a wildcard listener can also have a loopback localAddress.
-function localLobby({ headers, headersDistinct, socket }: IncomingMessage) {
+export function localLobby({ headers, headersDistinct, socket }: IncomingMessage) {
   const bound = 'server' in socket && socket.server instanceof Server && socket.server.address()
   return !!bound && typeof bound === 'object' && bound.address === '127.0.0.1' &&
     socket.localAddress === bound.address && socket.remoteAddress === bound.address &&

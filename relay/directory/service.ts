@@ -16,6 +16,8 @@ interface Options {
   catalog: Catalog
   /** Return the same signal for one approved host. Abort it to revoke that approval. */
   approve(bearer: string): AbortSignal | undefined
+  /** Optional dedicated same-origin page. Its own handler performs all HTTP checks. */
+  accessPage?(req: IncomingMessage, res: ServerResponse): void
   now?: () => number
 }
 
@@ -67,7 +69,7 @@ function reply(res: ServerResponse, status: number, value?: unknown) {
 }
 
 /** One local operator, one trusted release. No party service or game code runs here. */
-export async function listenDirectory({ catalog, approve, now = () => performance.now() }: Options) {
+export async function listenDirectory({ catalog, approve, accessPage, now = () => performance.now() }: Options) {
   if (catalog.protocolVersion !== protocolVersion || !revisionId(catalog.revision)) throw new Error('Invalid release')
   const leases = new Map<AbortSignal, Registration>()
   const requests = budget(20, 100)
@@ -146,6 +148,8 @@ export async function listenDirectory({ catalog, approve, now = () => performanc
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const { method, url = '', headers, headersDistinct } = req
+    // The access page has separate checks and limits for sign-in.
+    if (accessPage && url === '/access') return accessPage(req, res)
     if (!requests()) return reply(res, 429)
     if (headersDistinct.host?.length !== 1 || headers.host !== host) return reply(res, 421)
     if (headers.origin !== undefined && headers.origin !== 'http://' + host) return reply(res, 403)

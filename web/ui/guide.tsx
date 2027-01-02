@@ -2,7 +2,7 @@ import { render, type ComponentChildren } from 'preact'
 import { useLayoutEffect, useRef } from 'preact/hooks'
 import type { Game, Settings } from '../../sdk/index'
 import { keyOf, placeIn as spotFor, shownIn } from '../documents'
-import { choicesAsSections, hasGuide, mapParts, type Guide, type Section as Written } from '../guide'
+import { choicesAsSections, guideDocument, hasGuide, mapParts, type Guide, type Section as Written } from '../guide'
 import { playsIn, type Lobby, type State } from '../lobby'
 import { findGame, type GameMap } from '../rules'
 import { followScale, remOf, roomIn } from '../scale'
@@ -58,8 +58,9 @@ export function GuidePanel({ lobby, state, guide }: { lobby: Lobby; state: State
 
 /** Keeps the other window up to date with this one. */
 export function GuideWindow({ lobby, state, guide, page }: { lobby: Lobby; state: State; guide: Guide; page: Window }) {
+  const document = guideDocument(page)
   useLayoutEffect(() => {
-    const { document } = page
+    if (!document) return
     document.documentElement.dataset.theme = state.profile.theme
     document.title = `${findGame(state.catalog, guide.gameId)?.name ?? 'Game'} guide · GameLobby`
     render(<GuidePage lobby={lobby} state={state} guide={guide} />, document.body)
@@ -68,10 +69,11 @@ export function GuideWindow({ lobby, state, guide, page }: { lobby: Lobby; state
     document.onkeydown = event => { if (event.key === 'Escape') page.close() }
   })
   // It can stand on another screen than the lobby. Loaded again, it has another document.
-  useLayoutEffect(() => followScale(page, state.profile.scale), [page.document, state.profile.scale])
-  // Without its styles the window has nothing that scrolls.
+  useLayoutEffect(() => document && followScale(page, state.profile.scale), [document, state.profile.scale])
+  // Carry the panel's position across once, when we first detach the guide.
+  // After a reload the party might already be reading about another map.
   useLayoutEffect(() => {
-    if (guide.place) page.document.querySelector('link[rel=stylesheet]')?.addEventListener('load', () => places(page.document)[guide.place!]?.scrollIntoView())
+    if (guide.place && document) document.querySelector('link[rel=stylesheet]')?.addEventListener('load', () => places(document)[guide.place!]?.scrollIntoView())
   }, [page])
   return null
 }

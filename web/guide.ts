@@ -49,6 +49,15 @@ export function mapParts(game: Game, chosen: GameMap | undefined, room: Room | n
 /** The desktop app knows the window by this name. */
 const name = 'gamelobby-guide'
 
+/** A redraw can arrive before the guide tells the lobby that it closed or went to another site. */
+export function guideDocument(page: Window): Document | undefined {
+  try {
+    return page.closed ? undefined : page.document
+  } catch {
+    return undefined
+  }
+}
+
 /** A blank window of this page, which draws in it. It is no page of the host, so a link that opens the lobby only once serves both.
  *  Null when the browser blocks it. `changed` hears when it is empty again or closed. */
 export function openGuidePage(changed: (page: Window) => void): Window | null {

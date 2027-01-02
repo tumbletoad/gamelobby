@@ -25,13 +25,16 @@ export function ServerRoom({ lobby, state, room, server }: { lobby: Lobby; state
   const watching = room.spectators.includes(selfId), waiting = server.waiting.includes(selfId), visits = onlyWatches(room, selfId)
   const coming = room.advanceAt !== undefined, blocker = launchBlocker(room, map)
   const place = room.seats.includes(selfId) || waiting
+  const free = room.seats.length + server.waiting.length < server.places
+  // Somebody who came with friends cannot come back alone.
+  const again = (state.home?.room.players.length ?? 1) > 1 ? 'Choose Play on the next visit of your party.' : !free ? 'Rejoin as a player once a place is free.' : state.home ? 'Go back and rejoin as a player.' : 'Leave and rejoin as a player.'
   const next = waiting ? 'You have a place in the next one.' : watching || place ? ''
-    : visits ? game.spectators ? 'You can watch it. Leave and rejoin as a player.' : 'Nobody can watch this game. Leave and rejoin as a player.'
-    : room.seats.length + server.waiting.length < server.places ? 'You can join the next round.' : 'All places in the next round are taken.'
+    : visits ? `${game.spectators ? 'You can watch it.' : 'Nobody can watch this game.'} ${again}`
+    : free ? 'You can join the next round.' : 'All places in the next round are taken.'
   const status = !online ? (place ? lost : 'Connection lost. Reconnecting to the server.')
     : !resting ? `${room.phase === 'loading' ? 'The round is loading.' : 'A round is running.'} ${next}`
     : coming ? startText(room, selfId)
-    : visits ? 'This visit is for watching only. Leave and rejoin as a player.'
+    : visits ? `You are here to watch. ${again}`
     : server.rotating ? `${blocker || 'Waiting for everyone to connect.'} The next round then starts by itself.`
     : own ? blocker || 'Ready to launch. After this round the next ones start by themselves.' : 'Waiting for the host to launch.'
   // A press on the old round must not activate its replacement when the owner lets go.
@@ -75,8 +78,10 @@ export function ServerRoom({ lobby, state, room, server }: { lobby: Lobby; state
 }
 
 /** A server ends with its owner. A party waits for whoever came with one. */
-export const LeaveServer = ({ lobby, own, home }: { lobby: Lobby; own: boolean; home: boolean }) =>
-  <Confirm kind="quiet" icon="leave" ask={own ? 'Close it for everyone?' : 'Leave the server?'} onConfirm={lobby.leave}>{own ? 'Close server' : home ? 'Back to party' : 'Leave'}</Confirm>
+export function LeaveServer({ lobby, own, home }: { lobby: Lobby; own: boolean; home: boolean }) {
+  const words = own ? 'Close server' : home ? 'Back to party' : 'Leave'
+  return <Confirm kind="quiet" icon="leave" hint={words} ask={own ? 'Close it for everyone?' : 'Leave the server?'} onConfirm={lobby.leave}>{words}</Confirm>
+}
 
 /** Every round the server plays, over and over. */
 function Rotation({ state: { catalog, ahead }, room }: { state: State; room: SelectedRoom }) {

@@ -11,6 +11,8 @@ import { stateEncoder } from './state'
 import { editQueue, entry, setMode } from './queue'
 import { drawTeams, smallestSide } from './teams'
 import { resultDetail } from './diagnostic'
+import { isVisitCommand } from '../../shared/proposal'
+import { partyVisits, type StartGroup } from './visits'
 import type { Dispatch, Host } from './host'
 import type { Report } from './simulation'
 
@@ -68,6 +70,7 @@ function rulesKey({ gameId, mapId, modeId }: Pick<QueueEntry, 'gameId' | 'mapId'
 
 export class Party {
   readonly room: Room
+  private readonly visits?: ReturnType<typeof partyVisits>
   private readonly members = new Map<string, Member>()
   // Only viewers whose frame has started need snapshots. Unlike a seat, a
   // subscription belongs to a connection and lasts for at most one round.
@@ -90,7 +93,7 @@ export class Party {
   private line: string[] = []
 
   constructor(code: string, hostId: string, private readonly catalog: Catalog,
-              private selected: Choice | undefined, private readonly host: Host) {
+              private selected: Choice | undefined, private readonly host: Host, startGroup?: StartGroup) {
     this.room = {
       code, hostId, players: [], seats: [], queue: [], autoNext: false, disconnected: [], ping: {}, phase: 'lobby',
       spectators: [], sittingOut: [], readyUp: [], downloads: {},
@@ -98,6 +101,10 @@ export class Party {
       gameSettings: defaults(selected?.game.settings ?? []), mapSettings: defaults(selected?.map.settings ?? []),
       match: null, ready: [], scores: {}, teamScores: {}, startedAt: null, result: null, note: ''
     }
+    if (startGroup) this.visits = partyVisits(this.room, startGroup, () => {
+      this.cancelAdvance()
+      this.publishChanges()
+    }, (playerId, id, request, ticket) => this.members.get(playerId)?.peer?.write({ type: 'visit', id, request, ticket }))
   }
 
   // A party can restore thousands of settings or reconnect as a group.
@@ -225,6 +232,7 @@ export class Party {
   }
 
   add(member: Member, name: string, saved?: Settings, spectator = false) {
+    this.visits?.cancelProposal()
     this.insert(member, name, saved, spectator)
     this.publishChanges(member)
   }
@@ -381,6 +389,7 @@ export class Party {
 
   lost(member: Member) {
     const { id } = member
+    this.visits?.cancelProposal()
     this.clearStatus(id)
     member.peer = undefined
     this.room.ping[id] = null
@@ -393,6 +402,7 @@ export class Party {
 
   resume(member: Member, peer: Peer) {
     const { id } = member
+    this.visits?.cancelProposal()
     clearTimeout(member.expiry)
     if (member.peer) {
       // The old socket can still look open after a route change.
@@ -460,6 +470,7 @@ export class Party {
       // The worker can already have the organizer's timer while it starts.
       this.dispatch?.({ type: 'handoff' })
     }
+    this.visits?.departed(id)
     if (seated && room.phase === 'loading') {
       this.interrupted('A player left during loading.')
     } else if (seated && room.phase === 'playing') {
@@ -472,6 +483,7 @@ export class Party {
   }
 
   dispose() {
+    this.visits?.end()
     clearTimeout(this.pending)
     clearTimeout(this.downloadNotice)
     this.stopAdvance()
@@ -793,6 +805,11 @@ export class Party {
     const { players, hostId, phase } = room
     const player = players.find(p => p.id === id)
     if (!player) return
+    if (isVisitCommand(command)) {
+      if (!this.visits) return error('Public server visits are unavailable here.')
+      const problem = this.visits.act(id, command)
+      return problem ? error(problem) : undefined
+    }
     if (command.type === 'spectate') {
       if (command.expected !== undefined && command.expected !== (room.match?.id ?? room.queue[0]?.id)) {
         return error('The selection changed. Check the lobby and try again.')
@@ -956,6 +973,7 @@ export class Party {
         const name = command.name.trim()
         if (!validName(name)) return badName
         if (player.name === name) return
+        this.visits?.cancelProposal()
         player.name = name
         this.publishChanges()
         return
@@ -986,7 +1004,7 @@ export class Party {
           return
         }
         if (!seated && command.type === 'team') return error(target === player ? 'Take a seat first.' : 'That player is sitting out.')
-        if (room.publicServer?.watchOnly.includes(member.id)) return error('This visit is for watching only. Leave and rejoin as a player.')
+        if (room.publicServer?.watchOnly.includes(member.id)) return error('This visit is for watching only. Rejoin as a player when a place is free.')
         if (id !== target.id && room.spectators.includes(target.id)) return error('Ask the spectator to take a seat first.')
         if (!seated && room.publicServer && room.seats.length + room.publicServer.waiting.length >= room.publicServer.places) return error('This rotation has no open seats.')
         if (!seated && (phase !== 'lobby' || room.seats.length >= map.maxPlayers)) {

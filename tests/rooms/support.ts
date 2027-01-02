@@ -155,7 +155,8 @@ export async function state(clients: Client[], phase: Room['phase']) {
 export async function lobby(t: TestContext, count = 2, source?: AuthoritySource, attach = attachRooms) {
   const serviceInfo = await service(t, source, attach)
   const { connect } = serviceInfo
-  const leader = await connect()
+  const origin = 'http://' + serviceInfo.host
+  const leader = await connect(origin)
   leader.send({ type: 'create', gameId: 'example', name: '  Host  ' })
   const clients = [leader]
   const room = await state(clients, 'lobby')
@@ -164,7 +165,7 @@ export async function lobby(t: TestContext, count = 2, source?: AuthoritySource,
   assert.equal(room.mapId, 'solo')
   assert.match(room.code, /^[A-Z0-9]{8}$/)
   for (let i = 1; i < count; i++) {
-    const guest = await connect()
+    const guest = await connect(origin)
     guest.send({ type: 'join', name: `Guest ${i}`, code: room.code.toLowerCase() })
     clients.push(guest)
     await state(clients, 'lobby')

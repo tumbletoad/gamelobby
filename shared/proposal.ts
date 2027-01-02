@@ -1,6 +1,6 @@
 import type { Catalog } from '../sdk/catalog'
 import { validListing, type ServerListing } from './directory'
-import { partyLimit, record } from './protocol'
+import { partyLimit, record, type Command, type Control, type VisitCommand } from './protocol'
 
 export type ProposalAnswer =
   | { choice: 'pass'; access?: never }
@@ -15,6 +15,32 @@ export interface Proposal {
 
 // Party and proposal IDs both come from randomUUID().
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
+
+export function isVisitCommand(value: Command | Control): value is VisitCommand {
+  return value.type === 'propose' || value.type === 'answer' || value.type === 'cancel-proposal' ||
+    value.type === 'confirm' || value.type === 'back'
+}
+
+/** Rebuild the public choice only. A party message never carries access credentials. */
+export function visitCommand(catalog: Catalog, value: unknown): VisitCommand | null {
+  if (!record(value)) return null
+  const { type, id, server, choice, all, request } = value
+  const size = Object.keys(value).length
+  if (type === 'propose') return size === 2 && validListing(catalog, server) ? { type, server } : null
+  if (typeof id !== 'string' || !uuid.test(id)) return null
+  if ((type === 'cancel-proposal' || type === 'confirm') && size === 2) return { type, id }
+  if (type === 'answer' && (choice === 'play' || choice === 'watch' || choice === 'pass')) {
+    if (size === 3) return { type, id, choice }
+    if (size === 4 && choice !== 'pass' && typeof request === 'number' && Number.isSafeInteger(request) && request > 0) {
+      return { type, id, choice, request }
+    }
+  }
+  if (type === 'back') {
+    if (size === 2) return { type, id }
+    if (size === 3 && all === true) return { type, id, all }
+  }
+  return null
+}
 
 export function validRoster(ids: readonly string[]) {
   if (!Array.isArray(ids) || !ids.length || ids.length > partyLimit) return false
