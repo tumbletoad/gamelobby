@@ -5,5 +5,8 @@ import { isMainThread } from 'node:worker_threads'
 if (isMainThread) {
   if (!process.connected) process.exit(0)
   process.once('disconnect', () => process.exit(0))
+  process.on('message', message => {
+    if (message === 'close-test-host') process.exit(0)
+  })
   process.channel.unref()
 }

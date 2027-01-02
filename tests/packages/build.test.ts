@@ -6,6 +6,32 @@ import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { claimBuild } from '../../shared/build'
 
+test('closing a test host releases its build even when called twice', async t => {
+  const { host } = await import(new URL('../host.mjs', import.meta.url).href)
+  const parent = await realpath(tmpdir())
+  const temp = await mkdtemp(join(parent, 'lobby-test-host-'))
+  t.after(async () => {
+    if (dirname(await realpath(temp)) === parent) await rm(temp, { recursive: true, force: true })
+  })
+  const dist = join(temp, 'dist')
+  const audit = join(temp, '.audit')
+  await mkdir(dist)
+  await mkdir(audit)
+  const build = new URL('../../shared/build.ts', import.meta.url)
+  await writeFile(join(dist, 'server.mjs'), `
+    import { claimBuild } from ${JSON.stringify(build.href)}
+    claimBuild(import.meta.dirname, 'host')
+    console.log('GameLobby http://127.0.0.1:1234/')
+    setInterval(() => {}, 60_000)
+  `)
+  const service = await host(dist)
+  try {
+    assert.throws(() => claimBuild(dist, 'build'), /Stop the running/)
+  } finally { await Promise.all([service.close(), service.close()]) }
+  // Inspect the directory before claimBuild has a chance to clear a stale record.
+  assert.deepEqual(await readdir(audit), [])
+})
+
 test('two hosts may share a build, but publishing cannot replace their files', async t => {
   const parent = await realpath(tmpdir())
   const temp = await mkdtemp(join(parent, 'lobby-build-'))
