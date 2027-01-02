@@ -38,8 +38,10 @@ Each access page calls
 revokes the account session when the visit ends or a pending party approval is withdrawn.
 The [operator tests](../../tests/hosting/operator.test.ts) exercise these paths with the Example game.
 
-Run `node --import tsx tests/hosting/browser.ts chrome` with Chrome installed. Use `firefox` or
-`webkit` with the matching Playwright browser. The [browser exercise](../../tests/hosting/browser.ts)
+Run `node --import tsx tests/hosting/browser.ts chrome`. On Windows, install the
+[Chromium headless shell](../../README.md#develop-and-test) first. Other systems use Chrome
+by default. Use `firefox` or `webkit` with the matching Playwright browser.
+The [browser exercise](../../tests/hosting/browser.ts)
 uses independent contexts, a synthetic game and an in-memory inbox. It drops one connection in
 the lobby, then disconnects a spectator and a player during a match. It checks which game packets
 each receives and starts a private round after the group returns from the public rotation.

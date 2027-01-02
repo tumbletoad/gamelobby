@@ -197,6 +197,28 @@ test('a player visits a server while the party waits, and comes back to it as it
   assert.deepEqual([home.alive, lobby.state.link, lobby.state.room], [false, 'offline', null])
 })
 
+test('a name changed on a visit reaches the private party even before it has chosen a game', async t => {
+  const { lobby, home } = await party(t)
+  const undecided = room([me, friend], { seats: [], queue: [], mapSettings: {}, gameSettings: {} })
+  for (const player of undecided.players) player.settings = {}
+  delete undecided.gameId
+  delete undecided.mapId
+  home.state(me, undecided)
+  lobby.visit(listing, 'play')
+  await Promise.resolve()
+  const server = Route.all[1]!
+  server.open()
+  server.state(there, inside)
+  assert.ok(lobby.state.home)
+  assert.equal(lobby.state.home.room.gameId, undefined)
+  const before = home.sent.length
+  assert(lobby.rename('Noor'))
+  assert.equal(server.sent.some(command => command.type === 'rename'), false)
+  lobby.leave()
+  home.state(me, undecided)
+  assert.deepEqual(home.sent.slice(before).filter(command => command.type === 'rename'), [{ type: 'rename', name: 'Noor' }])
+})
+
 test('a server that ends or a leader who calls everyone back brings the player home', async t => {
   const { lobby, home } = await party(t)
   let id = uuid(), server = await joined(lobby, home, id)

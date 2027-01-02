@@ -82,6 +82,9 @@ export function partyVisits(room: Room, start: StartGroup, changed: () => void, 
       return
     }
     if (!group || command.id !== (command.type === 'back' ? room.visiting?.id : room.proposal?.id)) {
+      // The public connection may have closed first. A personal return is
+      // already complete in that case and must leave a newer visit alone.
+      if (command.type === 'back' && !command.all) return
       return 'This visit or proposal has ended.'
     }
     const problem = group.act(playerId, command)

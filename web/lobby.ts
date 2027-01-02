@@ -1533,6 +1533,8 @@ export class Lobby {
 
   /** What belongs to one room only. */
   private forget() {
+    // The next room needs this profile even when neither room has a game yet.
+    this.synced = false
     this.launching = 'no'
     this.confirmed = null
     this.played = ''
