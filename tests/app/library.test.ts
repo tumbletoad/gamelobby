@@ -113,9 +113,14 @@ test('a length and several ways to play ask for one map that has them all', () =
   const quick = { id: 'quick', name: 'Quick', description: 'Shorter.', format: 'Teams', teams: sides, settings: [], minutes: [5, 8] as [number, number] }
   const short = (minutes?: [number, number]) => matches({ ...game, minutes, maps: [{ ...plain, modes: [quick] }] }, { ...noFilters, minutes: 10 })
   assert.deepEqual([short([20, 30]), short(undefined), short([5, 10])], [false, false, true])
-  const says = (minutes?: [number, number], own?: [number, number]) => mapLength({ ...game, minutes }, { ...plain, minutes: own, modes: [quick] })
+  const says = (minutes?: [number, number], own?: [number, number]) => {
+    const map = { ...plain, minutes: own, modes: [quick] }
+    return mapLength({ ...game, minutes, maps: [map] }, map)
+  }
   assert.deepEqual([says([20, 30]), says(undefined), says([20, 30], [10, 15])], [[5, 30], undefined, [5, 15]])
-  assert.equal(mapLength({ ...game, minutes: [5, 10] }, { ...plain }), undefined, 'the game says it already')
+  const same = { ...game, minutes: [5, 10] as [number, number], maps: [plain] }
+  assert.equal(mapLength(same, plain), undefined, 'the game says it already')
+  assert.deepEqual(mapLength({ ...same, maps: [plain, { ...plain, minutes: [20, 30] }] }, plain), [5, 10], 'beside a longer map it says so')
   const counts = options([game], { ...noFilters, picked: { feature: ['Teams'] } }, facets.find(({ id }) => id === 'feature')!)
   assert.equal(counts.find(({ value }) => value === 'Bots')?.count, 0)
 })
