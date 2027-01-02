@@ -55,3 +55,26 @@ Never accept a socket, alias, account ID or claimed approval from a party messag
 Close the operator with `hosting.close()`, then close the directory and account service separately.
 [Loopback tests](../../tests/hosting/hosting.test.ts) exercise this with the Example game,
 real WebSockets, a private party, a local directory and synthetic email delivery.
+
+## Bring a party
+
+Create one [group service](groups.ts) with `createGroups(catalog, hosting)` for the operator.
+Pass `groups.start` as the fifth argument of `attachRooms` on the private lobby.
+The leader chooses a [listing](../directory/README.md). Each visitor sends an individual answer
+over their private room connection. See the [party messages](../../docs/networking.md#visit-a-public-server-with-friends).
+
+The operator accepts a ticket once. Call `groups.claim(ticket, id, { server, name, choice }, joined)`
+with the same selection, public name and role. Check the returned entry's signal and close the
+pending socket if it aborts. Call `entry.approve(visitor, socket, password?)` to hold access for
+the proposal. A change of choice releases the previous grant. Call `entry.disconnect()` on loss
+before admission. The operator must keep credentials, tickets and socket handles private.
+
+The leader confirms the whole group. The synchronous `joined(guest)` callback binds each public
+session. It must not throw, enter the room again or run third-party code. Call `guest.resume`
+on recovery and watch `guest.signal` for the end of the visit. The operator's admission check is
+authoritative even when the party displays an earlier approval. Losing capacity lets the group
+retry. Invalid credentials or a change of destination end the proposal on confirmation.
+
+At most 128 groups can be active. Each party can propose once per second with a burst of eight.
+All parties share a budget of eight per second with a burst of 64. On shutdown call `groups.close()`
+before `hosting.close()` to cancel any pending tickets.

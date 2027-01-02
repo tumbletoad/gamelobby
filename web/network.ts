@@ -2,11 +2,13 @@ import type { Catalog } from '../sdk/catalog'
 import { sharingExpired, sharingStopped } from '../relay/wire'
 import {
   advancesLoading, allowance, controlLimit, inputLimit, inputRate, loadingReport, matchHeader, packet, readPacket,
-  reconnectWindow, revisionChanged, selectionKey, snapshotLimit, spectatorLimit, validDownload, type Command, type Event, type Room, type VisitCommand
+  reconnectWindow, revisionChanged, selectionKey, snapshotLimit, spectatorLimit, validDownload, type Command, type Event, type Room
 } from '../shared/protocol'
 import { noticeReader } from './network/validate'
-import type { ServerListing } from '../shared/directory'
 import { guestRoute, type Admission } from './network/internet'
+import { isVisitCommand, visitCommand } from '../shared/proposal'
+import { invitation, type Destination, type VisitInvitation, type VisitEntry } from './network/visits'
+export type { VisitInvitation, VisitEntry } from './network/visits'
 
 export interface Handlers {
   onOpen(): void
@@ -16,13 +18,10 @@ export interface Handlers {
   /** The operator lets this member in with the party. Only on the private connection, and only for their latest answer. */
   onVisit?(invitation: VisitInvitation): void
 }
-/** Opaque beyond the proposal it belongs to. */
-export interface VisitInvitation { id: string }
 export interface VisitHandlers extends Handlers {
   /** Where this player shows the operator a password or an account. Nothing once that is over. */
   onAccess?(url: string | undefined): void
 }
-export type VisitEntry = { invitation: VisitInvitation } | { server: ServerListing; choice: 'play' | 'watch'; name: string }
 
 // Stands in for the transport of the networking lead.
 export function connectVisit(origin: string, catalog: Catalog, handlers: VisitHandlers, entry: VisitEntry) {
@@ -41,6 +40,9 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
   let closed = false
   let token: string | undefined
   let identity: { selfId: string; code: string } | undefined
+  let proposal: { id: string; server: Destination['server']; name: string } | undefined
+  let request = 0
+  let requested: (Destination & { id: string }) | undefined
   let lobby: Pick<Room, 'gameId' | 'mapId' | 'modeId' | 'modePreference' | 'teamPolicy' | 'seats' | 'queue' | 'note'> | undefined
   let active: { id: string; header: Uint8Array; spectator: boolean; watching: boolean } | undefined
   let roundId: string | undefined
@@ -99,8 +101,19 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
     if (reason) handlers.onClose(reason, cause)
   }
 
-  function send(command: Command | VisitCommand) {
+  function send(command: Command) {
     if (closed) return
+    if (isVisitCommand(command)) {
+      const clean = visitCommand(catalog, command)
+      if (!clean || !paired || deadline || socket?.readyState !== WebSocket.OPEN) return
+      command = clean
+      if (command.type === 'answer') {
+        // A play -> pass -> play change may cross the first ticket on the wire.
+        if (command.choice !== 'pass') command.request = ++request
+        requested = command.choice !== 'pass' && proposal?.id === command.id ?
+          { ...proposal, choice: command.choice } : undefined
+      }
+    }
     if (command.type === 'leave') return stop()
     if (command.type === 'watching') {
       if (!active?.spectator || phase !== 'playing' || active.id !== command.matchId || typeof command.active !== 'boolean') return
@@ -151,6 +164,7 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
 
   function recover() {
     if (closed) return
+    requested = undefined
     forgetDownload()
     const old = socket
     socket = undefined
@@ -183,6 +197,14 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
     const event = typeof data === 'string' && read(data)
     if (!event) return stop('The host sent an invalid message. Reload GameLobby.')
     if (event.type === 'pulse') return
+    if (event.type === 'visit') {
+      if (requested && requested.id === event.id && request === event.request && !deadline) {
+        const invite = invitation(event.id, requested, event.ticket)
+        requested = undefined
+        handlers.onVisit?.(invite)
+      }
+      return
+    }
     if (event.type === 'session') {
       token = event.token
       // The reply itself may be lost during a route change. Retire the old
@@ -202,6 +224,10 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
     }
     identity ??= { selfId, code: room.code }
     lost = room.publicServer ? 'The connection to the server was lost.' : lostParty
+    proposal = room.proposal && {
+      id: room.proposal.id, server: { ...room.proposal.server }, name: room.players.find(p => p.id === selfId)!.name
+    }
+    if (requested?.id !== proposal?.id) requested = undefined
     phase = room.phase
     const { gameId, mapId, modeId, modePreference, teamPolicy, seats, queue, note } = room
     if (phase !== 'lobby' || lobby?.gameId !== gameId || lobby?.mapId !== mapId) forgetDownload()

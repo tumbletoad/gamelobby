@@ -73,6 +73,7 @@ export function offerServer(catalog: Catalog, party: Party, owner: Member, route
   function current() {
     // A previous private result, failure notice or queue credit can identify a friend.
     if (!routes.eligible() || room.phase !== 'lobby' || room.players.length !== 1 || room.result || room.note ||
+        room.proposal || room.visiting ||
         room.queue.some(item => item.addedById !== owner.id)) return
     const places = rotationPlaces(catalog, room.queue)
     if (places) return report(places)

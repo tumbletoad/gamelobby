@@ -106,6 +106,32 @@ A departure during loading or a drop below the map minimum during play restarts 
 
 The owner can remove an attendee even during play. The operator must first confirm the block against its own record of that attendee. Closing the server or losing its owner beyond the reconnect window ends all visits. A visitor never inherits control. Account checks, access policy, file distribution and routing to other machines are separate from this room interface.
 
+### Visit a public server with friends
+
+A private party keeps its invitation, queue, seats and team choices throughout the visit.
+The [operator](../relay/hosting/README.md) must be available to this lobby. The Example game
+exercises the following messages over separate connections in the [group tests](../tests/hosting/groups.test.ts).
+
+1. The leader sends `propose` with the selected `server` listing. This stops the countdown.
+   The lobby receives `room.proposal` with an ID, the listing, an expiry time and an answer per respondent.
+2. Each member, including the leader, sends `answer` with the proposal `id` and a `choice` of
+   `play`, `watch` or `pass`. Watching requires support from the game. A player can change their answer.
+   The connection numbers each play or watch request. Only the member who sent it gets the matching
+   `visit` notice. The app receives a one-use invitation through `onVisit`. Start the separate operator
+   connection immediately and keep the private one open.
+3. Members see each other's choices and whether access is `needed`, `approved` or `refused`.
+   Keep passwords, account sessions and tickets out of room commands and shared state.
+   The leader sends `confirm` with the proposal ID once everyone has answered and every visitor has approval.
+   Nobody moves if the group does not fit. Change a choice or wait for space and try again.
+4. On success, `room.visiting` lists the proposal ID, the original listing and private IDs of members away.
+   The public server assigns its own IDs. Return with `back` and the visit ID. The leader can add
+   `all: true` to recall the group. Private launch waits until everyone returns.
+
+The leader can send `cancel-proposal` with the proposal ID. Launching a private game, changing a name,
+changing membership, reconnecting or losing the server also cancels a pending proposal. It expires
+after 90 seconds. After confirmation, a private reconnect keeps the visit. A new leader inherits
+recall for the remaining members. Leaving the private party does not end a public game.
+
 ### Show who is ready
 
 Every connected member can report on the current choice, even while sitting out. The host can still launch at any time the map allows. Neither signal counts as a loaded game.

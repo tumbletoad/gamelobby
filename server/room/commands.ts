@@ -1,11 +1,13 @@
 import { controlLimit, record, tokenPattern, validDownload, validPercent, validTeamPolicy, type Control, type Value } from '../../shared/protocol'
+import type { Catalog } from '../../sdk/catalog'
+import { visitCommand } from '../../shared/proposal'
 
 function scalar(value: unknown): value is Value {
   return typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value)
 }
 
 /** Rebuild each command from its allowed fields. Identity and outcomes never come from the client. */
-export function parseCommand(text: string): Control | null {
+export function parseCommand(text: string, catalog?: Catalog): Control | null {
   if (Buffer.byteLength(text) > controlLimit) return null
   let value: unknown
   try { value = JSON.parse(text) } catch { return null }
@@ -14,6 +16,11 @@ export function parseCommand(text: string): Control | null {
   const { modeId, policy, expected } = value
   if (expected !== undefined && typeof expected !== 'string') return null
   switch (type) {
+    case 'propose':
+    case 'answer':
+    case 'cancel-proposal':
+    case 'confirm':
+    case 'back': return catalog ? visitCommand(catalog, value) : null
     case 'create':
     case 'join': {
       if (typeof name !== 'string' || settings !== undefined && !record(settings)) return null

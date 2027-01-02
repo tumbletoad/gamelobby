@@ -10,6 +10,7 @@ import { Host, type AuthoritySource } from './room/host'
 import { badName, choice, error, Party, type Member } from './room/party'
 import { desktopMarker, publish, sameMarker, type RoomHost, type Scope } from './room/publication'
 import { offerServer, type PublicOffer } from './room/public'
+import type { StartGroup } from './room/visits'
 import { timerSetup } from './room/timer'
 import { allowedOrigin, link } from './room/transport'
 export type { GuestSlot, Publication, RoomHost } from './room/publication'
@@ -37,7 +38,7 @@ interface Seat {
 }
 
 export function attachRooms(server: Server, catalog: Catalog, source: AuthoritySource,
-    extraNames: readonly string[] = []): RoomHost & {
+    extraNames: readonly string[] = [], startGroup?: StartGroup): RoomHost & {
       setupTimer(data: unknown): boolean
       setupSharing(data: unknown): boolean
       publicOffer(code: string, playerId: string, localKey: string): PublicOffer | undefined
@@ -128,7 +129,7 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
         if (allowInput()) seat.party.input(seat.member.id, raw, peer.rtt ?? 0)
         return
       }
-      const command = parseCommand(raw.toString())
+      const command = parseCommand(raw.toString(), catalog)
       const problem = command ? receive(command) : error('Invalid request.')
       if (problem) {
         peer.write(problem)
@@ -207,7 +208,7 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
         const empty = command.gameId === undefined && command.mapId === undefined
         const selected = empty ? undefined : choice(catalog, command.gameId, command.mapId)
         if (!empty && !selected) return error('That game or map is unavailable.')
-        party = new Party(invitation(rooms), id, catalog, selected, host)
+        party = new Party(invitation(rooms), id, catalog, selected, host, startGroup)
         rooms.set(party.room.code, party)
       } else {
         const target = rooms.get(command.code)
