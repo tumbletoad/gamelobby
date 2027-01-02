@@ -204,6 +204,7 @@ b {
   border-width: 1px 0 1px 1px;
   border-radius: 8px 0 0 8px;
   background: var(--surface);
+  container: page / inline-size;
 }
 
 .status {
@@ -1393,6 +1394,7 @@ progress:indeterminate::-moz-progress-bar {
   position: fixed;
   z-index: 1;
   inset: var(--bar) 0 0;
+  container: page / inline-size;
   display: grid;
   grid-auto-rows: max-content;
   align-content: safe center;
@@ -1606,9 +1608,10 @@ kbd {
   text-align: center;
 }
 
-/* Smaller windows */
+/* Smaller windows. The page can also be narrow because the guide is beside it, so its columns follow its own width.
+   The rail takes 76 of the window's pixels and a line one more. */
 
-@media (max-width: 1080px) {
+@container page (max-width: 1003px) {
   .page {
     padding-inline: 24px;
   }
@@ -1624,7 +1627,9 @@ kbd {
   .stage {
     grid-template-columns: 40% minmax(0, 1fr);
   }
+}
 
+@media (max-width: 1080px) {
   .number input[type='range'] {
     max-width: 72px;
   }
@@ -1669,7 +1674,9 @@ kbd {
   .played .stage .art {
     min-height: 120px;
   }
+}
 
+@media (max-height: 760px), (max-width: 520px) {
   .played .stage .about {
     display: none;
   }
@@ -1936,7 +1943,7 @@ kbd {
 }
 
 /* One column where two would squeeze each other, or push the result out of a low window. */
-@media (max-width: 860px), (max-width: 1080px) and (max-height: 440px) {
+@container page (max-width: 783px) {
   .columns {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1958,6 +1965,18 @@ kbd {
 
   .launch > .row:has(.asking) .to-invite {
     display: none;
+  }
+}
+
+@media (max-height: 440px) {
+  @container page (max-width: 1003px) {
+    .columns {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .to-invite {
+      display: inline-flex;
+    }
   }
 }
 

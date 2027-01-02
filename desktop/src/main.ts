@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import type { FromHost } from '../../relay/messages.ts'
 import type { Resolved } from '../bridge.ts'
 import { guardContents, guardSession } from './guard.ts'
+import { createGuide } from './guide.ts'
 import { createInternet, newLocalKey, readPublisher, readSetup } from './internet.ts'
 import { createHandover, parseInvite, revision } from './invite.ts'
 import { createSaved } from './saved.ts'
@@ -73,11 +74,14 @@ function run() {
   }
 
   guardSession(session.defaultSession, ui, () => friend, localKey)
-  guardContents(page, ui)
+  const guide = createGuide()
+  guardContents(page, ui, guide.options)
+  page.on('did-create-window', guide.opened)
   page.on('will-frame-navigate', () => { if (page.getURL().startsWith('data:')) lobby.start() })
   // Only a page that really loads starts over. A denied navigation keeps the party.
   page.on('did-navigate', () => {
     leave()
+    guide.close()
     internet?.set(null)
     window.setPlaying(false, false)
   })
@@ -129,6 +133,7 @@ function run() {
   answer('save', (changes, takesOlder) => saved.write(changes, takesOlder === true))
   answer('keep-history', saved.keepHistory)
   handle('clear-history', saved.clearHistory)
+  ipcMain.on('show-guide', event => { if (trusted(event)) guide.show() })
   ipcMain.on('set-theme', (event, theme) => {
     if (trusted(event) && window.isTheme(theme)) window.setTheme(theme)
   })

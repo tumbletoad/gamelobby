@@ -1,0 +1,328 @@
+/* The guide of a game. It sits beside the lobby or a round, or fills a window of its own. */
+
+.guide-panel {
+  position: fixed;
+  z-index: 3;
+  inset: var(--bar) 0 0 auto;
+  border-left: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.guide-panel:focus-visible {
+  outline: 0;
+}
+
+.guide {
+  container: guide / inline-size;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  background: var(--surface);
+}
+
+.guide-panel .guide {
+  height: 100%;
+}
+
+.guide header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 12px 10px 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.guide h1 {
+  flex: 1;
+  min-width: 0;
+  font-size: 20px;
+  line-height: 28px;
+}
+
+.guide h1 span {
+  color: var(--dim);
+  font-weight: 400;
+}
+
+.guide > .notice {
+  flex: none;
+  margin: 12px 20px 0;
+}
+
+.reading {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 20px 32px;
+}
+
+.reading:focus-visible {
+  outline-offset: -2px;
+}
+
+.reading nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 0 16px -8px;
+}
+
+.reading nav button {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.reading nav button:hover {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+
+.parts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 28px;
+  max-width: 720px;
+  overflow-wrap: break-word;
+}
+
+.parts > div {
+  scroll-margin-top: 16px;
+}
+
+.parts h2 + p,
+.parts h3 + p {
+  margin-top: 4px;
+}
+
+/* What counts on this map only. */
+.this-map {
+  padding: 14px 16px 16px;
+  border-left: 3px solid var(--accent);
+  border-radius: 4px 8px 8px 4px;
+  background: var(--tint);
+}
+
+.this-map > section {
+  margin-top: 12px;
+}
+
+.entries li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.entries {
+  margin-top: 8px;
+}
+
+.entries :is(h3, h4) {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.entries li:last-child {
+  padding-bottom: 0;
+}
+
+.this-map .entries li {
+  border-color: color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+/* The pictures have a column of their own, also beside an entry without one. */
+.pictured li {
+  grid-template-columns: 72px minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+}
+
+.pictured li > * {
+  grid-column: 2;
+}
+
+.pictured img {
+  grid-area: 1 / 1 / span 2;
+  width: 72px;
+  height: 72px;
+  border-radius: 6px;
+  object-fit: contain;
+}
+
+.entries dl {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+}
+
+/* The same width for every key, so what they do lines up from one entry to the next. */
+.entries dl div {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 10px;
+}
+
+.entries dd {
+  margin: 0;
+}
+
+@container guide (min-width: 640px) {
+  .reading {
+    padding: 24px 28px 40px;
+  }
+
+  .reading:has(nav) {
+    display: grid;
+    grid-template-columns: 148px minmax(0, 1fr);
+    align-content: start;
+    gap: 28px;
+  }
+
+  .reading nav {
+    position: sticky;
+    top: 0;
+    flex-direction: column;
+    align-self: start;
+    flex-wrap: nowrap;
+    margin: 0 0 0 -8px;
+  }
+
+  .pictured li {
+    grid-template-columns: 96px minmax(0, 1fr);
+  }
+
+  .pictured img {
+    width: 96px;
+    height: 96px;
+  }
+
+  /* Names in one column and what they mean in the next. */
+  .entries:not(.pictured) li {
+    grid-template-columns: 120px minmax(0, 1fr);
+  }
+}
+
+@container guide (min-width: 900px) {
+  .reading:has(nav) {
+    grid-template-columns: 180px minmax(0, 720px);
+    justify-content: center;
+    gap: 40px;
+  }
+}
+
+/* Below this width the keys would leave no room for what they do. */
+@container guide (max-width: 340px) {
+  .guide header {
+    padding-inline: 12px;
+  }
+
+  .guide h1 {
+    font-size: 16px;
+    line-height: 22px;
+  }
+
+  .reading {
+    padding: 12px 12px 24px;
+  }
+
+  .this-map {
+    padding-inline: 10px;
+  }
+
+  .pictured li,
+  .entries dl div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .pictured li > *,
+  .pictured img {
+    grid-area: auto;
+  }
+}
+
+/* Room for both. The page or the game moves over and nothing is covered. While the game holds the mouse it has all of the window. */
+@media (min-width: 1080px) {
+  .reading-guide:not([hidden]),
+  .reading-guide:not([hidden]) ~ iframe {
+    --beside: clamp(380px, 36vw, 440px);
+  }
+
+  .guide-panel {
+    width: var(--beside);
+  }
+
+  .content,
+  .status {
+    margin-right: var(--beside, 0px);
+  }
+
+  .loading {
+    right: var(--beside, 0px);
+  }
+}
+
+/* No room beside it, so it covers the page. What lies under it, also the game, is out of reach for the keyboard until it closes. */
+@media (max-width: 1079.98px) {
+  .guide-panel {
+    left: 0;
+    border-left: 0;
+  }
+
+  .reading-guide :is(.rail, .content, .status, .loading),
+  .reading-guide:not([hidden]) ~ iframe {
+    visibility: hidden;
+  }
+
+  /* A dialog that was open already stands in front of the guide, and nothing else answers until it closes. */
+  .reading-guide dialog {
+    visibility: visible;
+  }
+}
+
+/* Four buttons leave too little for the scores. The two that have a clear icon keep only that. */
+@media (max-width: 860px) {
+  .matchbar:has(.to-guide) :is(.to-guide, #open-preferences) {
+    gap: 0;
+  }
+
+  .matchbar:has(.to-guide) :is(.to-guide, #open-preferences) span {
+    position: absolute;
+    width: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+@media (max-width: 520px) {
+  .matchbar:has(.to-guide) .button:not(.asking) {
+    padding-inline: 8px;
+  }
+}
+
+/* The list of sections is taller than the page. */
+@media (max-height: 480px) {
+  .reading nav {
+    position: static;
+  }
+}
+
+/* A long name would leave nothing to read below it. */
+@media (max-height: 360px) {
+  .guide {
+    overflow: auto;
+  }
+
+  .reading {
+    flex: none;
+    overflow: visible;
+  }
+}

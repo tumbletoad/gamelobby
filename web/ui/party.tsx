@@ -7,6 +7,7 @@ import { askable, company, fallback, findGame, findMap, inputCaution, launchBloc
 import { Confirm } from './confirm'
 import { Button, DeviceFields, Facts, Fields, Notice, Segments, selects, Switch } from './controls'
 import { PartyDownload } from './downloads'
+import { GuideButton } from './guide'
 import { InternetInvite, Renew, useEnding } from './internet'
 import { MapPicker } from './maps'
 import { Name } from './preferences'
@@ -61,6 +62,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
               <div class="row actions">
                 {isHost && <Button icon="swap" disabled={!online} onClick={() => setPicking(turn => turn + 1)}>{catalog.games.length > 1 ? 'Change game or map' : 'Change map'}</Button>}
                 {isHost && askable(catalog).length > 0 && <Button kind="quiet" disabled={!online} onClick={() => { setTab('match'); setTimeout(showMode) }}>Change mode</Button>}
+                <GuideButton lobby={lobby} state={state} game={game} map={map} />
                 {!state.desktop && <PartyDownload lobby={lobby} state={state} game={game} map={map} />}
               </div>
             </div>

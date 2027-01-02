@@ -1,4 +1,4 @@
-import type { Session, WebContents } from 'electron'
+import type { BrowserWindowConstructorOptions, Session, WebContents } from 'electron'
 import { shell } from 'electron'
 
 /** Exact https links that may open in the system browser. */
@@ -46,14 +46,17 @@ export function guardSession(session: Session, ui: () => string, friend: () => s
   session.setDevicePermissionHandler(() => false)
 }
 
-export function guardContents(contents: WebContents, ui: () => string) {
+/** With options for it, the page may open one blank window by the name of the guide. Any other window is refused. */
+export function guardContents(contents: WebContents, ui: () => string, guide?: () => BrowserWindowConstructorOptions | null) {
   // A second line behind the preload, which takes WebRTC away from the page and the game.
   contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp')
   contents.on('will-frame-navigate', event => {
     const url = URL.parse(event.url)
     if (url?.origin !== ui() || (event.isMainFrame && url.pathname !== '/')) event.preventDefault()
   })
-  contents.setWindowOpenHandler(({ url }) => {
+  contents.setWindowOpenHandler(({ url, frameName }) => {
+    const options = url === 'about:blank' && frameName === 'gamelobby-guide' && guide?.()
+    if (options) return { action: 'allow', overrideBrowserWindowOptions: options }
     if (external.has(url)) void shell.openExternal(url)
     return { action: 'deny' }
   })

@@ -33,6 +33,7 @@ const bridge: DesktopBridge = {
     keepHistory: on => ipcRenderer.sendSync('keep-history', on) === true,
     clearHistory: () => ipcRenderer.invoke('clear-history')
   },
+  showGuide: () => ipcRenderer.send('show-guide'),
   setTheme: theme => ipcRenderer.send('set-theme', theme),
   setPlaying: (playing, fullscreen) => ipcRenderer.send('set-playing', playing, fullscreen)
 }

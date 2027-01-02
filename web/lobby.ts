@@ -2,11 +2,12 @@ import type { Catalog, Setting, Settings, Value } from '../sdk/index'
 import { validName, type Command, type Event, type Room } from '../shared/protocol'
 import type { DesktopBridge, Internet, Sharing } from '../desktop/bridge'
 import { fetchCatalog } from './catalog'
+import { openGuidePage, type Guide } from './guide'
 import { connectRoom } from './network'
 import { redeem } from './network/internet'
 import { VerificationError, clearPackageCache, packageInventory, removePackage, saveCore } from './packages'
 import { inventory, packageInventory as heldPackages } from './storage'
-import { mountGame, type LoadFailure } from './frame'
+import { focusGame, mountGame, type LoadFailure } from './frame'
 import { fitSettings, loadProfile, profileKey, saveProfile, type Profile } from './profile'
 import { addRound, clearRounds, isHistory, keepHistory, keepsHistory, loadRounds, roundOf, type Round } from './rounds'
 import { takeOlder } from './older'
@@ -73,6 +74,7 @@ export interface State {
   sharing: Sharing | null
   /** The subnet the host chose for the invitation, on a computer with several networks. Its address can change. */
   network: string
+  guide: Guide | null
   /** This player's way to friends elsewhere. Null when there is none. */
   internet: Internet | null
   /** This page made the party. It leads it until it leaves, and only it may open the party to the internet. */
@@ -182,7 +184,7 @@ export class Lobby {
     const older = takeOlder()
     this.state = {
       catalog, page: invited || guest ? 'party' : 'games', view: firstView, profile: loadProfile(), rounds: loadRounds(), recording: keepsHistory(), cleared: false, unsaved: false, link: 'offline', room: null, selfId: '', invited, waiting: false, pasted: '',
-      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : app?.trouble ? unreadable : older ? historyOff : '', offer: '', progress: 0, preparation: null, raw: {}, saving: null, cores: [], kept: {}, keptBytes: null, fleeting: false, ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', internet: null, created: false, guest, elsewhere: ''
+      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : app?.trouble ? unreadable : older ? historyOff : '', offer: '', progress: 0, preparation: null, raw: {}, saving: null, cores: [], kept: {}, keptBytes: null, fleeting: false, ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', guide: null, internet: null, created: false, guest, elsewhere: ''
     }
     window.addEventListener('hashchange', () => {
       const { room } = this.state
@@ -240,13 +242,46 @@ export class Lobby {
 
   readonly show = (page: Page) => {
     this.moveOn()
-    this.set({ page, problem: '', cleared: false })
+    const { guide, room } = this.state
+    // In the library the guide told about every map, or about another game. Back in the party its own map and mode count again.
+    this.set({ page, problem: '', cleared: false, ...page === 'party' && guide && room && { guide: { ...guide, gameId: room.gameId, mapId: room.mapId } } })
   }
   readonly browse = (view: Partial<View>) => this.set({ view: { ...this.state.view, ...view } })
   readonly favor = (gameId: string, on: boolean) => this.change(profile => {
     const others = profile.favorites.filter(id => id !== gameId)
     return { ...profile, favorites: on ? [...others, gameId] : others }
   })
+
+  /** One window holds the guide. Once it is there, every guide opens in it. */
+  readonly openGuide = (gameId: string, mapId?: string) => {
+    const last = this.state.guide?.page, page = last?.closed ? undefined : last
+    this.set({ guide: { gameId, mapId, page } })
+    // Before the other window comes forward, so a running game has the keyboard when the player returns.
+    if (page && this.state.room?.phase === 'playing') {
+      focusGame()
+      // Firefox refuses while it handles a key.
+      setTimeout(focusGame)
+    }
+    page?.focus()
+    if (page) this.state.desktop?.showGuide()
+  }
+  readonly closeGuide = () => this.set({ guide: null })
+  /** Only right after a press, or the browser blocks it. The player goes on reading at the same place. */
+  readonly detachGuide = (place: number) => {
+    const page = openGuidePage(page => {
+      const { guide } = this.state
+      // A panel can be open again by the time this window tells that it closed.
+      if (guide?.page === page) this.set({ guide: page.closed ? null : { ...guide } })
+    })
+    if (this.state.guide) this.set({ guide: { ...this.state.guide, page: page ?? undefined, blocked: !page, place } })
+  }
+  /** It goes along with the choice of the party. When play starts, a panel makes room for the game. */
+  private turnGuide(before: Room | null, room: Room): Guide | null {
+    const { guide } = this.state, { gameId, mapId, phase } = room
+    if (!guide || !guide.page && phase === 'playing' && before?.phase === 'loading') return null
+    const same = !!before && sameRules(before, room) && (before.phase !== 'lobby' || phase === 'lobby')
+    return same ? guide : { ...guide, gameId, mapId }
+  }
 
   readonly dismiss = () => {
     this.moveOn()
@@ -674,7 +709,7 @@ export class Lobby {
     const playing = room.phase !== 'lobby'
     this.set({ selfId })
     this.set({
-      room: this.edited(room), link: 'online', invited: '', waiting: false, pasted: '', guest: guest && { ...guest, used: true }, inviteUrl: this.inviteUrl(room.code),
+      room: this.edited(room), guide: this.turnGuide(before, room), link: 'online', invited: '', waiting: false, pasted: '', guest: guest && { ...guest, used: true }, inviteUrl: this.inviteUrl(room.code),
       problem: before?.phase === 'loading' && !playing && this.failure && this.failure !== 'graphics' && before.mapId === room.mapId && before.gameId === room.gameId ? this.whyUnable(before.gameId, this.failure)
         : entered || before.phase !== room.phase ? '' : this.state.problem,
       ...(entered || (playing && before.phase === 'lobby') ? { page: 'party' as const } : {})
@@ -807,7 +842,7 @@ export class Lobby {
     // Keep a failed invitation in view so the player can try it again.
     const code = problem ? codeIn(location.hash) : ''
     if (!code) history.replaceState(null, '', location.pathname)
-    this.set({ link: 'offline', room: null, held: false, selfId: '', invited: code, waiting: false, page: problem ? 'party' : 'games', network: '', problem })
+    this.set({ link: 'offline', room: null, guide: this.state.guide?.page ? this.state.guide : null, held: false, selfId: '', invited: code, waiting: false, page: problem ? 'party' : 'games', network: '', problem })
   }
 
   private setSharingState(sharing: Sharing) {

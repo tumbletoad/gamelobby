@@ -1,6 +1,8 @@
-import { useLayoutEffect } from 'preact/hooks'
+import { useLayoutEffect, useRef } from 'preact/hooks'
+import { focusGame } from '../frame'
 import type { Lobby, State } from '../lobby'
 import { Games } from './games'
+import { GuidePanel, GuideWindow } from './guide'
 import { History } from './history'
 import { MatchBar } from './match'
 import { Party } from './party'
@@ -9,7 +11,7 @@ import { Shell } from './shell'
 import { Invited, Start } from './start'
 
 export function App({ lobby, state }: { lobby: Lobby; state: State }) {
-  const { room, page, profile, guest, waiting, invited, rounds } = state
+  const { room, page, profile, guest, waiting, invited, rounds, guide, held, interrupted } = state
   const inMatch = !!room?.match && room.phase !== 'lobby'
   const inviting = !room && (!!guest || page === 'party' && !!invited)
   // Without a party its page has other faces: a start, an invitation and a link that was used.
@@ -36,14 +38,55 @@ export function App({ lobby, state }: { lobby: Lobby; state: State }) {
     if (!at || at === document.body || at.matches(':disabled')) document.querySelector('h1')?.focus({ preventScroll: true })
   }, [waiting, !!invited, page === 'history' && !rounds.length])
 
-  if (inMatch) return <MatchBar lobby={lobby} state={state} room={room} match={room.match!} />
+  // What the player has to do comes before what they read. Where the guide covers the question it makes way.
+  const asked = inMatch && (interrupted || held), toQuestion = useRef(false)
+  useLayoutEffect(() => {
+    if (!asked) return
+    // The same width as in the styles of the guide.
+    const narrow = matchMedia('(max-width: 1079.98px)')
+    function makeWay() {
+      if (!narrow.matches || !document.querySelector('.guide-panel')) return
+      toQuestion.current = true
+      lobby.closeGuide()
+    }
+    makeWay()
+    narrow.addEventListener('change', makeWay)
+    return () => narrow.removeEventListener('change', makeWay)
+  }, [asked])
+
+  const reading = !!guide && !guide.page, opener = useRef<Element | null>(null)
+  useLayoutEffect(() => {
+    if (reading) {
+      opener.current = document.activeElement
+      return document.querySelector<HTMLElement>('.guide-panel')?.focus()
+    }
+    if (toQuestion.current) {
+      toQuestion.current = false
+      // The question itself and not its button, so a key meant for the guide starts nothing.
+      const question = document.querySelector<HTMLElement>('.loading .notice')
+      if (question) question.tabIndex = -1
+      return question?.focus()
+    }
+    // The keys belong to a running game, whether the player closed the guide or the start of play did.
+    // Firefox needs the key that closed it to be over.
+    if (opener.current && room?.phase === 'playing') return void setTimeout(focusGame)
+    if (!opener.current || document.activeElement !== document.body) return
+    const back = opener.current.isConnected && opener.current !== document.body ? opener.current : document.querySelector('.to-guide') ?? document.querySelector('h1')
+    if (back instanceof HTMLElement) back.focus({ preventScroll: true })
+  }, [reading])
+
   return (
-    <Shell lobby={lobby} state={state}>
-      {page === 'settings' ? <Preferences lobby={lobby} state={state} />
-        : page === 'history' ? <History lobby={lobby} state={state} />
-        : inviting ? <Invited lobby={lobby} state={state} />
-        : page === 'party' ? room ? <Party lobby={lobby} state={state} room={room} /> : <Start lobby={lobby} state={state} />
-        : <Games lobby={lobby} state={state} />}
-    </Shell>
+    <>
+      {inMatch ? <MatchBar lobby={lobby} state={state} room={room} match={room.match!} /> : (
+        <Shell lobby={lobby} state={state}>
+          {page === 'settings' ? <Preferences lobby={lobby} state={state} />
+            : page === 'history' ? <History lobby={lobby} state={state} />
+            : inviting ? <Invited lobby={lobby} state={state} />
+            : page === 'party' ? room ? <Party lobby={lobby} state={state} room={room} /> : <Start lobby={lobby} state={state} />
+            : <Games lobby={lobby} state={state} />}
+        </Shell>
+      )}
+      {guide && (guide.page ? <GuideWindow lobby={lobby} state={state} guide={guide} page={guide.page} /> : <GuidePanel lobby={lobby} state={state} guide={guide} />)}
+    </>
   )
 }

@@ -81,6 +81,7 @@ A party you made then shows **Invite over the internet**. Each **Copy one-use li
 ## Trust model
 
 - **The window only shows this computer's lobby.** The page and every game come from `http://127.0.0.1`. A friend's host supplies messages, never code. Other navigation, popups and requests are refused.
+- **The guide is the only other window.** The page may open one blank window by the name `gamelobby-guide` and draws in it. That window gets no preload and no bridge. It cannot open windows or go to another address. It closes when the lobby closes or loads again. Its size and place are in `guide.json` in the app's data folder.
 - **The server listens on loopback.** Sharing opens a separate listener that forwards TCP to it. Turning it off stops new connections and keeps current ones, so remove a player to end theirs. It is plain HTTP and by default open on every IPv4 network of the computer, so share only when you trust them all.
 - **One friend at a time.** The app reads `/catalog.json` from the host in an invitation without following redirects and compares the revision. Only then may the page open `/ws` on that host. A document's policy cannot change after it loads, so it admits `ws:` and `wss:`, and the main process refuses every address but the friend's. Leaving or reloading ends the permission. The comparison shows that both sides run the same build. It does not prove who answers, so only open invitations from people you trust. If the builds differ, the page may ask to open the invitation in the system browser. It cannot name an address: the main process opens only the one it just checked.
 - **A relay sees what passes.** Its operator can read names, IP addresses and match data, and both sides read that before they start. The key stays in the main process and the server. The page never sees the key or a link, and a link goes only to the clipboard. Only the app's own page can open a party to a relay, never a guest on the network.
@@ -91,5 +92,7 @@ A party you made then shows **Invite over the internet**. Each **Copy one-use li
 Based on Electron's [security checklist](https://www.electronjs.org/docs/latest/tutorial/security), [utilityProcess](https://www.electronjs.org/docs/latest/api/utility-process), [webRequest](https://www.electronjs.org/docs/latest/api/web-request) and [title bar](https://www.electronjs.org/docs/latest/tutorial/custom-title-bar) documentation.
 
 ## Window buttons
+
+The guide has the ordinary title bar of the system. It is a window beside the lobby, not on top of it, so on a second screen it stays in view during a match in fullscreen.
 
 In fullscreen Windows draws no window buttons. In a windowed match they are invisible and appear under the cursor in the top right corner, because Electron has no call to remove them.

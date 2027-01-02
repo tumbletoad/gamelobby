@@ -1,4 +1,4 @@
-import type { Catalog, Match, Player } from '../../sdk/index'
+import type { Catalog, GuideSection, Match, Player } from '../../sdk/index'
 import { defaults } from '../../sdk/index'
 import type { Room } from '../../shared/protocol'
 import type { Internet } from '../../desktop/bridge'
@@ -13,18 +13,43 @@ function scene(sky: string, far: string, near: string): string {
   return 'data:image/svg+xml,' + encodeURIComponent(svg)
 }
 
+/** A tool as a few shapes, with nothing behind it. */
+function tool(color: string, shapes: string): string {
+  return 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="${color}">${shapes}</svg>`)
+}
+const guide: GuideSection[] = [
+  { title: 'How a round goes', text: 'Everybody starts with the same Sling. The rest lies around the map and comes back a little after somebody takes it. The bar at the top says what counts here.' },
+  { title: 'Gear', text: 'You keep all you pick up. Each piece does two things.', entries: [
+    { name: 'Sling', image: tool('#4f8a8b', '<path d="M60 300 330 160l40 60-270 150z"/><circle cx="410" cy="150" r="52" fill="#d9772b"/>'), text: 'Always with you, and good at any distance.', uses: [
+      { key: 'fire', text: 'Throws one pebble, straight and fast.' }, { key: 'alternate', text: 'Lobs three at once, over a low wall.' }] },
+    { name: 'Bellows', image: tool('#8d6fb0', '<path d="M70 190h190l170 50v40l-170 50H70z"/><path d="M110 150h110v230H110z" fill="#5d4480"/>'), text: 'For corridors. It pushes more than it hurts.', uses: [
+      { key: 'fire', text: 'A gust that throws people back.' }, { key: 'alternate', text: 'Pulls a pickup towards you, from up to ten steps away.' }] },
+    { name: 'Long glass', image: tool('#c08a2c', '<path d="M50 290 380 170l30 70L80 360z"/><path d="M370 140l70-20 40 110-70 25z" fill="#7d5615"/>'), text: 'One slow, exact shot along a clear line. Move after it, because everyone sees where it came from.', uses: [
+      { key: 'fire', text: 'The shot. The next one takes two seconds.' }, { key: 'alternate', text: 'Keep it down to look closer.' }] },
+    { name: 'Satchel', text: 'You start with one. Everyone near it gets a warning.', uses: [{ key: 'ram', text: 'Drops it at your feet, or throws it while you run.' }] }] },
+  { title: 'Getting around', entries: [
+    { name: 'Hop', text: 'A second hop in the air works once, also off a wall.', uses: [{ key: 'jump', text: 'Hop, and hop again.' }] },
+    { name: 'Dash', text: 'Short and quick. It carries you over a gap of five steps.', uses: [{ key: 'dash', text: 'Goes where you move, not where you look.' }] },
+    { name: 'Falling', text: 'A fall never hurts. Water does, after a while.' }] },
+  { title: 'Worth picking up', entries: [
+    { name: 'Lantern', text: 'Shows who is behind the next wall for ten seconds.' },
+    { name: 'Patch', text: 'Gives back a quarter of your health.' }] }
+]
+
 export const catalog: Catalog = {
   protocolVersion: 2,
   revision: '4f2c9a71d0',
   games: [{
     protocolVersion: 2, id: 'arena', name: 'Arena', version: '2.0.0', genre: 'First-person shooter', coreBytes: 38_400_000,
     description: 'Fast first-person rounds with equal starts, open movement and power you take from the map.',
-    image: scene('#a9c4cc', '#5d7f86', '#27434a'),
+    image: scene('#a9c4cc', '#5d7f86', '#27434a'), guide,
     settings: [
       { id: 'bots', label: 'Fill with bots up to', description: 'Bots bring a smaller team level, even above this number.', kind: 'number',
         default: 6, min: 0, max: 8, step: 1, unit: 'runners' },
       { id: 'botSkill', label: 'Bot skill', kind: 'choice', default: 'regular', options: [
-        { value: 'gentle', label: 'Gentle' }, { value: 'regular', label: 'Regular' }, { value: 'fierce', label: 'Fierce' }] }
+        { value: 'gentle', label: 'Gentle', description: 'Looks around first and often misses. Good for a first evening.' },
+        { value: 'regular', label: 'Regular', description: 'Knows the way and picks up what it passes.' },
+        { value: 'fierce', label: 'Fierce', description: 'Rarely misses, leaves a fight it is losing and comes back from behind.' }] }
     ],
     playerSettings: [{ id: 'suit', label: 'Suit pattern', kind: 'choice', default: 'plain', options: [
       { value: 'plain', label: 'Plain' }, { value: 'banded', label: 'Banded' }] }],
@@ -45,12 +70,16 @@ export const catalog: Catalog = {
         teamBalance: { target: 'equal', fill: 'bots' }, teamScoreLabel: 'Floods',
         description: 'Work the gates of a tidal lock. Your water level is your score.', image: scene('#b9d3d2', '#4f8a8b', '#1f4a50'),
         stats: [{ id: 'turns', label: 'Winch turns' }],
+        guide: [{ title: 'Raise your water', text: 'Each side has a basin. Open the gates on your side and close theirs. The first basin that runs over wins the flood.' },
+          { title: 'Good to know', entries: [{ name: 'Gates', text: 'Stand beside one and turn it. Two people turn twice as fast.', uses: [{ key: 'ram', text: 'Turns the gate while you stand still.' }] },
+            { name: 'High water', text: 'Covers the low tunnel and floats a raft up to the gallery.' }] }],
         teams: [{ id: 'ebb', name: 'Ebb', color: '#d9772b' }, { id: 'flood', name: 'Flood', color: '#2b7fc4' }],
         settings: [
           { id: 'minutes', label: 'Time limit', kind: 'number', default: 10, min: 5, max: 20, step: 1, unit: 'min' },
           { id: 'tide', label: 'Turning tide', description: 'The lock changes direction halfway.', kind: 'toggle', default: true }] },
       { id: 'heliostat', name: 'Heliostat', format: 'Free for all', minPlayers: 1, maxPlayers: 8, bytes: 24_900_000,
         stats: [{ id: 'held', label: 'Light seconds' }],
+        guide: [{ title: 'Hold the light', text: 'You score a point for each second you stand in the light alone. It moves on twice a minute, and the floor shows where to.' }],
         description: 'A shaft of sunlight sweeps a solar furnace. Hold the light and keep out of the focus.', image: scene('#ead7ae', '#bf8f55', '#5b3b27'),
         teams: [], fill: 'bots', settings: [{ id: 'limit', label: 'Score limit', kind: 'number', default: 25, min: 10, max: 50, step: 5 }] }
     ]
@@ -80,7 +109,7 @@ const stats = Object.fromEntries(Object.entries(scores).map(([id, n]) => [id, { 
 
 const alone: State = {
   catalog, page: 'games', view: firstView, link: 'offline', room: null, selfId: '', invited: '', waiting: false, pasted: '', inviteUrl: '', hosting: false, problem: '', offer: '', progress: 0, preparation: null, raw: {}, saving: null, interrupted: null, paused: '', held: false,
-  profile: { name: 'Morgan', theme: 'light', fullscreen: true, favorites: [], games: {} }, rounds: [], recording: true, cleared: false, unsaved: false, cores: [], kept: {}, keptBytes: 0, fleeting: false, ready: '', files: 0, desktop: null, sharing: null, network: '',
+  profile: { name: 'Morgan', theme: 'light', fullscreen: true, favorites: [], games: {} }, rounds: [], recording: true, cleared: false, unsaved: false, cores: [], kept: {}, keptBytes: 0, fleeting: false, ready: '', files: 0, desktop: null, sharing: null, network: '', guide: null,
   internet: null, created: false, guest: null, elsewhere: ''
 }
 const inParty = (value: Room, patch: Partial<State> = {}): State => ({
@@ -282,5 +311,18 @@ export const states: Record<string, State> = {
   'match-unsaved': inParty({ ...team, phase: 'playing', match: matchOf(team), ready: [], teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }, { unsaved: true }),
   'match-internet': inParty({ ...team, phase: 'playing', match: matchOf(team), ready: [], teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 },
     { ...hosting, internet: { ...internet, state: 'on', links: [], until: minutes(12), guests: ['p1', 'p2'] } }),
+  'guide-library': { ...alone, guide: { gameId: 'arena' } },
+  'guide-party': inParty(team, { ...browserHost, guide: { gameId: 'arena', mapId: 'sluice' } }),
+  'guide-blocked': inParty(team, { selfId: 'p1', guide: { gameId: 'arena', mapId: 'sluice', blocked: true } }),
+  'guide-loading': inParty({ ...team, phase: 'loading', match: matchOf(team), ready: ['p1'] }, { progress: 0.42, guide: { gameId: 'arena', mapId: 'sluice' } }),
+  'guide-match': inParty({ ...team, phase: 'playing', match: matchOf(team), teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }, { guide: { gameId: 'arena', mapId: 'sluice' } }),
+  'guide-mode': inParty(versus, { ...hosting, catalog: moded, guide: { gameId: 'arena', mapId: 'sluice' } }),
+  // The page of the other window. Nobody changed a key in the others.
+  'guide-page': inParty(team, { guide: { gameId: 'arena', mapId: 'sluice' }, profile: { ...alone.profile, games: { arena: { local: { alternate: 'KeyF', jump: 'NumpadMultiply' } } } } }),
+  'guide-page-game': { ...alone, guide: { gameId: 'arena' } },
+  'guide-page-modes': { ...alone, catalog: moded, guide: { gameId: 'arena' } },
+  'guide-page-name': inParty(team, { catalog: { ...catalog, games: [{ ...game, name: 'The slow and patient game of basins, gates, pumps and one remarkably large flood' }] }, guide: { gameId: 'arena', mapId: 'sluice' } }),
+  // The party went on to a game without a guide while the window was open.
+  'guide-page-none': { ...alone, catalog: { ...catalog, games: [{ ...game, guide: undefined, maps: game.maps.map(map => ({ ...map, guide: undefined })) }] }, guide: { gameId: 'arena', mapId: 'sluice' } },
   'match-solo': inParty({ ...solo, phase: 'playing', match: matchOf(solo), scores, startedAt: 0 }, { selfId: 'p2' })
 }

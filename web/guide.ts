@@ -1,0 +1,76 @@
+import { resolveMode, type Game, type GuideSection, type Setting } from '../sdk/index'
+import type { Room } from '../shared/protocol'
+import { modeName, type GameMap } from './rules'
+
+/** What the guide is open on. Without a map it covers the whole game. */
+export interface Guide {
+  gameId: string
+  mapId?: string
+  /** The window it moved to. Otherwise it is a panel in the lobby. */
+  page?: Window
+  /** The browser refused to open that window. */
+  blocked?: boolean
+  /** Where the player was reading when it moved. */
+  place?: number
+}
+
+export const hasGuide = (game: Game, map?: GameMap) => !!game.guide?.length || (map ? [map] : game.maps).some(map => map.guide?.length)
+
+/** What the options of a choice do, where the game says so. */
+export const choicesAsSections = (fields: Setting[]): GuideSection[] => fields.flatMap(field => {
+  const entries = field.kind === 'choice' ? field.options.flatMap(({ label: name, description: text }) => text ? [{ name, text }] : []) : []
+  return entries.length ? [{ title: field.label, entries }] : []
+})
+
+/** What counts on the chosen map, in the mode the party has there, or on every map in its standard mode.
+ *  The sections a map brings are about its standard mode. Another mode speaks through its description and its settings. */
+export function mapParts(game: Game, chosen: GameMap | undefined, room: Room | null) {
+  const setup = room && room.phase !== 'lobby' && room.match || room
+  const modeId = chosen && setup?.gameId === game.id && setup.mapId === chosen.id ? setup.modeId : undefined
+  return (chosen ? [chosen] : game.maps).flatMap(map => {
+    const rules = resolveMode(map, modeId)
+    if (!rules) return []
+    const sections = [...modeId === undefined && map.guide || [], ...choicesAsSections(rules.settings)]
+    // The party also reads what its mode is about. The library leaves out a map with nothing of its own to tell.
+    return sections.length || chosen && map.modes ? [{ name: map.name, ...map.modes && { mode: modeName(map, modeId), description: rules.description }, sections }] : []
+  })
+}
+
+/** The desktop app knows the window by this name. */
+const name = 'gamelobby-guide'
+
+/** A blank window of this page, which draws in it. It is no page of the host, so a link that opens the lobby only once serves both.
+ *  Null when the browser blocks it. `changed` hears when it is empty again or closed. */
+export function openGuidePage(changed: (page: Window) => void): Window | null {
+  const page = window.open('', name, 'popup,width=720,height=800')
+  if (!page) return null
+  const close = () => page.close()
+  window.addEventListener('pagehide', close)
+  function furnish() {
+    const { document: blank } = page!
+    blank.documentElement.lang = 'en'
+    // The styles come from the same address again. Their rules as text would miss borders, which browsers write out incompletely.
+    blank.head.replaceChildren(...[...document.querySelectorAll<HTMLLinkElement>('link')].map(link => {
+      const copy = blank.importNode(link)
+      copy.href = link.href
+      return copy
+    }))
+    // Closing it and loading it again look the same at first.
+    page!.addEventListener('pagehide', () => setTimeout(settle, 100))
+  }
+  function settle() {
+    try {
+      if (!page!.closed) {
+        furnish()
+        return changed(page!)
+      }
+    } catch {
+      // It went to another address.
+      close()
+    }
+    window.removeEventListener('pagehide', close)
+    changed(page!)
+  }
+  furnish()
+  return page
+}
