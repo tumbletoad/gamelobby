@@ -25,6 +25,12 @@ function placeInPanel() {
 
 /** Beside the lobby or a round, or over all of it where there is no room for both. */
 export function GuidePanel({ lobby, state, guide }: { lobby: Lobby; state: State; guide: Guide }) {
+  // A mark for the styles. Safari forgets to look again when `:has` no longer holds, and would keep the page hidden. It goes before anything asks for the keyboard.
+  useLayoutEffect(() => {
+    const app = document.getElementById('app')!
+    app.classList.add('reading-guide')
+    return () => app.classList.remove('reading-guide')
+  }, [])
   return (
     <aside class="guide-panel" aria-label="Guide" tabIndex={-1} onKeyDown={event => event.key === 'Escape' && lobby.closeGuide()}>
       <GuidePage lobby={lobby} state={state} guide={guide}>

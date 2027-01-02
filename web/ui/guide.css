@@ -251,7 +251,8 @@
 
 /* Room for both. The page or the game moves over and nothing is covered. While the game holds the mouse it has all of the window. */
 @media (min-width: 1080px) {
-  :root:has(#app:not([hidden]) > .guide-panel) {
+  .reading-guide:not([hidden]),
+  .reading-guide:not([hidden]) ~ iframe {
     --beside: clamp(380px, 36vw, 440px);
   }
 
@@ -276,13 +277,13 @@
     border-left: 0;
   }
 
-  :has(> .guide-panel) :is(.rail, .content, .status, .loading),
-  :root:has(#app:not([hidden]) > .guide-panel) iframe {
+  .reading-guide :is(.rail, .content, .status, .loading),
+  .reading-guide:not([hidden]) ~ iframe {
     visibility: hidden;
   }
 
   /* A dialog that was open already stands in front of the guide, and nothing else answers until it closes. */
-  :has(> .guide-panel) dialog {
+  .reading-guide dialog {
     visibility: visible;
   }
 }
