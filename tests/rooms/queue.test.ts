@@ -313,6 +313,21 @@ test('a guest who changes sides explains why the countdown stopped, and a change
   assert.equal((await edit(clients, { type: 'seat', seated: false }, clients[1])).note, '')
 })
 
+test('the reason for a stopped countdown leaves with the round it was about', async t => {
+  const { clients } = await countdown(t)
+  const guest = clients[1]
+  assert.match((await edit(clients, { type: 'seat', seated: false }, guest)).note, /party changed/)
+  // Another round behind it changes nothing about this one.
+  const more = await edit(clients, add('solo'), guest)
+  assert.match(more.note, /party changed/)
+  const next = await edit(clients, remove(more.queue[0].id))
+  assert.equal(next.mapId, 'solo')
+  assert.equal(next.note, '')
+  const empty = await edit(clients, remove(next.queue[0].id))
+  assert.equal(empty.gameId, undefined)
+  assert.equal(empty.note, '')
+})
+
 for (const action of ['disable', 'leave', 'disconnect', 'rules', 'roster', 'launch'] as const) {
   test('the pending start is cancelled on ' + action, async t => {
     const { clients, leader, room } = await countdown(t)

@@ -50,6 +50,7 @@ export function error(message: string, code: ErrorEvent['code'] = 'other'): Erro
 }
 
 const playersChanged = 'The countdown stopped because the party changed. The host can start when everyone is ready.'
+const friendJoined = 'A friend joined the round. The host can start when everyone is ready.'
 export const badName = error('Choose a name with 1 to 24 visible characters.', 'bad-name')
 
 function sameScores(before: Scores, after: Scores): boolean {
@@ -175,7 +176,7 @@ export class Party {
     }
     let team = null
     if (this.selected && seats.length < this.selected.map.maxPlayers) {
-      this.cancelAdvance('A friend joined the round. The host can start when everyone is ready.')
+      this.cancelAdvance(friendJoined)
       const { teams } = this.selected.map
       member.side = teams.length > 1 ? smallestSide(teams, players) : undefined
       team = teams[member.side ?? 0]?.id ?? null
@@ -193,6 +194,8 @@ export class Party {
     const room = this.room
     const head = room.queue[0]
     this.cancelAdvance()
+    // That was about the round before this one.
+    if (room.note === playersChanged || room.note === friendJoined) room.note = ''
     // Two changes can arrive before the next broadcast. A client that
     // never saw the intervening game won't know to resend its preferences.
     const previous = this.selected?.game
