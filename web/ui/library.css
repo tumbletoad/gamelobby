@@ -793,7 +793,7 @@
   line-height: 24px;
 }
 
-.empty {
+.library .empty {
   display: grid;
   justify-items: center;
   gap: 8px;
@@ -801,19 +801,19 @@
   text-align: center;
 }
 
-.empty > .icon {
+.library .empty > .icon {
   width: 32px;
   height: 32px;
   color: var(--dim);
   stroke-width: 1;
 }
 
-.empty p {
+.library .empty p {
   max-width: 420px;
   color: var(--dim);
 }
 
-.empty .ways {
+.library .empty .ways {
   flex-wrap: wrap;
   justify-content: center;
 }
