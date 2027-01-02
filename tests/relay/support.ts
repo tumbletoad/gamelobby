@@ -48,7 +48,7 @@ export async function setup(t: TestContext, root?: URL) {
     attachRooms(server, { ...base, revision }, source))
   const desktop = () => direct.connect('http://' + direct.host, revision, direct.host, localKey)
   const owner = await desktop()
-  owner.send({ type: 'create', name: 'Owner' })
+  owner.send({ type: 'create', gameId: 'example', name: 'Owner' })
   const { code } = await owner.state('lobby')
   const open = { type: 'internet-open', code, playerId: owner.id }
   const enroll = { type: 'internet-setup', origin, key, localKey }

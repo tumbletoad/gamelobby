@@ -18,7 +18,7 @@ function fixture() {
   }
   const room: Room = {
     ...structuredClone(match), match: { ...match, id: '29332d97-a356-4e07-9cfd-c77100c856f3' },
-    phase: 'playing', code: 'ABCDEFGH', ready: [selfId, otherId], disconnected: [], ping: { [selfId]: 7, [otherId]: 0 },
+    phase: 'playing', code: 'ABCDEFGH', seats: [selfId, otherId], ready: [selfId, otherId], disconnected: [], ping: { [selfId]: 7, [otherId]: 0 },
     scores: { [selfId]: 1 }, teamScores: {}, startedAt: 123, result: null, note: ''
   }
   return room
@@ -69,7 +69,7 @@ test('shuffled teams, computers, live columns and old results belong to the froz
   unbalanced.players[1].team = unbalanced.match!.players[1].team = 'sun'
   assert.equal(state(unbalanced), null)
   // A departure changes only the current room, never the original draw.
-  const remaining = { ...room, players: room.players.slice(0, 1), ready: [selfId], ping: { [selfId]: 7 } }
+  const remaining = { ...room, players: room.players.slice(0, 1), seats: [selfId], ready: [selfId], ping: { [selfId]: 7 } }
   assert(state(remaining))
   const result = { match: room.match, computerPlayers: room.computerPlayers, scores: { 'bot-1': 2 },
     teamScores: { sea: 2 }, winner: 'sea', stats: { 'bot-1': { passes: 1 } } }
@@ -77,6 +77,38 @@ test('shuffled teams, computers, live columns and old results belong to the froz
   assert(state(lobby))
   assert.equal(state({ ...lobby, result: { ...result, match: { ...room.match, modeId: 'dash' } } }), null)
   assert.equal(state({ ...lobby, result: { ...result, stats: { 'bot-1': { mystery: 1 } } } }), null)
+})
+
+test('empty parties use no game, map, team, settings or match seats', () => {
+  const room = fixture()
+  delete room.gameId
+  delete room.mapId
+  Object.assign(room, {
+    gameSettings: {}, mapSettings: {}, match: null, phase: 'lobby', seats: [], ready: [],
+    scores: {}, startedAt: null, players: room.players.map(p => ({ ...p, settings: {} }))
+  })
+  assert(state(room))
+  for (const patch of [
+    { gameId: game.id }, { mapId: map.id }, { modeId: 'pairs' }, { gameId: null },
+    { seats: [selfId] }, { seats: null }, { gameSettings: { minutes: 3 } }, { mapSettings: { mist: false } },
+    { players: fixture().players }, { players: [{ ...room.players[0], team: 'sun' }, room.players[1]] },
+    { phase: 'loading', match: fixture().match }
+  ]) assert.equal(state({ ...room, ...patch }), null, JSON.stringify(patch))
+})
+
+test('neither a ready seat nor its loading progress can belong to a waiting member', () => {
+  const room = fixture()
+  room.phase = 'loading'
+  room.startedAt = null
+  room.ready = []
+  room.scores = {}
+  room.seats = [otherId]
+  room.match!.players.shift()
+  room.match!.hostId = otherId
+  assert(state(room))
+  assert.equal(state({ ...room, ready: [selfId] }), null)
+  assert.equal(state({ ...room, loading: { [selfId]: { step: 'prepare', percent: 30 } } }), null)
+  assert.equal(state({ ...room, seats: [selfId] }), null)
 })
 
 test('guests check the complete frozen match before handing it to a game', () => {
@@ -96,6 +128,10 @@ test('guests check the complete frozen match before handing it to a game', () =>
     r => { r.ping[otherId] = 4.5 },
     r => { delete r.ping[selfId] },
     r => { r.disconnected = [selfId] },
+    r => { r.seats.reverse() },
+    r => { r.seats = [selfId, selfId] },
+    r => { r.seats = [selfId, 'absent'] },
+    r => { r.seats = [selfId] },
     r => { r.ready = [selfId, selfId] },
     r => { r.ready = [selfId] },
     r => { r.startedAt = null },

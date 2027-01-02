@@ -66,7 +66,7 @@ export class Host {
     console.warn('[GameLobby] ' + where + when + ' — ' + reasons[problem] + timing + debug)
   }
 
-  open(match: Match, notify: ReportToHost): Dispatch | undefined {
+  open(match: Match, notify: ReportToHost, partyHost = match.hostId): Dispatch | undefined {
     if (this.active >= this.limit) return
     const source = typeof this.source === 'function' ? this.source : this.source.get(match.gameId)
     if (!source) return
@@ -124,7 +124,7 @@ export class Host {
       } else {
         const budget = new PortBudget(match.players)
         const worker = new Worker(new URL('./worker.mjs', import.meta.url), {
-          workerData: { match, url: source, pending: budget.pending, timer: this.timer?.(match.hostId) },
+          workerData: { match, url: source, pending: budget.pending, timer: this.timer?.(partyHost) },
           resourceLimits: { maxOldGenerationSizeMb: 256 }
         })
         worker.on('message', (report: Report) => {

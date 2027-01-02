@@ -150,7 +150,7 @@ try {
       mbps: shaped ? mbps : undefined
     })
     await button(member.page, 'Join party').click()
-    await page.locator('.board .name', { hasText: name }).waitFor()
+    await page.locator('.members .name', { hasText: name }).waitFor()
     await member.page.getByRole('heading', { name: /'s party$/ }).waitFor()
     assert.equal(await button(member.page, 'Launch').count(), 0)
     return member

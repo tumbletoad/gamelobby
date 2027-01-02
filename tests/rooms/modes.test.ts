@@ -159,6 +159,19 @@ test('keep respects a manual switch after merging sides, across another game and
   assert.deepEqual(restored.players.map(p => p.team), ['sun', 'sun', 'leaf', 'ink'])
 })
 
+test('reclaiming a place on the only co-op side keeps a saved team', async t => {
+  const { clients } = await lobby(t)
+  const sides = { type: 'select', gameId: 'example', mapId: 'sides' } as const
+  const original = await change(clients, sides)
+  assert.equal(original.players[1].team, 'sea')
+  await change(clients, { type: 'teams', policy: 'keep' })
+  await change(clients, { type: 'seat', seated: false }, clients[1])
+  await change(clients, { type: 'select', gameId: 'example', mapId: 'coop' })
+  const together = await change(clients, { type: 'seat', seated: true, team: 'sun' }, clients[1])
+  assert.equal(together.players[1].team, 'sun')
+  assert.deepEqual((await change(clients, sides)).players, original.players)
+})
+
 test('a co-op launch under shuffle preserves saved groups and seats a newcomer after them', async t => {
   const { clients, connect, code } = await lobby(t, 7)
   const four = { type: 'select', gameId: 'example', mapId: 'four' } as const

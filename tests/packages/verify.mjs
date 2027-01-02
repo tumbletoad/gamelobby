@@ -14,6 +14,8 @@ function largeResult() {
     options: [{ label: 'Open', value }, { label: 'Closed', value: 'no' }]
   }))
   game.settings = game.playerSettings = game.maps[0].settings = settings
+  // The host starts alone, so the party suggests the second map. The author asked for the first.
+  game.maps[0].minPlayers = 2
   game.maps[0].maxPlayers = 64
   game.maps[0].stats = Array.from({ length: 31 }, (_, i) => ({
     id: ('mark' + i).padEnd(48, 's'), label: 'Mark ' + i
@@ -64,7 +66,7 @@ export async function authorChecks(browser, temp) {
     assert.match(await verifyGame(browser, service, catalog, 0, 2), /2 natural results/)
     assert.match(await verifyGame(browser, service, catalog, 0, 4), /2 natural results/)
     await assert.rejects(verifyGame(browser, service, catalog, 0, 3), /dispose handler failed/)
-    await assert.rejects(verifyGame(browser, service, catalog, 0, 1), /game stopped unexpectedly/)
+    await assert.rejects(verifyGame(browser, service, catalog, 1, 1), /game stopped unexpectedly/)
   } finally {
     for (const context of browser.contexts()) if (!prior.has(context)) await context.close()
     await service.close()

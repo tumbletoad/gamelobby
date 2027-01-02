@@ -259,7 +259,7 @@ export class Lobby {
     this.moveOn()
     const { guide, room } = this.state
     // In the library the guide told about every map, or about another game. Back in the party its own map and mode count again.
-    this.set({ page, problem: '', cleared: false, ...page === 'party' && guide && room && { guide: { ...guide, gameId: room.gameId, mapId: room.mapId } } })
+    this.set({ page, problem: '', cleared: false, ...page === 'party' && guide && room?.gameId && { guide: { ...guide, gameId: room.gameId, mapId: room.mapId } } })
   }
   readonly browse = (view: Partial<View>) => this.set({ view: { ...this.state.view, ...view } })
   readonly tune = (tuning: string | null) => this.set({ tuning })
@@ -293,8 +293,9 @@ export class Lobby {
   }
   /** It goes along with the choice of the party. When play starts, a panel makes room for the game. */
   private turnGuide(before: Room | null, room: Room): Guide | null {
-    const { guide } = this.state, { gameId, mapId, phase } = room
-    if (!guide || !guide.page && phase === 'playing' && before?.phase === 'loading') return null
+    const { guide } = this.state, { gameId, mapId, phase, seats } = room
+    if (!guide || !guide.page && phase === 'playing' && before?.phase === 'loading' && seats.includes(this.state.selfId)) return null
+    if (!gameId) return guide
     const same = !!before && sameRules(before, room) && (before.phase !== 'lobby' || phase === 'lobby')
     return same ? guide : { ...guide, gameId, mapId }
   }
@@ -490,7 +491,9 @@ export class Lobby {
       return false
     }
     this.remember({ name })
-    if (this.state.room) this.send({ type: 'rename', name })
+    // A waiting friend can still edit the local profile. The next lobby
+    // state synchronizes it without changing the match roster.
+    if (this.state.room?.phase === 'lobby') this.send({ type: 'rename', name })
     return true
   }
 
@@ -499,7 +502,7 @@ export class Lobby {
   /** Show the edit at once. An error restores what the server last confirmed. A field that was drawn for other rules comes too late:
    *  leaving the page can make it settle on what was typed. */
   readonly configure = (scope: Edit['scope'], id: string, value: Value, drawn?: Room) => {
-    if (!this.confirmed || drawn && !sameRules(drawn, this.confirmed)) return
+    if (this.confirmed?.phase !== 'lobby' || drawn && !sameRules(drawn, this.confirmed)) return
     this.edits.set(scope + ' ' + id, { scope, id, value, until: performance.now() + editWindow })
     this.set({ room: this.edited(this.confirmed) })
     this.send({ type: 'setting', scope, id, value })
@@ -552,7 +555,7 @@ export class Lobby {
   }
   private retune() {
     const { room } = this.state
-    if (room) this.frame?.setLocalSettings(this.localSettings(room.gameId))
+    if (room?.gameId) this.frame?.setLocalSettings(this.localSettings(room.gameId))
   }
 
   private playerSettings(gameId: string): Settings {
@@ -562,7 +565,7 @@ export class Lobby {
   /** What a game gets on this device, whoever decided it. */
   readonly localSettings = (gameId: string): Settings => valuesOf(findHeld(this.state.catalog.games, gameId, this.state.profile))
 
-  /** Without a game the host starts with its first one. */
+  /** Without a game the party gathers first and chooses together. */
   readonly create = (gameId?: string, mapId?: string) => {
     const name = this.state.profile.name.trim()
     this.entry = undefined
@@ -755,7 +758,8 @@ export class Lobby {
     this.set({ selfId })
     this.set({
       room: this.edited(room), guide: this.turnGuide(before, room), link: 'online', invited: '', waiting: false, pasted: '', guest: guest && { ...guest, used: true }, inviteUrl: this.inviteUrl(room.code),
-      problem: before?.phase === 'loading' && !playing && this.failure && this.failure !== 'graphics' && before.mapId === room.mapId && before.gameId === room.gameId ? this.whyUnable(before.gameId, this.failure)
+      problem: before?.phase === 'loading' && before.seats.includes(selfId) && before.gameId && !playing && this.failure &&
+        this.failure !== 'graphics' && before.mapId === room.mapId && before.gameId === room.gameId ? this.whyUnable(before.gameId, this.failure)
         : entered || before.phase !== room.phase ? '' : this.state.problem,
       ...(entered || (playing && before.phase === 'lobby') ? { page: 'party' as const } : {})
     })
@@ -793,6 +797,7 @@ export class Lobby {
     const self = this.self()
     const name = this.state.profile.name.trim()
     if (self && self.name !== name && validName(name)) this.send({ type: 'rename', name })
+    if (!room.gameId) return
     for (const [id, value] of Object.entries(this.playerSettings(room.gameId))) {
       if (self?.settings[id] !== value) this.configure('player', id, value)
     }
@@ -800,11 +805,11 @@ export class Lobby {
 
   /** Open, start or close the game to match the room. */
   private follow(room: Room, selfId: string) {
-    const match = room.phase === 'lobby' ? null : room.match
+    const match = room.phase === 'lobby' || !room.seats.includes(selfId) ? null : room.match
     if (this.frame && this.frame.matchId !== match?.id) this.closeGame()
     // The host who launched wants to play. A launch that was refused or never arrived says nothing.
     if (match?.hostId === selfId && this.launching !== 'no' && this.state.paused) this.allow()
-    if (match || this.launching === 'unsettled') this.launching = 'no'
+    if (room.match || this.launching === 'unsettled') this.launching = 'no'
     const held = !!match && !this.frame && !!this.state.paused
     if (held !== this.state.held) this.set({ held })
     if (match && !this.frame && !held) {

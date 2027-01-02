@@ -53,7 +53,6 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
     if (seat.previous) pending.delete(seat.previous)
     delete seat.previous
   }
-  const capacity = partyLimit(catalog)
   let nextRoute = 0
   let closed = false
   const sockets = new WebSocketServer({
@@ -182,15 +181,16 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
       const id = randomUUID()
       let party: Party
       if (command.type === 'create') {
-        const selected = choice(catalog, command.gameId, command.mapId)
-        if (!selected) return error('That game or map is unavailable.')
+        const empty = command.gameId === undefined && command.mapId === undefined
+        const selected = empty ? undefined : choice(catalog, command.gameId, command.mapId)
+        if (!empty && !selected) return error('That game or map is unavailable.')
         party = new Party(invitation(rooms), id, catalog, selected, host)
         rooms.set(party.room.code, party)
       } else {
         const target = rooms.get(command.code)
         if (!target) return error('Room not found. Check the invitation code.', 'room-not-found')
         if (target.room.phase !== 'lobby') return error('Wait for the party to return to the lobby.', 'in-progress')
-        if (target.room.players.length >= capacity) return error('This room is full.', 'room-full')
+        if (target.room.players.length >= partyLimit) return error('This room is full.', 'room-full')
         party = target
       }
       const member: Member = {
@@ -228,7 +228,7 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
         const { member } = seat
         if (seat.party !== party || member.id !== playerId || !member.peer || member.beforeLeave ||
             !sameMarker(seat.marker, localKey)) continue
-        return publish(party, member, capacity, ended, connect)
+        return publish(party, member, partyLimit, ended, connect)
       }
     }
   }

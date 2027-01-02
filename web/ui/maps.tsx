@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Catalog, Selection } from '../../sdk/index'
-import type { Room } from '../../shared/protocol'
+import type { SelectedRoom } from '../../shared/protocol'
 import { fallback, findGame, findMap, megabytes, players, tooSmall, wished } from '../rules'
 import { Button, Facts } from './controls'
 
@@ -10,7 +10,7 @@ type Choice = Pick<Selection, 'gameId' | 'mapId'>
 const reveal = (radio: Element) => radio.parentElement!.scrollIntoView({ block: 'nearest' })
 
 export function MapPicker({ catalog, included, current, party, online, onPick, onClose }:
-  { catalog: Catalog; included: boolean; current: Room; party: number; online: boolean; onPick: (gameId: string, mapId: string) => void; onClose: () => void }) {
+  { catalog: Catalog; included: boolean; current: SelectedRoom; party: number; online: boolean; onPick: (gameId: string, mapId: string) => void; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [choice, setChoice] = useState<Choice>({ gameId: current.gameId, mapId: current.mapId })
   useLayoutEffect(() => {

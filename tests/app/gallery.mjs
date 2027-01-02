@@ -119,7 +119,7 @@ function measure() {
   const cards = [...scope.querySelectorAll('.tile')].map(card => [card.offsetTop, [...card.querySelectorAll('h3, p, .star')].map(line => Math.round(line.getBoundingClientRect().top))])
   if (cards.some(([top, lines]) => cards.some(([other, others]) => top === other && String(lines) !== String(others)))) lost.push('the cards level')
   // The tabs look alike and stand in one line. Only Settings may keep its distance.
-  const tabs = [...scope.querySelectorAll('.rail button')].map(tab => [tab, ...[tab, tab.querySelector('.icon'), tab.querySelector('span')].map(part => part.getBoundingClientRect())])
+  const tabs = [...scope.querySelectorAll('.rail button:not(.crew)')].map(tab => [tab, ...[tab, tab.querySelector('.icon'), tab.querySelector('span')].map(part => part.getBoundingClientRect())])
   const across = tabs.length > 1 && tabs[0][1].top === tabs[1][1].top
   if (tabs.some(([, box, icon, text]) => Math.abs(box.height - tabs[0][1].height) > 0.5 || Math.abs(icon.top - box.top - tabs[0][2].top + tabs[0][1].top) > 0.5 ||
     Math.abs(text.top - icon.bottom - tabs[0][3].top + tabs[0][2].bottom) > 0.5) ||

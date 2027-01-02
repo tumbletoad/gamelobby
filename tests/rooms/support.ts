@@ -156,7 +156,7 @@ export async function lobby(t: TestContext, count = 2, source?: AuthoritySource,
   const serviceInfo = await service(t, source, attach)
   const { connect } = serviceInfo
   const leader = await connect()
-  leader.send({ type: 'create', name: '  Host  ' })
+  leader.send({ type: 'create', gameId: 'example', name: '  Host  ' })
   const clients = [leader]
   const room = await state(clients, 'lobby')
   assert.equal(room.hostId, leader.id)

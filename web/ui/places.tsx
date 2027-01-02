@@ -1,0 +1,122 @@
+import { useLayoutEffect, useRef } from 'preact/hooks'
+import type { Game, Player, Team } from '../../sdk/index'
+import { seatedPlayers, type SelectedRoom } from '../../shared/protocol'
+import type { Lobby } from '../lobby'
+import { company, teamsAreDrawn, type GameMap } from '../rules'
+import { Button } from './controls'
+import { Avatar, BotMark } from './members'
+
+type Shared = { lobby: Lobby; room: SelectedRoom; map: GameMap; selfId: string; open: boolean }
+
+/** How many rows each team shows. Open places go to the smallest team first and never exceed the map. */
+function rows(seated: number[], open: number): number[] {
+  const counts = [...seated]
+  while (open-- > 0) counts[counts.indexOf(Math.min(...counts))]!++
+  return counts
+}
+
+/** The teams somebody can choose between. With one side, or a draw at launch, there is nothing to choose. */
+const sidesOf = (room: SelectedRoom, map: GameMap) => map.teams.length < 2 || teamsAreDrawn(room, map) ? [] : map.teams
+
+/** The places of the next round. Open is false while nobody can change them. */
+export function Places({ game, ...shared }: Shared & { game: Game }) {
+  const { lobby, room, map, selfId, open } = shared
+  const players = seatedPlayers(room), teams = sidesOf(room, map)
+  const own = players.find(player => player.id === selfId)
+  const out = room.players.filter(player => !room.seats.includes(player.id))
+  const { sides } = company(room, game, map)
+  const free = map.maxPlayers - players.length
+  // Open places keep their rows, so a friend who joins never moves a control. Large maps show eight, and one more for every team.
+  const length = Math.min(map.maxPlayers, Math.max(8, players.length + Math.max(1, teams.length)))
+  const box = useRef<HTMLDivElement>(null)
+  useFocusFollows(box, selfId)
+
+  /** Somebody with a place only switches, so a switch that comes late never takes a place they just gave up. */
+  const join = (team?: Team) => team && own ? lobby.send({ type: 'team', team: team.id }) : lobby.send({ type: 'seat', seated: true, ...team && { team: team.id } })
+  /** The rows of one side. Without teams everyone is on the same one. */
+  const list = (seated: Player[], length: number, bots: number, team?: Team) => {
+    const joins = open && (own ? !!team && own.team !== team.id : free > 0)
+    const label = team ? `Join ${team.name}` : 'Take a place'
+    return (
+      <ul>
+        {seated.map(player => <Place key={player.id} {...shared} player={player} />)}
+        {Array.from({ length: length - seated.length }, (_, index) => {
+          const bot = index < bots
+          const words = <>{bot ? <BotMark /> : <span class="avatar open" aria-hidden="true" />}<span>{bot ? 'Bot' : 'Open'}</span></>
+          // Every open place takes a click. One of them is enough for the keyboard and a screen reader.
+          return joins ? (
+            <li key={index} class={bot ? 'open bot' : 'open'} aria-hidden={index > 0}>
+              <button type="button" aria-label={label} tabIndex={index ? -1 : undefined} onClick={() => join(team)}>{words}<em>{team ? 'Join' : label}</em></button>
+            </li>
+          ) : <li key={index} class={bot ? 'open bot' : 'open'} aria-hidden="true">{words}</li>
+        })}
+        {bots > length - seated.length && <li class="open bot" aria-hidden="true"><BotMark /><span>{bots - length + seated.length} more bots</span></li>}
+      </ul>
+    )
+  }
+  const sizes = teams.map(team => players.filter(player => player.team === team.id))
+  const lengths = rows(sizes.map(side => side.length), length - players.length)
+  return (
+    <div ref={box}>
+      <div class="sides">
+        {teams.length ? teams.map((team, index) => (
+          <div key={team.id}>
+            <h3>
+              <i class="swatch" style={{ background: team.color }} /><span>{team.name}</span>
+              {/* A full map has no open place to press, and its players can still change sides. */}
+              {open && own && own.team !== team.id && lengths[index] === sizes[index]!.length &&
+                <button type="button" class="reset" aria-label={`Join ${team.name}`} onClick={() => join(team)}>Join</button>}
+            </h3>
+            {list(sizes[index]!, lengths[index]!, Math.max(0, sides[index]! - sizes[index]!.length), team)}
+          </div>
+        )) : list(players, length, Math.max(0, sides.reduce((sum, size) => sum + size, 0) - players.length))}
+      </div>
+      {out.length > 0 && (
+        <div class="apart">
+          <h3>Not in this round</h3>
+          <ul>{out.map(player => <Place key={player.id} {...shared} player={player} out />)}</ul>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** A player who changes places takes the control somebody was on along. The keyboard goes with them. */
+function useFocusFollows(box: { current: HTMLDivElement | null }, selfId: string) {
+  const from = box.current?.contains(document.activeElement) ? document.activeElement : null
+  const id = from && (from.closest<HTMLElement>('[data-player]')?.dataset.player ?? selfId)
+  useLayoutEffect(() => {
+    if (!id || document.activeElement !== document.body) return
+    const row = box.current?.querySelector(`[data-player="${CSS.escape(id)}"]`)
+    const control = row?.querySelector<HTMLElement>('button:not(:disabled), select')
+    control?.focus({ preventScroll: true })
+    // A hand on the mouse keeps the page where it is.
+    if (control?.matches(':focus-visible')) control.scrollIntoView({ block: 'nearest' })
+  })
+}
+
+function Place({ player, out, lobby, room, map, selfId, open }: Shared & { player: Player; out?: boolean }) {
+  const self = player.id === selfId, teams = sidesOf(room, map)
+  const full = out && room.seats.length >= map.maxPlayers
+  function move(to: string) {
+    const playerId = player.id, team = to.startsWith('team:') ? to.slice(5) : undefined
+    lobby.send(team && !out ? { type: 'team', team, playerId } : { type: 'seat', seated: to !== '', playerId, ...team && { team } })
+  }
+  return (
+    <li class={self ? 'self' : ''} data-player={player.id}>
+      <Avatar id={player.id} name={player.name} />
+      <span class="name" title={player.name}>{player.name}</span>{self && <span class="tags">you</span>}
+      {open && self && (out ? <Button kind="quiet" disabled={full} onClick={() => lobby.send({ type: 'seat', seated: true })}>{full ? 'No place left' : 'Join round'}</Button>
+        : <Button kind="quiet" onClick={() => lobby.send({ type: 'seat', seated: false })}>Sit out</Button>)}
+      {open && !self && !full && room.hostId === selfId && (
+        <label class="move" title={`Move ${player.name}`}>
+          <span aria-hidden="true">Move</span>
+          <select aria-label={`Move ${player.name}`} value={out ? '' : player.team && teams.length ? 'team:' + player.team : 'in'} onChange={event => move(event.currentTarget.value)}>
+            {teams.length ? teams.map(({ id, name }) => <option key={id} value={'team:' + id}>{name}</option>) : <option value="in">In this round</option>}
+            <option value="">Not in this round</option>
+          </select>
+        </label>
+      )}
+    </li>
+  )
+}

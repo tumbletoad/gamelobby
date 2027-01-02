@@ -24,7 +24,8 @@ export function verdict({ catalog, selfId }: State, { match, winner, computerPla
   return name ? `${name} wins` : 'Round over'
 }
 
-export function Results({ state, result: { match, scores, teamScores, stats, computerPlayers } }: { state: State; result: Result }) {
+/** The scores of a round. Those who left it while it runs keep theirs. */
+export function Results({ state, result: { match, scores, teamScores, stats, computerPlayers }, gone = [] }: { state: State; result: Result; gone?: string[] }) {
   const game = findGame(state.catalog, match.gameId)
   const map = findMap(state.catalog, match)
   const teams = map?.teams ?? []
@@ -49,7 +50,7 @@ export function Results({ state, result: { match, scores, teamScores, stats, com
   // A changed layout costs a table its meaning in some browsers, so the roles are written out.
   const row = (player: Contender) => (
     <tr role="row" key={player.id} class={player.id === state.selfId ? 'self' : ''}>
-      <th role="rowheader" scope="row" title={player.name}><div><span>{player.name}</span>{player.bot && <small> bot</small>}</div></th>
+      <th role="rowheader" scope="row" title={player.name}><div><span>{player.name}</span>{player.bot && <small> bot</small>}{gone.includes(player.id) && <small> left</small>}</div></th>
       {columns.map(({ id, label, format }) => {
         const value = stats?.[player.id]?.[id]
         return <td role="cell" key={id} data-label={label}>{value === undefined

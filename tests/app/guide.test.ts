@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { Room } from '../../shared/protocol'
+import type { SelectedRoom } from '../../shared/protocol'
 import { mapParts } from '../../web/guide'
 import { findMap } from '../../web/rules'
 import { catalog, moded, states } from './fixtures'
 
 const game = moded.games[0]!, [sluice, heliostat] = game.maps
 /** A party of four on Sluice that plays Team deathmatch. */
-const versus = states['modes-chosen']!.room!
+const versus = states['modes-chosen']!.room as SelectedRoom
 const titles = (...given: Parameters<typeof mapParts>) => mapParts(...given).map(({ name, mode, sections }) => [name, mode, ...sections.map(({ title }) => title)])
 
 test('the guide of a map is about the mode the party plays there', () => {
@@ -18,7 +18,7 @@ test('the guide of a map is about the mode the party plays there', () => {
 })
 
 test('a round keeps the guide of its own mode', () => {
-  const round: Room = { ...versus, phase: 'playing', match: { ...states['modes-loading']!.room!.match!, modeId: 'deathmatch' } }
+  const round: SelectedRoom = { ...versus, phase: 'playing', match: { ...states['modes-loading']!.room!.match!, modeId: 'deathmatch' } }
   assert.deepEqual(titles(game, sluice, round), [['Sluice', 'Free-for-all deathmatch']])
   assert.deepEqual(titles(game, sluice, { ...round, phase: 'lobby' }), [['Sluice', 'Team deathmatch']])
 })

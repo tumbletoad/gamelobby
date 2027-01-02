@@ -21,7 +21,7 @@ const lobby = new Proxy({}, {
     : (...args: unknown[]) => { calls.push([name, ...args]) }
 }) as Lobby
 // A browser in a party can fetch the next game ahead. The desktop app has them all.
-Object.assign(window, { calls, names: Object.keys(states), fetches: !state.desktop && state.page === 'party' && state.room?.phase === 'lobby' })
+Object.assign(window, { calls, names: Object.keys(states), fetches: !state.desktop && state.page === 'party' && state.room?.phase === 'lobby' && !!state.room.gameId })
 const page = query.get('state')?.startsWith('guide-page')
 render(page ? h(GuidePage, { lobby, state, guide: state.guide! }) : h(App, { lobby, state }), document.getElementById('app')!)
 if (page) document.documentElement.dataset.theme = state.profile.theme

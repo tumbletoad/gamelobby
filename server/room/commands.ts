@@ -39,7 +39,11 @@ export function parseCommand(text: string): Control | null {
         scalar(value.value) ? { type, scope, id, value: value.value, expected } : null
     case 'rename': return typeof name === 'string' ? { type, name } : null
     case 'remove': return typeof playerId === 'string' ? { type, playerId } : null
-    case 'team': return typeof team === 'string' ? { type, team, expected } : null
+    case 'team': return typeof team === 'string' && (playerId === undefined || typeof playerId === 'string') ? { type, team, playerId, expected } : null
+    case 'seat':
+      if (typeof value.seated !== 'boolean' || playerId !== undefined && typeof playerId !== 'string' ||
+          team !== undefined && (!value.seated || typeof team !== 'string')) return null
+      return { type, seated: value.seated, playerId, team, expected }
     case 'launch': return { type, expected }
     case 'leave':
     case 'return':

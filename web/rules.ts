@@ -1,5 +1,5 @@
 import { accepts, preferredMode, resolveMode, type Catalog, type ComputerPlayer, type Game, type InputMethod, type Player, type Selection, type Setting, type Stat } from '../sdk/index'
-import type { LoadingReport, Room } from '../shared/protocol'
+import { seatedPlayers, type LoadingReport, type Room } from '../shared/protocol'
 import type { LoadFailure } from './frame'
 
 export { launchBlocker } from '../shared/protocol'
@@ -98,7 +98,15 @@ export function openingMap({ maps }: Game, party: number, current?: string): Gam
   return roomy.find(map => map.id === current) ?? roomy.find(map => map.minPlayers <= party) ?? roomy[0] ?? maps[0]
 }
 
-export const tooSmall = 'Too small for your party'
+export const tooSmall = 'Some friends will sit out'
+
+/** Why no game here is for a party of this size, and what helps. */
+export function unfit(games: Game[], size: number): string {
+  const maps = games.flatMap(({ maps }) => maps)
+  if (maps.every(({ maxPlayers }) => maxPlayers < size)) return `No game here holds all ${size} of you. Pick any, and some friends sit out.`
+  const more = Math.min(...maps.map(({ minPlayers }) => minPlayers).filter(min => min > size)) - size
+  return `No game here is for ${size === 1 ? 'one player' : `exactly ${size}`}. Invite ${more === 1 ? 'one more friend' : `${more} more friends`}.`
+}
 
 /** Every party size a game has a map for, such as "2 or 4 players". */
 export function partySizes(maps: Pick<GameMap, 'minPlayers' | 'maxPlayers'>[]): string {
@@ -164,23 +172,24 @@ function filled(sizes: number[], { rule, minimum }: ReturnType<typeof filling>, 
 }
 const sum = (sizes: number[]) => sizes.reduce((total, size) => total + size, 0)
 const level = (count: number, teams: number) => Array.from({ length: teams }, (_, index) => Math.floor((count + index) / teams))
-const teamSizes = (room: Room, map: GameMap) => teamsAreDrawn(room, map) ? level(room.players.length, map.teams.length)
-  : map.teams.map(team => room.players.filter(player => player.team === team.id).length)
+const teamSizes = (room: Room, map: GameMap, players: Player[]) => teamsAreDrawn(room, map) ? level(players.length, map.teams.length)
+  : map.teams.map(team => players.filter(player => player.team === team.id).length)
 
-/** What the host can expect on launching. Bots are named only when the game says how many join. */
-export function company(room: Room, game: Game, map: GameMap): { bots: number; alone: boolean } {
-  const { players } = room, fill = filling(room, game, map)
-  const bots = sum(filled(map.teams.length ? teamSizes(room, map) : [players.length], fill, map.maxPlayers)) - players.length
-  return { bots, alone: !!fill.rule && !bots && players.length === 1 }
+/** What the host can expect on launching, with the size of every side. Bots are named only when the game says how many join. */
+export function company(room: Room, game: Game, map: GameMap): { bots: number; alone: boolean; sides: number[] } {
+  const count = room.seats.length, fill = filling(room, game, map)
+  const sides = filled(map.teams.length ? teamSizes(room, map, seatedPlayers(room)) : [count], fill, map.maxPlayers)
+  const bots = sum(sides) - count
+  return { bots, alone: !!fill.rule && !bots && count === 1, sides }
 }
 
 /** A caution when a map that asks for equal teams would start without them, and one way to fix it. It never stops a launch.
  *  Players who move come first. Only the host can change the rule that fills the teams. */
 export function unevenTeams(room: Room, game: Game, map: GameMap, selfId: string): string {
-  const { players, hostId } = room
+  const { hostId } = room, players = seatedPlayers(room)
   const { teams, teamBalance, maxPlayers } = map
   if (teamBalance?.target !== 'equal' || teams.length < 2) return ''
-  const sizes = teamSizes(room, map), fill = filling(room, game, map)
+  const sizes = teamSizes(room, map, players), fill = filling(room, game, map)
   const { rule, minimum } = fill
   // Without company it is practice, not a match with uneven teams.
   if (!minimum && players.length < 2) return ''

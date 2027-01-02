@@ -46,7 +46,9 @@ export async function visit(browser, url, name, { driver, lag, captures, viewpor
       state = msg.room
       if (!state.match) probe = undefined
       if (state.match && matches.at(-1)?.id !== state.match.id) {
-        probe = driver?.createMotionProbe(state.match, msg.selfId)
+        // A friend sitting out sees the round in the lobby but has no player to track.
+        probe = state.match.players.some(player => player.id === msg.selfId)
+          ? driver?.createMotionProbe(state.match, msg.selfId) : undefined
         matches.push({ id: state.match.id, header: matchHeader(state.match.id),
           loading: performance.now(), inputs: 0, snapshots: 0, buttons: 0, moved: false })
       }

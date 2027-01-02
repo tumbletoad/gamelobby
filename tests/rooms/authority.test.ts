@@ -76,7 +76,7 @@ test('a full party can retry a refused start when another round frees its slot',
   const occupied = []
   for (let i = 0; i < limit; i++) {
     const solo = await connect()
-    solo.send({ type: 'create', name: 'Solo' })
+    solo.send({ type: 'create', gameId: 'example', name: 'Solo' })
     await solo.state('lobby')
     await play([solo])
     occupied.push(solo)
@@ -221,7 +221,7 @@ test('bad game output cannot publish a false result or break another room', asyn
   const warn = t.mock.method(console, 'warn', () => {})
   const { connect, clients, games } = await lobby(t)
   const other = await connect()
-  other.send({ type: 'create', name: 'Second' })
+  other.send({ type: 'create', gameId: 'example', name: 'Second' })
   await other.state()
   for (const invalid of [
     () => games.at(-1)!.output.finish({ unknown: 9 }),

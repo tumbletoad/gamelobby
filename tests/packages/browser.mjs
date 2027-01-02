@@ -441,7 +441,7 @@ async function localParty() {
     assert.equal(new Set(players.map(player => player.context())).size, 4)
     for (const player of players) {
       await player.getByRole('heading', { name: 'Double', level: 2, exact: true }).waitFor()
-      await player.locator('.board .name', { hasText: 'Player 4' }).waitFor()
+      await player.locator('.members .name', { hasText: 'Player 4' }).waitFor()
     }
     assert.deepEqual(visited, [], 'An automatic party waits for the host to launch')
     await button('Launch').click()
@@ -534,7 +534,7 @@ async function exercise(url, secure) {
   await corrupt({ digest: legacy, bytes: 42 })
   await page.reload()
   assert.equal(await (await nameField(page)).inputValue(), 'Piper')
-  await createParty(page)
+  await createParty(page, 'Signal')
   await play('signal', 'relay', 'Launch')
   assert.deepEqual(visited.splice(0), [fileURL(relay.map[0].digest)], 'Recover the bad file after reload')
   verifyingFailure = false

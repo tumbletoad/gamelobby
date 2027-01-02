@@ -69,7 +69,7 @@ test('the bundled utility keeps timer setup independent of internet publication'
         t.after(() => socket.terminate())
         const client = new Client(socket)
         await once(socket, 'open', { signal })
-        client.send({ type: 'create', name: 'Owner' })
+        client.send({ type: 'create', gameId: 'example', name: 'Owner' })
         const { code } = await client.state('lobby')
         return { client, code }
       }

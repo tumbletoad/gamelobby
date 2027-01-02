@@ -1,7 +1,7 @@
 import { timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import { WebSocket } from 'ws'
-import { tokenPattern } from '../../shared/protocol'
+import { guestLimit, tokenPattern } from '../../shared/protocol'
 import type { Member, Party } from './party'
 
 export interface GuestSlot {
@@ -64,7 +64,7 @@ export function publish(party: Party, owner: Member, capacity: number, ended: ()
   }
 
   function offer(revoked: () => void) {
-    if (!eligible() || party.room.players.length + unused >= capacity || slots.size >= 32) return
+    if (!eligible() || party.room.players.length + unused >= capacity || slots.size >= guestLimit) return
     let guest: Member | undefined
     let pending: WebSocket | undefined
     const slot: GuestSlot = {

@@ -21,8 +21,10 @@ export async function openGame(page: Page, name = '') {
   if (await title.getAttribute('aria-expanded') !== 'true') await title.click()
   return game
 }
-/** Without a name the party starts with the first game, however many there are. */
+/** Without a name the party forms first and then takes the first game it is offered. */
 export async function createParty(page: Page, name?: string) {
-  if (!name) await page.locator('.rail .party').click()
-  await pressed(name ? await openGame(page, name) : page.locator('.start'), 'Create party').click()
+  if (name) return pressed(await openGame(page, name), 'Create party').click()
+  await page.locator('.rail .party').click()
+  await pressed(page.locator('.start'), 'Create party').click()
+  await page.locator('.ideas li button').first().click()
 }

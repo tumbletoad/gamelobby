@@ -1,8 +1,9 @@
-import type { ComponentChildren } from 'preact'
+import { Fragment, type ComponentChildren } from 'preact'
 import { useLayoutEffect } from 'preact/hooks'
 import type { Lobby, Page, State } from '../lobby'
 import { Button, Notice } from './controls'
 import { Icon, type IconName } from './icons'
+import { Crew } from './members'
 
 /** Seats around one table, the last one yours. The same drawing as desktop/icon/icon.svg. */
 export function Mark() {
@@ -32,11 +33,14 @@ export function Shell({ lobby, state, children }: { lobby: Lobby; state: State; 
       <header class="titlebar"><Mark /><span>GameLobby</span></header>
       <nav class="rail" aria-label="Main">
         {pages.map(item => (!state.guest || room || item.page !== 'games') && (
-          <button key={item.page} type="button" class={item.page} aria-current={page === item.page ? 'page' : undefined}
+          <Fragment key={item.page}>
+          {item.page === 'settings' && room && <Crew lobby={lobby} room={room} />}
+          <button type="button" class={item.page} aria-current={page === item.page ? 'page' : undefined}
             onClick={() => lobby.show(item.page)}>
             <Icon name={item.icon} /><span>{item.label}</span>
             {item.page === 'party' && room && <b aria-label={`${room.players.length} in party`}>{room.players.length}</b>}
           </button>
+          </Fragment>
         ))}
       </nav>
       <main class="content">

@@ -16,7 +16,7 @@ async function fixture(t: TestContext) {
   const { connect, rooms, host } = await service(t)
   const desktop = () => connect('http://' + host, catalog.revision, host, localKey)
   const owner = await desktop()
-  owner.send({ type: 'create', name: 'Owner' })
+  owner.send({ type: 'create', gameId: 'example', name: 'Owner' })
   const { code } = await owner.state('lobby')
   const share = (ended = noop) => rooms.publish(code, owner.id, localKey, ended)
   return { connect, rooms, host, desktop, owner, code, share, localKey }

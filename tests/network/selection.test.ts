@@ -57,6 +57,11 @@ test('a late edit or launch cannot silently target another map, mode or team pol
     assert.equal(changed.teamPolicy, 'shuffle')
     assert.equal(changed.phase, 'lobby')
     assert.equal(errors.length, 6)
+
+    host.send({ type: 'seat', seated: false })
+    host.send({ type: 'seat', seated: true })
+    assert.deepEqual((await confirmed('Sixth')).seats, changed.seats)
+    assert.equal(errors.length, 6)
   } finally {
     // This client is outside service.connect. Close it before the service waits for its server.
     host.close()

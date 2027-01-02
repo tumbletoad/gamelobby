@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import {
-  accepts, defaults, hasMode, preferredMode, resolveMode, type Catalog, type Game, type MapDefinition, type Team
+  accepts, defaults, hasMode, preferredMode, resolveMode, type Catalog, type Game, type MapDefinition
 } from '../../sdk/catalog'
 import {
   advancesLoading, inputLimit, launchBlocker, loadingIdleMs, loadingLimitMs, loadingReport, matchHeader, packet,
-  readPacket, reconnectWindow, scoreRoster, selectionKey, validName, validResult, validRoundInfo, validScores, type Control,
+  readPacket, reconnectWindow, scoreRoster, seatedPlayers, selectionKey, validName, validResult, validRoundInfo, validScores, type Control,
   type ErrorEvent, type LiveNotice, type LoadingNotice, type LoadingReport, type Notice, type Room, type Scores, type Settings
 } from '../../shared/protocol'
 import { stateEncoder } from './state'
@@ -25,6 +25,8 @@ export interface Member {
   id: string
   /** Position in the map's team list. Survives individual rounds and transport changes. */
   side?: number
+  /** Choosing to sit out lasts until a new seat is taken. Capacity overflow does not. */
+  sittingOut?: boolean
   peer?: Peer
   expiry?: NodeJS.Timeout
   beforeLeave?(): void
@@ -65,11 +67,11 @@ export class Party {
   private nextUpdate = 0
 
   constructor(code: string, hostId: string, private readonly catalog: Catalog,
-              private selected: Choice, private readonly host: Host) {
-    const { game, map } = selected
+              private selected: Choice | undefined, private readonly host: Host) {
     this.room = {
-      code, hostId, players: [], disconnected: [], ping: {}, phase: 'lobby',
-      gameId: game.id, mapId: map.id, gameSettings: defaults(game.settings), mapSettings: defaults(map.settings),
+      code, hostId, players: [], seats: [], disconnected: [], ping: {}, phase: 'lobby',
+      ...(selected && { gameId: selected.game.id, mapId: selected.map.id }),
+      gameSettings: defaults(selected?.game.settings ?? []), mapSettings: defaults(selected?.map.settings ?? []),
       match: null, ready: [], scores: {}, teamScores: {}, startedAt: null, result: null, note: ''
     }
   }
@@ -131,7 +133,7 @@ export class Party {
       type: 'live', base: this.base,
       ping: players.map(p => ping[p.id]),
       scores: column(scores, scoreRoster(match, this.room)),
-      teamScores: column(teamScores, this.selected.map.teams)
+      teamScores: column(teamScores, this.selected!.map.teams)
     }
     for (const { peer } of this.members.values()) peer?.write(message)
   }
@@ -152,22 +154,32 @@ export class Party {
   }
 
   add(member: Member, name: string, saved?: Settings) {
-    const { game, map } = this.selected
-    const { players } = this.room
-    const settings = defaults(game.playerSettings)
-    for (const field of game.playerSettings) {
+    const fields = this.selected?.game.playerSettings ?? []
+    const { players, seats } = this.room
+    const settings = defaults(fields)
+    for (const field of fields) {
       if (saved && Object.hasOwn(saved, field.id) && accepts(field, saved[field.id])) settings[field.id] = saved[field.id]
     }
-    member.side = map.teams.length > 1 ? smallestSide(map.teams, players) : undefined
-    const team = map.teams[member.side ?? 0]?.id ?? null
+    let team = null
+    if (this.selected && seats.length < this.selected.map.maxPlayers) {
+      const { teams } = this.selected.map
+      member.side = teams.length > 1 ? smallestSide(teams, players) : undefined
+      team = teams[member.side ?? 0]?.id ?? null
+      seats.push(member.id)
+    }
     players.push({ id: member.id, name, team, settings })
     this.room.ping[member.id] = null
     this.members.set(member.id, member)
     this.publishChanges(member)
   }
 
-  private arrange(teams: Team[]) {
-    const { players, teamPolicy } = this.room
+  private arrange(map: MapDefinition) {
+    const { teamPolicy, seats } = this.room
+    const { teams } = map
+    const waiting = this.room.players.filter(p => !seats.includes(p.id) && !this.members.get(p.id)!.sittingOut)
+    this.room.seats = seats.concat(waiting.map(p => p.id)).slice(0, map.maxPlayers)
+    for (const p of this.room.players) p.team = null
+    const players = seatedPlayers(this.room)
     // Neither individual play nor a single co-op side gives anyone a choice of teammates.
     if (teams.length < 2) {
       for (const p of players) p.team = teams[0]?.id ?? null
@@ -208,7 +220,7 @@ export class Party {
     member.peer = undefined
     this.room.ping[id] = null
     this.room.disconnected.push(id)
-    this.dispatch?.({ type: 'disconnect', id })
+    if (this.room.seats.includes(id)) this.dispatch?.({ type: 'disconnect', id })
     member.expiry = setTimeout(() => this.remove(member), reconnectWindow)
     this.publishChanges()
   }
@@ -219,12 +231,12 @@ export class Party {
     if (member.peer) {
       // The old socket can still look open after a route change.
       member.peer.close(4002)
-      this.dispatch?.({ type: 'disconnect', id })
+      if (this.room.seats.includes(id)) this.dispatch?.({ type: 'disconnect', id })
     }
     member.peer = peer
     this.room.ping[id] = null
     this.room.disconnected = this.room.disconnected.filter(p => p !== id)
-    this.dispatch?.({ type: 'reconnect', id })
+    if (this.room.seats.includes(id)) this.dispatch?.({ type: 'reconnect', id })
     if (this.room.phase === 'loading') {
       this.tryStart()
       if (!this.room.match) return this.broadcast()
@@ -241,6 +253,8 @@ export class Party {
     member.peer = undefined
     const room = this.room
     const phase = room.phase
+    const seated = room.seats.includes(id)
+    room.seats = room.seats.filter(p => p !== id)
     room.players = room.players.filter(p => p.id !== id)
     room.disconnected = room.disconnected.filter(p => p !== id)
     room.ready = room.ready.filter(p => p !== id)
@@ -248,13 +262,16 @@ export class Party {
     member.forget()
     if (!room.players.length) return this.dispose()
     if (room.hostId === id) {
-      room.hostId = room.players.find(p => this.members.get(p.id)?.peer)?.id ?? room.players[0].id
-      if (room.phase === 'playing') this.dispatch?.({ type: 'handoff' })
+      // When a non-playing organizer leaves, keep the captain everyone is already loading.
+      room.hostId = phase === 'loading' && !seated ? room.match!.hostId
+        : room.players.find(p => this.members.get(p.id)?.peer)?.id ?? room.players[0].id
+      // The worker can already have the organizer's timer while it starts.
+      this.dispatch?.({ type: 'handoff' })
     }
-    if (room.phase === 'loading') {
+    if (seated && room.phase === 'loading') {
       this.reset('A player left during loading. Start again when everyone is here.')
-    } else if (room.phase === 'playing') {
-      if (room.players.length < this.selected.map.minPlayers) this.reset('Too few players remain to continue.')
+    } else if (seated && room.phase === 'playing') {
+      if (room.seats.length < this.selected!.map.minPlayers) this.reset('Too few players remain to continue.')
       else if (peer) this.dispatch?.({ type: 'disconnect', id })
     }
     if (phase !== room.phase) return this.broadcast()
@@ -291,14 +308,18 @@ export class Party {
 
   private launch() {
     this.reset('')
-    const { players, hostId, gameId, mapId, modeId, gameSettings, mapSettings, teamPolicy } = this.room
-    const { teams } = this.selected.map
+    const { modeId, gameSettings, mapSettings, teamPolicy } = this.room
+    const players = seatedPlayers(this.room)
+    const { game, map } = this.selected!
+    const { teams } = map
+    // The party leader can organise a match without playing. Games always receive a participating captain.
+    const hostId = this.room.seats.includes(this.room.hostId) ? this.room.hostId : players[0].id
     if (teamPolicy === 'shuffle' && teams.length > 1) {
       drawTeams(players, teams)
       for (const p of players) this.members.get(p.id)!.side = teams.findIndex(t => t.id === p.team)
     }
     this.room.match = structuredClone({
-      id: randomUUID(), hostId, players, gameId, mapId, ...(modeId && { modeId }), gameSettings, mapSettings
+      id: randomUUID(), hostId, players, gameId: game.id, mapId: map.id, ...(modeId && { modeId }), gameSettings, mapSettings
     })
     this.room.phase = 'loading'
     this.loadingTimer = setTimeout(this.timedOut, loadingIdleMs)
@@ -339,18 +360,18 @@ export class Party {
   }
 
   private tryStart() {
-    const { match, ready, players, disconnected } = this.room
-    if (!match || ready.length !== players.length || disconnected.length || this.dispatch) return
+    const { match, ready, seats, disconnected } = this.room
+    if (!match || ready.length !== seats.length || disconnected.some(id => seats.includes(id)) || this.dispatch) return
     this.dispatch = this.host.open(match, report => {
       if (this.room.match?.id === match.id) this.report(report)
-    })
+    }, this.room.hostId)
     if (!this.dispatch) this.reset('The host is running too many games. Try again after a round ends.')
   }
 
   private report(event: Report) {
     const room = this.room
     const match = room.match!
-    const { map, game } = this.selected
+    const { map, game } = this.selected!
     switch (event.type) {
       case 'online':
         if (!validRoundInfo(event, match, map)) {
@@ -365,13 +386,14 @@ export class Party {
         room.startedAt = Date.now()
         this.header = matchHeader(match.id)
         this.dispatch!({ type: 'start' })
-        for (const id of room.disconnected) this.dispatch!({ type: 'disconnect', id })
+        for (const id of room.disconnected) if (room.seats.includes(id)) this.dispatch!({ type: 'disconnect', id })
         break
       case 'data': {
         if (!this.header) return
         const bytes = packet(this.header, event.payload)
-        if (event.playerId !== undefined) this.members.get(event.playerId)?.peer?.write(bytes)
-        else for (const { peer } of this.members.values()) peer?.write(bytes)
+        if (event.playerId !== undefined) {
+          if (room.seats.includes(event.playerId)) this.members.get(event.playerId)?.peer?.write(bytes)
+        } else for (const id of room.seats) this.members.get(id)?.peer?.write(bytes)
         return
       }
       case 'update':
@@ -408,7 +430,7 @@ export class Party {
   }
 
   input(id: string, bytes: Uint8Array, rttMs: number) {
-    if (!this.header) return
+    if (!this.header || !this.room.seats.includes(id)) return
     const payload = readPacket(this.header, bytes, inputLimit)
     if (payload) this.dispatch?.({ type: 'input', id, payload, rttMs })
   }
@@ -418,9 +440,8 @@ export class Party {
     const { players, hostId, phase } = room
     const player = players.find(p => p.id === id)
     if (!player) return
-    const { game, map } = this.selected
     if ('matchId' in command) {
-      if (phase !== 'loading' || command.matchId !== room.match?.id) return
+      if (phase !== 'loading' || command.matchId !== room.match?.id || !room.seats.includes(id)) return
       if (command.type === 'progress' || command.type === 'preparing') {
         this.progress(id, loadingReport(command))
         return
@@ -441,7 +462,8 @@ export class Party {
       this.broadcast()
       return
     }
-    const personal = command.type === 'rename' || command.type === 'team' ||
+    const personal = command.type === 'rename' ||
+      (command.type === 'team' || command.type === 'seat') && (command.playerId ?? id) === id ||
       command.type === 'setting' && command.scope === 'player'
     if (!personal && id !== hostId) return error('Only the host can do that.')
     if (command.type !== 'return' && phase !== 'lobby') return error('Return to the lobby first.', 'in-progress')
@@ -452,6 +474,7 @@ export class Party {
       case 'mode':
       case 'select': {
         const { gameId, mapId } = command.type === 'select' ? command : room
+        if (!gameId || !mapId) return error('Choose a game and map first.')
         const preference = command.type === 'mode' ? command.modeId ?? undefined : room.modePreference
         if (preference === room.modePreference && gameId === room.gameId && mapId === room.mapId) return
         if (preference !== undefined && !hasMode(this.catalog, preference)) return error('That mode is unavailable.')
@@ -461,9 +484,9 @@ export class Party {
         if (preference === undefined) delete room.modePreference
         else room.modePreference = preference
         // A preference can change while this map continues to use its original rules.
-        if (next.game === game && mapId === room.mapId && modeId === room.modeId) break
+        if (next.game === this.selected?.game && mapId === room.mapId && modeId === room.modeId) break
         const rules = resolveMode(next.map, modeId)!
-        if (next.game !== game) {
+        if (next.game !== this.selected?.game) {
           room.gameId = next.game.id
           room.gameSettings = defaults(next.game.settings)
           for (const p of players) p.settings = defaults(next.game.playerSettings)
@@ -472,7 +495,7 @@ export class Party {
         if (modeId === undefined) delete room.modeId
         else room.modeId = modeId
         room.mapSettings = defaults(rules.settings)
-        this.arrange(rules.teams)
+        this.arrange(rules)
         this.selected = { game: next.game, map: rules }
         break
       }
@@ -482,6 +505,8 @@ export class Party {
         else room.teamPolicy = command.policy
         break
       case 'setting': {
+        if (!this.selected) return error('Choose a game and map first.')
+        const { game, map } = this.selected
         const [fields, settings] = command.scope === 'game' ? [game.settings, room.gameSettings] :
           command.scope === 'map' ? [map.settings, room.mapSettings] : [game.playerSettings, player.settings]
         const field = fields.find(f => f.id === command.id)
@@ -499,13 +524,52 @@ export class Party {
         this.publishChanges()
         return
       }
+      case 'seat':
       case 'team': {
-        if (room.teamPolicy === 'shuffle') return error('Teams will be drawn when the match starts.')
-        const side = map.teams.findIndex(t => t.id === command.team)
-        if (side < 0) return error('Choose a team on this map.')
-        if (player.team === command.team) return
-        this.members.get(id)!.side = side
-        player.team = command.team
+        if (!this.selected) return error('Choose a game and map first.')
+        const { map } = this.selected
+        const target = command.playerId !== undefined
+          ? players.find(p => p.id === command.playerId) : player
+        if (!target) return error('Choose a player in this party.')
+        const member = this.members.get(target.id)!
+        const seated = room.seats.includes(target.id)
+        if (command.type === 'seat' && !command.seated) {
+          member.sittingOut = true
+          if (!seated) return
+          room.seats = room.seats.filter(p => p !== target.id)
+          target.team = null
+          this.publishChanges()
+          return
+        }
+        if (!seated && command.type === 'team') return error(target === player ? 'Take a seat first.' : 'That player is sitting out.')
+        if (!seated && room.seats.length >= map.maxPlayers) return error('This map has no open seats.')
+        if (command.team !== undefined) {
+          if (room.teamPolicy === 'shuffle') return error('Teams will be drawn when the match starts.')
+          const side = map.teams.findIndex(t => t.id === command.team)
+          if (side < 0) return error('Choose a team on this map.')
+          if (target.team === command.team) return
+          // A single co-op side is compulsory and says nothing about a
+          // player's preferred group on a competitive map.
+          if (map.teams.length > 1) member.side = side
+          target.team = command.team
+        } else if (seated) return
+        else {
+          const prior = room.teamPolicy === 'keep' ? member.side : undefined
+          const count = map.teams.length
+          let side = prior ?? smallestSide(map.teams, players)
+          if (count > 1 && prior !== undefined && prior >= count) {
+            // Rejoining a merged group must not overwrite its original team.
+            if (this.mergedSides?.count !== count) this.mergedSides = { count, assignments: new Map() }
+            side = this.mergedSides.assignments.get(prior) ?? smallestSide(map.teams, players)
+            this.mergedSides.assignments.set(prior, side)
+          } else if (count > 1) member.side = side
+          else side = 0
+          target.team = map.teams[side]?.id ?? null
+        }
+        if (!seated) {
+          delete member.sittingOut
+          room.seats.push(target.id)
+        }
         this.publishChanges()
         return
       }
@@ -518,10 +582,11 @@ export class Party {
         return
       }
       case 'launch': {
-        const reason = launchBlocker(room, map)
+        if (!this.selected) return error('Choose a game and map first.')
+        const reason = launchBlocker(room, this.selected.map)
         if (reason) return error(reason)
-        for (const { peer } of this.members.values()) {
-          if (peer?.canLoad?.() === false) return error('Turn on “Open to your network” on the hosting computer so friends can load the game.')
+        for (const seat of room.seats) {
+          if (this.members.get(seat)?.peer?.canLoad?.() === false) return error('Turn on “Open to your network” on the hosting computer so friends can load the game.')
         }
         this.launch()
         break
