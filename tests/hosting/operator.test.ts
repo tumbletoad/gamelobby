@@ -97,10 +97,11 @@ async function setup(t: TestContext, access: Access = { accountsOnly: false }, s
     assert(room.proposal)
     return room.proposal.id
   }
-  async function answer(client: Client, id: string, choice: 'play' | 'watch') {
-    client.send({ type: 'answer', id, choice, request: 1 })
+  async function answer(client: Client, id: string, choice: 'play' | 'watch', request = 1) {
+    client.send({ type: 'answer', id, choice, request })
     const event = await client.next()
     assert(!(event instanceof Uint8Array) && event.type === 'visit')
+    assert.equal(event.request, request)
     const room = await home()
     const name = room.players.find(player => player.id === client.id)!.name
     return { ...hello, choice, name, party: { id, ticket: event.ticket } }
@@ -288,6 +289,37 @@ test('group tickets are single-use, bound to name and choice, and recalled toget
   assert.equal(await a.closing, 4002)
   assert.equal(await b.closing, 4002)
   assert.equal((await home()).visiting, undefined)
+})
+
+test('a refused party member can request the same role again and retry the password in the new tab', async t => {
+  const { party: { leader }, home, propose, answer, open, page, owner } = await setup(t, { accountsOnly: false, password })
+  const id = await propose()
+  const first = await open()
+  first.send(await answer(leader, id, 'play'))
+  const old = await page((await first.route(true)).challenge!)
+  assert((await old.submit('password', 1, 'wrong')).retry)
+  assert.equal((await home()).proposal?.answers[leader.id].access, 'refused')
+  await leader.rejected({ type: 'confirm', id })
+
+  const next = await open()
+  next.send(await answer(leader, id, 'play', 2))
+  assert.equal(await first.closing, visitFailure.closed)
+  await old.submit('password', 2, password, 410)
+  const { submit } = await page((await next.route(true)).challenge!)
+  assert((await submit('password', 1, 'wrong again')).retry)
+  assert.equal((await home()).proposal?.answers[leader.id].access, 'refused')
+  assert((await submit('password', 2, 'still wrong')).retry)
+  await leader.rejected({ type: 'confirm', id })
+  assert.deepEqual(await owner.drain(), [])
+
+  assert.equal((await submit('password', 3, password)).step, 'approved')
+  assert.equal(await next.next(), '{"type":"waiting"}')
+  assert.equal((await home()).proposal?.answers[leader.id].access, 'approved')
+  assert.deepEqual(await owner.drain(), [])
+  leader.send({ type: 'confirm', id })
+  assert.deepEqual((await home()).visiting?.members, [leader.id])
+  const visitor = await next.room()
+  assert.deepEqual((await owner.state('lobby')).seats, [owner.id, visitor.id])
 })
 
 test('the operator holds a verified session through password retry, recovery and departure', async t => {

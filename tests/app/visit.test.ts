@@ -537,6 +537,48 @@ test('a refusal that only the party knows lets the player try again, and ends no
   assert.equal(told(home).length, answers + 4, 'the party hears each answer once')
 })
 
+test('a same-choice retry survives a previous refusal in flight and a skipped access update', async t => {
+  const { lobby, home } = await party(t), id = uuid()
+  const where = { id, server: listing, expiresAt: 1 }
+  const report = (access: 'needed' | 'refused' | 'approved') => home.state(me, room([friend, me], {
+    proposal: { ...where, answers: { [me]: { choice: 'play', access } } }
+  }))
+  const start = async (request: number) => {
+    assert.equal(home.sent.at(-1)!.request, request)
+    home.hear({ type: 'visit', id, request, ticket: 'T'.repeat(43) })
+    await Promise.resolve()
+    const server = Route.all.at(-1)!
+    server.open('access')
+    return server
+  }
+  home.state(me, room([friend, me], { proposal: { ...where, answers: {} } }))
+  lobby.answer(id, 'play')
+  const first = await start(1)
+  report('needed')
+  report('refused')
+  lobby.answer(id, 'play')
+  assert(!first.alive)
+  report('refused') // Sent before the party received request 2.
+  t.mock.timers.tick(3000)
+  assert.equal(lobby.state.stranded, '')
+  const second = await start(2)
+  // The host can combine "needed" and "refused" into a single state for a large party.
+  report('refused')
+  t.mock.timers.tick(3000)
+  assert(second.alive && lobby.state.going?.access)
+  assert.equal(lobby.state.stranded, '')
+  second.hear({ type: 'waiting' })
+  report('approved')
+  t.mock.timers.tick(3000)
+  assert(second.alive && !lobby.state.going?.access)
+  assert.equal(lobby.state.room?.proposal?.answers[me].access, 'approved')
+  home.state(me, room([friend, me], trip(id, [me])))
+  second.hear({ type: 'session', token: 'A'.repeat(43) })
+  second.state(there, inside)
+  assert(lobby.state.room?.publicServer)
+  assert.equal(lobby.state.home?.room.visiting?.id, id)
+})
+
 for (const again of [false, true]) {
   test('leaving during a password retry cannot ' + (again ? 'close a later solo visit' : 'bring the refusal back'), async t => {
     const { lobby, home } = await party(t), id = uuid()

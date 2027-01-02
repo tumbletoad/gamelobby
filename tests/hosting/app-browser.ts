@@ -39,7 +39,7 @@ const heading = (page: Page, name: string) => page.getByRole('heading', { name, 
 const people = (page: Page, name: string) => page.getByRole('region', { name, exact: true }).getByRole('listitem')
 const answer = (page: Page, name: string) => page.getByRole('radiogroup', { name: 'Your answer' }).getByRole('radio', { name, exact: true }).check()
 
-async function approve(page: Page, origin: string, password: string) {
+async function approve(page: Page, origin: string, password: string, onRefusal?: () => Promise<void>) {
   const enter = button(page, 'Enter password')
   const [access] = await Promise.all([page.context().waitForEvent('page'), enter.click()])
   try {
@@ -47,6 +47,13 @@ async function approve(page: Page, origin: string, password: string) {
     await field.waitFor()
     assert(access.url() === origin + '/access')
     assert(await access.evaluate(() => window.opener === null && !document.referrer))
+    if (onRefusal) {
+      await field.fill(password + 'x')
+      await field.press('Enter')
+      await access.getByText('Access denied. Try again.', { exact: true }).waitFor()
+      await onRefusal()
+      assert(await enter.isVisible() && await field.isEditable())
+    }
     await field.fill(password)
     await field.press('Enter')
     await heading(access, 'Visit approved')
@@ -142,10 +149,14 @@ test(engine + ' takes a party to a protected server from the lobby and brings it
     stage = 'cancel the first answer'
     await button(friend, 'Cancel').click()
     await button(friend, 'Enter password').waitFor({ state: 'hidden' })
-    stage = 'approve the second Play request'
-    await answer(friend, 'Play')
-    await approve(friend, community.origin, password)
+    stage = 'retry a wrong password in the same access tab'
     const members = people(leader, 'Members')
+    await answer(friend, 'Play')
+    await approve(friend, community.origin, password, async () => {
+      await members.filter({ hasText: /Robin.*Not let in/ }).waitFor()
+      assert(await button(leader, 'Go together').isDisabled())
+      checkOccupancy(1, 0)
+    })
     await members.filter({ hasText: /Robin.*Plays/ }).waitFor()
 
     stage = 'approve the player'
