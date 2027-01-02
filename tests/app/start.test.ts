@@ -433,7 +433,7 @@ test('a color on its way to the party counts when another choice comes after it'
   const a = new Lobby({ ...arena, games: [{ ...arena.games[0]!, playerSettings: [color] }] }, () => {}), sent: unknown[] = []
   const room = { phase: 'lobby', gameId: 'arena', players: [{ id: 'me', name: '', settings: { color: 'amber' } }], seats: [], gameSettings: {}, mapSettings: {} }
   Object.assign(a, { confirmed: room, send: (command: { value: unknown }) => { sent.push(command.value) } })
-  Object.assign(a.state, { selfId: 'me', room })
+  Object.assign(a.state, { selfId: 'me', room, link: 'online' })
   a.personalize('arena', 'color', 'sky')
   const { take } = a as unknown as { take(change: (profile: typeof a.state.profile) => typeof a.state.profile): void }
   take(profile => ({ ...profile, games: { arena: { player: { color: 'amber' } } } }))
@@ -454,7 +454,7 @@ test('what counts as stored before a choice is what this window stored last', ()
   }
 })
 
-test('an answer about the account leaves what another window stored meanwhile', async () => {
+test('an answer about the account leaves what another window stored meanwhile', async t => {
   // Two windows share the storage. Each of them hears about the other only when the browser tells it.
   const color = { id: 'color', kind: 'choice', label: 'Armour', default: 'amber', options: ['amber', 'sky', 'mint'].map(value => ({ value, label: value })) } as Setting
   const worn: Catalog = { ...arena, games: [{ ...arena.games[0]!, playerSettings: [color] }] }, rest = () => new Promise(done => setImmediate(done))
@@ -466,6 +466,7 @@ test('an answer about the account leaves what another window stored meanwhile', 
     clear()
     storage['gamelobby.profile'] = JSON.stringify({ name: 'Noor', theme: 'light', games: { arena: { player: { color: 'sky' } } } })
     const a = new Lobby(worn, () => {}, undefined, false, undefined, client), heard = hear, b = new Lobby(worn, () => {}), { account } = a
+    t.after(() => account!.leave())
     await account!.ask('noor@example.com')
     await account!.verify('12345678')
     account!.sync(true)
@@ -480,6 +481,7 @@ test('an answer about the account leaves what another window stored meanwhile', 
     decide()
     assert.deepEqual([view().sync, view().differences[0]!.here, stored().theme], ['differs', 'system', 'system'])
     decide()
+    await rest()
     assert.deepEqual([a.state.profile.theme, a.state.profile.games.arena!.player!.color], ['dark', 'amber'])
     assert.deepEqual([stored().theme, stored().games.arena.player.color], ['dark', 'mint'], 'the colour belongs to the player of the other window')
     a.personalize('arena', 'color', 'sky')
@@ -491,6 +493,7 @@ test('an answer about the account leaves what another window stored meanwhile', 
   clear()
   storage['gamelobby.profile'] = JSON.stringify({ name: 'Noor', theme: 'light' })
   const a = new Lobby(worn, () => {}, undefined, false, undefined, client), heard = hear, b = new Lobby(worn, () => {}), { account } = a, view = account!.view
+  t.after(() => account!.leave())
   full = true
   a.personalize('arena', 'color', 'sky')
   full = false
@@ -501,6 +504,7 @@ test('an answer about the account leaves what another window stored meanwhile', 
   account!.sync(true)
   await rest()
   account!.decide({ theme: 'account', 'arena/player/color': 'account' }, view().differences)
+  await rest()
   assert.deepEqual([a.state.profile.games.arena!.player!.color, stored().games.arena.player.color, stored().theme], ['amber', 'mint', 'dark'])
   a.remember({ theme: 'light' })
   await rest()
@@ -511,13 +515,14 @@ test('an answer about the account leaves what another window stored meanwhile', 
   account!.sync(true)
   await rest()
   account!.decide(Object.fromEntries(view().differences.map(({ id }) => [id, 'here' as const])), view().differences)
+  await rest()
   blocked = full = false
   await rest()
   assert.deepEqual([a.state.profile.theme, stored().theme], ['light', 'light'])
   await account!.leave()
 })
 
-test('an answer about the account that could not be stored replaces nothing the player did not see', async () => {
+test('an answer about the account that could not be stored replaces nothing the player did not see', async t => {
   const rest = () => new Promise(done => setImmediate(done)), key = 'gamelobby.profile', stored = () => JSON.parse(storage[key]!)
   const crosshair = { id: 'crosshair', kind: 'choice', label: 'Crosshair', default: 'dot', options: ['dot', 'ring'].map(value => ({ value, label: value })) } as Setting
   const known: Catalog = { ...arena, games: [{ ...arena.games[0]!, localSettings: [...arena.games[0]!.localSettings, crosshair] }, { ...arena.games[0]!, id: 'orbit' }] }
@@ -540,6 +545,7 @@ test('an answer about the account that could not be stored replaces nothing the 
   const client = { request: async () => ({ type: 'pending', verify: async () => session }) } as unknown as Client
   async function accept(a: InstanceType<typeof Lobby>) {
     const account = a.account!
+    t.after(() => account.leave())
     await account.ask('noor@example.com')
     await account.verify('12345678')
     account.sync(true)
@@ -547,6 +553,7 @@ test('an answer about the account that could not be stored replaces nothing the 
     const { differences } = account.view()
     assert.deepEqual(differences.map(({ id, account }) => [id, account]), [['favorites', ['arena']], ['arena/local/crosshair', 'ring']])
     account.decide(Object.fromEntries(differences.map(({ id }) => [id, 'account' as const])), differences)
+    await rest()
     await account.leave()
   }
   // Full storage, and the other window adds a favorite before this one can store its own.
