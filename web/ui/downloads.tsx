@@ -4,7 +4,7 @@ import { choice, type Lobby, type State } from '../lobby'
 import { downloadRange } from '../library'
 import { packageStorage } from '../packages'
 import { aheadRates } from '../profile'
-import { megabytes, type GameMap } from '../rules'
+import { findMap, megabytes, type GameMap } from '../rules'
 import { Confirm } from './confirm'
 import { Button } from './controls'
 import { Icon } from './icons'
@@ -34,8 +34,28 @@ function useStored(lobby: Lobby, files: number, gameId = '', mapId = '') {
   return held?.chosen === chosen ? held : null
 }
 
+/** The same limit in Settings and beside the game that uses the connection. */
+export function NextDownload({ lobby, state: { catalog, profile, ahead } }: { lobby: Lobby; state: State }) {
+  const map = ahead && findMap(catalog, ahead)
+  return (
+    <div class="setting">
+      <div>
+        <label for="ahead">Download the next game during a round</label>
+        <p id="ahead-about">{map && ahead
+          ? `Downloading ${map.name} · ${Math.floor(ahead.progress * 100)}%`
+          : profile.ahead ? 'If ping rises sharply, the download pauses until the round ends. In the party it finishes at full speed.'
+          : 'The next map waits for you to download it or start playing.'}</p>
+      </div>
+      <select id="ahead" class="field" value={String(profile.ahead)} aria-describedby="ahead-about" onChange={event => lobby.remember({ ahead: Number(event.currentTarget.value) })}>
+        {aheadRates.map(rate => <option key={rate} value={rate}>{rate ? `Up to ${rate} KB/s` : 'Off'}</option>)}
+      </select>
+    </div>
+  )
+}
+
 /** What the games keep on this device, and a way to get the space back. */
-export function Downloads({ lobby, state: { catalog, saving, cores, files, desktop, profile } }: { lobby: Lobby; state: State }) {
+export function Downloads({ lobby, state }: { lobby: Lobby; state: State }) {
+  const { catalog, saving, cores, files, desktop } = state
   const held = useStored(lobby, files)
   const [failed, setFailed] = useState(false)
   const active = saving?.state === 'busy'
@@ -47,17 +67,7 @@ export function Downloads({ lobby, state: { catalog, saving, cores, files, deskt
       {!desktop && catalog.games.map(game => (
         <Ahead key={game.id} game={game} lobby={lobby} saving={saving} held={cores.includes(game.id)} />
       ))}
-      {!desktop && (
-        <div class="setting">
-          <div>
-            <label for="ahead">Download the next game during a round</label>
-            <p id="ahead-about">It stops for the rest of the round if your ping rises sharply. After the round the rest comes at full speed.</p>
-          </div>
-          <select id="ahead" class="field" value={String(profile.ahead)} aria-describedby="ahead-about" onChange={event => lobby.remember({ ahead: Number(event.currentTarget.value) })}>
-            {aheadRates.map(rate => <option key={rate} value={rate}>{rate ? `Up to ${rate} KB/s` : 'Off'}</option>)}
-          </select>
-        </div>
-      )}
+      {!desktop && <NextDownload lobby={lobby} state={state} />}
       <div class="setting">
         <div>
           <span>Game files</span>

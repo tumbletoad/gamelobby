@@ -4,7 +4,7 @@ import type { Catalog } from '../../sdk/index'
 import { digest } from '../../scripts/site'
 import { fileURL, preloadHeader } from '../../shared/package'
 import { selectionKey, type Command, type DownloadStatus, type Room } from '../../shared/protocol'
-import { clearPackageCache, saveCore } from '../../web/packages'
+import { clearPackageCache, download, packageInventory, saveCore } from '../../web/packages'
 import { catalog } from './fixtures'
 
 const store: Record<string, string> = {}
@@ -205,6 +205,50 @@ test('Ready for another round or mode says nothing and brings nothing', t => {
   assert.deepEqual(sent.find(({ type }) => type === 'ready-up'), { type: 'ready-up', ready: true, expected: stale })
   assert.equal(lobby.state.saving?.mapId, 'map-0')
   lobby.cancelSaving()
+})
+
+test('loading a round can push its successor out of memory', async t => {
+  const { lobby, net } = open(t, 68_000_000, 68_000_001, 68_000_002)
+  const signal = new AbortController().signal
+  await saveCore('big', signal, undefined, 'map-0')
+  await saveCore('big', signal, undefined, 'map-1')
+  await lobby.takeStock()
+  assert.ok(lobby.state.kept.big?.maps.includes('map-0'))
+  // Just like a game launch, this writes to the cache outside the lobby's own download.
+  await download({ gameId: 'big', mapId: 'map-2' }, signal)
+  assert.equal((await packageInventory()).big?.maps.includes('map-0'), false)
+  const queued = (n: number) => ({ id: 'q' + n, gameId: 'big', mapId: 'map-' + n, addedById: 'p0', addedBy: 'Ada' })
+  const internals = lobby as unknown as { confirmed: Room; prepare(room: Room): void }
+  const tell = (room: Room) => {
+    seat(lobby, room)
+    internals.confirmed = room
+    internals.prepare(room)
+  }
+  const play = (id: string) => tell(round(2, { phase: 'playing', match: { id } as Room['match'],
+    seats: ['p0'], ping: { p0: 12 }, queue: [queued(2), queued(0)] }))
+  const back = () => tell(round(0, { seats: ['p0'], queue: [queued(0)] }))
+  net.hold = () => new Promise(() => {})
+  const stale = lobby.state.kept
+  Object.assign(lobby.state, { ready: 'big/map-0' })
+  play('long')
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.equal(lobby.state.ahead?.mapId, 'map-0', 'recheck without a second room event')
+  back()
+  assert.notEqual(lobby.state.room!.downloads.p0, 'ready')
+  assert.equal(lobby.state.saving?.mapId, 'map-0')
+  lobby.cancelSaving()
+  await settle()
+
+  // This time the round ends before even the first local lookup comes back.
+  Object.assign(lobby.state, { kept: stale, ready: 'big/map-0' })
+  play('short')
+  back()
+  assert.notEqual(lobby.state.room!.downloads.p0, 'ready')
+  await lobby.takeStock()
+  assert.notEqual(lobby.state.room!.downloads.p0, 'ready')
+  assert.equal(lobby.state.saving?.mapId, 'map-0', 'finish at full speed when the inventory comes back')
+  lobby.cancelSaving()
+  await settle()
 })
 
 test('the next round of the queue downloads behind the one that runs, and lets go in time', async t => {

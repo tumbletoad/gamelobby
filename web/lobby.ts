@@ -156,6 +156,8 @@ interface Pace {
   strained: boolean
   /** What came or failed. The lobby brings the rest. */
   tried: Set<string>
+  /** Loading the current map can evict an older one. Check once after launch. */
+  checking?: boolean
 }
 /** Whether what somebody removed, a map, a game or everything, holds this choice. */
 const takes = (removed: string, chosen: string) => !!removed && (removed === '*' || `${chosen}/`.startsWith(`${removed}/`))
@@ -476,16 +478,25 @@ export class Lobby {
     if (room?.phase !== 'playing' || !room.match || desktop) {
       const next = this.pace?.next
       this.stopBehind()
+      if (along && room.phase === 'lobby' && next && next === queue[0] && profile.ahead && !this.gone.has(next)) {
+        if (this.pace?.checking) return
+        this.fetchRound()
+      }
       this.pace = undefined
-      if (along && room.phase === 'lobby' && next && next === queue[0] && profile.ahead && !this.gone.has(next)) this.fetchRound()
       return
     }
     const { id } = room.match, next = room.queue[1], wanted = queue[1] ?? '', ping = room.ping[selfId] ?? null
-    const pace = this.pace = this.pace?.round === id ? this.pace : { round: id, next: '', lag: null, strained: false, tried: new Set<string>() }
+    const pace: Pace = this.pace = this.pace?.round === id ? this.pace : { round: id, next: '', lag: null, strained: false, tried: new Set<string>() }
     pace.next = wanted
+    if (along && pace.checking === undefined && Object.keys(kept).length) {
+      pace.checking = true
+      // Launching a map can evict a previously verified one from memory.
+      if (this.state.ready) this.set({ ready: '' })
+      void this.look(++this.stock).catch(() => { /* Keep the last known inventory. */ })
+    }
     if (this.behind && (link !== 'online' || (ping ?? 0) >= pace.lag! + 60)) pace.strained = true
     // Without a first ping nothing tells whether the download slows the round down.
-    const go = along && !!next && link === 'online' && !!profile.ahead && !pace.strained && (pace.lag ?? ping) !== null && saving?.state !== 'busy' &&
+    const go = along && !pace.checking && !!next && link === 'online' && !!profile.ahead && !pace.strained && (pace.lag ?? ping) !== null && saving?.state !== 'busy' &&
       !pace.tried.has(wanted) && !this.gone.has(wanted) && !kept[next.gameId]?.maps.includes(next.mapId)
     if (go && this.behind?.choice === wanted && this.behind.rate === profile.ahead) return
     this.stopBehind()
@@ -558,7 +569,7 @@ export class Lobby {
   /** Tells the party whether this device has the files of the next round. It is said again only when the room holds something else. */
   private report() {
     const { link, room, selfId, desktop, saving, kept, keptBytes, ready } = this.state
-    if (link !== 'online' || room?.phase !== 'lobby' || !room.gameId || !room.mapId) return
+    if (this.pace?.checking || link !== 'online' || room?.phase !== 'lobby' || !room.gameId || !room.mapId) return
     const { gameId, mapId, downloads } = room, told = downloads[selfId]
     const status: DownloadStatus | null = desktop || ready === choice(gameId, mapId) || kept[gameId]?.maps.includes(mapId) ? 'ready'
       : saving?.state === 'busy' && brings(saving, room) ? arriving(saving, mapId) : keptBytes === null ? null : 'missing'
@@ -597,6 +608,18 @@ export class Lobby {
   }
   /** Asks only this browser, so no slow connection keeps an old answer on the page. */
   private async look(turn: number) {
+    try {
+      await this.readStock(turn)
+    } finally {
+      // Another lookup can supersede the one at launch, even as the party returns.
+      if (turn === this.stock && this.pace?.checking) {
+        this.pace.checking = false
+        this.prepare(this.confirmed)
+        this.report()
+      }
+    }
+  }
+  private async readStock(turn: number) {
     const kept = await heldPackages(), { bytes, persistent } = await inventory()
     if (turn !== this.stock) return
     // Another window may have finished what failed here.

@@ -1244,6 +1244,13 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await Promise.all([host, guest].map(playing))
     await until(() => paced.length > 0, 'the next map downloads while the round runs')
     assert.deepEqual([...new Set(paced)], ['256'])
+    await button(guest, 'Preferences').click()
+    const speed = guest.getByLabel('Download the next game during a round')
+    assert.equal(await speed.inputValue(), '256')
+    await guest.locator('#ahead-about', { hasText: /Downloading Double · \d+%/ }).waitFor()
+    await speed.selectOption('128')
+    await until(() => paced.includes('128'), 'the player can reduce the rate without leaving the round')
+    await button(guest, 'Preferences').click()
     const before = plain.length
     for (let taps = 0; taps < 3; taps++) await game(guest).getByText('Tap').click()
     await guest.locator('.stage h2', { hasText: 'Double' }).waitFor()
