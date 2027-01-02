@@ -5,7 +5,7 @@ import type { Lobby, State } from '../lobby'
 import { fitSettings } from '../profile'
 import { askable, company, fallback, findGame, findMap, inputCaution, launchBlocker, modeName, partyFields, pausedAdvice, seatCap, teamsAreDrawn, unevenTeams, type GameMap } from '../rules'
 import { Confirm } from './confirm'
-import { Button, DeviceFields, Facts, Fields, Notice, Segments, Switch } from './controls'
+import { Button, DeviceFields, Facts, Fields, Notice, Segments, selects, Switch } from './controls'
 import { PartyDownload } from './downloads'
 import { players as playerCount } from './games'
 import { InternetInvite, Renew, useEnding } from './internet'
@@ -14,7 +14,8 @@ import { Name } from './preferences'
 import { Results, sameSetup, verdict } from './results'
 
 export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room: Room }) {
-  const [picking, setPicking] = useState(false)
+  // Counts the times the list of maps opened, and is 0 while it is closed. A browser tells late that a list closed, and by then the next one can be open.
+  const [picking, setPicking] = useState(0)
   const [view, setView] = useState<'result' | 'players'>('result')
   const [tab, setTab] = useState<Tab>('match')
   const { catalog, selfId, link, problem, paused } = state
@@ -34,7 +35,9 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
   const { bots, alone } = company(room, game, map)
   const joining = blocker || !bots ? '' : bots === 1 ? ' 1 bot will join.' : ` ${bots} bots will join.`
   const shuffle = !blocker && room.players.length > 1 && teamsAreDrawn(room, map) ? ' Teams are shuffled at launch.' : ''
-  const status = blocker && (isHost || !online) ? blocker
+  // Nobody has to wait for a launch that cannot come. Only the host can do something about the rest.
+  const fits = room.players.length >= map.minPlayers && room.players.length <= map.maxPlayers
+  const status = blocker && (isHost || !online || !fits) ? blocker
     : (isHost ? alone ? 'Ready to launch alone, without bots.' : 'Ready to launch.' : `Waiting for ${host?.name} to launch.`) + joining + shuffle
   const missing = fallback(catalog, map, room.modePreference)
   const lastMap = result && findMap(catalog, result.match)
@@ -57,7 +60,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
               <p class="about">{map.description}</p>
               {caution && <p class="mistake">{caution}</p>}
               <div class="row actions">
-                {isHost && <Button icon="swap" disabled={!online} onClick={() => setPicking(true)}>{catalog.games.length > 1 ? 'Change game or map' : 'Change map'}</Button>}
+                {isHost && <Button icon="swap" disabled={!online} onClick={() => setPicking(turn => turn + 1)}>{catalog.games.length > 1 ? 'Change game or map' : 'Change map'}</Button>}
                 {isHost && askable(catalog).length > 0 && <Button kind="quiet" disabled={!online} onClick={() => { setTab('match'); setTimeout(showMode) }}>Change mode</Button>}
                 {!state.desktop && <PartyDownload lobby={lobby} state={state} game={game} map={map} />}
               </div>
@@ -107,7 +110,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
           )}
         </div>
       </footer>
-      {picking && isHost && <MapPicker catalog={catalog} included={!!state.desktop} current={room} party={room.players.length} online={online} onClose={() => setPicking(false)}
+      {picking > 0 && isHost && <MapPicker key={picking} catalog={catalog} included={!!state.desktop} current={room} party={room.players.length} online={online} onClose={() => setPicking(turn => turn === picking ? 0 : turn)}
         onPick={(gameId, mapId) => lobby.send({ type: 'select', gameId, mapId })} />}
     </>
   )
@@ -233,8 +236,7 @@ function Invite({ lobby, state: { inviteUrl, hosting, sharing, network, internet
       )}
       {inviteUrl && (
         <div class="row">
-          <input ref={field} class="field" readOnly value={inviteUrl} aria-label="Invite link"
-            onFocus={event => event.currentTarget.select()} />
+          <input ref={field} class="field" readOnly value={inviteUrl} aria-label="Invite link" {...selects} />
           <Button icon={copied ? 'check' : 'copy'} class="copy" onClick={async () => {
             const own = ++attempt.current
             const done = await copy(field.current!, () => own === attempt.current)

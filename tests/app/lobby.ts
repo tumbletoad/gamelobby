@@ -153,6 +153,16 @@ async function prepare() {
   trio.settings.push({ id: 'depth', label: 'Depth', kind: 'number', default: 1000000, min: 1000000, max: 1000000.01, step: 0.001 },
     { id: 'grain', label: 'Grain', kind: 'number', default: 1e-7, min: 1e-7, max: 1e-6, step: 1e-7 })
   await stage(join(out, 'sizes'), [games[0]!, await makeFixture(join(out, 'games/trio'), trio)])
+  // Arena's longest names. Its sizes are made up, so a party of three is too large for one map and too small for another.
+  const arena = definition('arena')
+  const [all, sides] = [['deathmatch', 'Deathmatch'], ['team-deathmatch', 'Team deathmatch']].map(([id, name], index) => ({
+    id: id!, name: name!, description: 'The same rules on every map.', format: index ? 'Two teams' : 'No teams',
+    teams: index ? [{ id: 'ember', name: 'Ember', color: '#b41c14' }, { id: 'tide', name: 'Tide', color: '#215898' }] : [], settings: relay.settings }))
+  Object.assign(arena, { name: 'Arena', maps: [
+    { ...relay, id: 'sluice', name: 'Sluice', modeName: 'Floods', modes: [all, sides] },
+    { ...relay, id: 'heliostat', name: 'Heliostat', modeName: 'The light', modes: [all, sides], minPlayers: 4 },
+    { ...relay, id: 'counterweight', name: 'Counterweight', modeName: 'Last team standing', modes: [sides], format: 'Two teams', teams: sides!.teams, maxPlayers: 2 }] })
+  await stage(join(out, 'named'), [games[0]!, await makeFixture(join(out, 'games/arena'), arena)])
 }
 
 /** Every scenario has a server of its own. A server runs one game less than it has processors, so scenarios that share one
@@ -197,6 +207,21 @@ const fits = (part: Locator) => part.evaluate(node => {
   return text.width > 0 && text.left >= box.left - 1 && text.right <= box.right + 1 && text.top >= box.top - 1 && text.bottom <= box.bottom + 1
 })
 
+/** The confirmation should still be under the finger that tapped Leave, even when the status takes several lines. */
+async function askToLeave(page: Page) {
+  const leave = button(page, 'Leave')
+  await leave.scrollIntoViewIfNeeded()
+  const point = await leave.evaluate(node => {
+    const box = node.getBoundingClientRect()
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+  })
+  await page.mouse.click(point.x, point.y)
+  const question = button(page, 'Leave the party?')
+  await question.waitFor()
+  assert.ok(await question.evaluate((node, { x, y }) =>
+    node.contains(document.elementFromPoint(x, y)), point), `Leave stays under the pointer at ${page.viewportSize()!.width}`)
+}
+
 async function visit(name: string, url: string) {
   const context = await newContext({ viewport: { width: 1280, height: 800 } })
   if (engine === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write'])
@@ -223,10 +248,20 @@ async function invite(host: Page, name: string) {
   await host.locator('.board .name', { hasText: name }).waitFor()
   return page
 }
+/** Opens the list of maps with the keyboard. The last one has to be out of the page. */
+async function openMaps(host: Page, at: string) {
+  assert.equal(await host.locator('.picker').count(), 0, `the last list of maps is gone before Enter, ${at}`)
+  await button(host, 'Change game or map').press('Enter')
+  await host.getByRole('dialog').waitFor().catch(cause => { throw new Error(`Enter opens no list of maps, ${at}`, { cause }) })
+}
+/** Waits until the list of maps is out of the page. A closed dialog has no role any more, but Chrome tells the app only with its next frame, and until then its button opens nothing. */
+const mapsGone = (host: Page, after: string) =>
+  host.locator('.picker').waitFor({ state: 'detached' }).catch(cause => { throw new Error(`The list of maps stays after ${after}`, { cause }) })
 async function chooseMap(host: Page, name: string, index = 0) {
   await button(host, /^Change (game or )?map$/).click()
   await host.getByRole('dialog').locator('.choice', { hasText: name }).nth(index).click()
   await button(host, 'Use this map').click()
+  await mapsGone(host, `choosing ${name}`)
 }
 /** Waits for the game to start. Without it, what the page says instead is the reason. */
 async function playing(page: Page) {
@@ -264,6 +299,13 @@ function keyboard(page: Page) {
   const back = (name: string) => reach(name, tabKey.replace('Tab', 'Shift+Tab'))
   return { page, press, place, reach, back }
 }
+
+/** Makes the browser refuse to keep anything, or takes that back. */
+const refusing = (page: Page) => (method: 'setItem' | 'removeItem', on: boolean) => page.evaluate(([method, on]) => {
+  const real = Object.getOwnPropertyDescriptor(Storage.prototype, 'real ' + method)?.value ?? Storage.prototype[method]
+  Object.defineProperty(Storage.prototype, 'real ' + method, { configurable: true, value: real })
+  Object.defineProperty(Storage.prototype, method, { configurable: true, value: on ? () => { throw new Error('Quota') } : real })
+}, [method, on] as const)
 
 /** A friend with other games is out of reach for the app, and one press away in a browser. */
 async function joinOtherBuild(base: string, friend: Host) {
@@ -554,6 +596,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     try {
       const host = await create('Morgan', 'Dash'), guest = await invite(host, 'River'), third = await invite(host, 'Kit')
       const both = [host, guest], everyone = [host, guest, third]
+      // After scrolling, Safari lays its scroll bar over the edge of the page for a while, and then finds the page itself in front of what is whole there.
+      if (engine === 'webkit') for (const page of everyone) await page.addStyleTag({ content: '.scroll { scrollbar-width: none }' })
       const asked = everyone.map(page => {
         const files: string[] = []
         page.on('request', request => { if (new URL(request.url()).pathname.startsWith('/files/')) files.push(request.url()) })
@@ -688,10 +732,40 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         for (const name of ['River', 'Kit']) await team(page, far!).getByText(name).waitFor()
       }
 
+      // On a phone the teams come right after the mode, also with the keyboard. The choice, what comes of it and what a friend reads all show whole.
+      const phones = [host, third]
+      for (const page of phones) await page.setViewportSize({ width: 390, height: 844 })
+      await mode.press(tabKey)
+      await host.locator('#party-teams:focus').waitFor()
+      // Safari scrolls only after the key.
+      if (engine === 'webkit') await host.waitForTimeout(100)
+      assert.ok(await inView(teams), 'the teams are in view at 390 x 844')
+      const spare = await teams.evaluate((node: HTMLSelectElement) => {
+        // As wide as its longest answer needs.
+        const free = node.cloneNode(true) as HTMLSelectElement
+        free.style.cssText = 'position: absolute; width: max-content; max-width: none'
+        node.after(free)
+        const spare = node.offsetWidth - free.offsetWidth
+        free.remove()
+        return spare
+      })
+      assert.ok(spare >= 0, `every answer about teams shows whole at 390 x 844, ${spare} px to spare`)
       // Teams that are drawn at launch have no sides before it, and everyone hears why.
       await teams.selectOption({ label: 'Shuffle each match' })
-      await host.getByText('Ready to launch. Teams are shuffled at launch.', { exact: true }).waitFor()
+      const drawn = host.getByText('Ready to launch. Teams are shuffled at launch.', { exact: true })
+      await drawn.waitFor()
+      assert.ok(await inView(teams) && await inView(drawn) && await fits(drawn), 'the teams and what comes of them are in view together at 390 x 844')
+      const answer = travels(third).getByText('Shuffle each match', { exact: true })
+      await answer.waitFor()
+      await answer.evaluate(node => node.scrollIntoView({ block: 'nearest' }))
+      assert.ok(await inView(answer) && await fits(answer), 'a friend reads how teams are made at 390 x 844')
+      for (const page of phones) await page.setViewportSize({ width: 1280, height: 800 })
       for (const page of [guest, third]) await page.getByText('Waiting for Morgan to launch. Teams are shuffled at launch.', { exact: true }).waitFor()
+      await guest.setViewportSize({ width: 375, height: 812 })
+      await askToLeave(guest)
+      await guest.keyboard.press('Escape')
+      await button(guest, 'Leave').waitFor()
+      await guest.setViewportSize({ width: 1280, height: 800 })
       for (const page of everyone) assert.equal(await page.locator('.sides h3').count(), 0)
       await button(host, 'Launch').click()
       await Promise.all(everyone.map(playing))
@@ -728,19 +802,77 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     }
   },
 
+  /** After maps where everyone plays alone, friends are back on the sides they chose, and the page names the mode that is really played. */
+  async returns() {
+    const { create, close } = await serve(4, 'modes')
+    try {
+      const host = await create('Morgan', 'Dash'), guest = await invite(host, 'River'), both = [host, guest]
+      const mode = host.locator('#party-mode'), teams = host.locator('#party-teams'), dialog = host.getByRole('dialog')
+      /** Everyone sees the same mode and the same sides. Without sides everyone plays alone. */
+      const shows = (game: string, played: string, sides = '') => Promise.all(both.map(page => page.waitForFunction(wanted => [
+        document.querySelector('.stage .tag')?.textContent,
+        [...document.querySelectorAll('.stage .facts span')].slice(0, 2).map(part => part.textContent).join(', '),
+        [...document.querySelectorAll('.sides > div')].map(side => [...side.querySelectorAll('h3 span, .name')].map(part => part.textContent).join(' ')).join(', ')
+      ].join(': ') === wanted, [game, played, sides].join(': ')).catch(cause => { throw new Error(`Not everyone sees ${[game, played, sides].join(': ')}`, { cause }) })))
+      /** What the host chose, as the host and a friend read it, and what the list of maps says each of them plays. */
+      async function chosen(label: string, rows: string[]) {
+        assert.equal(await mode.locator(':checked').textContent(), label)
+        await guest.getByRole('region', { name: 'Every game', exact: true }).getByText(label, { exact: true }).waitFor()
+        await button(host, 'Change game or map').click()
+        await dialog.waitFor()
+        assert.deepEqual(await dialog.locator('.choice').evaluateAll(rows => rows.map(row => row.querySelector('span')!.textContent)), rows)
+        assert.equal(await dialog.locator('.detail .facts span').first().textContent(), rows[0], 'the details agree with the list')
+        await host.keyboard.press('Escape')
+        await mapsGone(host, `Escape with ${label}`)
+      }
+
+      await shows('Dash', 'Tap race, Individual')
+      await mode.selectOption({ label: 'Team taps' })
+      await shows('Dash', 'Team taps, Two teams', 'Sun Morgan, Moon River')
+      await teams.selectOption({ label: 'Keep the same' })
+      await button(guest, 'Join Sun').click()
+      await shows('Dash', 'Team taps, Two teams', 'Sun Morgan River, Moon')
+      await chosen('Team taps', ['Team taps', 'Pairs', 'Team taps'])
+
+      // Back to what each map plays by itself. On this one everyone plays alone.
+      await mode.selectOption({ label: 'Map default' })
+      await shows('Dash', 'Tap race, Individual')
+      await chosen('Map default', ['Tap race', 'Pairs', 'Tap race'])
+      for (const page of both) await page.getByText('The default on Relay is Tap race.', { exact: true }).waitFor()
+
+      // Through another game where everyone plays alone, and then on sides with other names.
+      await chooseMap(host, 'Relay', 1)
+      await shows('Loop', 'Tap race, Individual')
+      await mode.selectOption({ label: 'Team taps' })
+      await shows('Loop', 'Team taps, Two teams', 'Red Morgan River, Blue')
+      await chooseMap(host, 'Relay')
+      await shows('Dash', 'Team taps, Two teams', 'Sun Morgan River, Moon')
+
+      // A party that does not keep its sides gets even ones again.
+      await teams.selectOption({ label: 'Reset on each map' })
+      await mode.selectOption({ label: 'Map default' })
+      await shows('Dash', 'Tap race, Individual')
+      await mode.selectOption({ label: 'Team taps' })
+      await shows('Dash', 'Team taps, Two teams', 'Sun Morgan, Moon River')
+    } finally {
+      await close()
+    }
+  },
+
   /** In a very low window a page and its launch bar scroll as one. Every page still starts at its top, with all tabs within reach. */
   async low() {
     const { create, close } = await serve(4, 'modes')
     try {
       const host = await create('Morgan', 'Dash'), guest = await invite(host, 'River')
+      // After scrolling, Safari lays its scroll bar over the edge of the page for a while, and then finds the page itself in front of what is whole there. The bar takes no room, so nothing else changes without it.
+      if (engine === 'webkit') await host.addStyleTag({ content: '.content { scrollbar-width: none }' })
       /** How far the window, the content and the page are scrolled, across and down. */
       const moved = () => host.evaluate(() => [document.documentElement, ...document.querySelectorAll('.content, .scroll')].flatMap(node => [node.scrollLeft, node.scrollTop]))
       const still = [0, 0, 0, 0, 0, 0]
       const { reach, back } = keyboard(host)
       /**
        * Where the title of this page is, or else whatever has the keyboard, what is in front of its four sides, and how far everything is scrolled. A failure says it.
-       * Safari scrolls to what has the keyboard only after the key, and the title of a new page has been out of sight there for a reason still unknown.
-       * So Safari gets half a second to come to rest, and tells each change on the way with its time. What is wrong then still fails below. Other browsers have to be right at once.
+       * Safari scrolls to what has the keyboard only after the key, so it gets half a second to come to rest, and tells each change on the way with its time. What is wrong then still fails below. Other browsers have to be right at once.
        */
       async function rest(title = ''): Promise<string> {
         const quiet = engine !== 'webkit' ? 0 : title ? 500 : 60
@@ -922,12 +1054,9 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       }
 
       // System fonts on Linux can make the same three buttons wider than the whole row.
-      await host.setViewportSize({ width: 320, height: 240 })
-      await host.addStyleTag({ content: '.launch > .row .button { letter-spacing: 1.5px }' })
-      const actions = host.locator('.launch > .row .button')
-      assert.equal(await actions.count(), 3)
-      for (const confirming of [false, true]) {
-        if (confirming) await button(host, 'Leave').click()
+      await host.addStyleTag({ content: '.content { scrollbar-width: none; border-right: 17px solid transparent }' })
+      const actions = host.locator('.launch > .row .button:visible')
+      async function fitsRow() {
         for (const action of await actions.all()) {
           const fits = await action.evaluate(node => {
             const box = node.getBoundingClientRect(), content = node.closest('.content')!
@@ -937,9 +1066,504 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
           assert.ok(fits, `${await action.textContent()} and its focus ring fit with wide text`)
         }
       }
+      for (const spacing of [0.5, 1.5]) {
+        await host.addStyleTag({ content: `.launch > .row .button { letter-spacing: ${spacing}px }` })
+        for (const width of [320, 361, 375, 430, 431, 521, 640, 641]) {
+          await host.setViewportSize({ width, height: 240 })
+          assert.equal(await actions.count(), 3)
+          await fitsRow()
+          await askToLeave(host)
+          await fitsRow()
+          await host.keyboard.press('Escape')
+          await button(host, 'Leave').waitFor()
+          await button(host, 'Invite').waitFor()
+        }
+      }
     } finally {
       await close()
     }
+  },
+
+  /** In a low window whatever has the keyboard shows whole in the list of maps, in the preferences and under a notice. */
+  async tight() {
+    const { create, close } = await serve(4, 'modes')
+    try {
+      const host = await create('Morgan', 'Dash'), refuse = refusing(host)
+      // A scroll bar that lies over the edge for a while is then in front of what is whole there.
+      await host.addStyleTag({ content: '.content, .picker .list, .sheet > div:last-child { scrollbar-width: none }' })
+      const backward = tabKey.replace('Tab', 'Shift+Tab')
+      const notice = host.locator('.unsaved .notice'), dialog = host.getByRole('dialog'), sheet = host.locator('.sheet')
+      /** What has the keyboard, and how much of it is out of sight. A map stands for its radio button, which nobody sees. */
+      async function look(what: string, key = ''): Promise<string> {
+        // Safari scrolls only after the key.
+        if (engine === 'webkit') await host.waitForTimeout(100)
+        const at = await host.evaluate(back => {
+          const active = document.activeElement
+          if (!active || active === document.body) return null
+          const node = active.closest('.choice') ?? active, frame = node.closest('.picker .list, .detail, .picker, .sheet > div:last-child, .content') ?? document.documentElement
+          const { left, top, right, bottom } = node.getBoundingClientRect(), x = (left + right) / 2, y = (top + bottom) / 2
+          const start = frame.getBoundingClientRect().top + frame.clientTop
+          // The name of a game stays above its maps, and a notice above the page.
+          const over = node.matches('.choice') ? node.parentElement!.querySelector('h3') : node.closest('.unsaved') ? null : frame.querySelector(':scope > .unsaved')
+          // On the way back a browser may bring the words of a text field into view without its edge.
+          const spare = back && node.matches('input.field') ? 8 : 1
+          return {
+            name: node.querySelector('b')?.firstChild?.textContent || node.getAttribute('aria-label') || node.id || node.textContent || node.tagName,
+            frame: node === frame, spare,
+            cut: Math.max(start - top, (over?.getBoundingClientRect().bottom ?? start) - top, bottom - start - frame.clientHeight),
+            front: [[x, top + spare], [x, bottom - spare], [left + 1, y], [right - 1, y]].map(([x, y]) => {
+              const at = document.elementFromPoint(x!, y!)
+              return node.contains(at) ? 'itself' : `${at?.tagName} ${at?.getAttribute('class')}`
+            })
+          }
+        }, key === backward)
+        // Some browsers also stop at what scrolls.
+        if (!at || at.frame) return ''
+        assert.ok(at.cut <= at.spare && at.front.every(part => part === 'itself'), `${at.name} is in view ${what}, ${at.cut} px cut off, in front ${at.front.join(', ')}`)
+        return at.name
+      }
+      /** From one control to another with the keyboard. Every stop on the way shows whole. */
+      async function walk(key: string, target: Locator, what: string) {
+        const passed: string[] = []
+        for (let i = 0; i < 60; i++) {
+          await host.keyboard.press(key)
+          passed.push(await look(`${what} after ${key}`, key))
+          if (await target.evaluate(node => node === document.activeElement)) return
+        }
+        assert.fail(`${key} never reached its end ${what}, only ${passed.join(', ')}`)
+      }
+
+      /** Scrolls the list until a map stands this far below its top edge, whatever is above it there. */
+      const scrollTo = (map: Locator, down: number) => map.evaluate((node, down) => {
+        const list = node.closest('.list')!
+        list.scrollTop += node.getBoundingClientRect().top - list.getBoundingClientRect().top - list.clientTop - down
+        return list.scrollTop
+      }, down)
+
+      // Loop has one map, with the name of the first one of Dash. It is the last of the list, so the list has to scroll to it.
+      const chooseLoop = async () => {
+        await chooseMap(host, 'Relay', 1)
+        await host.locator('.stage .tag', { hasText: 'Loop' }).waitFor({ state: 'attached' })
+      }
+      await chooseLoop()
+      await host.locator('#party-mode').selectOption({ label: 'Team taps' })
+      const double = dialog.locator('.choice', { hasText: 'Double' })
+      // A press on the last bit of a map that shows takes that map, and nothing moves under the mouse. So a double click takes it too. This map has more to say than the one before it.
+      for (const size of [{ width: 640, height: 240 }, { width: 390, height: 844 }, { width: 1280, height: 600 }]) {
+        const at = `at ${size.width} x ${size.height}`
+        await host.setViewportSize(size)
+        await openMaps(host, at)
+        const rested = await scrollTo(double, -10), box = (await double.boundingBox())!, spot = [box.x + box.width / 2, box.y + box.height - 8] as const
+        assert.ok(size.height > 240 || rested > 0, `the list scrolls ${at}`)
+        await host.mouse.click(...spot)
+        await dialog.getByText('No Team taps on Double. It plays its default.', { exact: true }).waitFor()
+        if (engine === 'webkit') await host.waitForTimeout(100)
+        assert.ok(await double.getByRole('radio').isChecked(), `a press takes the map ${at}`)
+        assert.deepEqual([await double.evaluate(node => node.closest('.list')!.scrollTop), await double.boundingBox()], [rested, box], `a press leaves the map where it is ${at}`)
+        await host.mouse.dblclick(...spot)
+        await mapsGone(host, `a double click ${at}`)
+        await host.locator('.stage h2', { hasText: 'Double' }).waitFor()
+        await chooseLoop()
+      }
+
+      for (const size of [{ width: 640, height: 240 }, { width: 520, height: 240 }, { width: 320, height: 240 }, { width: 520, height: 360 }, { width: 320, height: 568 }, { width: 390, height: 667 }]) {
+        const at = `in the list at ${size.width} x ${size.height}`
+        await host.setViewportSize(size)
+        await openMaps(host, at)
+        assert.equal(await look(at), 'Relay', `it opens at the map of the party ${at}`)
+        // The browser finds the radio button of this one in view, although the name of its game lies over it.
+        await scrollTo(double, 0)
+        for (const [key, name] of [['ArrowUp', 'Double'], ['ArrowUp', 'Relay'], ['ArrowDown', 'Double']] as const) {
+          await host.keyboard.press(key)
+          assert.equal(await look(`${at} after ${key}`), name, `${key} goes on ${at}`)
+        }
+        if (size.width <= 520 && size.height === 240) assert.ok(await inView(dialog.getByText('No Team taps on Double. It plays its default.', { exact: true })), `what the party cannot do there shows ${at}`)
+        await host.keyboard.press('ArrowDown')
+        assert.equal(await look(`${at} after ArrowDown`), 'Relay', `ArrowDown goes on ${at}`)
+        // Back into a list that someone scrolled with the mouse.
+        await scrollTo(double, 0)
+        await walk(tabKey, button(host, 'Cancel'), at)
+        await walk(backward, dialog.locator(':checked'), at)
+        const use = button(host, 'Use this map')
+        await walk(tabKey, use, at)
+        for (const control of [button(host, 'Cancel'), use]) assert.ok(await inView(control), `the buttons stay ${at}`)
+        await host.keyboard.press('Escape')
+        await mapsGone(host, `Escape ${at}`)
+      }
+      await host.locator('#party-mode').selectOption({ label: 'Map default' })
+
+      // The first save that fails can come from far down a page. The notice is there at once, and takes neither the keyboard nor its place.
+      await host.locator('.rail .settings').click()
+      const volume = host.locator('#loop-local-volume')
+      for (const width of [640, 520, 320]) {
+        const at = `in Settings at ${width} x 240`
+        await host.setViewportSize({ width, height: 240 })
+        // Safari brings a field that selects itself into view when Tab is let go, and a player gets there no other way. After the first size it still has the keyboard.
+        if (width === 640) await walk(tabKey, volume, at)
+        const before = await host.locator('.content').evaluate(node => node.scrollTop)
+        assert.ok(before > 100, `the field is far down ${at}, ${before}`)
+        await refuse('setItem', true)
+        await host.keyboard.press('ArrowUp')
+        await notice.waitFor()
+        assert.ok(await inView(notice), `the notice shows at once ${at}`)
+        const { height } = (await notice.boundingBox())!
+        assert.ok(height <= 48, `the notice stays compact ${at}, ${height}`)
+        const warning = notice.locator('p')
+        assert.match(await warning.innerText(), /Closing GameLobby discards changes/)
+        assert.ok(await fits(warning), `the full warning is readable ${at}`)
+        assert.equal(await look(`${at} under a new notice`), 'loop-local-volume', `the keyboard stays ${at}`)
+        const last = host.locator('.content :is(button, input, select):not(:disabled, [tabindex="-1"])').last(), dismiss = button(host, 'Dismiss')
+        await walk(tabKey, last, at)
+        assert.ok(await inView(notice), `the notice stays at the end of the page ${at}`)
+        await walk(backward, dismiss, at)
+        await host.keyboard.press('Enter')
+        await notice.waitFor({ state: 'detached' })
+        assert.notEqual(await host.evaluate(() => document.activeElement?.tagName), 'BODY', `the keyboard keeps a place ${at}`)
+        // Once something is saved, the next refusal is news again.
+        await refuse('setItem', false)
+        await walk(tabKey, volume, at)
+        await host.keyboard.press('ArrowDown')
+      }
+
+      // The same beside a game, where the notice stands above the fields.
+      await host.locator('.rail .party').click()
+      await button(host, 'Launch').press('Enter')
+      await playing(host)
+      for (const width of [640, 320]) {
+        const at = `in the preferences at ${width} x 240`
+        await host.setViewportSize({ width, height: 240 })
+        await button(host, 'Preferences').press('Enter')
+        await sheet.waitFor()
+        const end = sheet.getByRole('button', { name: 'Close', exact: true }), field = host.locator('#match-volume')
+        await walk(tabKey, end, at)
+        await walk(backward, field, at)
+        await refuse('setItem', true)
+        await host.keyboard.press('ArrowUp')
+        await notice.waitFor()
+        assert.ok(await inView(notice), `the notice shows at once ${at}`)
+        assert.equal(await look(`${at} under a new notice`), 'match-volume', `the keyboard stays ${at}`)
+        await walk(tabKey, end, at)
+        await walk(backward, button(host, 'Dismiss'), at)
+        await host.keyboard.press('Enter')
+        await notice.waitFor({ state: 'detached' })
+        assert.ok(await sheet.evaluate(node => node.contains(document.activeElement)), `the keyboard stays in the sheet ${at}`)
+        await refuse('setItem', false)
+        await field.press('ArrowDown')
+        await host.keyboard.press('Escape')
+        await sheet.waitFor({ state: 'detached' })
+      }
+    } finally {
+      await close()
+    }
+  },
+
+  /** In the lowest window a map shows whole with everything there is to say about it, and two maps fit together. */
+  async remarks() {
+    const { create, close } = await serve(4, 'sizes')
+    try {
+      const host = await create('Pim', 'Trio')
+      for (const friend of ['Zoë', 'Kai']) await invite(host, friend)
+      // A scroll bar that lies over the edge for a while is then in front of what is whole there.
+      await host.addStyleTag({ content: '.picker :is(.list, .detail) { scrollbar-width: none }' })
+      // The first one that has Pair in it is a map for pairs.
+      await chooseMap(host, 'Pair', 1)
+      await host.getByText('Pair holds up to 2 players.').waitFor()
+      const dialog = host.getByRole('dialog'), rows = dialog.locator('.choice'), names = ['Relay', 'Double', 'Pair', 'Square', 'Circle']
+      const scrolled = () => dialog.locator('.list').evaluate(node => node.scrollTop)
+      for (const size of [{ width: 640, height: 240 }, { width: 520, height: 240 }, { width: 320, height: 240 }, { width: 320, height: 320 }, { width: 1280, height: 240 }]) {
+        const at = `in the list at ${size.width} x ${size.height}`
+        /** The map with the keyboard. */
+        const shows = async (index: number) => {
+          // Safari scrolls only after the key.
+          if (engine === 'webkit') await host.waitForTimeout(100)
+          const row = rows.nth(index)
+          assert.ok(await row.getByRole('radio').evaluate(node => node === document.activeElement), `${names[index]} has the keyboard ${at}`)
+          assert.ok(await inView(row), `${names[index]} shows whole ${at}`)
+        }
+        await host.setViewportSize(size)
+        await openMaps(host, at)
+        await shows(2)
+        const remarks = rows.nth(2).locator('small')
+        assert.deepEqual(await remarks.allTextContents(), ['Current', 'Too small for your party'])
+        for (const remark of await remarks.all()) assert.ok(await inView(remark), `${await remark.textContent()} shows ${at}`)
+        assert.ok(await inView(dialog.getByText('Your party has 3 players. This map holds 2.', { exact: true })), `the warning shows ${at}`)
+        for (const name of ['Cancel', 'Use this map']) assert.ok(await inView(button(host, name)), `${name} shows ${at}`)
+        for (const index of [3, 4]) {
+          await host.keyboard.press('ArrowDown')
+          await shows(index)
+        }
+        assert.ok(await inView(rows.nth(3)), `two maps fit together ${at}`)
+        for (const index of [3, 2, 1, 0]) {
+          await host.keyboard.press('ArrowUp')
+          await shows(index)
+        }
+        // The first map stands below the name of its game with nothing scrolled, and the next one is there already.
+        assert.equal(await scrolled(), 0, `the first map is at the top ${at}`)
+        assert.ok(await inView(dialog.getByRole('heading', { name: 'Signal', exact: true })), `the name of its game shows ${at}`)
+        await host.keyboard.press('ArrowDown')
+        await shows(1)
+        assert.equal(await scrolled(), 0, `nothing scrolls for a map that shows ${at}`)
+        // Past either end the list goes round. In Safari it stops there.
+        if (engine !== 'webkit') {
+          await host.keyboard.press('ArrowUp')
+          await host.keyboard.press('ArrowUp')
+          await shows(4)
+          await host.keyboard.press('ArrowDown')
+          await shows(0)
+        }
+        assert.equal(await scrolled(), 0, `the first map is at the top again ${at}`)
+        await host.keyboard.press('Escape')
+        await mapsGone(host, `Escape ${at}`)
+      }
+    } finally {
+      await close()
+    }
+  },
+
+  /** Arena's longest names show whole with everything there is to say about them. Everyone hears why a party of the wrong size cannot launch, until its size is right again. */
+  async named() {
+    const { create, close } = await serve(4, 'named')
+    try {
+      const host = await create('Pim', 'Arena'), zoe = await invite(host, 'Zoë')
+      /** All that stands beside Launch, so an extra line fails too. */
+      const says = (page: Page, ...lines: string[]) => page.waitForFunction(wanted =>
+        [...document.querySelectorAll('.launch .state > *')].map(part => part.textContent).filter(Boolean).join(' | ') === wanted, lines.join(' | '))
+        .catch(cause => { throw new Error(`The launch bar does not say ${lines.join(' | ')}`, { cause }) })
+      const usual = async () => {
+        await says(host, 'Ready to launch.')
+        await says(zoe, 'Waiting for Pim to launch.')
+        assert.ok(await button(host, 'Launch').isEnabled())
+      }
+      const barHeight = () => zoe.locator('.launch').evaluate(node => node.getBoundingClientRect().height)
+      const tooLarge = 'Counterweight holds up to 2 players.', instead = 'No Deathmatch on Counterweight. It plays Last team standing.'
+
+      const dialog = host.getByRole('dialog'), row = dialog.locator('.choice', { hasText: 'Counterweight' }), detail = dialog.locator('.detail')
+      /** What is wrong with the words of a map. Its name takes one line, no words lie over others, and none leave the row. */
+      const clashes = (row: Locator) => row.evaluate(node => {
+        const edge = node.getBoundingClientRect(), hidden: string[] = []
+        const words = [node.querySelector('b')!.firstChild!, ...node.querySelectorAll('small, span')].flatMap((part, index) => {
+          const range = document.createRange()
+          range.selectNodeContents(part)
+          const lines = [...range.getClientRects()].filter(({ width }) => width)
+          // Only the number of players may be left out.
+          if (!lines.length && part.parentNode !== node) hidden.push(`${part.textContent} is hidden`)
+          return lines.map(({ left, top, right, bottom }) => ({ index, text: part.textContent, left, top, right, bottom }))
+        })
+        return [
+          ...hidden,
+          ...words.filter(({ index }) => !index).slice(1).map(() => 'the name is broken'),
+          ...words.filter(one => one.left < edge.left - 1 || one.right > edge.right + 1 || one.top < edge.top - 1 || one.bottom > edge.bottom + 1).map(one => `${one.text} leaves the row`),
+          // The boxes of two lines of text may touch.
+          ...words.flatMap(one => words.filter(other => one.index < other.index && Math.min(one.right, other.right) - Math.max(one.left, other.left) > 1 &&
+            Math.min(one.bottom, other.bottom) - Math.max(one.top, other.top) > 3).map(other => `${one.text} lies over ${other.text}`))
+        ]
+      })
+
+      // Its name and its mode alone already need more than one line in some windows.
+      for (const [chosen, here, there] of [['Map default', 'Floods', 'Last team standing'], ['Team deathmatch', 'Team deathmatch', 'Team deathmatch']] as const) {
+        await host.locator('#party-mode').selectOption({ label: chosen })
+        await host.locator('.stage .facts span').getByText(here, { exact: true }).waitFor()
+        for (const [width, height] of [[360, 800], [521, 800], [641, 600]] as const) {
+          await host.setViewportSize({ width, height })
+          await openMaps(host, `${there} at ${width} x ${height}`)
+          assert.deepEqual(await row.locator('b, small, div > span').allTextContents(), ['Counterweight', there])
+          assert.deepEqual(await clashes(row), [], `${there} has its own place at ${width} x ${height}`)
+          await host.keyboard.press('Escape')
+          await mapsGone(host, `Escape, ${there} at ${width} x ${height}`)
+        }
+      }
+      await host.locator('#party-mode').selectOption({ label: 'Map default' })
+      await host.setViewportSize({ width: 1280, height: 800 })
+
+      const kai = await invite(host, 'Kai'), everyone = [host, zoe, kai]
+      await usual()
+      const height = await barHeight()
+      await chooseMap(host, 'Heliostat')
+      for (const page of everyone) await says(page, 'Needs 1 more player.')
+      await chooseMap(host, 'Sluice')
+      await usual()
+      await chooseMap(host, 'Counterweight')
+      for (const page of everyone) await says(page, tooLarge)
+      assert.equal(await barHeight(), height, 'the reason takes the place of the usual line')
+      assert.ok(await button(host, 'Launch').isDisabled())
+      await host.locator('#party-mode').selectOption({ label: 'Deathmatch' })
+      for (const page of everyone) await says(page, tooLarge, instead)
+
+      /** Every line of these words, and whether all of it is in sight. */
+      const sight = (parts: Locator) => parts.evaluateAll(nodes => nodes.flatMap((node, part) => {
+        const range = document.createRange()
+        range.selectNodeContents(node)
+        const lines = [...range.getClientRects()].filter(({ width }) => width)
+        // Words that are not there at all never come into sight either.
+        return lines.length ? lines.map(({ left, top, width, bottom }, line) => ({ line: `${part}/${line}`,
+          shows: [top + 3, bottom - 3].every(y => node.contains(document.elementFromPoint(left + width / 2, y))) })) : [{ line: `${part}`, shows: false }]
+      }))
+      /** Goes on with a key until every line of these words has been in sight. */
+      async function reads(page: Page, parts: Locator, key: string, at: string) {
+        const seen = new Set<string>()
+        for (let i = 0; i < 12; i++) {
+          const lines = await sight(parts)
+          for (const { line, shows } of lines) if (shows) seen.add(line)
+          if (lines.length && seen.size === lines.length) return
+          await page.keyboard.press(key)
+          // Some browsers glide to where a key takes them.
+          await page.waitForTimeout(400)
+        }
+        assert.fail(`${key} does not show every line ${at}, only ${[...seen].join(', ')}`)
+      }
+
+      // A scroll bar that lies over the edge for a while is then in front of what is whole there.
+      // Reserve a classic scrollbar in the lowest windows and test the column transition with a wider font.
+      await host.addStyleTag({ content: `
+        .picker :is(.list, .detail) { scrollbar-width: none }
+        @media (max-height: 321px), (min-width: 860px) { .picker .list { padding-right: 17px } }
+        @media (min-width: 860px) { .choice b { letter-spacing: 1px } }
+      ` })
+      const messages = detail.locator('.note, .mistake')
+      // The lowest windows, phones, and both sides of every width where the picker changes its columns.
+      for (const [width, height] of [[320, 240], [521, 240], [641, 240], [320, 321], [320, 340], [320, 361], [320, 372], [320, 568], [360, 800], [390, 844], [412, 915], [520, 900], [521, 800], [640, 800], [641, 600], [860, 600], [861, 600], [930, 600], [931, 600]] as const) {
+        const at = `in the list at ${width} x ${height}`
+        await host.setViewportSize({ width, height })
+        await openMaps(host, at)
+        // Safari scrolls only after the key.
+        if (engine === 'webkit') await host.waitForTimeout(100)
+        assert.ok(await row.getByRole('radio').evaluate(node => node === document.activeElement), `Counterweight has the keyboard ${at}`)
+        assert.deepEqual(await row.locator('b, small, div > span').evaluateAll(parts => parts.map(part => part.firstChild!.textContent)),
+          ['Counterweight', 'Current', 'Too small for your party', 'Last team standing'])
+        assert.ok(await inView(row), `Counterweight shows whole ${at}`)
+        assert.deepEqual(await clashes(row), [], `every word of Counterweight has its own place ${at}`)
+
+        assert.deepEqual(await messages.allTextContents(), [instead, 'Your party has 3 players. This map holds 2.'])
+        if (width <= 520 && height >= 340) for (const message of await messages.all()) assert.ok(await inView(message), `${await message.textContent()} shows at once ${at}`)
+        // Beside the list the lines are so close that the empty edge of one can lie over the next.
+        if (width > 520 && height <= 320) assert.deepEqual((await sight(messages)).filter(({ shows }) => !shows), [], `every line shows at once ${at}`)
+        await host.keyboard.press(tabKey)
+        assert.ok(await detail.evaluate(node => node === document.activeElement), `the details come after the list ${at}`)
+        await reads(host, messages, 'PageDown', at)
+        for (const name of ['Cancel', 'Use this map']) {
+          await host.keyboard.press(tabKey)
+          assert.ok(await button(host, name).evaluate(node => node === document.activeElement), `${name} comes next ${at}`)
+          assert.ok(await inView(button(host, name)), `${name} shows ${at}`)
+        }
+        await host.keyboard.press('Escape')
+        await mapsGone(host, `Escape ${at}`)
+      }
+
+      // The card, for who chooses and who does not. A friend without a mouse reads the reason beside Leave.
+      for (const page of [host, zoe]) for (const height of [568, 240]) {
+        const at = `at 320 x ${height}`
+        await page.setViewportSize({ width: 320, height })
+        assert.ok(await page.locator('.stage h2').evaluate(node => {
+          const range = document.createRange()
+          range.selectNodeContents(node)
+          return range.getClientRects().length === 1 && range.getBoundingClientRect().right <= node.closest('.stage')!.getBoundingClientRect().right - 8
+        }), `the name fits on the card ${at}`)
+      }
+      await zoe.locator('h1').focus()
+      await keyboard(zoe).reach('Leave')
+      // Safari scrolls only after the key. Another key before that would keep the page where it was.
+      if (engine === 'webkit') await zoe.waitForTimeout(100)
+      assert.ok(await inView(button(zoe, 'Leave')), 'Leave shows with the keyboard at 320 x 240')
+      await reads(zoe, zoe.locator('.launch .state > p:not(:empty)'), 'PageUp', 'beside Leave at 320 x 240')
+
+      // With the right size everything is as usual again.
+      for (const page of [host, zoe]) await page.setViewportSize({ width: 1280, height: 800 })
+      await host.locator('#party-mode').selectOption({ label: 'Map default' })
+      for (const page of everyone) await says(page, tooLarge)
+      await button(kai, 'Leave').click()
+      await button(kai, 'Leave the party?').click()
+      await usual()
+      assert.equal(await barHeight(), height)
+      await button(host, 'Change game or map').click()
+      await dialog.waitFor()
+      assert.deepEqual(await row.locator('small').allTextContents(), ['Current'])
+      assert.equal(await messages.count(), 0)
+    } finally {
+      await close()
+    }
+  },
+
+  /** A guest chooses nothing on the page with the games, and still reads all of it with the keyboard alone. */
+  async browse() {
+    const { create, close } = await serve(4, 'other')
+    try {
+      const host = await create('Morgan'), guest = await invite(host, 'River')
+      // Too low for the page, and high enough to keep the launch bar and the tabs in their own place.
+      await guest.setViewportSize({ width: 700, height: 360 })
+      const maps = guest.getByRole('region', { name: 'Maps', exact: true }), last = maps.locator('.map').last(), title = heading(guest, 'Games')
+      const { back } = keyboard(guest)
+      await back('Games')
+      await guest.keyboard.press('Enter')
+      await title.waitFor()
+      assert.equal(await inView(last), false, 'the page has to scroll')
+      // Tab alone. In Safari that passes over buttons, and has to stop here.
+      for (let i = 0; i < 8 && !await maps.evaluate(node => node === document.activeElement); i++) await guest.keyboard.press('Tab')
+      assert.ok(await maps.evaluate(node => node === document.activeElement), 'Tab reaches the maps')
+      // The stop itself can already bring out the last map, in Safari only after the key. So the way down counts from the title.
+      await guest.waitForTimeout(400)
+      for (const [key, part, what] of [['PageUp', title, 'the title'], ['PageDown', last, 'the last map'], ['PageUp', title, 'the title']] as const) {
+        for (let i = 0; i < 8 && !await inView(part); i++) {
+          await guest.keyboard.press(key)
+          // Some browsers glide to where a key takes them.
+          await guest.waitForTimeout(400)
+        }
+        assert.ok(await inView(part), `${key} shows ${what}`)
+      }
+
+      // Whoever can choose has the maps themselves to go to.
+      await host.locator('.rail .games').click()
+      assert.equal(await host.getByRole('region', { name: 'Maps', exact: true }).getAttribute('tabindex'), null)
+    } finally {
+      await close()
+    }
+  },
+
+  /** A browser tells only after a moment that the list of maps closed. Whoever opens it again before that gets a new list, and the late news leaves it open. */
+  async reopens({ create }) {
+    const host = await create('Pim'), dialog = host.getByRole('dialog'), opener = button(host, 'Change game or map')
+    const double = dialog.locator('.choice', { hasText: 'Double' }).first()
+    /** Closes the list and presses its button in one go, so no browser can tell in between. Then it waits for the news and for what the page makes of it. */
+    const again = (how: 'close' | 'use') => host.evaluate(async how => {
+      const list = document.querySelector<HTMLDialogElement>('.picker')!, opener = document.querySelector<HTMLButtonElement>('.stage .actions button')!
+      // A browser may keep the news of a list that has left the page to itself.
+      const told = Promise.race([new Promise(done => list.addEventListener('close', done, { once: true })), new Promise(done => setTimeout(done, 1000))])
+      if (how === 'use') list.querySelector<HTMLButtonElement>('.primary')!.click()
+      else list.close()
+      const closed = !list.open
+      opener.click()
+      await told
+      // So that news comes here in every browser.
+      if (!list.isConnected) list.dispatchEvent(new Event('close'))
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+      return closed
+    }, how)
+    /** One list is open, at the map of the party when it opened, whatever was marked in the last one. */
+    async function isOpen(after: string) {
+      assert.equal(await dialog.count(), 1, `the list of maps is open again right after ${after}`)
+      assert.equal(await host.locator('.picker').count(), 1, `the last list is gone after ${after}`)
+      const radio = dialog.getByRole('radio').first()
+      assert.ok(await radio.isChecked() && await radio.evaluate(node => node === document.activeElement), `the list starts anew after ${after}`)
+    }
+
+    await openMaps(host, 'before closing it')
+    await double.click()
+    assert.ok(await double.getByRole('radio').isChecked())
+    assert.ok(await again('close'), 'the first list closed')
+    await isOpen('closing it')
+
+    await double.click()
+    assert.ok(await again('use'), 'the choice closed the list')
+    await isOpen('choosing a map')
+    // The choice counts, and the open list hears of it.
+    await double.getByText('Current', { exact: true }).waitFor()
+    await host.keyboard.press('Escape')
+    await mapsGone(host, 'Escape')
+    await host.locator('.stage h2', { hasText: 'Double' }).waitFor()
+    assert.ok(await opener.evaluate(node => node === document.activeElement), 'the keyboard is back on the button')
+    // It still opens and closes as ever.
+    await openMaps(host, 'once more')
+    await host.keyboard.press('Escape')
+    await mapsGone(host, 'the last Escape')
   },
 
   /** A computer with two processors has room for one game. The next party hears why it has to wait, and can start after that. */
@@ -1478,11 +2102,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     const page = await create('Roos')
     await button(page, 'Launch').click()
     await playing(page)
-    const refuse = (method: 'setItem' | 'removeItem', on: boolean) => page.evaluate(([method, on]) => {
-      const real = Object.getOwnPropertyDescriptor(Storage.prototype, 'real ' + method)?.value ?? Storage.prototype[method]
-      Object.defineProperty(Storage.prototype, 'real ' + method, { configurable: true, value: real })
-      Object.defineProperty(Storage.prototype, method, { configurable: true, value: on ? () => { throw new Error('Quota') } : real })
-    }, [method, on] as const)
+    const refuse = refusing(page)
     await refuse('setItem', true)
     await page.setViewportSize({ width: 640, height: 240 })
     await button(page, 'Preferences').click()
@@ -1588,6 +2208,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     assert.deepEqual(await list.locator('option').allTextContents(), ['Wi-Fi, 192.168.1.20', 'Ethernet, 10.0.0.5', 'wg0 (VPN or tunnel), 100.101.102.103'])
     await leads(home.address)
     // In a very low window the button for the link ends up at the edge of the page. The line around its focus still shows on all sides.
+    // Safari lays its scroll bar over that edge for a while.
+    if (engine === 'webkit') await page.addStyleTag({ content: '.content { scrollbar-width: none }' })
     const usual = page.viewportSize()!
     for (const width of [640, 520, 861]) {
       await page.setViewportSize({ width, height: 240 })

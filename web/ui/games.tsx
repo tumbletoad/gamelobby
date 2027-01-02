@@ -118,7 +118,8 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
         ))}
       </div>
       {game && (
-        <section aria-labelledby="maps-title">
+        // A guest can press nothing here. Without a stop for the keyboard Safari has nothing to scroll from.
+        <section aria-labelledby="maps-title" tabIndex={isGuest ? 0 : undefined}>
           <h2 id="maps-title" ref={mapsTitle} tabIndex={-1}>{games.length > 1 ? `Maps in ${game.name}` : 'Maps'}</h2>
           <p class="note">{!room ? 'Choose a map to create a party on it.' : isGuest ? 'The host chooses the map.' : 'Choose a map for your party.'}</p>
           <div class="maps">

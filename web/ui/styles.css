@@ -260,6 +260,7 @@ b {
 /* Firefox leaves a control with the keyboard where it is as soon as one line of text of it shows. With this room it brings out all of it. Other browsers do that by themselves. */
 @supports (-moz-appearance: none) {
   .scroll,
+  .sheet > div:last-child,
   .content:not(:has(> .unsaved)) {
     scroll-padding-block: 32px;
   }
@@ -415,7 +416,9 @@ select.field {
   cursor: pointer;
 }
 
+/* It lies over the edge of the one beside it, and a press there belongs to that one. */
 .segments span {
+  pointer-events: none;
   display: block;
   margin: -1px;
   padding: 5px 14px;
@@ -1206,6 +1209,13 @@ progress:indeterminate::-moz-progress-bar {
   width: 180px;
 }
 
+/* Leave room for both the longest team policy and the platform's own arrow. */
+#party-teams {
+  width: max-content;
+  min-width: 180px;
+  max-width: none;
+}
+
 .setting .value {
   text-align: right;
   font-weight: 600;
@@ -1303,6 +1313,11 @@ progress:indeterminate::-moz-progress-bar {
   background: var(--card);
 }
 
+/* A map that comes into view stops below the name of its game. */
+.picker .list:has(h3) {
+  scroll-padding-top: 33px;
+}
+
 .picker .list h3 {
   position: sticky;
   z-index: 1;
@@ -1328,7 +1343,7 @@ progress:indeterminate::-moz-progress-bar {
 .choice {
   position: relative;
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto;
   align-items: center;
   gap: 14px;
   padding: 6px 14px 6px 8px;
@@ -1336,11 +1351,22 @@ progress:indeterminate::-moz-progress-bar {
   cursor: pointer;
 }
 
+/* The name and the mode have a column each, until the window is too narrow for that. */
+.choice > div {
+  display: contents;
+}
+
+/* A name can be one long word. */
+:is(.choice, .detail) {
+  overflow-wrap: anywhere;
+}
+
 .choice input {
   position: absolute;
   inset: 0 auto auto 0;
   margin: 0;
   opacity: 0;
+  pointer-events: none;
 }
 
 .choice img {
@@ -1367,8 +1393,10 @@ progress:indeterminate::-moz-progress-bar {
   outline-offset: -2px;
 }
 
+/* As high as the list. With a height that follows the text, another map would move the list under the mouse. */
 .detail {
-  min-height: 0;
+  height: min(380px, 50vh);
+  max-height: 100%;
   overflow: auto;
 }
 
@@ -1965,6 +1993,18 @@ kbd {
     inset-block: 8px;
   }
 
+  /* The warning stays whole even when the words need a second line. */
+  .unsaved .notice {
+    margin: 4px 8px;
+    padding-block: 0;
+  }
+
+  .unsaved p {
+    padding-block: 2px;
+    font-size: 12px;
+    line-height: 16px;
+  }
+
   /* This one stays until it is closed, and what has the keyboard comes out from under it. */
   .content > .unsaved {
     position: sticky;
@@ -1974,7 +2014,14 @@ kbd {
   }
 
   .content:has(> .unsaved) {
-    scroll-padding-top: 88px;
+    scroll-padding-top: 56px;
+    overflow-anchor: none;
+  }
+
+  @supports (-moz-appearance: none) {
+    .content:has(> .unsaved) {
+      scroll-padding-block: 80px 24px;
+    }
   }
 
   /* Invite goes to one of these. Room for the line around its focus. */
@@ -1983,12 +2030,25 @@ kbd {
   }
 }
 
-@media (max-width: 860px) {
+/* Keep the map name and mode together until the picker has room for four columns. */
+@media (max-width: 930px) {
   .choice {
-    grid-template-columns: 64px minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr);
   }
 
-  .choice span:last-child {
+  /* The mode goes below a name that needs its room. */
+  .choice > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 14px;
+  }
+
+  .choice b {
+    flex: auto;
+  }
+
+  .choice > span {
     display: none;
   }
 }
@@ -2001,6 +2061,21 @@ kbd {
 
   .to-invite {
     display: inline-flex;
+  }
+
+  /* Reserve the same row for the question, even when the status wraps or there is no Launch button. */
+  .launch > .row {
+    flex: 0 1 16em;
+    justify-content: flex-end;
+    align-self: flex-end;
+  }
+
+  .launch > .row:has(.primary) {
+    flex-basis: 27em;
+  }
+
+  .launch > .row:has(.asking) .to-invite {
+    display: none;
   }
 }
 
@@ -2055,10 +2130,16 @@ kbd {
   }
 
   .launch > .row {
-    flex: 1 0 auto;
     max-width: 100%;
-    flex-wrap: wrap;
-    justify-content: flex-end;
+  }
+
+  .launch > .row .button {
+    gap: 6px;
+    padding-inline: 8px;
+  }
+
+  .launch > .row:has(.primary) {
+    flex-basis: 23em;
   }
 
   .launch .primary {
@@ -2148,6 +2229,12 @@ kbd {
     height: auto;
   }
 
+  /* The list comes first. */
+  .detail {
+    height: clamp(20dvh, 100dvh - 380px, 290px);
+    max-height: none;
+  }
+
   .detail .art {
     aspect-ratio: 21 / 9;
   }
@@ -2176,14 +2263,120 @@ kbd {
 }
 
 /* Keep the words and their focus rings inside the party on narrow screens. */
-@media (max-width: 360px) {
+@media (max-width: 430px) {
+  .launch > .row {
+    flex-basis: 12em;
+    flex-wrap: wrap;
+  }
+
   .launch > .row .button {
     min-width: 0;
-    padding-inline: 8px;
+    padding-inline: 6px;
   }
 
   .launch > .row .icon {
     display: none;
+  }
+}
+
+@media (max-width: 520px) and (max-height: 640px) {
+  .detail .art {
+    display: none;
+  }
+}
+
+/* Room for four lines on what this party cannot do on a map. In a lower window the map itself needs it. */
+@media (max-width: 520px) and (min-height: 340px) {
+  .detail {
+    min-height: 80px;
+  }
+}
+
+/* Room for one map below the name of its game, even when its description wraps. */
+@media (max-height: 320px) {
+  .picker form {
+    padding-block: 8px;
+  }
+
+  .picker .choices {
+    gap: 6px;
+    margin-block: 0 8px;
+  }
+
+  #picker-title {
+    display: none;
+  }
+}
+
+@media (max-width: 520px) and (max-height: 320px) {
+  .detail {
+    height: 44px;
+  }
+
+  .detail > :is(.tag, h3, p:not([class])) {
+    display: none;
+  }
+}
+
+/* What this party cannot do on a map comes before its picture where that leaves little room. */
+@media (max-width: 520px), (max-height: 320px) {
+  .detail {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .detail > * {
+    flex: none;
+  }
+
+  .detail > :is(.note, .mistake) {
+    order: -1;
+  }
+
+  .detail:has(> :is(.note, .mistake)) > .art {
+    margin-top: 8px;
+  }
+}
+
+/* Room for five lines beside the list on what this party cannot do. With less, Page Down cuts the last one off at the bottom and then at the top. */
+@media (min-width: 521px) and (max-height: 320px) {
+  .detail > :is(.note, .mistake) {
+    line-height: 18px;
+  }
+}
+
+/* A long name still fits beside the picture. */
+@media (max-width: 360px) and (max-height: 640px) {
+  .main .stage h2 {
+    font-size: 18px;
+    line-height: 24px;
+  }
+}
+
+/* Room for two maps below the name of their game, and for one with a long name and everything there is to say about it. */
+@media (max-height: 320px), (max-width: 520px) and (max-height: 360px) {
+  .picker .list h3 {
+    padding-block: 2px;
+  }
+
+  .picker .list:has(h3) {
+    scroll-padding-top: 25px;
+  }
+
+  .choice {
+    gap: 8px;
+    padding-block: 3px;
+    line-height: 18px;
+  }
+
+  .choice img {
+    width: 35px;
+    height: 24px;
+  }
+
+  .choice small {
+    display: inline-block;
+    margin-left: 6px;
   }
 }
 

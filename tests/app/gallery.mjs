@@ -115,6 +115,9 @@ function measure() {
     if (!cell.textContent || !cell.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || box.width < 2 || box.height < 2 || (box.right > frame.right + 1 || box.left < frame.left - 1 ||
       (!cell.matches('[scope^=row]') && cell.scrollWidth > cell.clientWidth + 1))) lost.push('the result ' + cell.textContent)
   }
+  // What stands beside Launch has words, and the end of sharing has its time.
+  for (const said of scope.querySelectorAll('.launch .state > p:not(.missing, .uneven), .notice p')) if (!said.textContent.trim()) lost.push('the words of a message')
+  for (const ending of scope.querySelectorAll('.launch .ending')) if (!/^Internet sharing ends at \d\d:\d\d\. /.test(ending.textContent)) lost.push('the time sharing ends')
   const ends = [...scope.querySelectorAll('.scores tbody td:last-child')].map(cell => cell.getBoundingClientRect().right)
   if (ends.length && Math.max(...ends) < scope.querySelector('.scores').getBoundingClientRect().right - 12) lost.push('the scores at the edge')
   // Whoever returns from a round sees that there is a result without scrolling.
@@ -147,6 +150,10 @@ try {
       for (const press of second ? ['', second] : ['']) {
         const label = `${name}${press ? '-' + press.split(' ')[0].toLowerCase() : ''}-${size}${theme === 'dark' ? '-dark' : ''}`
         await page.goto(`${base}?state=${name}&theme=${theme}`)
+        // The download shows once the storage has answered, and takes the most room. The desktop app has every file already.
+        if (await page.evaluate(() => globalThis.fetches)) {
+          await page.locator('.stage .ahead button').waitFor({ timeout: 8000 }).catch(() => faults.push(`${label}: never shows the download`))
+        }
         if (press) await page.getByRole('button', { name: press, exact: true }).click()
         await page.evaluate(() => Promise.all([...document.images].map(image => {
           image.loading = 'eager' // WebKit never settles decode() for a lazy image out of view.
@@ -157,6 +164,7 @@ try {
         if (art >= 0.5) faults.push(`${label}: artwork covers ${Math.round(art * 100)}% of the window`)
         if (wide > 0) faults.push(`${label}: scrolls sideways by ${wide}px`)
         for (const name of lost) faults.push(`${label}: cannot reach ${name}`)
+        if (name === 'internet-ending' && !await page.locator('.launch .ending').count()) faults.push(`${label}: never says that sharing ends`)
         if (name === 'loading-paused') {
           const [bars, start] = [await page.locator('progress').count(), await page.getByRole('button', { name: 'Start game', exact: true }).isEnabled()]
           if (bars || !start) faults.push(`${label}: does not simply ask`)

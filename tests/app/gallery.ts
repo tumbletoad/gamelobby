@@ -16,5 +16,6 @@ const lobby = new Proxy({}, {
     ? (gameId: string) => fitSettings(state.catalog.games.find(game => game.id === gameId)!.localSettings, state.profile.games[gameId]?.local)
     : (...args: unknown[]) => { calls.push([name, ...args]) }
 }) as Lobby
-Object.assign(window, { calls })
+// A browser in a party can fetch the next game ahead. The desktop app has them all.
+Object.assign(window, { calls, fetches: !state.desktop && state.page === 'party' && state.room?.phase === 'lobby' })
 render(h(App, { lobby, state }), document.getElementById('app')!)

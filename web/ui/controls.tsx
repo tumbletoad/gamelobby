@@ -95,6 +95,14 @@ export function Segments<T extends string>({ name, legend, value, options, onCha
   )
 }
 
+/** A field that selects all it holds once it has the keyboard. Safari then takes that selection for its own and does not scroll to the field, so Tab does here. */
+export const selects = {
+  onFocus: (event: { currentTarget: HTMLInputElement }) => event.currentTarget.select(),
+  onKeyUp: (event: { key: string; currentTarget: HTMLInputElement }) => {
+    if (event.key === 'Tab') event.currentTarget.scrollIntoView({ block: 'nearest' })
+  }
+}
+
 function NumberInput({ field, value, id, describedBy, onChange }:
   { field: NumberField; value: number; id: string; describedBy?: string; onChange: (value: number) => void }) {
   const [draft, setDraft] = useState<string | null>(null)
@@ -114,7 +122,7 @@ function NumberInput({ field, value, id, describedBy, onChange }:
       <input id={id} type="text" inputMode="decimal" role="spinbutton" class="field" autocomplete="off" aria-describedby={describedBy}
         aria-valuemin={field.min} aria-valuemax={field.max} aria-valuenow={value} value={shown}
         onInput={event => setDraft(event.currentTarget.value)} onBlur={() => commit()}
-        onFocus={event => event.currentTarget.select()}
+        {...selects}
         onKeyDown={event => {
           const direction = event.key === 'ArrowUp' ? 1 : event.key === 'ArrowDown' ? -1 : 0
           if (event.key === 'Enter') commit()

@@ -1,4 +1,5 @@
 import type { ComponentChildren } from 'preact'
+import { useLayoutEffect } from 'preact/hooks'
 import type { Lobby, Page, State } from '../lobby'
 import { Button, Notice } from './controls'
 import { Icon, type IconName } from './icons'
@@ -49,9 +50,11 @@ export function Shell({ lobby, state, children }: { lobby: Lobby; state: State; 
 
 /** Stays until the player has seen it, on any page and beside a game. */
 export function Unsaved({ lobby }: { lobby: Lobby }) {
+  // It takes room from the page. What has the keyboard stays in view.
+  useLayoutEffect(() => document.querySelector(':focus-visible:not(h1)')?.scrollIntoView({ block: 'nearest' }), [])
   return (
     <div class="unsaved">
-      <Notice text="Nothing can be saved on this device right now. Your choices hold until you close this window." onClose={lobby.dismissUnsaved} />
+      <Notice text="Nothing can be saved. Closing GameLobby discards changes." onClose={lobby.dismissUnsaved} />
     </div>
   )
 }
