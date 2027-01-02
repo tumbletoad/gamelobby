@@ -363,6 +363,10 @@ export class Party {
     delete this.room.advanceAt
   }
 
+  private seatsCanLoad() {
+    return this.room.seats.every(id => this.members.get(id)?.peer?.canLoad?.() !== false)
+  }
+
   private nextRound() {
     const room = this.room
     // Keep a final choice available for a rematch. Never silently loop.
@@ -371,7 +375,8 @@ export class Party {
     this.applyHead()
     const { hostId, queue: [head] } = room
     const canStart = () => room.autoNext && room.phase === 'lobby' && room.queue[0] === head &&
-      hostId === room.hostId && this.members.get(hostId)?.peer && this.selected && !launchBlocker(room, this.selected.map)
+      hostId === room.hostId && this.members.get(hostId)?.peer && this.selected && !launchBlocker(room, this.selected.map) &&
+      this.seatsCanLoad()
     if (!canStart()) return
     room.advanceAt = Date.now() + advanceDelay
     this.advanceTimer = setTimeout(() => {
@@ -697,9 +702,7 @@ export class Party {
         if (!this.selected) return error('Choose a game and map first.')
         const reason = launchBlocker(room, this.selected.map)
         if (reason) return error(reason)
-        for (const seat of room.seats) {
-          if (this.members.get(seat)?.peer?.canLoad?.() === false) return error('Turn on “Open to your network” on the hosting computer so friends can load the game.')
-        }
+        if (!this.seatsCanLoad()) return error('Turn on “Open to your network” on the hosting computer so friends can load the game.')
         this.launch()
         break
       }
