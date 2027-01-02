@@ -88,6 +88,18 @@ The first of up to 32 entries in `room.queue` is the current selection. Each ent
 - A successful finish displays the previous result and selects the next round. The last choice remains for a rematch. An interruption, failed load or invalid result keeps the same choice. The host launches from the lobby by default.
 - The host can enable `auto-next` with `enabled: true`. After a successful finish with a playable successor, the room publishes `advanceAt` in Unix milliseconds. The host service rechecks the launch after ten seconds. Disabling the option, a new selection, a rule or seat change, or losing the host or a seated connection cancels the countdown. A replacement connection for the host or a seated player also cancels it. The lobby sends the observed `roundId` with `return` so that ending a round just as it finishes cancels its countdown and keeps its result. A new host starts with `autoNext` off. A manual launch still uses the normal loading and readiness checks.
 
+### Show who is ready
+
+Every connected member can report on the current choice, even while sitting out. The host can still launch at any time the map allows. Neither signal counts as a loaded game.
+
+- Send `{ "type": "ready-up", "ready": true }` to appear in `room.readyUp`. Send `false` to take it back. The connection adds the first queue entry’s ID as `expected`. A new first entry or a change of mode preference clears the list.
+- Send `{ "type": "download", "gameId": "arena", "mapId": "sluice", "status": { "percent": 47 } }` to update your own entry in `room.downloads`. Use a whole number from 0 to 100. Report `"ready"` after verification, or `"missing"` if the device needs files. An absent report means the device has yet to check. Report again after changing the game or map. Repeating the same map keeps its file status.
+- The connection keeps the latest download update and sends at most four per second while the map stays selected. The service combines simultaneous reports. Report only on change or when asked by a new lobby state with no entry for this device. Never send the rest of the library.
+
+Leaving or losing the connection removes that member’s reports. Launch clears all reports. The [room tests](../tests/rooms/status.test.ts) exercise a waiting friend, replacement connections and changes of map. During loading, use the match-specific `ready` command and [progress reports](../shared/protocol.ts).
+
+### Keep choices between rounds
+
 The host sets `{ "type": "teams", "policy": "keep" }`, `"shuffle"` or `"default"` in the lobby. The room omits a default policy. The service remembers sides by seat and team index, even through an individual round, a handover or a reconnect. A shuffle deals the human roster as evenly as possible at launch. The roster in the frozen match is authoritative. Both preferences stay in the room.
 
 The lobby includes an `expected` key on selection changes, settings, team changes, seat requests and launches. A `select` can replace only the first entry that the host saw. [selectionKey](../shared/protocol.ts) ties the host’s game and map settings to that entry. Map settings also depend on the active mode. Player settings follow the game across rounds. Team choices depend on the game, map and mode. Seat requests also check the team policy. Two people can take open seats at the same time. Launch checks the policy, seat order, first queue entry ID and `note`. The host service sets a note when a change in the party stops a countdown, so a launch from before that is refused even if the seats stay the same. An edit by the host stops the countdown without a note and leaves the key alone. An edit that arrives after its selection changed is refused. Older messages can omit the key.

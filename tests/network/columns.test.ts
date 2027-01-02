@@ -46,7 +46,7 @@ function lobby(game: Game): SelectedRoom {
   }))
   return {
     code: 'ABCDEFGH', phase: 'lobby', players, seats: players.map(p => p.id), hostId: players[0].id, match: null, result: null,
-    autoNext: false, queue: [{ id: randomUUID(), gameId: game.id, mapId: map.id, addedById: players[0].id, addedBy: players[0].name }],
+    readyUp: [], downloads: {}, autoNext: false, queue: [{ id: randomUUID(), gameId: game.id, mapId: map.id, addedById: players[0].id, addedBy: players[0].name }],
     gameId: game.id, mapId: map.id, gameSettings: defaults(game.settings), mapSettings: defaults(map.settings),
     scores: {}, teamScores: {}, ready: [], disconnected: [], startedAt: null, note: '',
     ping: Object.fromEntries(players.map(p => [p.id, null]))
@@ -70,6 +70,8 @@ test('a full party can keep the previous results after changing its game and eve
   for (const [current, previous] of [[one, two], [two, one], [two, two], [one, one]]) {
     const room = lobby(current)
     room.queue = Array.from({ length: 32 }, () => ({ ...room.queue[0], id: randomUUID() }))
+    room.readyUp = room.seats.slice()
+    room.downloads = Object.fromEntries(room.seats.map(id => [id, { percent: 100 }]))
     const { id, name, settings } = room.players[1]
     const submit = { type: 'create', gameId: current.id, mapId: room.mapId, name, settings }
     assert(Buffer.byteLength(JSON.stringify(submit)) < controlLimit)

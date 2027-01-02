@@ -34,9 +34,27 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
   let attempts = 0
   let lastChance: 'waiting' | 'used' | undefined
   let retry: ReturnType<typeof setTimeout> | undefined
+  let downloadTimer: ReturnType<typeof setTimeout> | undefined
+  let latestDownload: string | undefined
   let lastMessage = performance.now()
   // Absorb a short render hitch without forwarding unbounded high-refresh input.
   const allowInput = allowance(inputRate, 30)
+
+  function forgetDownload() {
+    clearTimeout(downloadTimer)
+    downloadTimer = undefined
+    latestDownload = undefined
+  }
+
+  // A fast download can report all 101 percentages in one turn. Keep a
+  // single trailing update so it cannot consume the room command budget.
+  function sendDownload() {
+    downloadTimer = undefined
+    if (!latestDownload || !paired || deadline || socket?.readyState !== WebSocket.OPEN) return
+    socket.send(latestDownload)
+    latestDownload = undefined
+    downloadTimer = setTimeout(sendDownload, 250)
+  }
 
   function pageHidden(event: PageTransitionEvent) {
     // A real reload discards the in-memory token. Release the seat while the
@@ -51,6 +69,7 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
   function stop(reason?: string, cause?: 'internet-expired' | 'internet-stopped') {
     if (closed) return
     closed = true
+    forgetDownload()
     clearTimeout(retry)
     clearInterval(watchdog)
     if (typeof window !== 'undefined') {
@@ -83,18 +102,23 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
       socket.send(packet(active.header, payload))
     } else {
       if (command.type === 'return') command = { ...command, roundId: command.roundId ?? roundId }
-      if (lobby && (command.type === 'select' || command.type === 'setting' || command.type === 'team' ||
+      if (lobby && (command.type === 'select' || command.type === 'ready-up' || command.type === 'setting' || command.type === 'team' ||
           command.type === 'seat' || command.type === 'launch')) {
         command = { ...command, expected: command.expected ?? selectionKey(lobby, command) }
       }
       const text = JSON.stringify(command)
-      if (utf8.encode(text).length <= controlLimit) socket.send(text)
-      else handlers.onEvent({ type: 'error', code: 'other', message: 'The request is too large.' })
+      if (utf8.encode(text).length > controlLimit) return handlers.onEvent({ type: 'error', code: 'other', message: 'The request is too large.' })
+      if (command.type === 'download') {
+        if (lobby?.gameId !== command.gameId || lobby.mapId !== command.mapId) return
+        latestDownload = text
+        if (!downloadTimer) sendDownload()
+      } else socket.send(text)
     }
   }
 
   function recover() {
     if (closed) return
+    forgetDownload()
     const old = socket
     socket = undefined
     old?.close()
@@ -146,6 +170,7 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
     identity ??= { selfId, code: room.code }
     phase = room.phase
     const { gameId, mapId, modeId, teamPolicy, seats, queue, note } = room
+    if (phase !== 'lobby' || lobby?.gameId !== gameId || lobby?.mapId !== mapId) forgetDownload()
     lobby = phase === 'lobby' ? {
       gameId, mapId, modeId, teamPolicy, seats: seats.slice(), queue: queue.length ? [{ ...queue[0] }] : [], note
     } : undefined

@@ -27,6 +27,14 @@ export function validTeamPolicy(value: unknown): value is TeamPolicy {
 export const queueLimit = 32
 export const advanceDelay = 10_000
 
+/** A missing report means the device has not checked yet. */
+export type DownloadStatus = 'missing' | 'ready' | { percent: number }
+
+export function validDownload(value: unknown): value is DownloadStatus {
+  return value === 'missing' || value === 'ready' ||
+    record(value) && Object.keys(value).length === 1 && validPercent(value.percent)
+}
+
 export interface QueueEntry {
   id: string
   gameId: string
@@ -59,6 +67,9 @@ export interface Room extends Omit<Selection, 'gameId' | 'mapId'>, RoundInfo {
   players: Player[]
   /** Party member IDs in play order. Only these members take part in the round. */
   seats: string[]
+  /** Voluntary lobby signals. Neither can satisfy the match's loading barrier. */
+  readyUp: string[]
+  downloads: Record<string, DownloadStatus>
   phase: 'lobby' | 'loading' | 'playing'
   match: Match | null
   ready: string[]
@@ -90,6 +101,8 @@ export type Command =
   | { type: 'select'; gameId: string; mapId: string; expected?: string }
   | QueueEdit
   | { type: 'auto-next'; enabled: boolean }
+  | { type: 'ready-up'; ready: boolean; expected?: string }
+  | { type: 'download'; gameId: string; mapId: string; status: DownloadStatus }
   | { type: 'mode'; modeId: string | null }
   | { type: 'teams'; policy: TeamPolicy }
   | { type: 'setting'; scope: 'game' | 'map' | 'player'; id: string; value: Value; expected?: string }
@@ -220,9 +233,9 @@ export function selectionRules(catalog: Catalog, value: { gameId?: unknown; mapI
 
 /** Only guard choices that depend on the rules the player saw. Catalog IDs cannot contain a slash. */
 export function selectionKey(room: Pick<Room, 'gameId' | 'mapId' | 'modeId' | 'teamPolicy' | 'seats' | 'queue' | 'note'>,
-                             command: Extract<Command, { type: 'select' | 'setting' | 'team' | 'seat' | 'launch' }>): string {
+                             command: Extract<Command, { type: 'select' | 'setting' | 'team' | 'seat' | 'launch' | 'ready-up' }>): string {
   const entry = room.queue[0]?.id ?? ''
-  if (command.type === 'select') return entry
+  if (command.type === 'select' || command.type === 'ready-up') return entry
   const map = [room.gameId, room.mapId, room.modeId].join('/')
   if (command.type === 'setting') {
     if (command.scope === 'player') return room.gameId ?? ''

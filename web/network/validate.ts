@@ -3,7 +3,7 @@ import {
 } from '../../sdk/catalog'
 import {
   partyLimit, queueLimit, record, scoreRoster, selectionRules, stateLimit, tokenPattern, validName, validPercent, validResult,
-  validRoundInfo, validScores, validTeamPolicy,
+  validDownload, validRoundInfo, validScores, validTeamPolicy,
   type ErrorEvent, type Match, type Notice, type Player, type Result, type Room, type Settings, type StateNotice
 } from '../../shared/protocol'
 
@@ -19,7 +19,7 @@ const loadingFields = new Set(['type', 'base', 'ready', 'loading', 'ping'])
 const liveFields = new Set(['type', 'base', 'ping', 'scores', 'teamScores'])
 const queueFields = new Set(['id', 'gameId', 'mapId', 'modeId', 'addedBy', 'addedById'])
 const roomFields = new Set([...selectedFields, ...scoreFields, 'code', 'phase', 'ready', 'loading', 'disconnected', 'ping',
-  'startedAt', 'result', 'note', 'modePreference', 'teamPolicy', 'seats', 'queue', 'autoNext', 'advanceAt'])
+  'startedAt', 'result', 'note', 'modePreference', 'teamPolicy', 'seats', 'queue', 'autoNext', 'advanceAt', 'readyUp', 'downloads'])
 
 function only(value: Record<string, unknown>, fields: Set<string>) {
   return Object.keys(value).every(key => fields.has(key))
@@ -104,6 +104,11 @@ function validRoom(catalog: Catalog, value: unknown, selfId: string): value is R
       !subset(ready) || ready.some(id => !seats.includes(id)) ||
       !record(ping) || Object.keys(ping).length !== ids.size || !Object.entries(ping).every(([id, n]) =>
         ids.has(id) && (n === null || (typeof n === 'number' && Number.isSafeInteger(n) && n >= 0)))) return false
+  const { readyUp, downloads } = value
+  if (!subset(readyUp) || readyUp.some(id => disconnected.includes(id)) ||
+      !record(downloads) || !Object.entries(downloads).every(([id, status]) =>
+        ids.has(id) && !disconnected.includes(id) && validDownload(status))) return false
+  if ((!selected || phase !== 'lobby') && (readyUp.length || Object.keys(downloads).length)) return false
   if (value.loading !== undefined) {
     if (phase !== 'loading' || !record(value.loading) || !Object.entries(value.loading).every(([id, report]) =>
       seats.includes(id) && !ready.includes(id) && record(report) && Object.keys(report).length === 2 &&
