@@ -8,8 +8,12 @@ let opening: Promise<IDBDatabase | null> | undefined
 
 function open(): Promise<IDBDatabase | null> {
   if (!opening) opening = new Promise<IDBDatabase | null>((resolve, reject) => {
-    const request = indexedDB.open(name, 1)
-    request.onupgradeneeded = () => request.result.createObjectStore(store)
+    // Older lobbies treat larger installations as invalid and prune them.
+    // Keep their files readable here, but stop them reopening the new format.
+    const request = indexedDB.open(name, 2)
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(store)) request.result.createObjectStore(store)
+    }
     request.onerror = () => reject(request.error)
     let blocked = false
     request.onblocked = () => { blocked = true; resolve(null) }

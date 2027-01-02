@@ -30,6 +30,24 @@ export async function overlappingReleases(browser, base) {
   try {
     const old = await tab(before)
     const next = await tab(after)
+    // The previous lobby opens version 1 and closes on versionchange. It
+    // would prune an installation larger than its old 100 MB validation limit.
+    await old.evaluate(file => new Promise((resolve, reject) => {
+      const request = indexedDB.open('gamelobby-packages-v2', 1)
+      request.onupgradeneeded = () => request.result.createObjectStore('files')
+      request.onerror = () => reject(request.error)
+      request.onsuccess = () => {
+        const db = request.result
+        db.onversionchange = () => db.close()
+        const tx = db.transaction('files', 'readwrite')
+        tx.objectStore('files').put(new TextEncoder().encode('two').buffer, [file.digest, file.bytes])
+        tx.oncomplete = () => resolve()
+        tx.onabort = () => reject(tx.error)
+      }
+    }), file)
+    assert.equal(await next.evaluate(async file => new TextDecoder().decode(await storage.saved(file)), file),
+      'two', 'upgrade in place without losing the previous download')
+    await next.evaluate(() => storage.clearPackageCache())
     let requests = 0
     await next.route(base + 'files.json', route => { requests++; return send(route, after) })
     await old.route(base + 'files.json', async route => { await gate.promise; await send(route, before) })
@@ -92,6 +110,11 @@ export async function overlappingReleases(browser, base) {
     assert.equal(await old.evaluate(async () => (await storage.inventory()).bytes), 0)
     await next.evaluate(() => storage.clearPackageCache())
     assert.equal(await store(0), 3)
+    assert.equal(await old.evaluate(() => new Promise(resolve => {
+      const request = indexedDB.open('gamelobby-packages-v2', 1)
+      request.onsuccess = () => { request.result.close(); resolve('opened') }
+      request.onerror = () => resolve(request.error.name)
+    })), 'VersionError', 'an old lobby must not be able to prune new downloads')
     assert.deepEqual(await probe(), [large.bytes, 17, 23, 41])
     assert.equal(await old.evaluate(async () => (await storage.inventory()).bytes), large.bytes)
     await next.evaluate(() => storage.removePackage('signal'))

@@ -1,4 +1,5 @@
 import type { Assets } from '../sdk/connect'
+import { loadingIdleMs } from '../shared/protocol'
 import { fileURL, playURL, preloadHeader, validPreloadRate, type LaunchFiles, type Resource } from '../shared/package'
 import { fileIndexDigest } from './release'
 import { beginWrite, claim, clearPackageCache as clearFiles, inventory, packageInventory as list,
@@ -71,17 +72,21 @@ async function fetchBody(url: string, rate: number | undefined, signal: AbortSig
   // Budget another KiB per paced request for overhead, even across tiny files.
   if (rate) await wait(Math.ceil(1000 / rate), signal)
   signal.throwIfAborted()
-  // Bound silence from the request through the final read. An active transfer
-  // can take longer than a match, even on an unthrottled connection.
+  // An unpaced request can queue behind a save in this tab or another.
+  // Allow the lobby's idle window for headers, then bound stalls in the body.
   const idle = new AbortController()
   const attempt = AbortSignal.any([signal, idle.signal])
-  const deadline = () => setTimeout(() => idle.abort(new IncompleteFile(rate ? 'Preload timed out' : 'Download timed out')), 30_000)
-  let timer = deadline()
+  const deadline = (ms = 30_000) => setTimeout(() => idle.abort(new IncompleteFile(rate ? 'Preload timed out' : 'Download timed out')), ms)
+  let timer = deadline(rate ? 30_000 : loadingIdleMs)
   try {
     const headers: HeadersInit | undefined = rate ? { [preloadHeader]: String(rate) } :
       offset ? { Range: 'bytes=' + offset + '-' } : undefined
     const response = await fetch(url, { ...request, signal: attempt, cache: 'no-store', headers,
       ...(rate && { priority: 'low' }) })
+    if (!rate) {
+      clearTimeout(timer)
+      timer = deadline()
+    }
     try {
       attempt.throwIfAborted()
       if (rate) {
@@ -325,8 +330,9 @@ async function transfer({ write, groups, rate }: { write: CacheWrite; groups: Re
     }
   }
   try {
-    // Leave room for verification and decoding when individual assets are large.
-    const parallel = rate ? 1 : queue.some(({ file }) => file.bytes > 32 * 1024 * 1024) ? 2 : 6
+    // Leave a connection for the launch descriptor on six-connection HTTP/1.1
+    // hosts. Large assets need extra room for verification and decoding too.
+    const parallel = rate ? 1 : queue.some(({ file }) => file.bytes > 32 * 1024 * 1024) ? 2 : 5
     await Promise.all(Array.from({ length: Math.min(queue.length, parallel) }, load))
     signal.throwIfAborted()
     if (!rate) onProgress?.(1)

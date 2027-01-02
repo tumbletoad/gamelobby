@@ -333,6 +333,10 @@ The host sends the index digest in the `GameLobby-Files` header on `/cores.json`
 
 If the party launches during a matching manual download, the lobby reuses completed files and shares outstanding requests. Stopping either operation leaves the other running. When the party changes maps in the same game, the browser drops the old map and finishes the requested core. It waits for a new request before starting the new map. A core download from Settings can serve any map in the game. Launching another game cancels it. Two assets with the same digest and length travel once, even if they have different names in the core and map.
 
+A foreground download leaves room for the launch request on a host with six HTTP connections. Each request can wait up to two minutes for headers, including time in the browser queue. Once the headers arrive, 30 seconds without body data counts as a stall. The browser retries a stalled transfer once and can resume a plain file when the host supports ranges.
+
+The first visit with this version upgrades the download database in place. Older lobbies on the same origin can still play from memory. Reload them to use the saved files.
+
 ### Preload the next map during play
 
 Once the browser starts playing or showing the current round, the lobby calls `preload({ gameId, mapId }, kibPerSecond, signal, onProgress?)` from [the package loader](../web/packages.ts) for the next queue entry. Players can change the speed or switch this off in **Settings → Downloads** or in **Preferences** during a round. The desktop app already includes the game files.
