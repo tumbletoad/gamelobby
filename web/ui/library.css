@@ -608,6 +608,12 @@
     flex-wrap: wrap;
   }
 
+  /* A font can be so wide that one of them goes to the next line. None leaves the page. */
+  .tabs {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+  }
+
   .tabs button,
   .tabs button:first-child {
     flex: 1;
@@ -656,6 +662,19 @@
   .tabs [aria-current]::after {
     forced-color-adjust: none;
     background: Highlight;
+  }
+}
+
+/* A phone at 200%. All tabs still fit on one line in a wide font. */
+@container library (max-width: 17.5rem) {
+  .tabs button,
+  .tabs button:first-child {
+    padding-inline: 0.125rem;
+    font-size: 0.84375rem;
+  }
+
+  .browse .tabs button span {
+    margin-left: 0.125rem;
   }
 }
 

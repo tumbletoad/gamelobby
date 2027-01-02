@@ -4917,15 +4917,24 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       }
       await openPart(page, 'Controls and mouse')
       await check('controls')
-      // What the player chose has a way back beside it, which takes no room from the key.
+      // What the player chose has a way back beside it, which takes no room from the key. Another key can have a wider or a narrower name.
       const edit = async (speed: Locator, value: string, key: Locator, code: string) => {
-        const place = async () => { const { x, width } = (await key.boundingBox())!; return { x, width } }, before = await place(), resets = await page.locator('.undo').count()
+        const end = async () => { const { x, width } = (await key.boundingBox())!; return x + width }, before = await end(), resets = await page.locator('.undo').count()
         await speed.fill(value)
         await speed.press('Enter')
         await key.click()
         await page.keyboard.press(code)
         await page.waitForFunction(count => document.querySelectorAll('.undo').length === count, resets + 2)
-        assert.deepEqual(await place(), before, 'the key keeps its place')
+        assert.ok(Math.abs(await end() - before) < 0.1, 'the key keeps its place')
+        // The same key where there is nothing to undo.
+        const [beside, alone] = await key.evaluate(node => {
+          const size = () => { const { x, width } = node.getBoundingClientRect(); return [x, width] }, undo = node.closest('.cell')!.querySelector('.undo')!, beside = size(), none = document.createElement('i')
+          undo.replaceWith(none)
+          const alone = size()
+          none.replaceWith(undo)
+          return [beside, alone]
+        })
+        assert.deepEqual(beside, alone, 'the way back takes no room from the key')
       }
       await edit(page.locator('#every-sensitivity'), '2.5', page.locator('#every-jump'), 'KeyJ')
       await check('controls of every shooter with a choice')
