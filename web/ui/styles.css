@@ -780,9 +780,9 @@ img {
   margin: 0 -8px 0 auto;
 }
 
-/* About five rounds. A party that plans the whole evening scrolls. */
+/* Five rounds fit. Of a sixth half shows, so it is clear that the list goes on. */
 .queue ol {
-  max-height: 260px;
+  max-height: 286px;
   margin: 0 -16px;
   padding: 0 16px;
   overflow-y: auto;

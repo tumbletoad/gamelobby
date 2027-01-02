@@ -321,6 +321,7 @@ export const states: Record<string, State> = {
   'party-crowd': inParty(crowd, hosting),
   'party-crowd-guest': inParty(crowd, { selfId: 'p20' }),
   'party-queue': inParty(queued, hosting),
+  'party-queue-long': inParty({ ...queued, autoNext: true, note: 'The countdown stopped because the party changed. The host can start when everyone is ready.', queue: Array.from({ length: 9 }, (_, index) => ({ ...queued.queue[index % 4]!, id: `q${index}` })) }, hosting),
   'party-queue-guest': inParty({ ...queued, autoNext: true }, { selfId: 'p1' }),
   'party-countdown': inParty({ ...queued, autoNext: true, advanceAt: 1, result: { match: matchOf(room(5, 'heliostat')), scores, teamScores: {}, winner: 'p1' } }, { ...hosting, due: Infinity }),
   'library-countdown': { ...browsing({ tab: 'explore' }), ...pick(inParty({ ...queued, autoNext: true, advanceAt: 1 })), due: Infinity },

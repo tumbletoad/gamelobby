@@ -288,8 +288,29 @@ test('a seated player changing routes without a close cancels the upcoming launc
   returning.send({ type: 'resume', token: clients[1].token })
   const after = await state([leader, returning], 'lobby')
   assert.equal(after.advanceAt, undefined)
+  assert.match(after.note, /party changed/)
   t.mock.timers.tick(advanceDelay)
   assert.deepEqual(await returning.drain(), [])
+})
+
+test('a guest who changes sides explains why the countdown stopped, and a change without a countdown says nothing', async t => {
+  const { clients, leader, games } = await lobby(t)
+  await edit(clients, add('sides'))
+  await edit(clients, auto(true))
+  await play(clients)
+  games[0].output.finish({})
+  const room = await state(clients, 'lobby')
+  assert.ok(room.advanceAt)
+  const team = (id: string) => room.players.find(player => player.id === id)!.team!
+  const changed = await edit(clients, { type: 'team', team: team(leader.id) }, clients[1])
+  assert.equal(changed.advanceAt, undefined)
+  assert.match(changed.note, /party changed/)
+  assert.equal(changed.autoNext, true)
+  await edit(clients, { type: 'team', team: team(clients[1].id) }, clients[1])
+  await play(clients)
+  leader.send({ type: 'return' })
+  assert.equal((await state(clients, 'lobby')).note, '')
+  assert.equal((await edit(clients, { type: 'seat', seated: false }, clients[1])).note, '')
 })
 
 for (const action of ['disable', 'leave', 'disconnect', 'rules', 'roster', 'launch'] as const) {
@@ -311,6 +332,8 @@ for (const action of ['disable', 'leave', 'disconnect', 'rules', 'roster', 'laun
     assert.equal(changed.advanceAt, undefined)
     assert.equal(changed.autoNext, action !== 'disable' && action !== 'leave')
     assert.deepEqual(changed.queue, room.queue)
+    // What the host did needs no words.
+    assert.equal(changed.note, ['leave', 'disconnect', 'roster'].includes(action) ? 'The countdown stopped because the party changed. The host can start when everyone is ready.' : '')
     if (action === 'leave') assert.equal(changed.hostId, guest.id)
     if (action === 'launch') {
       leader.send({ type: 'return' })

@@ -49,6 +49,7 @@ export function error(message: string, code: ErrorEvent['code'] = 'other'): Erro
   return { type: 'error', code, message }
 }
 
+const playersChanged = 'The countdown stopped because the party changed. The host can start when everyone is ready.'
 export const badName = error('Choose a name with 1 to 24 visible characters.', 'bad-name')
 
 function sameScores(before: Scores, after: Scores): boolean {
@@ -174,8 +175,7 @@ export class Party {
     }
     let team = null
     if (this.selected && seats.length < this.selected.map.maxPlayers) {
-      if (this.room.advanceAt !== undefined) this.room.note = 'A friend joined the round. The host can start when everyone is ready.'
-      this.cancelAdvance()
+      this.cancelAdvance('A friend joined the round. The host can start when everyone is ready.')
       const { teams } = this.selected.map
       member.side = teams.length > 1 ? smallestSide(teams, players) : undefined
       team = teams[member.side ?? 0]?.id ?? null
@@ -293,7 +293,7 @@ export class Party {
     member.peer = undefined
     this.room.ping[id] = null
     this.room.disconnected.push(id)
-    if (this.room.seats.includes(id) || this.room.hostId === id) this.cancelAdvance()
+    if (this.room.seats.includes(id) || this.room.hostId === id) this.cancelAdvance(playersChanged)
     if (this.room.seats.includes(id)) this.dispatch?.({ type: 'disconnect', id })
     member.expiry = setTimeout(() => this.remove(member), reconnectWindow)
     this.publishChanges()
@@ -304,7 +304,7 @@ export class Party {
     clearTimeout(member.expiry)
     if (member.peer) {
       // The old socket can still look open after a route change.
-      if (this.room.seats.includes(id) || this.room.hostId === id) this.cancelAdvance()
+      if (this.room.seats.includes(id) || this.room.hostId === id) this.cancelAdvance(playersChanged)
       member.peer.close(4002)
       if (this.room.seats.includes(id)) this.dispatch?.({ type: 'disconnect', id })
     }
@@ -329,7 +329,7 @@ export class Party {
     const room = this.room
     const phase = room.phase
     const seated = room.seats.includes(id)
-    if (seated || room.hostId === id) this.cancelAdvance()
+    if (seated || room.hostId === id) this.cancelAdvance(playersChanged)
     room.seats = room.seats.filter(p => p !== id)
     room.players = room.players.filter(p => p.id !== id)
     room.disconnected = room.disconnected.filter(p => p !== id)
@@ -369,7 +369,9 @@ export class Party {
     this.header = undefined
   }
 
-  private cancelAdvance() {
+  /** `note` says why, to those who watched the seconds. */
+  private cancelAdvance(note?: string) {
+    if (note && this.room.advanceAt !== undefined) this.room.note = note
     clearTimeout(this.advanceTimer)
     this.advanceTimer = undefined
     delete this.room.advanceAt
@@ -671,7 +673,7 @@ export class Party {
         if (command.type === 'seat' && !command.seated) {
           member.sittingOut = true
           if (!seated) return
-          this.cancelAdvance()
+          this.cancelAdvance(playersChanged)
           room.seats = room.seats.filter(p => p !== target.id)
           target.team = null
           this.publishChanges()
@@ -702,7 +704,7 @@ export class Party {
           else side = 0
           target.team = map.teams[side]?.id ?? null
         }
-        this.cancelAdvance()
+        this.cancelAdvance(playersChanged)
         if (!seated) {
           delete member.sittingOut
           room.seats.push(target.id)
