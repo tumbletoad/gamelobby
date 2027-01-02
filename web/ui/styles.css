@@ -2930,6 +2930,21 @@ kbd {
   }
 }
 
+/* Lower still, a notice and a countdown above the launch bar leave little between them and the map. */
+@container app (max-width: 32.5rem) and (min-height: 27.5625rem) and (max-height: 32rem) {
+  .main:has(.board .segments) .stage > div {
+    padding-block: 0.5rem;
+  }
+
+  .main:has(.board .segments) .stage h2 {
+    font: var(--type-card);
+  }
+
+  .main:has(.board .segments) .stage .actions {
+    margin-top: 0.25rem;
+  }
+}
+
 /* Keep the words and their focus rings inside the party on narrow screens. */
 @container app (max-width: 26.875rem) {
   .launch > .row {
