@@ -135,7 +135,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
           <Confirm kind="quiet" icon="leave" ask="Leave the party?" onConfirm={lobby.leave}>Leave</Confirm>
           {isHost && !resting && <Confirm icon="stop" ask="End for everyone?" disabled={!online} onConfirm={() => lobby.send({ type: 'return' })}>End match</Confirm>}
           {isHost && coming && <Button id="stop" disabled={!online} onClick={() => lobby.send({ type: 'auto-next', enabled: false })}>Stop</Button>}
-          {!isHost && seated && open && <Button kind={ready ? 'plain' : 'primary'} icon={ready ? undefined : 'check'} disabled={!ready && !!paused} onClick={() => lobby.readyUp(!ready)}>{ready ? 'Not ready' : 'Ready'}</Button>}
+          {!isHost && seated && open && <ReadyButton lobby={lobby} room={room} ready={ready} disabled={!ready && !!paused} />}
           {isHost && resting && (
             <Button key={launchKey} id="launch" kind="primary" icon="play" disabled={!!blocker} onClick={() => lobby.launch(launchKey)}>
               {coming ? 'Launch now' : sameSetup(room) ? 'Rematch' : 'Launch'}
@@ -159,6 +159,19 @@ function useFocusAcrossRounds(resting: boolean) {
     if (!resting || !words || from.isConnected && !from.matches(':disabled')) return
     follow(document.querySelector<HTMLElement>(`#${from.id}:not(:disabled)`) ?? document.querySelector<HTMLElement>(words) ?? document.querySelector('h1'))
   })
+}
+
+/** Each round, and Ready and Not ready, have a button of their own, so a press held on one never acts on another. The keyboard keeps its place. */
+function ReadyButton({ lobby, room, ready, disabled }: { lobby: Lobby; room: Room; ready: boolean; disabled: boolean }) {
+  const round = selectionKey(room, { type: 'ready-up', ready }), key = `${ready} ${round}`
+  const place = useRef<HTMLSpanElement>(null)
+  const here = !!place.current?.contains(document.activeElement)
+  useLayoutEffect(() => { if (here) place.current?.querySelector('button')?.focus({ preventScroll: true }) }, [key])
+  return (
+    <span class="place" ref={place}>
+      <Button key={key} kind={ready ? 'plain' : 'primary'} icon={ready ? undefined : 'check'} disabled={disabled} onClick={() => lobby.readyUp(!ready, round)}>{ready ? 'Not ready' : 'Ready'}</Button>
+    </span>
+  )
 }
 
 const lost = 'Connection lost. Your place is kept for a moment.'

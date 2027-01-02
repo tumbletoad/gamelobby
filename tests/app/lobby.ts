@@ -1063,6 +1063,22 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await member(host, 'River', 'Not downloaded')
     assert.equal(await ring(host, 'River') + await ring(host, 'Kit'), 0)
 
+    // A press that began on one round does not count for the next.
+    const press = button(guest, 'Ready')
+    await press.hover()
+    const pressed = await press.elementHandle()
+    await guest.mouse.down()
+    await openGame(host, 'Signal')
+    await button(host, 'Play Relay next').click()
+    await guest.locator('.stage h2', { hasText: 'Relay' }).waitFor()
+    await guest.mouse.up()
+    assert.equal(await pressed!.evaluate(node => node.isConnected), false, 'that button belonged to the old round')
+    await guest.waitForTimeout(300)
+    assert.equal(await ring(guest, 'River'), 0)
+    await host.locator('.rail .party').click()
+    await button(host, 'Skip Relay').click()
+    await guest.locator('.stage h2', { hasText: 'Double' }).waitFor()
+
     // Nobody has to be ready. After the round every device has the files.
     await button(host, 'Launch').click()
     await Promise.all(all.map(playing))
@@ -1113,11 +1129,58 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     open()
     await member(host, 'River', /^Ready$/)
 
+    // With every map on its way, the party hears about its own one only.
+    await clear()
+    let list!: () => void
+    const listed = new Promise<void>(done => { list = done })
+    await guest.context().route('**/double/package.json', async route => { await listed; await route.continue().catch(() => {}) })
+    await openGame(guest, 'Signal')
+    await button(guest, /^Download all/).click()
+    await guest.locator('.ahead .value').getByText('50%', { exact: true }).waitFor()
+    await guest.waitForTimeout(1500) // The host passes on percentages once a second.
+    assert.equal(await host.locator('.members li', { hasText: 'River' }).locator('.state').textContent(), 'Ready, not downloaded')
+    list()
+    await member(host, 'River', /^Ready$/)
+    await guest.locator('.rail .party').click()
+
+    // Another mode asks again too. A key that was down on Not ready does not become a yes.
+    const modes = await serve(4, 'modes')
+    try {
+      const lead = await modes.create('Morgan', 'Dash'), friend = await invite(lead, 'River')
+      await button(friend, 'Ready').click()
+      await member(lead, 'River', /^Ready/)
+      await button(friend, 'Not ready').focus()
+      await friend.keyboard.down('Space')
+      await lead.locator('#party-mode').selectOption('pairs')
+      await button(friend, 'Ready').waitFor()
+      assert.equal(await button(friend, 'Ready').evaluate(node => node === document.activeElement), true, 'the keyboard stays there')
+      await friend.keyboard.down('Space') // A held key repeats, now on the other button.
+      await friend.keyboard.up('Space')
+      await friend.waitForTimeout(300)
+      assert.equal(await ring(friend, 'River'), 0)
+      await friend.keyboard.press('Space')
+      await member(lead, 'River', /^Ready/)
+    } finally {
+      await modes.close()
+    }
+
     // Who sits out is not ready anywhere.
     for (const page of [host, guest]) await page.getByRole('radio', { name: 'Players' }).check()
     await button(guest, 'Sit out').click()
     await host.locator('.apart', { hasText: 'River' }).waitFor()
     assert.equal(await host.locator('.avatar.ready').count(), 0)
+
+    // Back in the round through the host, they say so again. The files are still here.
+    const files: string[] = []
+    guest.on('request', request => { if (new URL(request.url()).pathname.startsWith('/files/')) files.push(request.url()) })
+    await host.getByLabel('Move River', { exact: true }).selectOption({ index: 0 })
+    await button(guest, 'Ready').waitFor()
+    await host.locator('.apart').waitFor({ state: 'detached' })
+    await guest.waitForTimeout(300)
+    for (const page of all) assert.equal(await page.locator('.avatar.ready').count(), 0, 'nobody is ready for somebody else')
+    await button(guest, 'Ready').click()
+    await Promise.all(all.map(page => member(page, 'River', /^Ready$/)))
+    assert.deepEqual(files, [])
   },
 
   /** The first guest lookup must not decide readiness for the next game on a map with the same ID. */

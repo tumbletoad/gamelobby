@@ -1,5 +1,5 @@
 import type { Catalog, Settings, Value } from '../sdk/index'
-import { advanceDelay, validName, type Command, type DownloadStatus, type Event, type Room } from '../shared/protocol'
+import { advanceDelay, selectionKey, validName, type Command, type DownloadStatus, type Event, type Room } from '../shared/protocol'
 import type { DesktopBridge, Internet, Sharing } from '../desktop/bridge'
 import { fetchCatalog } from './catalog'
 import { openGuidePage, type Guide } from './guide'
@@ -60,8 +60,8 @@ export interface State {
   preparation: number | null
   /** Whether a game got the mouse without the system's acceleration, as it last said itself. */
   raw: Record<string, boolean>
-  /** A game the player asked to download ahead, or the one that did not finish. */
-  saving: { gameId: string; mapId?: string; all?: string[]; party: boolean; progress: number; state: 'busy' | 'failed'; outdated?: boolean; /** Everything arrived, and this browser had no room to keep it all. */ full?: boolean } | null
+  /** A game the player asked to download ahead, or the one that did not finish. With several maps, `progress` is about all of them and `current` about the one on its way. */
+  saving: { gameId: string; mapId?: string; all?: string[]; party: boolean; progress: number; current?: { index: number; progress: number }; state: 'busy' | 'failed'; outdated?: boolean; /** Everything arrived, and this browser had no room to keep it all. */ full?: boolean } | null
   /** Games this browser holds completely, as far as it last could tell. */
   cores: string[]
   /** What this browser holds per game, complete or not, and all of it together. Files that games share count once in the total. */
@@ -148,6 +148,11 @@ const takes = (removed: string, chosen: string) => !!removed && (removed === '*'
 /** Whether a download ends with the files of the next round here. */
 const brings = ({ gameId, mapId, all }: Pick<NonNullable<State['saving']>, 'gameId' | 'mapId' | 'all'>, room: Room) =>
   gameId === room.gameId && !!room.mapId && (mapId === room.mapId || !!all?.includes(room.mapId))
+/** How far this map is in a download that brings it. Of one that came already, the next look at the files tells whether it is still here. */
+function arriving({ all, current }: NonNullable<State['saving']>, mapId: string): DownloadStatus | null {
+  const { index, progress } = current!, before = all ? all.indexOf(mapId) - index : 0
+  return before > 0 ? 'missing' : before < 0 ? null : { percent: Math.round(progress * 100) }
+}
 
 /** Holds what the interface shows and turns its actions into room commands. */
 export class Lobby {
@@ -390,10 +395,10 @@ export class Lobby {
       this.set({ saving })
       this.report()
     }
-    show({ ...wanted, progress: 0, state: 'busy' })
+    show({ ...wanted, progress: 0, current: { index: 0, progress: 0 }, state: 'busy' })
     try {
       for (const [done, mapId] of maps.entries()) {
-        await saveCore(gameId, download.signal, progress => show({ ...wanted, progress: (done + progress) / maps.length, state: 'busy' }), mapId)
+        await saveCore(gameId, download.signal, progress => show({ ...wanted, progress: (done + progress) / maps.length, current: { index: done, progress }, state: 'busy' }), mapId)
         // Known from here on, whatever becomes of the next look at the files.
         this.filesChanged([...this.state.cores, gameId], mapId && choice(gameId, mapId))
         if (done === maps.length - 1) show(wanted.all && await this.lost(gameId) ? { ...wanted, progress: 0, state: 'failed', full: true } : null)
@@ -483,13 +488,15 @@ export class Lobby {
     if (link !== 'online' || room?.phase !== 'lobby' || !room.gameId || !room.mapId) return
     const { gameId, mapId, downloads } = room, told = downloads[selfId]
     const status: DownloadStatus | null = desktop || ready === choice(gameId, mapId) || kept[gameId]?.maps.includes(mapId) ? 'ready'
-      : saving?.state === 'busy' && brings(saving, room) ? { percent: Math.round(saving.progress * 100) } : keptBytes === null ? null : 'missing'
+      : saving?.state === 'busy' && brings(saving, room) ? arriving(saving, mapId) : keptBytes === null ? null : 'missing'
     if (status && JSON.stringify(status) !== JSON.stringify(told)) this.send({ type: 'download', gameId, mapId, status })
   }
 
-  /** Somebody who is ready wants to play, so the files come along. */
-  readonly readyUp = (ready: boolean) => {
-    this.send({ type: 'ready-up', ready })
+  /** Somebody who is ready wants to play, so the files come along. Only for the round they saw. */
+  readonly readyUp = (ready: boolean, expected: string) => {
+    const { room } = this.state
+    if (!room || expected !== selectionKey(room, { type: 'ready-up', ready })) return
+    this.send({ type: 'ready-up', ready, expected })
     this.after = ''
     if (ready) this.fetchRound()
   }
