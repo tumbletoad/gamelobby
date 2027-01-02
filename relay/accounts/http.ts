@@ -1,11 +1,11 @@
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { accountBytes, accountPath, type AccountReply } from '../../shared/accounts'
+import { accountBytes, accountPath, settingsBytes, settingsPath, type AccountReply, type SettingsReply } from '../../shared/accounts'
 import { budget } from '../operator-limits'
 import { createAccounts, type AccountOptions } from './service'
 
-function reply(res: ServerResponse, result: AccountReply) {
-  const status = result.type === 'invalid' ? 400 : result.type === 'busy' ? 429 : 200
+function reply(res: ServerResponse, result: AccountReply | SettingsReply) {
+  const status = result.type === 'invalid' ? 400 : result.type === 'busy' ? 429 : result.type === 'conflict' ? 409 : 200
   res.writeHead(status, {
     'Content-Type': 'application/json',
     'Cache-Control': 'no-store',
@@ -39,11 +39,12 @@ export async function listenAccounts(options: AccountOptions) {
     const headers = req.headersDistinct
     const length = Number(req.headers['content-length'])
     const auth = req.headers.authorization
-    if (req.method !== 'POST' || req.url !== accountPath || headers.host?.length !== 1 || req.headers.host !== host ||
+    const settings = req.url === settingsPath && !!options.sync
+    if (req.method !== 'POST' || (!settings && req.url !== accountPath) || headers.host?.length !== 1 || req.headers.host !== host ||
         headers.origin?.length !== 1 || req.headers.origin !== 'http://' + host ||
         headers['content-type']?.length !== 1 || req.headers['content-type'] !== 'application/json' ||
         headers['content-encoding'] || headers['transfer-encoding'] || !Number.isInteger(length) ||
-        length < 1 || length > accountBytes ||
+        length < 1 || length > (settings ? settingsBytes : accountBytes) || (settings && !auth) ||
         (auth !== undefined && (headers.authorization?.length !== 1 || !/^Bearer [a-f0-9]{64}$/.test(auth)))) {
       return reply(res, { type: 'invalid' })
     }
@@ -54,7 +55,8 @@ export async function listenAccounts(options: AccountOptions) {
       return reply(res, { type: 'invalid' })
     }
     try {
-      reply(res, accounts.handle(input, auth?.slice(7)))
+      const token = auth?.slice(7)
+      reply(res, settings ? accounts.settings(input, token) : accounts.handle(input, token))
     } catch {
       reply(res, { type: 'busy' })
     }

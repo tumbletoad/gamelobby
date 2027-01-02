@@ -1,6 +1,7 @@
 import { createHmac, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
-import { opaque } from '../../shared/accounts'
+import { opaque, type SyncCatalog } from '../../shared/accounts'
+import { syncedSettings } from './settings'
 
 export interface IdentityFile {
   path: string
@@ -8,7 +9,7 @@ export interface IdentityFile {
   key: Uint8Array
 }
 
-export function identities(file?: IdentityFile) {
+export function identities(file?: IdentityFile, sync?: SyncCatalog) {
   if (file && (!file.path || !(file.key instanceof Uint8Array) || file.key.byteLength !== 32)) {
     throw new Error('Invalid identity store configuration.')
   }
@@ -35,6 +36,7 @@ export function identities(file?: IdentityFile) {
     `)
     return {
       lookup,
+      settings: sync && syncedSettings(db, sync),
       verified(mailbox: string) {
         if (!find.get(mailbox)) add.run(mailbox, randomBytes(32).toString('hex'))
         const id = find.get(mailbox)?.id

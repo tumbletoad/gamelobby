@@ -23,6 +23,7 @@
     "test:example": "node --import tsx --test tests/play/example-input.ts tests/play/example-starter.ts && node --import tsx tests/play/example-browser.mjs",
     "test:network": "node --import tsx tests/network/browser.ts",
     "test:relay": "node --import tsx --test tests/relay/browser.ts",
+    "test:accounts": "node --import tsx --test tests/accounts/browser.ts",
     "test:internet": "node --import tsx tests/play/internet.mjs",
     "test:browser": "node --import tsx tests/browser.mjs",
     "test:packages": "node --import tsx tests/packages/browser.mjs",
