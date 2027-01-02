@@ -3669,15 +3669,15 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await says('Waiting for Pim to launch.')
       assert.equal(await place(), 'Ready')
       await members.getByText('Sitting out').waitFor({ state: 'detached' })
-      // Also for a friend who was ready.
+      // Who was ready says so again after sitting out.
       await press('Enter')
       await button(third, 'Not ready').waitFor()
       await third.getByRole('radio', { name: 'Players' }).check()
       await button(third, 'Sit out').click()
       await reach('Join round')
       await press('Enter')
-      await says('You are ready. Waiting for Pim to launch.')
-      assert.equal(await place(), 'Not ready')
+      await says('Waiting for Pim to launch.')
+      assert.equal(await place(), 'Ready')
       await third.getByRole('radio', { name: 'Last round' }).check()
 
       // Whoever only waits plays as soon as a map has room, also after another thought during the round.
