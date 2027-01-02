@@ -583,6 +583,7 @@ select.field {
 .segments span {
   pointer-events: none;
   display: grid;
+  place-content: center;
   place-items: center;
   min-height: var(--control);
   margin: -1px;
@@ -590,6 +591,15 @@ select.field {
   border: 1px solid transparent;
   border-radius: var(--radius);
   white-space: nowrap;
+}
+
+/* As wide as it is when chosen, in any font, so a choice moves nothing. */
+.segments span::before {
+  content: attr(data-label);
+  visibility: hidden;
+  height: 0;
+  overflow: hidden;
+  font-weight: 600;
 }
 
 .segments :not(:checked):hover + span {
@@ -1757,6 +1767,19 @@ progress:indeterminate::-moz-progress-bar {
   max-width: 100%;
 }
 
+/* Room for the question in place of Leave, so the words beside the buttons stay where they are. */
+.launch > .row:has(.primary) {
+  min-width: min(100%, 30em);
+}
+
+.launch > .row:has(> :nth-child(4)) {
+  min-width: min(100%, 36em);
+}
+
+.launch > .row:has(> :nth-child(5)) {
+  min-width: min(100%, 46em);
+}
+
 .launch > .state {
   flex: 1 1 10.625rem;
   min-width: 0;
@@ -2456,7 +2479,7 @@ kbd {
 }
 
 /* Just before the page gets smaller the launch bar already takes as much. */
-@container app (max-height: 32rem) {
+@container app (max-height: 36rem) or ((max-width: 32.5rem) and (max-height: 40rem)) {
   .page:has(.board .segments) {
     padding-top: 0.5rem;
   }
@@ -2477,6 +2500,64 @@ kbd {
 
   .page:has(.board .segments) > h1 + .columns {
     margin-top: 0;
+  }
+
+  /* The next map on one line where its buttons fit beside it. */
+  .main:has(.board .segments) .stage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .main:has(.board .segments) .stage .art {
+    display: none;
+  }
+
+  .main:has(.board .segments) .stage > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.75rem;
+    padding: 0.25rem 0.75rem;
+  }
+
+  .main:has(.board .segments) .stage .place {
+    display: flex;
+    flex: 1 1 6.25rem;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 0.75rem;
+  }
+
+  .main:has(.board .segments) .stage h2 {
+    font-size: 1rem;
+    line-height: 1.25rem;
+  }
+
+  .main:has(.board .segments) .stage .facts span:not(:first-child) {
+    display: none;
+  }
+
+  .main:has(.board .segments) .stage .actions {
+    margin-top: 0;
+  }
+
+  .main:has(.board .segments) .stage > div > .mistake {
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  .scroll:has(.board .segments) + .launch .notice p {
+    padding-block: 0.125rem;
+  }
+}
+
+/* Another map than the one of the result still has its picture there. */
+@container app (max-height: 36rem) and (min-width: 35rem) {
+  .main:not(.played):has(.board .segments) .stage {
+    grid-template-columns: 4.5rem minmax(0, 1fr);
+  }
+
+  .main:not(.played):has(.board .segments) .stage .art {
+    display: block;
   }
 }
 
@@ -2715,7 +2796,7 @@ kbd {
     min-width: min(100%, 16em);
   }
 
-  .launch > .row:has(.primary) {
+  .launch > .row:has(.primary, > :nth-child(4)) {
     min-width: min(100%, 27em);
   }
 
@@ -2796,7 +2877,7 @@ kbd {
     padding-inline: 0.5rem;
   }
 
-  .launch > .row:has(.primary) {
+  .launch > .row:has(.primary, > :nth-child(4)) {
     min-width: min(100%, 23em);
   }
 
@@ -2864,12 +2945,12 @@ kbd {
   }
 
   /* After a round its result comes into view without a scroll. */
-  .played .stage .art {
-    height: min(6.5rem, 20vh);
+  .main:has(.board .segments) .stage .art {
+    height: min(5rem, 20vh);
     min-height: 0;
   }
 
-  .played .board h2 {
+  .board:has(.segments) h2 {
     font: var(--type-card);
   }
 
@@ -2927,21 +3008,6 @@ kbd {
   /* After a round the result needs the room, also when another map comes next. */
   .main:is(.played, :has(.board .segments)) .stage .art {
     display: none;
-  }
-}
-
-/* Lower still, a notice and a countdown above the launch bar leave little between them and the map. */
-@container app (max-width: 32.5rem) and (min-height: 27.5625rem) and (max-height: 32rem) {
-  .main:has(.board .segments) .stage > div {
-    padding-block: 0.5rem;
-  }
-
-  .main:has(.board .segments) .stage h2 {
-    font: var(--type-card);
-  }
-
-  .main:has(.board .segments) .stage .actions {
-    margin-top: 0.25rem;
   }
 }
 

@@ -205,8 +205,8 @@ const sizes = { desktop: [1280, 800], minimum: [720, 540], wide: [2560, 1300], f
   between: [432, 844],
   // And the first one with the tabs beside the page, where the page is narrower than the window.
   above: [641, 480],
-  // As low, with the tabs below the page. Only for what follows a round.
-  squat: [520, 480] }
+  // As low, with the tabs below the page, and both ends of that layout. Only for what follows a round.
+  squat: [520, 480], lowest: [520, 441], taller: [520, 640] }
 /** Who won, as the page says it. In the narrowest window that is all there is room for, so a heading about something else would hide it. */
 const winners = { 'visit-playing': 'River wins', 'results-teams': 'Flood wins', 'results-solo': 'You win', 'results-bot': 'Vesper (bot) wins' }
 /** What somebody on an open server never sees, because its host refuses it. */
@@ -231,7 +231,7 @@ try {
     const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme })
     page.on('pageerror', error => faults.push(`${size}: ${error.message}`))
     for (const name of names) {
-      if (size === 'squat' && !/^(party-countdown|party-countdown-out|results-rotated|results-teams)$/.test(name)) continue
+      if (['squat', 'lowest', 'taller'].includes(size) && !/^(party-countdown|party-countdown-out|results-rotated|results-teams)$/.test(name)) continue
       if (['full', 'widest'].includes(size) && !/^(party-(teams|queue|empty|watch-running)|results-teams|server-(own|next)|servers|visit-(asked|away))$/.test(name)) continue
       if (['laptop', 'window'].includes(size) && !/^(results|library|guide|documents|settings|controls|servers|visit)/.test(name) || size === 'least' && !name.startsWith('guide-page') || ['between', 'above'].includes(size) && !/^(visit|party)/.test(name) || size === 'beside' && !/^(library|documents)/.test(name) || size === 'narrow' && !winners[name] && !/^(library|documents|settings|controls|match-controls|servers|visit)/.test(name)) continue
       // Some states have a second view behind a button.
@@ -250,6 +250,22 @@ try {
           return image.decode().catch(() => {})
         })))
         await page.screenshot({ path: new URL(`${label}.png`, shots).pathname.replace(/^\/(\w:)/, '$1') })
+        // The question in place of Leave is narrower than the buttons it stands for. Nothing beside it may move, at any width.
+        if (size === 'desktop' && theme !== 'dark' && /^(visit-ready|visit-asked|party-countdown|party-loading-out)$/.test(name)) {
+          const bar = () => page.evaluate(() => [document.querySelector('.launch'), document.querySelector('.launch .state')].map(node => { const { x, y, height } = node.getBoundingClientRect(); return [x, y, height].map(Math.round).join() }).join(' and '))
+          const leave = page.getByRole('button', { name: 'Leave', exact: true })
+          for (let width = 430; width <= 1150; width += 24) {
+            await page.setViewportSize({ width, height: 720 })
+            const before = await bar()
+            await leave.click()
+            await page.getByRole('button', { name: 'Leave the party?' }).waitFor()
+            const asked = await bar()
+            if (before !== asked) faults.push(`${label}: the question moves the bar at ${width} from ${before} to ${asked}`)
+            await page.keyboard.press('Escape')
+            await leave.waitFor()
+          }
+          await page.setViewportSize({ width, height })
+        }
         // The weapons, and what only one game has, stand at the end of its page.
         if (/^controls-(game|defaults)$/.test(name)) {
           await page.locator('.table').evaluate(group => group.scrollIntoView({ block: 'end' }))

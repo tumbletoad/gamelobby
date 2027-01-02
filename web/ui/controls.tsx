@@ -105,7 +105,7 @@ export function Segments<T extends string>({ name, legend, value, options, onCha
         <label key={option.value}>
           <input type="radio" name={name} value={option.value} checked={option.value === value}
             onChange={() => onChange(option.value)} />
-          <span>{option.label}</span>
+          <span data-label={option.label}>{option.label}</span>
         </label>
       ))}
     </div>
