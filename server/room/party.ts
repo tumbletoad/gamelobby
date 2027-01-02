@@ -56,6 +56,11 @@ function sameScores(before: Scores, after: Scores): boolean {
   return keys.length === Object.keys(before).length && keys.every(id => before[id] === after[id])
 }
 
+// Catalog IDs cannot contain a slash. Two modes can share a field name and still need different values.
+function rulesKey({ gameId, mapId, modeId }: Pick<QueueEntry, 'gameId' | 'mapId' | 'modeId'>) {
+  return [gameId, mapId, modeId].join('/')
+}
+
 export class Party {
   readonly room: Room
   private readonly members = new Map<string, Member>()
@@ -65,6 +70,8 @@ export class Party {
   private loadingNotice?: NodeJS.Timeout
   private advanceTimer?: NodeJS.Timeout
   private readonly deferred = new WeakMap<QueueEntry, { game: Settings; map: Settings; modeId?: string }>()
+  private readonly playedGames = new Map<Game, Settings>()
+  private readonly playedMaps = new Map<string, Settings>()
   private dispatch?: Dispatch
   private header?: Uint8Array
   private base?: string
@@ -167,6 +174,7 @@ export class Party {
     }
     let team = null
     if (this.selected && seats.length < this.selected.map.maxPlayers) {
+      if (this.room.advanceAt !== undefined) this.room.note = 'A friend joined the round. The host can start when everyone is ready.'
       this.cancelAdvance()
       const { teams } = this.selected.map
       member.side = teams.length > 1 ? smallestSide(teams, players) : undefined
@@ -218,14 +226,18 @@ export class Party {
     const { game, map } = selectionRules(this.catalog, head)!
     if (game !== this.selected?.game) {
       room.gameId = game.id
-      room.gameSettings = defaults(game.settings)
+      const last = this.playedGames.get(game)
+      room.gameSettings = last ? { ...last } : defaults(game.settings)
       for (const player of room.players) {
         player.settings = this.members.get(player.id)!.preferences?.get(game) ?? defaults(game.playerSettings)
       }
     }
     if (saved) room.gameSettings = saved.game
     if (saved && saved.modeId === head.modeId) room.mapSettings = saved.map
-    else if (!same) room.mapSettings = defaults(map.settings)
+    else if (!same) {
+      const last = this.playedMaps.get(rulesKey(head))
+      room.mapSettings = last ? { ...last } : defaults(map.settings)
+    }
     if (same) return
     room.mapId = map.id
     if (head.modeId === undefined) delete room.modeId
@@ -374,9 +386,13 @@ export class Party {
     room.queue.shift()
     this.applyHead()
     const { hostId, queue: [head] } = room
-    const canStart = () => room.autoNext && room.phase === 'lobby' && room.queue[0] === head &&
-      hostId === room.hostId && this.members.get(hostId)?.peer && this.selected && !launchBlocker(room, this.selected.map) &&
-      this.seatsCanLoad()
+    const canStart = () => {
+      if (!room.autoNext || room.phase !== 'lobby' || room.queue[0] !== head || hostId !== room.hostId ||
+        !this.members.get(hostId)?.peer || !this.selected || launchBlocker(room, this.selected.map)) return false
+      if (this.seatsCanLoad()) return true
+      room.note = 'The round didn’t start automatically because “Open to your network” was off.'
+      return false
+    }
     if (!canStart()) return
     room.advanceAt = Date.now() + advanceDelay
     this.advanceTimer = setTimeout(() => {
@@ -508,6 +524,10 @@ export class Party {
         const { computerPlayers, practice } = room
         const result = { match, scores, teamScores, winner, stats, computerPlayers, practice }
         if (validResult(result, game, map)) {
+          // A fresh queue entry or rematch can reuse these rules for the rest of this party.
+          // The match is a snapshot. Later edits must leave its result and these defaults alone.
+          if (game.settings.length) this.playedGames.set(game, match.gameSettings)
+          if (map.settings.length) this.playedMaps.set(rulesKey(match), match.mapSettings)
           this.reset('')
           room.result = result
           this.nextRound()

@@ -177,6 +177,51 @@ test('reordering restores the game settings and applies only map settings for th
   assert.deepEqual(again.mapSettings, { mist: true })
 })
 
+test('a later round uses the last played rules for that game, map and mode', async t => {
+  const { clients, games } = await lobby(t)
+  await edit(clients, { type: 'setting', scope: 'game', id: 'minutes', value: 5 })
+  await edit(clients, { type: 'setting', scope: 'map', id: 'mist', value: false })
+  await edit(clients, add('race', 'end', 'other'), clients[1])
+  await edit(clients, add('solo'), clients[1])
+  await play(clients)
+  games[0].output.finish({})
+  const other = await state(clients, 'lobby')
+  assert.deepEqual(other.gameSettings, {})
+  assert.deepEqual(other.mapSettings, { mist: true })
+  await edit(clients, auto(true))
+  await play(clients)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  games[1].output.finish({})
+  const next = await state(clients, 'lobby')
+  assert.ok(next.advanceAt)
+  assert.deepEqual(next.gameSettings, { minutes: 5 })
+  assert.deepEqual(next.mapSettings, { mist: false })
+  t.mock.timers.tick(advanceDelay)
+  const { match } = await state(clients, 'loading')
+  assert.deepEqual(match?.gameSettings, next.gameSettings)
+  assert.deepEqual(match?.mapSettings, next.mapSettings)
+})
+
+test('only completed rules follow a rematch across other maps and modes', async t => {
+  const { clients, games } = await lobby(t)
+  await edit(clients, { type: 'setting', scope: 'map', id: 'mist', value: false })
+  await edit(clients, add('duel'))
+  await play(clients)
+  games[0].output.finish({})
+  const duel = await state(clients, 'lobby')
+  assert.deepEqual(duel.mapSettings, { mist: true })
+  const replay = await edit(clients, add('solo', 'front'))
+  assert.deepEqual(replay.mapSettings, { mist: false })
+  const otherMode = await edit(clients, { type: 'mode', modeId: 'dash' })
+  assert.deepEqual(otherMode.mapSettings, { mist: true })
+  await edit(clients, { type: 'mode', modeId: null })
+  await edit(clients, { type: 'setting', scope: 'map', id: 'mist', value: true })
+  const again = await edit(clients, { type: 'mode', modeId: 'pairs' })
+  assert.deepEqual(again.mapSettings, { laps: 2 })
+  const back = await edit(clients, { type: 'mode', modeId: null })
+  assert.deepEqual(back.mapSettings, { mist: false })
+})
+
 async function countdown(t: TestContext) {
   const group = await lobby(t)
   const { clients, games } = group
@@ -191,6 +236,23 @@ async function countdown(t: TestContext) {
   assert.equal(room.mapId, 'duel')
   return { ...group, room }
 }
+
+test('a friend taking an open place explains why the countdown stopped', async t => {
+  const { clients, connect, code, games } = await lobby(t)
+  await edit(clients, add('solo'))
+  await edit(clients, auto(true))
+  await play(clients)
+  games[0].output.finish({})
+  assert.ok((await state(clients, 'lobby')).advanceAt)
+  const friend = await connect()
+  clients.push(friend)
+  const joined = await edit(clients, { type: 'join', name: 'Jo', code }, friend)
+  assert.equal(joined.advanceAt, undefined)
+  assert.match(joined.note, /friend joined/)
+  assert.equal(joined.autoNext, true)
+  clients[0].send({ type: 'launch' })
+  assert.equal((await state(clients, 'loading')).note, '')
+})
 
 test('a countdown pins the next round and starts loading it only after the full delay', async t => {
   const { clients, leader, room } = await countdown(t)
