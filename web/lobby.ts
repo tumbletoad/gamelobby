@@ -4,7 +4,7 @@ import type { DesktopBridge, Internet, Sharing } from '../desktop/bridge'
 import { fetchCatalog } from './catalog'
 import { openGuidePage, type Guide } from './guide'
 import { connectRoom } from './network'
-import { redeem } from './network/internet'
+import { askAgain, redeem } from './network/internet'
 import { VerificationError, clearPackageCache, packageInventory, removePackage, saveCore } from './packages'
 import { inventory, packageInventory as heldPackages } from './storage'
 import { focusGame, mountGame, type LoadFailure } from './frame'
@@ -108,9 +108,6 @@ const entryProblems: Partial<Record<Extract<Event, { type: 'error' }>['code'], s
   'room-full': 'This party is full.',
   'in-progress': 'A round is still going. Join again when it is over.'
 }
-/** Milliseconds before a friend who came during a round asks again. Through a relay the last try needs a few seconds to let go of
- *  the link, and many guests can come from one place. So there the pause is longer, grows, and differs between pages. */
-const askAgain = (tries: number, relay: boolean) => relay ? Math.min(4000 * 2 ** tries, 16_000) * (1 + Math.random() / 4) : 2000
 /** The app cannot join this friend. A browser can, because it plays with the friend's own files. */
 export const otherBuild = (host: string) =>
   `Your friend has a different GameLobby build or game library. You can join this party in your browser, at ${host}.`

@@ -31,7 +31,7 @@ export function parseCommand(text: string): Control | null {
     case 'resume':
       return typeof token === 'string' && tokenPattern.test(token) ? { type, token } : null
     case 'select':
-      return typeof gameId === 'string' && typeof mapId === 'string' ? { type, gameId, mapId } : null
+      return typeof gameId === 'string' && typeof mapId === 'string' ? { type, gameId, mapId, expected } : null
     case 'queue-add': {
       const { position } = value
       return typeof gameId === 'string' && typeof mapId === 'string' && (position === 'front' || position === 'end')
@@ -57,9 +57,8 @@ export function parseCommand(text: string): Control | null {
           team !== undefined && (!value.seated || typeof team !== 'string')) return null
       return { type, seated: value.seated, playerId, team, expected }
     case 'launch': return { type, expected }
-    case 'leave':
-    case 'return':
-      return { type }
+    case 'leave': return { type }
+    case 'return': return value.roundId === undefined || typeof value.roundId === 'string' ? { type, roundId: value.roundId } : null
     case 'progress':
     case 'preparing': {
       const { percent } = value

@@ -87,7 +87,7 @@ export function seatedPlayers({ players, seats }: Room): Player[] {
 export type Command =
   | { type: 'create'; name: string; gameId?: string; mapId?: string; settings?: Settings }
   | { type: 'join'; name: string; code: string; settings?: Settings }
-  | { type: 'select'; gameId: string; mapId: string }
+  | { type: 'select'; gameId: string; mapId: string; expected?: string }
   | QueueEdit
   | { type: 'auto-next'; enabled: boolean }
   | { type: 'mode'; modeId: string | null }
@@ -99,7 +99,7 @@ export type Command =
   | { type: 'team'; team: string; playerId?: string; expected?: string }
   | { type: 'seat'; seated: boolean; playerId?: string; team?: string; expected?: string }
   | { type: 'launch'; expected?: string }
-  | { type: 'return' }
+  | { type: 'return'; roundId?: string }
   | { type: 'leave' }
   | { type: 'progress'; matchId: string; percent: number }
   | { type: 'preparing'; matchId: string; percent: number }
@@ -220,7 +220,8 @@ export function selectionRules(catalog: Catalog, value: { gameId?: unknown; mapI
 
 /** Only guard choices that depend on the rules the player saw. Catalog IDs cannot contain a slash. */
 export function selectionKey(room: Pick<Room, 'gameId' | 'mapId' | 'modeId' | 'teamPolicy' | 'seats' | 'queue'>,
-                             command: Extract<Command, { type: 'setting' | 'team' | 'seat' | 'launch' }>): string {
+                             command: Extract<Command, { type: 'select' | 'setting' | 'team' | 'seat' | 'launch' }>): string {
+  if (command.type === 'select') return room.queue[0]?.id ?? ''
   if (command.type === 'setting' && command.scope !== 'map') return room.gameId ?? ''
   const map = [room.gameId, room.mapId, room.modeId].join('/')
   if (command.type !== 'launch' && command.type !== 'seat') return map

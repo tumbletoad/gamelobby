@@ -1,9 +1,31 @@
 import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
+import { Socket } from 'node:net'
 import { test } from 'node:test'
-import type { Room } from '../../shared/protocol.ts'
+import { trackSources } from '../../relay/operator-limits.ts'
+import { advanceDelay, guestLimit, type Room } from '../../shared/protocol.ts'
 import { connectRoom } from '../../web/network.ts'
+import { askAgain } from '../../web/network/internet.ts'
 import { catalog, service } from '../rooms/support.ts'
+
+test('late friends can retry within a break even behind a shared relay address', t => {
+  assert.equal(askAgain(300, false), 2000)
+  const jitter = t.mock.method(Math, 'random', () => 1)
+  for (const tries of [0, 1, 300]) assert(askAgain(tries, true) < advanceDelay - 1000)
+  jitter.mock.mockImplementation(() => 0)
+  let now = 0
+  t.mock.method(performance, 'now', () => now)
+  const sources = trackSources(guestLimit + 1)
+  t.after(() => sources.close())
+  const socket = new Socket()
+  sources.accept(socket)
+  const source = sources.of(socket)!
+  for (let tries = 0; now < 600_000; tries++) {
+    // One admission and one upgrade per guest, all at the earliest retry time.
+    for (let i = 0; i < 2 * guestLimit; i++) assert(source.attempts())
+    now += askAgain(tries, true)
+  }
+})
 
 test('a late edit or launch cannot silently target another map, mode or team policy', async t => {
   const { url } = await service(t)
@@ -64,11 +86,13 @@ test('a late edit or launch cannot silently target another map, mode or team pol
     assert.equal(errors.length, 6)
 
     host.send({ type: 'queue-add', gameId: 'example', mapId: 'solo', position: 'front' })
+    host.send({ type: 'select', gameId: 'example', mapId: 'duel' })
     host.send({ type: 'launch' })
     const replaced = await confirmed('Seventh')
     assert.equal(replaced.queue.length, 2)
     assert.equal(replaced.phase, 'lobby')
-    assert.equal(errors.length, 7)
+    assert.equal(replaced.mapId, 'solo')
+    assert.equal(errors.length, 8)
   } finally {
     // This client is outside service.connect. Close it before the service waits for its server.
     host.close()

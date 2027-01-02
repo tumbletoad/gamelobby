@@ -27,6 +27,7 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
   let identity: { selfId: string; code: string } | undefined
   let lobby: Pick<Room, 'gameId' | 'mapId' | 'modeId' | 'teamPolicy' | 'seats' | 'queue'> | undefined
   let active: { id: string; header: Uint8Array } | undefined
+  let roundId: string | undefined
   let pending: Extract<Command, { type: 'progress' | 'preparing' | 'ready' | 'failed' }> | undefined
   let phase: Room['phase'] | undefined
   let deadline = 0
@@ -81,7 +82,9 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
           socket.bufferedAmount > 16 * 1024 || !allowInput()) return
       socket.send(packet(active.header, payload))
     } else {
-      if (lobby && (command.type === 'setting' || command.type === 'team' || command.type === 'seat' || command.type === 'launch')) {
+      if (command.type === 'return') command = { ...command, roundId: command.roundId ?? roundId }
+      if (lobby && (command.type === 'select' || command.type === 'setting' || command.type === 'team' ||
+          command.type === 'seat' || command.type === 'launch')) {
         command = { ...command, expected: command.expected ?? selectionKey(lobby, command) }
       }
       const text = JSON.stringify(command)
@@ -143,7 +146,10 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
     identity ??= { selfId, code: room.code }
     phase = room.phase
     const { gameId, mapId, modeId, teamPolicy, seats, queue } = room
-    lobby = phase === 'lobby' ? { gameId, mapId, modeId, teamPolicy, seats: seats.slice(), queue: queue.length ? [{ ...queue[0] }] : [] } : undefined
+    lobby = phase === 'lobby' ? {
+      gameId, mapId, modeId, teamPolicy, seats: seats.slice(), queue: queue.length ? [{ ...queue[0] }] : []
+    } : undefined
+    roundId = room.match?.id ?? room.result?.match.id
     const match = seats.includes(selfId) ? room.match : null
     if (active?.id !== match?.id) {
       active = match ? { id: match.id, header: matchHeader(match.id) } : undefined

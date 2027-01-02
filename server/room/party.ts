@@ -5,7 +5,7 @@ import {
 import {
   advanceDelay, advancesLoading, inputLimit, launchBlocker, loadingIdleMs, loadingLimitMs, loadingReport, matchHeader, packet,
   readPacket, reconnectWindow, scoreRoster, seatedPlayers, selectionKey, selectionRules, validName, validResult, validRoundInfo, validScores, type Control,
-  type ErrorEvent, type LiveNotice, type LoadingNotice, type LoadingReport, type Notice, type Room, type Scores, type Settings
+  type ErrorEvent, type LiveNotice, type LoadingNotice, type LoadingReport, type Notice, type QueueEntry, type Room, type Scores, type Settings
 } from '../../shared/protocol'
 import { stateEncoder } from './state'
 import { editQueue, entry, setMode } from './queue'
@@ -62,6 +62,7 @@ export class Party {
   private loadingDeadline?: NodeJS.Timeout
   private loadingNotice?: NodeJS.Timeout
   private advanceTimer?: NodeJS.Timeout
+  private readonly deferred = new WeakMap<QueueEntry, { game: Settings; map: Settings; modeId?: string }>()
   private dispatch?: Dispatch
   private header?: Uint8Array
   private base?: string
@@ -197,18 +198,24 @@ export class Party {
       return
     }
 
-    // A repeat keeps the organizer's settings, seating and teams.
-    if (room.gameId === head.gameId && room.mapId === head.mapId && room.modeId === head.modeId) return
+    // A friend can push the host's configured choice back in the queue.
+    // Restore only the settings for those rules when it gets another turn.
+    const saved = this.deferred.get(head)
+    this.deferred.delete(head)
+    const same = room.gameId === head.gameId && room.mapId === head.mapId && room.modeId === head.modeId
     const { game, map } = selectionRules(this.catalog, head)!
     if (game !== this.selected?.game) {
       room.gameId = game.id
       room.gameSettings = defaults(game.settings)
       for (const player of room.players) player.settings = defaults(game.playerSettings)
     }
+    if (saved) room.gameSettings = saved.game
+    if (saved && saved.modeId === head.modeId) room.mapSettings = saved.map
+    else if (!same) room.mapSettings = defaults(map.settings)
+    if (same) return
     room.mapId = map.id
     if (head.modeId === undefined) delete room.modeId
     else room.modeId = head.modeId
-    room.mapSettings = defaults(map.settings)
     this.arrange(map)
     this.selected = { game, map }
   }
@@ -271,6 +278,7 @@ export class Party {
     clearTimeout(member.expiry)
     if (member.peer) {
       // The old socket can still look open after a route change.
+      if (this.room.seats.includes(id) || this.room.hostId === id) this.cancelAdvance()
       member.peer.close(4002)
       if (this.room.seats.includes(id)) this.dispatch?.({ type: 'disconnect', id })
     }
@@ -536,7 +544,12 @@ export class Party {
       const previous = room.queue[0]
       const problem = editQueue(this.catalog, room, player, command)
       if (problem) return error(problem)
-      if (room.queue[0] !== previous) this.applyHead()
+      if (room.queue[0] !== previous) {
+        if (previous && room.queue.includes(previous)) {
+          this.deferred.set(previous, { game: { ...room.gameSettings }, map: { ...room.mapSettings }, modeId: room.modeId })
+        }
+        this.applyHead()
+      }
       this.publishChanges()
       // Combine edits from the whole party even for a small room.
       this.nextUpdate = Math.max(this.nextUpdate, performance.now() + 40)
@@ -678,7 +691,12 @@ export class Party {
       }
       case 'return':
         // The game can finish while the host's End match command is in flight.
-        if (phase === 'lobby') return
+        if (command.roundId !== undefined && command.roundId !== (room.match?.id ?? room.result?.match.id)) return
+        if (phase === 'lobby') {
+          if (room.advanceAt === undefined) return
+          this.cancelAdvance()
+          break
+        }
         this.reset('')
         break
     }
