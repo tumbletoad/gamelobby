@@ -317,6 +317,8 @@ test('the reason for a stopped countdown leaves with the round it was about', as
   const { clients } = await countdown(t)
   const guest = clients[1]
   assert.match((await edit(clients, { type: 'seat', seated: false }, guest)).note, /party changed/)
+  // Updates after a queue change wait for a real timer.
+  t.mock.timers.reset()
   // Another round behind it changes nothing about this one.
   const more = await edit(clients, add('solo'), guest)
   assert.match(more.note, /party changed/)
