@@ -252,6 +252,55 @@ test('a reserved visitor takes a seat after interrupted loading, or opts out to 
   assert.equal(again.advanceAt, undefined)
 })
 
+test('a player who stops watching can reserve a free place before the next round starts', async t => {
+  const { owner, server, pipe, games } = await setup(t, true)
+  await play([owner])
+  const player = await pipe('Friend'), viewer = await pipe('Spectator')
+  assert(server.admit([player.arrival, { ...viewer.arrival, spectator: true }]))
+  const clients = [owner, player.client, viewer.client]
+  await state(clients, 'playing')
+  const wait = { type: 'seat', seated: true, wait: true } as const
+  player.client.send({ type: 'spectate', spectating: true })
+  await state(clients, 'playing')
+  assert.equal(server.current()!.players, 1)
+  await player.client.rejected(wait)
+  for (const client of [player.client, viewer.client]) {
+    client.send({ type: 'spectate', spectating: false })
+    await state(clients, 'playing')
+  }
+  await viewer.client.rejected(wait)
+  await player.client.rejected({ type: 'seat', seated: true })
+  player.client.send(wait)
+  const again = await state(clients, 'playing')
+  assert.deepEqual(again.seats, [owner.id])
+  assert.deepEqual(again.publicServer!.waiting, [player.client.id])
+  assert.deepEqual(again.sittingOut, [viewer.client.id])
+  assert.equal(server.current()!.players, 2)
+  assert(!server.admit([(await pipe('Another friend')).arrival]))
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  games[0].output.finish({ [owner.id]: 1 })
+  const next = await state(clients, 'lobby')
+  assert.deepEqual(next.seats, [owner.id, player.client.id])
+  assert.deepEqual(next.publicServer!.waiting, [])
+})
+
+test('a full rotation cannot promise a second place to a former observer', async t => {
+  const { owner, server, pipe } = await setup(t, true)
+  owner.send({ type: 'launch' })
+  await owner.state('loading')
+  const a = await pipe('Friend'), b = await pipe('Newcomer')
+  assert(server.admit([a.arrival]))
+  await state([owner, a.client], 'loading')
+  for (const spectating of [true, false]) {
+    a.client.send({ type: 'spectate', spectating })
+    await state([owner, a.client], 'loading')
+  }
+  assert(server.admit([b.arrival]))
+  await state([owner, a.client, b.client], 'loading')
+  await a.client.rejected({ type: 'seat', seated: true, wait: true })
+  assert.equal(server.current()!.players, 2)
+})
+
 test('a departure during loading restarts the public countdown without the departed player', async t => {
   const { owner, server, pipe } = await setup(t)
   const one = await pipe('One')
@@ -421,11 +470,13 @@ test('the owner can remove a player during play and close the visit without hand
   const remaining = await state([owner, b.client], 'playing')
   assert.deepEqual(remaining.seats, [owner.id, b.client.id])
   assert.deepEqual(ops.bans, [a.client.id])
+  assert.deepEqual(await a.client.next(), { type: 'error', code: 'removed', message: 'The host blocked you from this server.' })
   assert.deepEqual(ops.departures, ops.bans)
   assert(!visits[0].resume((await pipe('Late')).arrival.socket))
   const closed = once(owner.socket, 'close', { signal: AbortSignal.timeout(3000) })
   owner.send({ type: 'leave' })
   await closed
+  assert.deepEqual(await b.client.next(), { type: 'error', code: 'removed', message: 'The host closed this server.' })
   assert.equal(server.current(), undefined)
   assert.deepEqual(ops.departures, [a.client.id, b.client.id])
   assert(!rooms.publicOffer(code, owner.id, key))

@@ -9,7 +9,7 @@ export const anyServer: ServerFilters = { modeId: '', room: false, open: false, 
 /** The open servers of one game. */
 export interface Servers {
   gameId: string
-  /** Null until the first answer about this game. A later failure keeps what was known. */
+  /** Only a busy or unreachable directory keeps the last compatible list. */
   list: ServerListing[] | null
   looking: boolean
   problem: '' | Exclude<Extract<ServerList, { ok: false }>['reason'], 'cancelled'>

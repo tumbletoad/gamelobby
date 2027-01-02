@@ -39,9 +39,9 @@ export function ServerList({ lobby, state }: { lobby: Lobby; state: State }) {
         <Wish label="No password" on={filters.open} onChange={open => ask({ open })} />
         <Wish label="No account needed" on={filters.anyone} onChange={anyone => ask({ anyone })} />
       </div>
-      {problem && <Notice text={troubles[problem]} />}
+      {problem && <Notice text={list?.length ? 'Showing the previous list. Places may have changed. ' + troubles[problem] : troubles[problem]} />}
       {shown.length ? <div class="list"><ul>{shown.map(server => <Row key={server.id} server={server} state={state} party={party} />)}</ul></div>
-        : list && !looking && (
+        : list && !looking && (!problem || list.length > 0) && (
           <div class="empty">
             <Icon name="servers" />
             <h2>{list.length ? 'No server fits all of this' : `Nobody runs an open server for ${game?.name ?? 'this game'} now`}</h2>

@@ -322,8 +322,12 @@ export class Lobby {
     const { signal } = this.lookup = new AbortController()
     this.set({ servers: { gameId, list: same ? servers.list : null, looking: true, problem: '', filters: same ? servers.filters : { ...servers.filters, modeId: '' } } })
     const answer = await listServers(this.directory!, this.state.catalog, { gameId }, signal)
-    if (signal.aborted) return
-    this.set({ servers: { ...this.state.servers!, looking: false, ...answer.ok ? { list: answer.servers } : { problem: answer.reason as Servers['problem'] } } })
+    const problem = answer.ok ? '' : answer.reason
+    if (signal.aborted || problem === 'cancelled') return
+    const current = this.state.servers!
+    const list = answer.ok ? answer.servers
+      : problem === 'busy' || problem === 'unreachable' ? current.list : null
+    this.set({ servers: { ...current, looking: false, list, problem } })
   }
   readonly tune = (tuning: string | null) => this.set({ tuning })
   readonly favor = (gameId: string, on: boolean) => this.change(profile => {

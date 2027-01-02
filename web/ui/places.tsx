@@ -145,7 +145,11 @@ export function PlaceAction({ lobby, room, map, selfId, online }: { lobby: Lobby
   const expected = selectionKey(room, { type: 'seat', seated: !seated })
   const act = (kind: 'plain' | 'primary', seated: boolean, words: string, wait?: true) => <Button key={`${words} ${expected}`} id="place" kind={kind} disabled={!online} onClick={clickOnce(() => lobby.send({ type: 'seat', seated, wait, expected }))}>{words}</Button>
   if (room.phase === 'lobby' && free) return act(room.hostId === selfId ? 'plain' : 'primary', true, 'Join round')
-  // An open server fills its places by itself, in the order people come.
-  if (room.publicServer || room.spectators.includes(selfId)) return null
+  if (room.spectators.includes(selfId)) return null
+  if (room.publicServer) {
+    const { places, waiting } = room.publicServer
+    return out && room.phase !== 'lobby' && room.seats.length + waiting.length < places
+      ? act('primary', true, 'Join next round', true) : null
+  }
   return out ? act('plain', true, 'Wait for a place', true) : act('plain', false, 'Sit out')
 }

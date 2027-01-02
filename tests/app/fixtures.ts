@@ -260,10 +260,10 @@ const placed = (value: Room): Room => ({ ...value, sittingOut: value.players.map
 const visiting = (selfId: string, server: Partial<NonNullable<Room['publicServer']>> = {}, patch: Partial<Room> = {}, more: Partial<State> = {}): State => inParty(placed({
   ...room(6, 'sluice', { autoNext: true, queue: (['sluice', 'heliostat', 'sluice'] as const).map((mapId, n) => ({ id: `q${n}`, gameId: 'arena', mapId, ...n === 2 && { modeId: together.id }, addedById: 'p0', addedBy: people(1)[0]!.name })) }),
   publicServer: { id: listed[0]!.id, places: 8, waiting: [], watchOnly: [], rotating: false, ...server }, ...patch
-}), { catalog: moded, selfId, inviteUrl: '', ...more })
+}), { catalog: moded, selfId, inviteUrl: '', servers: publicly().servers, ...more })
 const between = { match: matchOf(room(6, 'heliostat')), scores, teamScores: {}, winner: 'p1', stats }
 const publicly = (patch: Partial<Servers> = {}): State => ({ ...alone, catalog: moded, page: 'servers', servers: { gameId: 'arena', list: listed, looking: false, problem: '', filters: anyServer, ...patch } })
-const pick = ({ room, link, selfId }: State) => ({ room, link, selfId })
+const pick = ({ room, link, selfId, servers }: State) => ({ room, link, selfId, ...servers && { servers } })
 
 export const states: Record<string, State> = {
   'party-words': inParty({ ...team, gameSettings: { ...team.gameSettings, speed: 250, pace: 250, order: 'a', late: true } }, { catalog: words }),
@@ -316,12 +316,15 @@ export const states: Record<string, State> = {
   'servers-empty': publicly({ list: [] }),
   'servers-looking': publicly({ list: null, looking: true }),
   'servers-trouble': publicly({ problem: 'unreachable' }),
+  'servers-incompatible': publicly({ list: null, problem: 'incompatible' }),
   'server-next': visiting('p4', { rotating: true }, { result: between, advanceAt: Date.now() + 8000 }, { due: 8000 }),
   // Somebody with a place can give it up to watch.
   'server-seated': visiting('p4', {}, {}, { catalog: { ...moded, games: moded.games.map(game => ({ ...game, spectators: true as const })) } }),
   'server-late': visiting('p4', { waiting: ['p4', 'p5'] }, { seats: ['p0', 'p1', 'p2', 'p3'], phase: 'playing', match: matchOf(room(4)), teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }, { catalog: shown }),
   'server-short': visiting('p1', { rotating: true }, { players: people(2), seats: ['p1'], ping: { p0: 4, p1: 31 }, result: between }, { catalog: { ...moded, games: moded.games.map(game => ({ ...game, maps: game.maps.map(map => ({ ...map, minPlayers: 2 })) })) } }),
   'server-own': visiting('p0', {}, { ping: { p0: 0, p1: 31, p2: 18, p3: 44, p4: 62, p5: 27 } }),
+  'server-reserve': visiting('p5', { waiting: ['p4'] }, { seats: ['p0', 'p1', 'p2', 'p3'], phase: 'playing', match: matchOf(room(4)), scores, startedAt: 0 }, { catalog: shown }),
+  'server-watcher-lost': visiting('p5', { watchOnly: ['p5'] }, { seats: ['p0', 'p1', 'p2', 'p3', 'p4'] }, { catalog: shown, link: 'reconnecting' }),
   // Somebody came only to watch and stopped. The owner cannot give them a place either.
   'server-watcher': visiting('p5', { watchOnly: ['p4', 'p5'] }, { seats: ['p0', 'p1', 'p2', 'p3'], spectators: ['p4'] }, { catalog: { ...moded, games: moded.games.map(game => ({ ...game, spectators: true as const })) } }),
   'server-playing': visiting('p0', { waiting: ['p4', 'p5'] }, { seats: ['p0', 'p1', 'p2', 'p3'], phase: 'playing', match: matchOf(room(4)), teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }, { catalog: shown }),

@@ -208,6 +208,7 @@ export class Party {
     this.members.clear()
     this.room.players = []
     for (const member of members) {
+      if (member.id !== this.room.hostId) member.peer?.write(error('The host closed this server.', 'removed'))
       member.peer?.close(4002)
       member.peer = undefined
       member.forget()
@@ -903,7 +904,8 @@ export class Party {
     if (!personal && id !== hostId) return error('Only the host can do that.')
     const canRemove = command.type === 'remove' && (room.publicServer || !room.seats.includes(command.playerId))
     // Whoever has no place can settle during a round whether they want the next one.
-    const aside = !room.publicServer && command.type === 'seat' && command.playerId === undefined && !room.seats.includes(id)
+    const aside = command.type === 'seat' && command.playerId === undefined && !room.seats.includes(id) &&
+      (!room.publicServer || command.wait)
     if (command.type !== 'return' && !canRemove && !aside && phase !== 'lobby') return error('Return to the lobby first.', 'in-progress')
     if ('expected' in command && command.expected !== undefined && command.expected !== selectionKey(room, command)) {
       return error('The selection changed. Check the lobby and try again.')
@@ -986,12 +988,13 @@ export class Party {
         if (!seated && command.type === 'team') return error(target === player ? 'Take a seat first.' : 'That player is sitting out.')
         if (room.publicServer?.watchOnly.includes(member.id)) return error('This visit is for watching only. Join again to play.')
         if (id !== target.id && room.spectators.includes(target.id)) return error('Ask the spectator to take a seat first.')
-        if (!seated && room.publicServer && room.seats.length >= room.publicServer.places) return error('This rotation has no open seats.')
+        if (!seated && room.publicServer && room.seats.length + room.publicServer.waiting.length >= room.publicServer.places) return error('This rotation has no open seats.')
         if (!seated && (phase !== 'lobby' || room.seats.length >= map.maxPlayers)) {
           if (command.type !== 'seat' || !command.wait || !out || room.spectators.includes(id)) {
             return phase === 'lobby' ? error('This map has no open seats.') : error('Return to the lobby first.', 'in-progress')
           }
-          // They take the next place that a larger map brings, like everyone else without one.
+          // A public place is reserved now. Private parties fill places in order when they open.
+          if (room.publicServer) room.publicServer.waiting.push(id)
           room.sittingOut = room.sittingOut.filter(p => p !== id)
           this.publishChanges()
           return
@@ -1020,7 +1023,7 @@ export class Party {
         const member = this.members.get(command.playerId)
         if (!member || member.id === id) return error('Choose another player in this room.')
         if (room.publicServer && !member.ban?.()) return error('The server could not block this player.')
-        member.peer?.write(error('The host removed you from the room.', 'removed'))
+        member.peer?.write(error(room.publicServer ? 'The host blocked you from this server.' : 'The host removed you from the room.', 'removed'))
         member.peer?.close(4002)
         this.remove(member)
         return

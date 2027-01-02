@@ -14,7 +14,7 @@ Object.assign(globalThis, {
 const { Lobby } = await import('../../web/lobby')
 const catalog = { ...sample, revision: 'a'.repeat(64), games: sample.games.map(game => ({ ...game, version: '1.2.3' })) }
 
-test('the page lists the open servers of one game, and keeps them when the next look fails', async t => {
+test('a temporary outage keeps the last list but an incompatible or unreadable reply clears it', async t => {
   const service = await listenDirectory({ catalog, approve: () => undefined })
   t.after(service.close)
   const lobby = new Lobby(catalog, () => {}, undefined, false, service.origin)
@@ -29,6 +29,16 @@ test('the page lists the open servers of one game, and keeps them when the next 
   await lobby.findServers('example')
   assert.deepEqual([names(), lobby.state.servers!.looking, lobby.state.servers!.problem], [[lease.id], false, ''])
   lobby.filterServers({ ...anyServer, open: true, modeId: 'pairs' })
+
+  for (const [status, reason] of [[409, 'incompatible'], [200, 'invalid']] as const) {
+    const failed = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status }))
+    await lobby.findServers('example')
+    assert.deepEqual([names(), lobby.state.servers!.problem], [undefined, reason])
+    assert.equal(lobby.state.servers!.filters.modeId, 'pairs')
+    failed.mock.restore()
+    await lobby.findServers('example')
+    assert.deepEqual([names(), lobby.state.servers!.problem], [[lease.id], ''])
+  }
 
   await service.close()
   await lobby.findServers('example')

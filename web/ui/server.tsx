@@ -22,9 +22,14 @@ export function ServerRoom({ lobby, state, room, server }: { lobby: Lobby; state
   const online = link === 'online', resting = room.phase === 'lobby', own = room.hostId === selfId
   const watching = room.spectators.includes(selfId), waiting = server.waiting.includes(selfId), visits = onlyWatches(room, selfId)
   const coming = room.advanceAt !== undefined, blocker = launchBlocker(room, map)
-  const status = !online ? lost
-    : !resting ? `${room.phase === 'loading' ? 'The round is loading.' : 'A round is running.'} ${waiting ? 'You have a place in the next one.' : watching ? '' : visits ? game.spectators ? 'You can watch it.' : 'Nobody can watch this game.' : 'You are not in the next one.'}`
+  const place = room.seats.includes(selfId) || waiting
+  const next = waiting ? 'You have a place in the next one.' : watching || place ? ''
+    : visits ? game.spectators ? 'You can watch it. Join again to play.' : 'Nobody can watch this game. Join again to play.'
+    : room.seats.length + server.waiting.length < server.places ? 'You can join the next round.' : 'All places in the next round are taken.'
+  const status = !online ? (place ? lost : 'Connection lost. Reconnecting to the server.')
+    : !resting ? `${room.phase === 'loading' ? 'The round is loading.' : 'A round is running.'} ${next}`
     : coming ? startText(room, selfId)
+    : visits ? 'This visit is for watching only. Join again to play.'
     : server.rotating ? `${blocker || 'Waiting for everyone to connect.'} The next round then starts by itself.`
     : own ? blocker || 'Ready to launch. After this round the next ones start by themselves.' : 'Waiting for the host to launch.'
   // A press on the old round must not activate its replacement when the owner lets go.

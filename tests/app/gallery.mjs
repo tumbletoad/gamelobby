@@ -237,7 +237,16 @@ try {
           await page.getByRole('radio', { name: 'Last round' }).check()
         }
         if (name === 'servers' && !await page.locator('.server.full', { hasText: /, 63 / }).getByText('Full', { exact: true }).count()) faults.push(`${label}: promises a place in a full room`)
+        if (name === 'servers-incompatible' && await page.locator('.server').count()) faults.push(`${label}: shows incompatible servers`)
+        if (name === 'servers-trouble' && !await page.getByText('Showing the previous list.').count()) faults.push(`${label}: presents old places as current`)
         if (/^server-|-visiting$/.test(name)) {
+          if (name === 'server-watcher-lost' && !await page.getByText('Reconnecting to the server.').count()) faults.push(`${label}: reserves a place for a spectator`)
+          if (name === 'server-watcher' && !await page.getByText('Join again to play.').count()) faults.push(`${label}: visitor cannot tell how to play`)
+          if (name === 'server-reserve') {
+            await page.getByRole('button', { name: 'Join next round' }).click()
+            const [, command] = await page.evaluate(() => window.calls.at(-1))
+            if (command.type !== 'seat' || !command.seated || !command.wait || !command.expected) faults.push(`${label}: does not ask for a place`)
+          }
           for (const button of refused) if (await page.getByRole('button', { name: button, exact: true }).count()) faults.push(`${label}: offers ${button}`)
           const said = { 'server-blind': 'Nobody can watch this game.', 'server-refused-players': 'could not block', 'settings-visiting': 'the name you came with' }[name + (press && '-' + press.toLowerCase())]
           if (said && !await page.getByText(said).count()) faults.push(`${label}: never says ${said}`)
