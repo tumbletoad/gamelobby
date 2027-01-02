@@ -266,10 +266,14 @@ function filesToRead(groups: Resource[][]) {
   return [...unique.values()]
 }
 
+// Received bytes show activity even when the displayed percent has not changed.
+// Only onProgress(1) signals that the entire selection passed verification.
+type Received = (received: number, total: number) => void
+
 /** Download in the lobby's cache partition. A sandbox gets a new opaque origin every round. */
 async function transfer({ write, groups, rate }: { write: CacheWrite; groups: Resource[][]; rate?: number },
     cancel: AbortSignal, onProgress?: (fraction: number) => void,
-    collect?: (names: Name[], bytes: ArrayBuffer) => void, prepare?: () => void) {
+    collect?: (names: Name[], bytes: ArrayBuffer) => void, prepare?: () => void, onReceived?: Received) {
   const queue = filesToRead(groups)
   let needed = queue.filter(entry => !entry.later).length
   if (needed < queue.length) {
@@ -283,8 +287,9 @@ async function transfer({ write, groups, rate }: { write: CacheWrite; groups: Re
   let received = 0
   let percent = 0
   function progress(bytes: number) {
-    if (cancel.aborted) return
+    if (cancel.aborted || !bytes) return
     received += bytes
+    onReceived?.(received, total)
     const next = Math.floor(received * 100 / total)
     if (next > percent && next < 100) {
       percent = next
@@ -391,7 +396,7 @@ async function selectionFiles({ gameId, mapId }: Pick<Save, 'gameId' | 'mapId'>,
 }
 
 export async function download(selection: Selection, signal: AbortSignal, onProgress?: (fraction: number) => void,
-    open?: Preparation) {
+    open?: Preparation, onReceived?: Received) {
   // A core save can serve any map in this game. A party save serves exactly one.
   signal.throwIfAborted()
   const replace = saving && (saving.rate || saving.gameId !== selection.gameId ||
@@ -399,7 +404,7 @@ export async function download(selection: Selection, signal: AbortSignal, onProg
   const previous = replace && replaceSave(selection.gameId, signal)
   launches++
   try {
-    return await prepare(selection, signal, onProgress, open)
+    return await prepare(selection, signal, onProgress, open, onReceived)
   } finally {
     launches--
     if (previous) previous.release()
@@ -407,7 +412,7 @@ export async function download(selection: Selection, signal: AbortSignal, onProg
 }
 
 async function prepare(selection: Selection, signal: AbortSignal, onProgress?: (fraction: number) => void,
-    open?: Preparation) {
+    open?: Preparation, onReceived?: Received) {
   const selectionData = await selectionFiles(selection, signal)
   const assets: Assets = { core: new Map(), map: new Map() }
   const scripts: string[] = []
@@ -431,7 +436,7 @@ async function prepare(selection: Selection, signal: AbortSignal, onProgress?: (
   }, open && (() => {
     extra = { core: new Map(), map: new Map() }
     open(scripts, assets)
-  }))
+  }), onReceived)
   return { scripts, assets, extra }
 }
 

@@ -145,6 +145,31 @@ test('a missing index does not turn a completed download into an empty inventory
   assert.deepEqual((await packageStorage()).cores, [])
 })
 
+test('a launch reports bytes even inside one percent, once per digest and before verified completion', async t => {
+  const source = 'x'.repeat(1000)
+  const script = resource('', source)
+  let gets = 0
+  t.after(clearPackageCache)
+  t.mock.method(globalThis, 'fetch', async (path: string) => {
+    if (path === '/play/sample/river/package.json') return Response.json({ core: [script], map: [script] })
+    if (path !== fileURL(script.digest)) throw Error('Unexpected request')
+    gets++
+    return new Response(new ReadableStream({
+      start(controller) {
+        for (const piece of ['x', 'x', source.slice(2)]) controller.enqueue(new TextEncoder().encode(piece))
+        controller.close()
+      }
+    }))
+  })
+  for (const cached of [false, true]) {
+    const calls: number[][] = []
+    await download(river, new AbortController().signal, p => calls.push([p]), undefined,
+      (received, total) => calls.push([received, total]))
+    assert.deepEqual(calls, [...(cached ? [] : [[1, 1000], [2, 1000]]), [1000, 1000], [1]])
+    assert.equal(gets, 1)
+  }
+})
+
 test('a stream drop reloads just that asset and counts its progress once', async t => {
   const core = resource('', 'core')
   const map = resource('', 'game')
@@ -167,7 +192,11 @@ test('a stream drop reloads just that asset and counts its progress once', async
   })
 
   const progress: number[] = []
-  const { scripts } = await download(river, new AbortController().signal, p => progress.push(p))
+  const seen: number[] = []
+  const { scripts } = await download(river, new AbortController().signal, p => progress.push(p), undefined,
+    n => seen.push(n))
+  assert.equal(seen.at(-1), 8)
+  assert.equal(seen.length, 3)
   assert.deepEqual(scripts, ['core', 'game'])
   assert.equal(coreGets, 1)
   assert.equal(mapGets, 2)
