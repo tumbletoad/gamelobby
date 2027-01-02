@@ -127,8 +127,10 @@ exercises the following messages over separate connections in the [group tests](
    The public server assigns its own IDs. Return with `back` and the visit ID. The leader can add
    `all: true` to recall the group. Private launch waits until everyone returns.
 
-The leader can send `cancel-proposal` with the proposal ID. Launching a private game, changing a name,
-changing membership, reconnecting or losing the server also cancels a pending proposal. It expires
+While the proposal is open, a private launch leaves everyone's answers and approvals intact and
+returns an error. To start a private game the leader must first send `cancel-proposal` with the
+proposal ID. The auto-next setting stays on if selected, but the stopped countdown never resumes.
+Changing a name, changing membership, reconnecting or losing the server also ends a pending proposal. It expires
 after 90 seconds. After confirmation, a private reconnect keeps the visit. A new leader inherits
 recall for the remaining members. Leaving the private party does not end a public game.
 

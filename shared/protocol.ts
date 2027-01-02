@@ -292,6 +292,7 @@ export function needsTeams(room: Room, map: MapDefinition) {
 }
 
 export function launchBlocker(room: Room, map: MapDefinition): string {
+  if (room.proposal) return 'Cancel the server invitation before starting a round.'
   if (room.visiting) return 'Bring the party back from the server before starting a round.'
   const { disconnected } = room
   const players = seatedPlayers(room)

@@ -663,7 +663,6 @@ export class Party {
   }
 
   private launch() {
-    this.visits?.cancelProposal()
     this.reset('')
     const { modeId, gameSettings, mapSettings, teamPolicy } = this.room
     const players = seatedPlayers(this.room)

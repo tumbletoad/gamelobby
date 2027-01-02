@@ -9,10 +9,11 @@ import { createHosting } from '../../relay/hosting/service'
 import type { Guest } from '../../relay/hosting/publication'
 import { parseCommand } from '../../server/room/commands'
 import { attachRooms } from '../../server/rooms'
+import { advanceDelay, launchBlocker, selectionKey } from '../../shared/protocol'
 import { connectRoom, type VisitInvitation } from '../../web/network'
 import { readNotice } from '../../web/network/validate'
 import { takeInvitation } from '../../web/network/visits'
-import { catalog, lobby, state, type Client } from '../rooms/support.ts'
+import { catalog, lobby, play, state, type Client } from '../rooms/support.ts'
 import { dedicated } from '../rooms/visitors.ts'
 
 async function setup(t: TestContext, count = 3, map = 'solo', password?: string) {
@@ -107,6 +108,7 @@ test('the leader can stay home, send friends together and recall them without lo
   assert(!away.proposal)
   assert.deepEqual(away.visiting, { id, server, members: [b.id, c.id] })
   assert.deepEqual(away.seats, before.seats)
+  assert.match(launchBlocker(away, catalog.games[0].maps.find(map => map.id === 'sides')!), /Bring the party back/)
   await leader.rejected({ type: 'launch' })
   await leader.rejected({ type: 'confirm', id })
   await b.rejected({ type: 'back', id, all: true })
@@ -171,7 +173,7 @@ test('failed access is private and can be retried, cancellation revokes the outs
   assert(!await entry.approve(user, arrival.socket, password))
 })
 
-test('a change in membership, profile, connection or private round invalidates pending visits', async t => {
+test('a change in membership, profile or connection invalidates pending visits', async t => {
   const { clients, connect, leader, propose, approve, code, home, server } = await setup(t, 1)
   let id = await propose()
   const first = await approve(leader, id)
@@ -197,9 +199,51 @@ test('a change in membership, profile, connection or private round invalidates p
   await home()
   id = await propose()
   const fourth = await approve(restored, id)
-  leader.send({ type: 'launch' })
-  assert(!(await state(clients, 'loading')).proposal)
+  leader.send({ type: 'cancel-proposal', id })
+  assert(!(await home()).proposal)
   assert(fourth.entry.signal.aborted)
+})
+
+test('the leader must cancel a proposal before launching and the stopped countdown stays stopped', async t => {
+  const { clients, games, leader, home, server, approve } = await setup(t, 2)
+  leader.send({ type: 'queue-add', gameId: 'example', mapId: 'duel', position: 'end' })
+  await home()
+  leader.send({ type: 'auto-next', enabled: true })
+  await home()
+  await play(clients)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  games[0].output.finish({})
+  const countdown = await home()
+  assert(countdown.advanceAt)
+  leader.send({ type: 'propose', server })
+  const asked = await home()
+  assert(asked.proposal)
+  const { id } = asked.proposal
+  assert.equal(asked.advanceAt, undefined)
+  assert.equal(asked.autoNext, true)
+  const approval = await approve(clients[1], id)
+  // Even a Launch already on the way when the question opened must leave the approval alone.
+  leader.send({ type: 'launch', expected: selectionKey(countdown, { type: 'launch' }) })
+  const reply = await leader.next()
+  assert(!(reply instanceof Uint8Array) && reply.type === 'error')
+  assert.equal(reply.message, launchBlocker(asked, catalog.games[0].maps.find(map => map.id === 'duel')!))
+  assert.match(reply.message, /Cancel.*invitation/)
+  assert(!approval.entry.signal.aborted)
+  t.mock.timers.tick(advanceDelay + 1)
+  assert.deepEqual(await leader.drain(), [])
+  leader.send({ type: 'cancel-proposal', id })
+  const cancelled = await home()
+  assert(approval.entry.signal.aborted)
+  assert.equal(cancelled.proposal, undefined)
+  assert.equal(cancelled.advanceAt, undefined)
+  assert.equal(cancelled.autoNext, true)
+  assert.deepEqual(cancelled.queue, countdown.queue)
+  await leader.rejected({ type: 'confirm', id })
+  t.mock.timers.tick(advanceDelay + 1)
+  assert.deepEqual(await leader.drain(), [])
+  t.mock.timers.reset()
+  leader.send({ type: 'launch' })
+  assert.equal((await state(clients, 'loading')).match?.mapId, 'duel')
 })
 
 test('a full party can change one role and retry without leaving anyone behind', async t => {
