@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import {
-  accepts, defaults, hasMode, preferredMode, resolveMode, type Catalog, type Game, type MapDefinition
+  accepts, defaults, hasMode, type Catalog, type Game, type MapDefinition
 } from '../../sdk/catalog'
 import {
-  advancesLoading, inputLimit, launchBlocker, loadingIdleMs, loadingLimitMs, loadingReport, matchHeader, packet,
-  readPacket, reconnectWindow, scoreRoster, seatedPlayers, selectionKey, validName, validResult, validRoundInfo, validScores, type Control,
-  type ErrorEvent, type LiveNotice, type LoadingNotice, type LoadingReport, type Notice, type Room, type Scores, type Settings
+  advanceDelay, advancesLoading, inputLimit, launchBlocker, loadingIdleMs, loadingLimitMs, loadingReport, matchHeader, packet,
+  readPacket, reconnectWindow, scoreRoster, seatedPlayers, selectionKey, selectionRules, validName, validResult, validRoundInfo, validScores, type Control,
+  type ErrorEvent, type LiveNotice, type LoadingNotice, type LoadingReport, type Notice, type QueueEntry, type Room, type Scores, type Settings
 } from '../../shared/protocol'
 import { stateEncoder } from './state'
+import { editQueue, entry, setMode } from './queue'
 import { drawTeams, smallestSide } from './teams'
 import { resultDetail } from './diagnostic'
 import type { Dispatch, Host } from './host'
@@ -27,6 +28,8 @@ export interface Member {
   side?: number
   /** Choosing to sit out lasts until a new seat is taken. Capacity overflow does not. */
   sittingOut?: boolean
+  /** Validated player choices for games the party has set aside. */
+  preferences?: Map<Game, Settings>
   peer?: Peer
   expiry?: NodeJS.Timeout
   beforeLeave?(): void
@@ -53,6 +56,11 @@ function sameScores(before: Scores, after: Scores): boolean {
   return keys.length === Object.keys(before).length && keys.every(id => before[id] === after[id])
 }
 
+// Catalog IDs cannot contain a slash. Two modes can share a field name and still need different values.
+function rulesKey({ gameId, mapId, modeId }: Pick<QueueEntry, 'gameId' | 'mapId' | 'modeId'>) {
+  return [gameId, mapId, modeId].join('/')
+}
+
 export class Party {
   readonly room: Room
   private readonly members = new Map<string, Member>()
@@ -60,6 +68,10 @@ export class Party {
   private loadingTimer?: NodeJS.Timeout
   private loadingDeadline?: NodeJS.Timeout
   private loadingNotice?: NodeJS.Timeout
+  private advanceTimer?: NodeJS.Timeout
+  private readonly deferred = new WeakMap<QueueEntry, { game: Settings; map: Settings; modeId?: string }>()
+  private readonly playedGames = new Map<Game, Settings>()
+  private readonly playedMaps = new Map<string, Settings>()
   private dispatch?: Dispatch
   private header?: Uint8Array
   private base?: string
@@ -69,7 +81,7 @@ export class Party {
   constructor(code: string, hostId: string, private readonly catalog: Catalog,
               private selected: Choice | undefined, private readonly host: Host) {
     this.room = {
-      code, hostId, players: [], seats: [], disconnected: [], ping: {}, phase: 'lobby',
+      code, hostId, players: [], seats: [], queue: [], autoNext: false, disconnected: [], ping: {}, phase: 'lobby',
       ...(selected && { gameId: selected.game.id, mapId: selected.map.id }),
       gameSettings: defaults(selected?.game.settings ?? []), mapSettings: defaults(selected?.map.settings ?? []),
       match: null, ready: [], scores: {}, teamScores: {}, startedAt: null, result: null, note: ''
@@ -162,15 +174,76 @@ export class Party {
     }
     let team = null
     if (this.selected && seats.length < this.selected.map.maxPlayers) {
+      if (this.room.advanceAt !== undefined) this.room.note = 'A friend joined the round. The host can start when everyone is ready.'
+      this.cancelAdvance()
       const { teams } = this.selected.map
       member.side = teams.length > 1 ? smallestSide(teams, players) : undefined
       team = teams[member.side ?? 0]?.id ?? null
       seats.push(member.id)
     }
-    players.push({ id: member.id, name, team, settings })
+    const player = { id: member.id, name, team, settings }
+    if (!players.length && this.selected) this.room.queue.push(entry(player, this.selected.game.id, this.selected.map.id))
+    players.push(player)
     this.room.ping[member.id] = null
     this.members.set(member.id, member)
     this.publishChanges(member)
+  }
+
+  private applyHead() {
+    const room = this.room
+    const head = room.queue[0]
+    this.cancelAdvance()
+    // Two changes can arrive before the next broadcast. A client that
+    // never saw the intervening game won't know to resend its preferences.
+    const previous = this.selected?.game
+    if (previous?.playerSettings.length && previous.id !== head?.gameId) {
+      for (const player of room.players) {
+        const member = this.members.get(player.id)!
+        member.preferences ??= new Map()
+        member.preferences.set(previous, player.settings)
+      }
+    }
+    if (!head) {
+      this.selected = undefined
+      delete room.gameId
+      delete room.mapId
+      delete room.modeId
+      room.gameSettings = {}
+      room.mapSettings = {}
+      room.seats = []
+      for (const player of room.players) {
+        player.team = null
+        player.settings = {}
+      }
+      return
+    }
+
+    // A friend can push the host's configured choice back in the queue.
+    // Restore only the settings for those rules when it gets another turn.
+    const saved = this.deferred.get(head)
+    this.deferred.delete(head)
+    const same = room.gameId === head.gameId && room.mapId === head.mapId && room.modeId === head.modeId
+    const { game, map } = selectionRules(this.catalog, head)!
+    if (game !== this.selected?.game) {
+      room.gameId = game.id
+      const last = this.playedGames.get(game)
+      room.gameSettings = last ? { ...last } : defaults(game.settings)
+      for (const player of room.players) {
+        player.settings = this.members.get(player.id)!.preferences?.get(game) ?? defaults(game.playerSettings)
+      }
+    }
+    if (saved) room.gameSettings = saved.game
+    if (saved && saved.modeId === head.modeId) room.mapSettings = saved.map
+    else if (!same) {
+      const last = this.playedMaps.get(rulesKey(head))
+      room.mapSettings = last ? { ...last } : defaults(map.settings)
+    }
+    if (same) return
+    room.mapId = map.id
+    if (head.modeId === undefined) delete room.modeId
+    else room.modeId = head.modeId
+    this.arrange(map)
+    this.selected = { game, map }
   }
 
   private arrange(map: MapDefinition) {
@@ -220,6 +293,7 @@ export class Party {
     member.peer = undefined
     this.room.ping[id] = null
     this.room.disconnected.push(id)
+    if (this.room.seats.includes(id) || this.room.hostId === id) this.cancelAdvance()
     if (this.room.seats.includes(id)) this.dispatch?.({ type: 'disconnect', id })
     member.expiry = setTimeout(() => this.remove(member), reconnectWindow)
     this.publishChanges()
@@ -230,6 +304,7 @@ export class Party {
     clearTimeout(member.expiry)
     if (member.peer) {
       // The old socket can still look open after a route change.
+      if (this.room.seats.includes(id) || this.room.hostId === id) this.cancelAdvance()
       member.peer.close(4002)
       if (this.room.seats.includes(id)) this.dispatch?.({ type: 'disconnect', id })
     }
@@ -254,6 +329,7 @@ export class Party {
     const room = this.room
     const phase = room.phase
     const seated = room.seats.includes(id)
+    if (seated || room.hostId === id) this.cancelAdvance()
     room.seats = room.seats.filter(p => p !== id)
     room.players = room.players.filter(p => p.id !== id)
     room.disconnected = room.disconnected.filter(p => p !== id)
@@ -262,6 +338,7 @@ export class Party {
     member.forget()
     if (!room.players.length) return this.dispose()
     if (room.hostId === id) {
+      room.autoNext = false
       // When a non-playing organizer leaves, keep the captain everyone is already loading.
       room.hostId = phase === 'loading' && !seated ? room.match!.hostId
         : room.players.find(p => this.members.get(p.id)?.peer)?.id ?? room.players[0].id
@@ -280,6 +357,7 @@ export class Party {
 
   dispose() {
     clearTimeout(this.pending)
+    this.cancelAdvance()
     this.stopMatch()
     for (const member of this.members.values()) clearTimeout(member.expiry)
   }
@@ -291,7 +369,41 @@ export class Party {
     this.header = undefined
   }
 
+  private cancelAdvance() {
+    clearTimeout(this.advanceTimer)
+    this.advanceTimer = undefined
+    delete this.room.advanceAt
+  }
+
+  private seatsCanLoad() {
+    return this.room.seats.every(id => this.members.get(id)?.peer?.canLoad?.() !== false)
+  }
+
+  private nextRound() {
+    const room = this.room
+    // Keep a final choice available for a rematch. Never silently loop.
+    if (room.queue.length < 2) return
+    room.queue.shift()
+    this.applyHead()
+    const { hostId, queue: [head] } = room
+    const canStart = () => {
+      if (!room.autoNext || room.phase !== 'lobby' || room.queue[0] !== head || hostId !== room.hostId ||
+        !this.members.get(hostId)?.peer || !this.selected || launchBlocker(room, this.selected.map)) return false
+      if (this.seatsCanLoad()) return true
+      room.note = 'The round didn’t start automatically because “Open to your network” was off.'
+      return false
+    }
+    if (!canStart()) return
+    room.advanceAt = Date.now() + advanceDelay
+    this.advanceTimer = setTimeout(() => {
+      this.cancelAdvance()
+      if (canStart()) this.launch()
+      this.broadcast()
+    }, advanceDelay)
+  }
+
   private reset(note: string) {
+    this.cancelAdvance()
     this.stopMatch()
     const room = this.room
     room.phase = 'lobby'
@@ -412,8 +524,13 @@ export class Party {
         const { computerPlayers, practice } = room
         const result = { match, scores, teamScores, winner, stats, computerPlayers, practice }
         if (validResult(result, game, map)) {
+          // A fresh queue entry or rematch can reuse these rules for the rest of this party.
+          // The match is a snapshot. Later edits must leave its result and these defaults alone.
+          if (game.settings.length) this.playedGames.set(game, match.gameSettings)
+          if (map.settings.length) this.playedMaps.set(rulesKey(match), match.mapSettings)
           this.reset('')
           room.result = result
+          this.nextRound()
         } else {
           this.host.warn(match, 'result', undefined, undefined, resultDetail(result, game, map))
           this.reset('The game returned an invalid result.')
@@ -462,6 +579,29 @@ export class Party {
       this.broadcast()
       return
     }
+    if (command.type === 'queue-add' || command.type === 'queue-move' || command.type === 'queue-remove') {
+      const previous = room.queue[0]
+      const problem = editQueue(this.catalog, room, player, command)
+      if (problem) return error(problem)
+      if (room.queue[0] !== previous) {
+        if (previous && room.queue.includes(previous)) {
+          this.deferred.set(previous, { game: { ...room.gameSettings }, map: { ...room.mapSettings }, modeId: room.modeId })
+        }
+        this.applyHead()
+      }
+      this.publishChanges()
+      // Combine edits from the whole party even for a small room.
+      this.nextUpdate = Math.max(this.nextUpdate, performance.now() + 40)
+      return
+    }
+    if (command.type === 'auto-next') {
+      if (id !== hostId) return error('Only the host can do that.')
+      if (room.autoNext === command.enabled) return
+      room.autoNext = command.enabled
+      if (!room.autoNext) this.cancelAdvance()
+      this.publishChanges()
+      return
+    }
     const personal = command.type === 'rename' ||
       (command.type === 'team' || command.type === 'seat') && (command.playerId ?? id) === id ||
       command.type === 'setting' && command.scope === 'player'
@@ -471,36 +611,30 @@ export class Party {
       return error('The selection changed. Check the lobby and try again.')
     }
     switch (command.type) {
-      case 'mode':
       case 'select': {
-        const { gameId, mapId } = command.type === 'select' ? command : room
-        if (!gameId || !mapId) return error('Choose a game and map first.')
-        const preference = command.type === 'mode' ? command.modeId ?? undefined : room.modePreference
-        if (preference === room.modePreference && gameId === room.gameId && mapId === room.mapId) return
+        const { gameId, mapId } = command
+        if (gameId === room.gameId && mapId === room.mapId) return
+        if (!choice(this.catalog, gameId, mapId)) return error('That game or map is unavailable.')
+        const head = entry(player, gameId, mapId)
+        setMode(this.catalog, head, room.modePreference)
+        room.queue[0] = head
+        this.applyHead()
+        break
+      }
+      case 'mode': {
+        if (!this.selected) return error('Choose a game and map first.')
+        const preference = command.modeId ?? undefined
+        if (preference === room.modePreference) return
         if (preference !== undefined && !hasMode(this.catalog, preference)) return error('That mode is unavailable.')
-        const next = choice(this.catalog, gameId, mapId)
-        if (!next) return error('That game or map is unavailable.')
-        const modeId = preferredMode(next.map, preference)
         if (preference === undefined) delete room.modePreference
         else room.modePreference = preference
-        // A preference can change while this map continues to use its original rules.
-        if (next.game === this.selected?.game && mapId === room.mapId && modeId === room.modeId) break
-        const rules = resolveMode(next.map, modeId)!
-        if (next.game !== this.selected?.game) {
-          room.gameId = next.game.id
-          room.gameSettings = defaults(next.game.settings)
-          for (const p of players) p.settings = defaults(next.game.playerSettings)
-        }
-        room.mapId = mapId
-        if (modeId === undefined) delete room.modeId
-        else room.modeId = modeId
-        room.mapSettings = defaults(rules.settings)
-        this.arrange(rules)
-        this.selected = { game: next.game, map: rules }
+        for (const item of room.queue) setMode(this.catalog, item, preference)
+        this.applyHead()
         break
       }
       case 'teams':
         if ((room.teamPolicy ?? 'default') === command.policy) return
+        this.cancelAdvance()
         if (command.policy === 'default') delete room.teamPolicy
         else room.teamPolicy = command.policy
         break
@@ -512,6 +646,7 @@ export class Party {
         const field = fields.find(f => f.id === command.id)
         if (!field || !accepts(field, command.value)) return error('Choose a valid setting.')
         if (settings[field.id] === command.value) return
+        if (command.scope !== 'player') this.cancelAdvance()
         settings[field.id] = command.value
         this.publishChanges()
         return
@@ -536,6 +671,7 @@ export class Party {
         if (command.type === 'seat' && !command.seated) {
           member.sittingOut = true
           if (!seated) return
+          this.cancelAdvance()
           room.seats = room.seats.filter(p => p !== target.id)
           target.team = null
           this.publishChanges()
@@ -566,6 +702,7 @@ export class Party {
           else side = 0
           target.team = map.teams[side]?.id ?? null
         }
+        this.cancelAdvance()
         if (!seated) {
           delete member.sittingOut
           room.seats.push(target.id)
@@ -585,15 +722,18 @@ export class Party {
         if (!this.selected) return error('Choose a game and map first.')
         const reason = launchBlocker(room, this.selected.map)
         if (reason) return error(reason)
-        for (const seat of room.seats) {
-          if (this.members.get(seat)?.peer?.canLoad?.() === false) return error('Turn on “Open to your network” on the hosting computer so friends can load the game.')
-        }
+        if (!this.seatsCanLoad()) return error('Turn on “Open to your network” on the hosting computer so friends can load the game.')
         this.launch()
         break
       }
       case 'return':
         // The game can finish while the host's End match command is in flight.
-        if (phase === 'lobby') return
+        if (command.roundId !== undefined && command.roundId !== (room.match?.id ?? room.result?.match.id)) return
+        if (phase === 'lobby') {
+          if (room.advanceAt === undefined) return
+          this.cancelAdvance()
+          break
+        }
         this.reset('')
         break
     }

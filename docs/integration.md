@@ -92,7 +92,7 @@ Declare shared result columns in `stats`. Add columns for a map’s default rule
 
 For a percentage, declare `{ "id": "accuracy", "label": "Accuracy", "format": "percent" }`. Send the number `34` for 34%. GameLobby adds the percent sign to the value in results and history. Leave out `format` to show a plain number.
 
-[Build validation](../scripts/manifest.ts) checks the schema, uniqueness, reserved IDs, defaults, ranges and keys. The service validates incoming changes again. Switching the map or the active mode resets its map settings. Switching games also resets the game and player fields to their defaults.
+[Build validation](../scripts/manifest.ts) checks the schema, uniqueness, reserved IDs, defaults, ranges and keys. The service validates incoming changes again. Each party remembers player settings per game and the host’s rules from completed rounds. A new selection starts with the last played settings for its game and the last played settings for that exact map and mode. A first visit uses defaults. A configured queue entry keeps its own edits when it moves back in line.
 
 ### Write a guide
 

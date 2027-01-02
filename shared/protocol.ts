@@ -24,6 +24,24 @@ export function validTeamPolicy(value: unknown): value is TeamPolicy {
   return value === 'default' || value === 'keep' || value === 'shuffle'
 }
 
+export const queueLimit = 32
+export const advanceDelay = 10_000
+
+export interface QueueEntry {
+  id: string
+  gameId: string
+  mapId: string
+  modeId?: string
+  /** Credit survives a rename or departure. Only the server assigns these fields. */
+  addedBy: string
+  addedById: string
+}
+
+export type QueueEdit =
+  | { type: 'queue-add'; gameId: string; mapId: string; position: 'front' | 'end' }
+  | { type: 'queue-remove'; id: string }
+  | { type: 'queue-move'; id: string; beforeId: string | null }
+
 export interface Room extends Omit<Selection, 'gameId' | 'mapId'>, RoundInfo {
   /** Both absent until the first choice. The SDK only sees a complete Selection. */
   gameId?: string
@@ -33,6 +51,11 @@ export interface Room extends Omit<Selection, 'gameId' | 'mapId'>, RoundInfo {
   /** The party can prefer a mode that this map does not offer. Only modeId enters a match. */
   modePreference?: string
   teamPolicy?: TeamPolicy
+  /** The first entry is the selection, including during loading and play. */
+  queue: QueueEntry[]
+  autoNext: boolean
+  /** Host Unix time in milliseconds. Only the server starts the next match. */
+  advanceAt?: number
   players: Player[]
   /** Party member IDs in play order. Only these members take part in the round. */
   seats: string[]
@@ -64,7 +87,9 @@ export function seatedPlayers({ players, seats }: Room): Player[] {
 export type Command =
   | { type: 'create'; name: string; gameId?: string; mapId?: string; settings?: Settings }
   | { type: 'join'; name: string; code: string; settings?: Settings }
-  | { type: 'select'; gameId: string; mapId: string }
+  | { type: 'select'; gameId: string; mapId: string; expected?: string }
+  | QueueEdit
+  | { type: 'auto-next'; enabled: boolean }
   | { type: 'mode'; modeId: string | null }
   | { type: 'teams'; policy: TeamPolicy }
   | { type: 'setting'; scope: 'game' | 'map' | 'player'; id: string; value: Value; expected?: string }
@@ -74,7 +99,7 @@ export type Command =
   | { type: 'team'; team: string; playerId?: string; expected?: string }
   | { type: 'seat'; seated: boolean; playerId?: string; team?: string; expected?: string }
   | { type: 'launch'; expected?: string }
-  | { type: 'return' }
+  | { type: 'return'; roundId?: string }
   | { type: 'leave' }
   | { type: 'progress'; matchId: string; percent: number }
   | { type: 'preparing'; matchId: string; percent: number }
@@ -194,15 +219,20 @@ export function selectionRules(catalog: Catalog, value: { gameId?: unknown; mapI
 }
 
 /** Only guard choices that depend on the rules the player saw. Catalog IDs cannot contain a slash. */
-export function selectionKey(room: Pick<Room, 'gameId' | 'mapId' | 'modeId' | 'teamPolicy' | 'seats'>,
-                             command: Extract<Command, { type: 'setting' | 'team' | 'seat' | 'launch' }>): string {
-  if (command.type === 'setting' && command.scope !== 'map') return room.gameId ?? ''
+export function selectionKey(room: Pick<Room, 'gameId' | 'mapId' | 'modeId' | 'teamPolicy' | 'seats' | 'queue'>,
+                             command: Extract<Command, { type: 'select' | 'setting' | 'team' | 'seat' | 'launch' }>): string {
+  const entry = room.queue[0]?.id ?? ''
+  if (command.type === 'select') return entry
   const map = [room.gameId, room.mapId, room.modeId].join('/')
+  if (command.type === 'setting') {
+    if (command.scope === 'player') return room.gameId ?? ''
+    return command.scope === 'game' ? entry : entry + '/' + map
+  }
   if (command.type !== 'launch' && command.type !== 'seat') return map
   // Two players can take different open seats on the same turn. Only a
   // launch depends on exactly who the organizer saw in the match.
   const rules = [map, room.teamPolicy ?? 'default']
-  return (command.type === 'launch' ? rules.concat(room.seats) : rules).join('/')
+  return (command.type === 'launch' ? rules.concat(entry, room.seats) : rules).join('/')
 }
 
 export function launchBlocker(room: Room, map: MapDefinition): string {

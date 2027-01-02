@@ -9,6 +9,7 @@ const token = 'A'.repeat(43)
 const selfId = 'c6053aa3-93ea-4163-b727-a68e95b28646'
 const room: Room = {
   code: 'ABCDEFGH', phase: 'lobby', seats: [selfId], hostId: selfId, gameId: 'example', mapId: 'solo',
+  autoNext: false, queue: [{ id: crypto.randomUUID(), gameId: 'example', mapId: 'solo', addedById: selfId, addedBy: 'Guest' }],
   players: [{ id: selfId, name: 'Guest', team: null, settings: { kit: 'plain' } }],
   gameSettings: { minutes: 3 }, mapSettings: { mist: true }, ping: { [selfId]: null },
   match: null, startedAt: null, ready: [], disconnected: [], scores: {}, teamScores: {}, result: null, note: ''

@@ -10,6 +10,13 @@ type Refusal = Extract<AdmissionReply, { ok: false }>
 
 const grants = new WeakMap<Admission, { origin: string; revision: string; ticket: string; key: string }>()
 
+/** Leave time to join during a ten-second break. After the first retry,
+ * 32 guests sharing eight attempts per second can each use two every eight seconds. */
+export function askAgain(tries: number, relay: boolean) {
+  if (!relay) return 2000
+  return (tries ? 8000 : 4000) + Math.random() * 500
+}
+
 async function readReply(response: Response) {
   const reader = response.body?.getReader()
   if (!reader) return

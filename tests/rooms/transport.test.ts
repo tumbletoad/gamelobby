@@ -5,7 +5,7 @@ import { WebSocket } from 'ws'
 import { createSharing } from '../../desktop/src/sharing.ts'
 import { allowedHost, link, roundTripEstimator } from '../../server/room/transport.ts'
 import { attachRooms } from '../../server/rooms.ts'
-import { controlLimit, inputLimit, matchHeader, packet, revisionChanged } from '../../shared/protocol.ts'
+import { advanceDelay, controlLimit, inputLimit, matchHeader, packet, revisionChanged } from '../../shared/protocol.ts'
 import { catalog, Client, lobby, play, service, state } from './support.ts'
 
 test('an isolated stall cannot inflate later shot latency, but a sustained path change is reflected', () => {
@@ -62,10 +62,31 @@ test('a seated LAN guest keeps the socket but needs the listener back for the ne
     assert.deepEqual(await guest.drain(), [], 'the guest never entered loading')
     assert.equal((await sharing.set(true)).port, port)
     assert.equal(await frame(), 'frame')
+    leader.send({ type: 'queue-add', gameId: 'example', mapId: 'solo', position: 'end' })
+    await state(clients, 'lobby')
+    leader.send({ type: 'auto-next', enabled: true })
+    await state(clients, 'lobby')
+    await play(clients)
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    games[0].output.finish({})
+    assert.ok((await state(clients, 'lobby')).advanceAt)
+    // Sharing can stop after the countdown has already started.
+    await sharing.set(false)
+    t.mock.timers.tick(advanceDelay)
+    t.mock.timers.reset()
+    const stopped = await state(clients, 'lobby')
+    assert.equal(stopped.advanceAt, undefined)
+    assert.match(stopped.note, /Open to your network/)
+    await leader.rejected({ type: 'launch' })
+    assert.equal((await sharing.set(true)).port, port)
+    leader.send({ type: 'queue-add', gameId: 'example', mapId: 'solo', position: 'end' })
+    await state(clients, 'lobby')
     await play(clients)
     await sharing.set(false)
-    leader.send({ type: 'return' })
-    await state(clients, 'lobby')
+    games[1].output.finish({})
+    const paused = await state(clients, 'lobby')
+    assert.equal(paused.advanceAt, undefined, 'no countdown without a listener')
+    assert.match(paused.note, /Open to your network/)
     await leader.rejected({ type: 'launch' })
     guest.send({ type: 'seat', seated: false })
     assert.deepEqual((await state(clients, 'lobby')).seats, [leader.id])

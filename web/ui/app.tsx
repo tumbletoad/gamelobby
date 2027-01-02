@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from 'preact/hooks'
 import { focusGame } from '../frame'
 import type { Lobby, State } from '../lobby'
 import { Games } from './games'
-import { GuidePanel, GuideWindow } from './guide'
+import { covering, GuidePanel, GuideWindow } from './guide'
 import { History } from './history'
 import { MatchBar } from './match'
 import { Party } from './party'
@@ -11,7 +11,7 @@ import { Shell } from './shell'
 import { Invited, Start } from './start'
 
 export function App({ lobby, state }: { lobby: Lobby; state: State }) {
-  const { room, page, profile, guest, waiting, invited, rounds, guide, held, interrupted } = state
+  const { room, page, profile, guest, waiting, invited, rounds, guide, held, interrupted, link, selfId } = state
   const inMatch = !!room?.match && room.phase !== 'lobby' && room.seats.includes(state.selfId)
   const inviting = !room && (!!guest || page === 'party' && !!invited)
   // Without a party its page has other faces: a start, an invitation and a link that was used.
@@ -38,12 +38,12 @@ export function App({ lobby, state }: { lobby: Lobby; state: State }) {
     if (!at || at === document.body || at.matches(':disabled')) document.querySelector('h1')?.focus({ preventScroll: true })
   }, [waiting, !!invited, room?.phase, !!room?.gameId, page === 'history' && !rounds.length])
 
-  // What the player has to do comes before what they read. Where the guide covers the question it makes way.
-  const asked = inMatch && (interrupted || held), toQuestion = useRef(false)
+  const reading = !!guide && !guide.page, opener = useRef<Element | null>(null)
+  // What the player has to do comes before what they read. Where the guide covers the question it makes way. In a round a player can open it again.
+  const asked = inMatch ? interrupted || held : link === 'online' && room !== null && room.hostId === selfId && room.advanceAt !== undefined, toQuestion = useRef(false)
   useLayoutEffect(() => {
     if (!asked) return
-    // The same width as in the styles of the guide.
-    const narrow = matchMedia('(max-width: 1079.98px)')
+    const narrow = covering()
     function makeWay() {
       if (!narrow.matches || !document.querySelector('.guide-panel')) return
       toQuestion.current = true
@@ -52,9 +52,8 @@ export function App({ lobby, state }: { lobby: Lobby; state: State }) {
     makeWay()
     narrow.addEventListener('change', makeWay)
     return () => narrow.removeEventListener('change', makeWay)
-  }, [asked])
+  }, [asked, !inMatch && reading])
 
-  const reading = !!guide && !guide.page, opener = useRef<Element | null>(null)
   useLayoutEffect(() => {
     if (reading) {
       opener.current = document.activeElement
@@ -63,7 +62,7 @@ export function App({ lobby, state }: { lobby: Lobby; state: State }) {
     if (toQuestion.current) {
       toQuestion.current = false
       // The question itself and not its button, so a key meant for the guide starts nothing.
-      const question = document.querySelector<HTMLElement>('.loading .notice')
+      const question = document.querySelector<HTMLElement>('.loading .notice') ?? document.querySelector('h1')
       if (question) question.tabIndex = -1
       return question?.focus()
     }

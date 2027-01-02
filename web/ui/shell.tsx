@@ -4,6 +4,7 @@ import type { Lobby, Page, State } from '../lobby'
 import { Button, Notice } from './controls'
 import { Icon, type IconName } from './icons'
 import { Crew } from './members'
+import { Coming } from './queue'
 
 /** Seats around one table, the last one yours. The same drawing as desktop/icon/icon.svg. */
 export function Mark() {
@@ -45,6 +46,7 @@ export function Shell({ lobby, state, children }: { lobby: Lobby; state: State; 
       </nav>
       <main class="content">
         {unsaved && <Unsaved lobby={lobby} />}
+        {page !== 'party' && state.link === 'online' && room?.advanceAt !== undefined && <Coming lobby={lobby} state={state} />}
         {children}
       </main>
       <Status state={state} />

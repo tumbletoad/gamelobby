@@ -1,10 +1,10 @@
 import type { Catalog, Settings, Value } from '../sdk/index'
-import { validName, type Command, type Event, type Room } from '../shared/protocol'
+import { advanceDelay, validName, type Command, type Event, type Room } from '../shared/protocol'
 import type { DesktopBridge, Internet, Sharing } from '../desktop/bridge'
 import { fetchCatalog } from './catalog'
 import { openGuidePage, type Guide } from './guide'
 import { connectRoom } from './network'
-import { redeem } from './network/internet'
+import { askAgain, redeem } from './network/internet'
 import { VerificationError, clearPackageCache, packageInventory, removePackage, saveCore } from './packages'
 import { inventory, packageInventory as heldPackages } from './storage'
 import { focusGame, mountGame, type LoadFailure } from './frame'
@@ -42,6 +42,8 @@ export interface State {
   selfId: string
   /** The code this page was opened with. */
   invited: string
+  /** When the next round starts by itself, on the clock of this page. Null also for who came halfway, because clocks differ. */
+  due: number | null
   /** The party is still playing a round. This page tries to join when it ends. */
   waiting: boolean
   /** The invitation in the field on the first page. */
@@ -108,9 +110,6 @@ const entryProblems: Partial<Record<Extract<Event, { type: 'error' }>['code'], s
   'room-full': 'This party is full.',
   'in-progress': 'A round is still going. Join again when it is over.'
 }
-/** Milliseconds before a friend who came during a round asks again. Through a relay the last try needs a few seconds to let go of
- *  the link, and many guests can come from one place. So there the pause is longer, grows, and differs between pages. */
-const askAgain = (tries: number, relay: boolean) => relay ? Math.min(4000 * 2 ** tries, 16_000) * (1 + Math.random() / 4) : 2000
 /** The app cannot join this friend. A browser can, because it plays with the friend's own files. */
 export const otherBuild = (host: string) =>
   `Your friend has a different GameLobby build or game library. You can join this party in your browser, at ${host}.`
@@ -137,8 +136,9 @@ const editWindow = 2000
 const reloadWindow = 5000
 const badName = 'Choose a name with 1 to 24 visible characters.'
 
-/** Whether two rooms play by the same rules, whatever their settings are. */
-const sameRules = (a: Room, b: Room) => a.gameId === b.gameId && a.mapId === b.mapId && a.modeId === b.modeId
+/** A second copy of the map can have different rules. */
+const sameRound = (a: Room, b: Room) => a.queue[0]?.id === b.queue[0]?.id &&
+  a.gameId === b.gameId && a.mapId === b.mapId && a.modeId === b.modeId
 
 export const choice = (gameId: string, mapId: string) => gameId + '/' + mapId
 
@@ -195,7 +195,7 @@ export class Lobby {
     const older = takeOlder(catalog.games), rounds = loadRounds(), loaded = loadProfile(), stored = app?.trouble ? 'damaged' : found()
     this.known = stored !== 'nothing' || rounds.some(({ game }) => game === 'Arena')
     this.state = {
-      catalog, page: invited || guest ? 'party' : 'games', view: firstView, tuning: null, before: {}, profile: loaded, rounds, recording: keepsHistory(), cleared: false, unsaved: false, link: 'offline', room: null, selfId: '', invited, waiting: false, pasted: '',
+      catalog, page: invited || guest ? 'party' : 'games', view: firstView, tuning: null, before: {}, profile: loaded, rounds, recording: keepsHistory(), cleared: false, unsaved: false, link: 'offline', room: null, due: null, selfId: '', invited, waiting: false, pasted: '',
       inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : app?.trouble ? unreadable : older ? historyOff : '', offer: '', progress: 0, preparation: null, raw: {}, saving: null, cores: [], kept: {}, keptBytes: null, fleeting: false, ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', guide: null, internet: null, created: false, guest, elsewhere: ''
     }
     this.state.profile = this.current(loaded)
@@ -296,7 +296,7 @@ export class Lobby {
     const { guide } = this.state, { gameId, mapId, phase, seats } = room
     if (!guide || !guide.page && phase === 'playing' && before?.phase === 'loading' && seats.includes(this.state.selfId)) return null
     if (!gameId) return guide
-    const same = !!before && sameRules(before, room) && (before.phase !== 'lobby' || phase === 'lobby')
+    const same = !!before && before.gameId === gameId && before.mapId === mapId && (before.phase !== 'lobby' || phase === 'lobby')
     return same ? guide : { ...guide, gameId, mapId }
   }
 
@@ -502,7 +502,7 @@ export class Lobby {
   /** Show the edit at once. An error restores what the server last confirmed. A field that was drawn for other rules comes too late:
    *  leaving the page can make it settle on what was typed. */
   readonly configure = (scope: Edit['scope'], id: string, value: Value, drawn?: Room) => {
-    if (this.confirmed?.phase !== 'lobby' || drawn && !sameRules(drawn, this.confirmed)) return
+    if (this.confirmed?.phase !== 'lobby' || drawn && !sameRound(drawn, this.confirmed)) return
     this.edits.set(scope + ' ' + id, { scope, id, value, until: performance.now() + editWindow })
     this.set({ room: this.edited(this.confirmed) })
     this.send({ type: 'setting', scope, id, value })
@@ -748,16 +748,16 @@ export class Lobby {
     const entered = !before
     this.confirmed = room
     this.entry = undefined
-    if (!before || !sameRules(before, room) || room.phase !== 'lobby') this.edits.clear()
+    if (!before || !sameRound(before, room) || room.phase !== 'lobby') this.edits.clear()
     if (before?.gameId !== room.gameId || room.phase !== 'lobby') this.synced = false
     const { guest } = this.state
     if (!guest && location.hash !== `#join=${room.code}` && this.hostOrigin === location.origin) {
       history.replaceState(null, '', `#join=${room.code}`)
     }
-    const playing = room.phase !== 'lobby'
+    const playing = room.phase !== 'lobby', { link } = this.state
     this.set({ selfId })
     this.set({
-      room: this.edited(room), guide: this.turnGuide(before, room), link: 'online', invited: '', waiting: false, pasted: '', guest: guest && { ...guest, used: true }, inviteUrl: this.inviteUrl(room.code),
+      room: this.edited(room), due: room.advanceAt === undefined ? null : room.advanceAt === before?.advanceAt ? this.state.due : before && link === 'online' ? performance.now() + advanceDelay : null, guide: this.turnGuide(before, room), link: 'online', invited: '', waiting: false, pasted: '', guest: guest && { ...guest, used: true }, inviteUrl: this.inviteUrl(room.code),
       problem: before?.phase === 'loading' && before.seats.includes(selfId) && before.gameId && !playing && this.failure &&
         this.failure !== 'graphics' && before.mapId === room.mapId && before.gameId === room.gameId ? this.whyUnable(before.gameId, this.failure)
         : entered || before.phase !== room.phase ? '' : this.state.problem,
@@ -858,9 +858,9 @@ export class Lobby {
     this.set({ paused: '' })
   }
 
-  readonly launch = () => {
+  readonly launch = (expected: string) => {
     this.launching = 'sent'
-    this.send({ type: 'launch' })
+    this.send({ type: 'launch', expected })
   }
 
   private closeGame() {

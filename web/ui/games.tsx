@@ -1,14 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { RefObject } from 'preact'
 import type { Game } from '../../sdk/index'
-import { validName } from '../../shared/protocol'
+import { queueLimit, validName } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
 import { arrange, facets, fitsGroup, lately, matches, noFilters, options, shelved, sorts, toggled, type Filters, type Kept, type Shelf, type SortId, type Tab, type View } from '../library'
 import { megabytes } from '../rules'
 import { Confirm } from './confirm'
 import { Button, Notice } from './controls'
-import { GameDetail, GameRow, GameTile, type Choosing } from './game'
+import { GameDetail, GameRow, GameTile, isSelected, type Choosing } from './game'
 import { Icon } from './icons'
+import { isLocked } from './queue'
 import { NameQuestion } from './start'
 
 const count = (n: number, one: string) => `${n} ${n === 1 ? one : one + 's'}`
@@ -19,8 +20,6 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
   const [asking, setAsking] = useState<(() => void) | null>(null)
   const search = useRef<HTMLInputElement>(null)
   const shelf: Shelf = { favorites: profile.favorites, kept, played: lastPlayed(state) }
-  const active = !!room && room.phase !== 'lobby'
-  const busy = active || link === 'connecting' || link === 'reconnecting'
   const tabs: { id: Tab; label: string; count?: number }[] = [
     { id: 'home', label: 'Home' },
     { id: 'favorites', label: 'Favorites', count: shelved(games, 'favorites', shelf).length },
@@ -28,18 +27,20 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
     ...desktop ? [] : [{ id: 'cached' as const, label: 'Cached', count: state.keptBytes === null ? undefined : shelved(games, 'cached', shelf).length }],
     { id: 'explore', label: 'Explore', count: games.length }
   ]
-  const choosing: Choosing | null = room && room.hostId !== state.selfId ? null : {
-    verb: room ? 'Choose' : 'Create party', busy,
+  const choosing: Choosing = {
+    party: !!room, busy: link === 'connecting' || link === 'reconnecting', full: !!room && room.queue.length >= queueLimit,
     choose(game, map) {
       if (!map) return
       if (room) {
-        if (room.gameId !== game.id || room.mapId !== map.id) lobby.send({ type: 'select', gameId: game.id, mapId: map.id })
-        return lobby.show('party')
+        if (!isSelected(room, game, map)) lobby.send({ type: 'queue-add', gameId: game.id, mapId: map.id, position: 'front' })
+        // What starts now is in the party. What waits behind a round is no reason to leave this page.
+        return isLocked(room) ? undefined : lobby.show('party')
       }
       const create = () => lobby.create(game.id, map.id)
       if (validName(profile.name.trim())) create()
       else setAsking(() => create)
-    }
+    },
+    ...room?.queue.length && { add: (game, map) => lobby.send({ type: 'queue-add', gameId: game.id, mapId: map.id, position: 'end' }) }
   }
   useLayoutEffect(() => {
     const find = (event: KeyboardEvent) => {
@@ -111,7 +112,7 @@ export function lastPlayed({ rounds, catalog }: State): Record<string, number> {
   return played
 }
 
-type Parts = { lobby: Lobby; state: State; choosing: Choosing | null; shelf: Shelf }
+type Parts = { lobby: Lobby; state: State; choosing: Choosing; shelf: Shelf }
 
 /** More says where the button leads when that is another list than this shelf. */
 interface Row { id: string; title: string; games: Game[]; more?: string; tab?: Tab; note?: (game: Game) => string; find?: Partial<View> }

@@ -47,6 +47,31 @@ test('a waiting organizer sends profile edits once on return and keeps device se
   ])
 })
 
+test('a late host edit cannot carry over to another copy of the same map', t => {
+  const { room, selfId } = states['party-solo']!
+  assert.ok(room)
+  Object.assign(globalThis, { window: new EventTarget(), location: new URL('http://localhost/#join=' + room.code) })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'window')
+    Reflect.deleteProperty(globalThis, 'location')
+  })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const lobby = new Lobby(catalog, () => {})
+  t.after(() => lobby['windows'].close())
+  const sent: Command[] = []
+  t.mock.method(lobby, 'send', (command: Command) => { sent.push(command) })
+  lobby['receive']({ type: 'state', selfId, room })
+  lobby.configure('game', 'bots', 3, room)
+  assert.equal(lobby.state.room?.gameSettings.bots, 3)
+  const next = { ...room, queue: [{ ...room.queue[0], id: 'other' }, ...room.queue] }
+  lobby['receive']({ type: 'state', selfId, room: next })
+  assert.deepEqual(lobby.state.room?.gameSettings, room.gameSettings)
+  const count = sent.length
+  lobby.configure('game', 'bots', 4, room)
+  assert.equal(sent.length, count)
+  assert.deepEqual(lobby.state.room?.gameSettings, room.gameSettings)
+})
+
 /** Lets something happen while a method runs, as another window can. */
 async function during(name: 'getItem' | 'setItem' | 'removeItem', act: () => void, run: () => void) {
   const proto = Object.getPrototypeOf(storage), real = proto[name]
@@ -129,6 +154,7 @@ test('a gap in the columns of a large party stays a gap', () => {
   const party = { hostId: first, gameId: game.id, mapId: map.id, gameSettings: [], mapSettings: [],
     players: [first, second].map((id, n) => ({ id, name: 'Racer ' + n, team: null, settings: [] })) }
   const room = { ...party, code: 'ABCDEFGH', phase: 'lobby', match: null, scores: {}, teamScores: {}, ready: [], disconnected: [], startedAt: null, note: '',
+    autoNext: false, queue: [{ id: crypto.randomUUID(), gameId: game.id, mapId: map.id, addedById: first, addedBy: 'Guest' }],
     seats: [0, 1], ping: [null, null], result: { match: { ...party, id: second }, scores: { [first]: 3, [second]: 2 }, teamScores: {}, winner: first,
       stats: { [first]: [3, 74.2, 0], [second]: [2, null, null] } } }
   const notice = readNotice(large, JSON.stringify({ type: 'columns', selfId: second, room }))
@@ -246,4 +272,36 @@ test('tells nothing stored from something nobody can read', async () => {
   storage.setItem('gamelobby.profile', '{}')
   assert.equal(found(), 'profile')
   await during('getItem', () => { throw new Error('Blocked') }, () => assert.deepEqual([found(), loadProfile().theme], ['nothing', 'system']))
+})
+
+test('the seconds until the next round are known only to who was there when they started', t => {
+  const { room, selfId } = states['party-countdown']!
+  assert.ok(room?.advanceAt)
+  Object.assign(globalThis, { window: new EventTarget(), location: new URL('http://localhost/#join=' + room.code) })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'window')
+    Reflect.deleteProperty(globalThis, 'location')
+  })
+  const { advanceAt, ...before } = room
+  const open = () => {
+    const lobby = new Lobby(catalog, () => {})
+    t.after(() => lobby['windows'].close())
+    t.mock.method(lobby, 'send', () => {})
+    return lobby
+  }
+  const late = open(), early = open(), returning = open()
+  late['receive']({ type: 'state', selfId, room })
+  assert.equal(late.state.due, null)
+  early['receive']({ type: 'state', selfId, room: before })
+  early['receive']({ type: 'state', selfId, room })
+  const { due } = early.state
+  assert.ok(due && due > performance.now())
+  early['receive']({ type: 'state', selfId, room: { ...room, autoNext: true } })
+  assert.equal(early.state.due, due)
+  early['receive']({ type: 'state', selfId, room: before })
+  assert.equal(early.state.due, null)
+  returning['receive']({ type: 'state', selfId, room: before })
+  returning['set']({ link: 'reconnecting' })
+  returning['receive']({ type: 'state', selfId, room })
+  assert.equal(returning.state.due, null)
 })

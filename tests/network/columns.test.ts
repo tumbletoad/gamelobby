@@ -46,6 +46,7 @@ function lobby(game: Game): SelectedRoom {
   }))
   return {
     code: 'ABCDEFGH', phase: 'lobby', players, seats: players.map(p => p.id), hostId: players[0].id, match: null, result: null,
+    autoNext: false, queue: [{ id: randomUUID(), gameId: game.id, mapId: map.id, addedById: players[0].id, addedBy: players[0].name }],
     gameId: game.id, mapId: map.id, gameSettings: defaults(game.settings), mapSettings: defaults(map.settings),
     scores: {}, teamScores: {}, ready: [], disconnected: [], startedAt: null, note: '',
     ping: Object.fromEntries(players.map(p => [p.id, null]))
@@ -68,6 +69,7 @@ function final(game: Game) {
 test('a full party can keep the previous results after changing its game and every seat', () => {
   for (const [current, previous] of [[one, two], [two, one], [two, two], [one, one]]) {
     const room = lobby(current)
+    room.queue = Array.from({ length: 32 }, () => ({ ...room.queue[0], id: randomUUID() }))
     const { id, name, settings } = room.players[1]
     const submit = { type: 'create', gameId: current.id, mapId: room.mapId, name, settings }
     assert(Buffer.byteLength(JSON.stringify(submit)) < controlLimit)
@@ -153,6 +155,7 @@ test('one map can use different compact columns for a new selection and its prev
   assert.equal(readNotice(shelf, JSON.stringify(raw)), null)
 
   const next: Room = { ...room, modeId: 'sprint', modePreference: 'sprint', players: match.players,
+    queue: room.queue.map(item => ({ ...item, modeId: 'sprint' })),
     mapSettings: match.mapSettings, result: final(game) }
   assert.deepEqual(readNotice(shelf, stateEncoder(shelf, next).message(hostId)),
     { type: 'state', selfId: hostId, room: next })
@@ -166,6 +169,7 @@ test('one map can use different compact columns for a new selection and its prev
 })
 
 test('two actual room peers get the same large result addressed to their own seats', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const host = new Host(() => ({ tickRate: 60, tick() {}, input() {} }), catalog.games)
   const hostId = randomUUID()
   const party = new Party('ABCDEFGH', hostId, catalog, { game: two, map: two.maps[0] }, host)
@@ -185,6 +189,8 @@ test('two actual room peers get the same large result addressed to their own sea
   assert.equal(JSON.parse(sent.get(hostId)!).type, 'state')
   party.room.result = final(one)
   add(randomUUID())
+  // The joining player gets the state immediately. The first can be paced.
+  t.mock.timers.tick(500)
   assert.equal(sent.size, 2)
   for (const [selfId, text] of sent) {
     assert.equal(JSON.parse(text).type, 'columns')

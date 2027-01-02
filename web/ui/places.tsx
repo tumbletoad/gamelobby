@@ -3,7 +3,7 @@ import type { Game, Player, Team } from '../../sdk/index'
 import { seatedPlayers, type SelectedRoom } from '../../shared/protocol'
 import type { Lobby } from '../lobby'
 import { company, teamsAreDrawn, type GameMap } from '../rules'
-import { Button } from './controls'
+import { Button, follow } from './controls'
 import { Avatar, BotMark } from './members'
 
 type Shared = { lobby: Lobby; room: SelectedRoom; map: GameMap; selfId: string; open: boolean }
@@ -88,10 +88,7 @@ function useFocusFollows(box: { current: HTMLDivElement | null }, selfId: string
   useLayoutEffect(() => {
     if (!id || document.activeElement !== document.body) return
     const row = box.current?.querySelector(`[data-player="${CSS.escape(id)}"]`)
-    const control = row?.querySelector<HTMLElement>('button:not(:disabled), select')
-    control?.focus({ preventScroll: true })
-    // A hand on the mouse keeps the page where it is.
-    if (control?.matches(':focus-visible')) control.scrollIntoView({ block: 'nearest' })
+    follow(row?.querySelector<HTMLElement>('button:not(:disabled), select'))
   })
 }
 

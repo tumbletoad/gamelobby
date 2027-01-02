@@ -18,6 +18,8 @@ function fixture() {
   }
   const room: Room = {
     ...structuredClone(match), match: { ...match, id: '29332d97-a356-4e07-9cfd-c77100c856f3' },
+    autoNext: false, queue: [{ id: 'c82eee35-6718-409b-b4f3-6340f96c93da', addedById: selfId, addedBy: 'Guest 0',
+      gameId: game.id, mapId: map.id }],
     phase: 'playing', code: 'ABCDEFGH', seats: [selfId, otherId], ready: [selfId, otherId], disconnected: [], ping: { [selfId]: 7, [otherId]: 0 },
     scores: { [selfId]: 1 }, teamScores: {}, startedAt: 123, result: null, note: ''
   }
@@ -28,9 +30,30 @@ function state(room: unknown) {
   return readNotice(catalog, JSON.stringify({ type: 'state', selfId, room }))
 }
 
+test('a guest rejects inconsistent queue entries, forged shapes and impossible countdowns', () => {
+  const room = fixture()
+  const [head] = room.queue
+  const second = { ...head, id: crypto.randomUUID(), addedById: crypto.randomUUID(), gameId: 'other', mapId: 'race' }
+  assert(state({ ...room, queue: [head, second] }), 'the person who added a future round may have left')
+  for (const queue of [undefined, false, [], [null], [head, head], [second], [{ ...head, id: null }],
+    [head, { ...second, addedBy: '' }], [head, { ...second, addedById: 'anonymous' }],
+    [head, { ...second, secret: 'private' }], [head, { ...second, modeId: 'pairs' }],
+    [head, { ...second, mapId: 'solo' }], Array.from({ length: 33 }, () => ({ ...head, id: crypto.randomUUID() }))]) {
+    assert.equal(state({ ...room, queue }), null)
+  }
+  assert.equal(state({ ...room, autoNext: 1 }), null)
+  assert.equal(state({ ...room, autoNext: true, advanceAt: 123 }), null)
+  const result = { match: room.match, scores: room.scores, teamScores: {}, winner: selfId }
+  const lobby = { ...room, phase: 'lobby', ready: [], match: null, startedAt: null, scores: {}, result, autoNext: true, advanceAt: 123 }
+  assert(state(lobby), 'clients may have a different clock')
+  for (const patch of [{ result: null }, { advanceAt: -1 }, { advanceAt: 1.5 }, { advanceAt: '1000' }, { autoNext: false }]) {
+    assert.equal(state({ ...lobby, ...patch }), null)
+  }
+})
+
 test('a guest verifies actual rules even when two modes have identical fields', () => {
   const room = fixture()
-  room.modeId = room.modePreference = room.match!.modeId = 'dash'
+  room.queue[0].modeId = room.modeId = room.modePreference = room.match!.modeId = 'dash'
   assert(state(room))
   for (const change of [
     { modeId: null }, { modeId: undefined }, { modeId: 'absent' }, { modePreference: undefined },
@@ -41,7 +64,7 @@ test('a guest verifies actual rules even when two modes have identical fields', 
     assert.equal(state({ ...room, match: { ...room.match, ...change } }), null)
   }
   const fallback = fixture()
-  fallback.mapId = fallback.match!.mapId = 'duel'
+  fallback.queue[0].mapId = fallback.mapId = fallback.match!.mapId = 'duel'
   fallback.modePreference = 'dash'
   assert(state(fallback))
   assert.equal(state({ ...fallback, modePreference: 'unknown' }), null)
@@ -50,7 +73,7 @@ test('a guest verifies actual rules even when two modes have identical fields', 
 
 test('shuffled teams, computers, live columns and old results belong to the frozen mode', () => {
   const room = fixture()
-  room.modeId = room.modePreference = room.match!.modeId = 'pairs'
+  room.queue[0].modeId = room.modeId = room.modePreference = room.match!.modeId = 'pairs'
   room.teamPolicy = 'shuffle'
   room.mapSettings = room.match!.mapSettings = { laps: 2 }
   room.players[0].team = room.match!.players[0].team = 'sun'
@@ -84,7 +107,7 @@ test('empty parties use no game, map, team, settings or match seats', () => {
   delete room.gameId
   delete room.mapId
   Object.assign(room, {
-    gameSettings: {}, mapSettings: {}, match: null, phase: 'lobby', seats: [], ready: [],
+    gameSettings: {}, mapSettings: {}, match: null, phase: 'lobby', seats: [], queue: [], ready: [],
     scores: {}, startedAt: null, players: room.players.map(p => ({ ...p, settings: {} }))
   })
   assert(state(room))
