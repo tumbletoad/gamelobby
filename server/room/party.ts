@@ -351,6 +351,8 @@ export class Party {
     member.peer = peer
     this.room.ping[id] = null
     this.room.disconnected = this.room.disconnected.filter(p => p !== id)
+    // A place can have opened while they were away.
+    if (this.fill()) this.cancelAdvance(friendJoined)
     if (this.room.seats.includes(id)) this.dispatch?.({ type: 'reconnect', id })
     if (this.room.phase === 'loading') {
       this.tryStart()
@@ -403,6 +405,7 @@ export class Party {
       else if (peer) this.dispatch?.({ type: 'disconnect', id })
     }
     if (phase !== room.phase) return this.broadcast()
+    this.fill()
     this.publishChanges()
   }
 
@@ -489,13 +492,20 @@ export class Party {
     room.startedAt = null
     room.result = null
     room.note = note
-    // Whoever waited during the round gets a place that this map still has.
-    if (over) for (const player of room.players) {
-      if (room.seats.length >= this.selected!.map.maxPlayers) break
-      if (room.seats.includes(player.id) || room.sittingOut.includes(player.id)) continue
+    if (over) this.fill()
+  }
+
+  /** A place that is open before the launch goes to the first in the party who waits for one. Says whether somebody did. */
+  private fill() {
+    const { room, selected } = this
+    if (!selected || room.phase !== 'lobby') return false
+    const waiting = room.players.filter(({ id }) => !room.seats.includes(id) && !room.sittingOut.includes(id) && this.members.get(id)!.peer)
+      .slice(0, Math.max(0, selected.map.maxPlayers - room.seats.length))
+    for (const player of waiting) {
       this.join(player)
       room.seats.push(player.id)
     }
+    return waiting.length > 0
   }
 
   private launch() {
@@ -659,6 +669,7 @@ export class Party {
         }
         if (!room.sittingOut.includes(id)) room.sittingOut.push(id)
         room.spectators.push(id)
+        this.fill()
       } else {
         this.watch(id, false)
         room.spectators = room.spectators.filter(p => p !== id)
@@ -822,6 +833,7 @@ export class Party {
             room.seats = room.seats.filter(p => p !== target.id)
             this.clearReady(target.id)
             target.team = null
+            this.fill()
           }
           this.publishChanges()
           return

@@ -126,15 +126,14 @@ function Place({ player, out, shown, lobby, room, map, selfId, open }: Shared & 
 /** What somebody without a place can do about it. It stands beside Launch, so it is in view next to a result too. */
 export function PlaceAction({ lobby, room, map, selfId, online }: { lobby: Lobby; room: SelectedRoom; map: GameMap; selfId: string; online: boolean }) {
   const seated = room.seats.includes(selfId), out = room.sittingOut.includes(selfId), free = room.seats.length < map.maxPlayers
-  const here = !!document.activeElement?.matches('#place, #rest')
+  const here = !!document.activeElement?.matches('#place')
   // A place takes the button along. The keyboard goes to what comes next.
   useLayoutEffect(() => {
     if (here && document.activeElement === document.body) follow(document.querySelector<HTMLElement>('#place:not(:disabled), #ready:not(:disabled), .launch .primary:not(:disabled)') ?? document.querySelector('h1'))
   })
   if (seated) return null
-  const act = (kind: 'quiet' | 'plain' | 'primary', seated: boolean, words: string, more: { id?: string; wait?: true } = {}) => <Button id={more.id ?? 'place'} kind={kind} disabled={!online} onClick={() => lobby.send({ type: 'seat', seated, wait: more.wait })}>{words}</Button>
-  // A place that opens before the launch is for whoever takes it.
-  if (room.phase === 'lobby' && free) return <>{!out && act('quiet', false, 'Sit out', { id: 'rest' })}{act(room.hostId === selfId ? 'plain' : 'primary', true, 'Join round')}</>
+  const act = (kind: 'plain' | 'primary', seated: boolean, words: string, wait?: true) => <Button id="place" kind={kind} disabled={!online} onClick={() => lobby.send({ type: 'seat', seated, wait })}>{words}</Button>
+  if (room.phase === 'lobby' && free) return act(room.hostId === selfId ? 'plain' : 'primary', true, 'Join round')
   if (room.spectators.includes(selfId)) return null
-  return out ? act('plain', true, 'Wait for a place', { wait: true }) : act('plain', false, 'Sit out')
+  return out ? act('plain', true, 'Wait for a place', true) : act('plain', false, 'Sit out')
 }
