@@ -51,7 +51,8 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
   const seated = room.seats.includes(selfId), watching = room.spectators.includes(selfId), full = room.seats.length >= map.maxPlayers
   const out = !seated && !watching && room.sittingOut.includes(selfId)
   const next = out ? 'You are sitting out.' : 'You are waiting for a place.'
-  const blocker = !online ? lost : !resting ? room.phase === 'loading' ? 'The round is loading.' : `A round is running. ${next}` : launchBlocker(room, map)
+  const blocker = !online ? (seated ? lost : reconnecting) : !resting ? room.phase === 'loading' ? 'The round is loading.' : `A round is running. ${next}` : launchBlocker(room, map)
+  const watchHint = online && game.spectators && !seated && !out && !watching ? ' Watching takes you off the waiting list.' : ''
   const { bots, alone } = company(room, game, map)
   const coming = room.advanceAt !== undefined
   const joining = blocker || !bots ? '' : bots === 1 ? ' 1 bot will join.' : ` ${bots} bots will join.`
@@ -125,7 +126,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
             </Notice>
           )}
           {problem && <Notice text={problem} onClose={lobby.dismiss} />}
-          {(!problem || coming) && <div class="next">{coming && online && due !== null && <Countdown due={due} />}<p id="launch-status" role="status" tabIndex={-1}>{status}</p></div>}
+          {(!problem || coming) && <div class="next">{coming && online && due !== null && <Countdown due={due} />}<p id="launch-status" role="status" tabIndex={-1}>{status}{watchHint}</p></div>}
           {/* Beside Launch, so it is in view wherever the page is scrolled. */}
           <p class="missing" role="status">{missing}</p>
           <p class="uneven" role="status">{uneven}</p>
@@ -165,6 +166,7 @@ function useFocusAcrossRounds(resting: boolean) {
 }
 
 const lost = 'Connection lost. Your place is kept for a moment.'
+const reconnecting = 'Connection lost. Reconnecting to the party.'
 
 function playedOn(catalog: Catalog, { match }: Result): string {
   const map = findMap(catalog, match)
@@ -234,7 +236,7 @@ function Gathering({ lobby, state, room }: { lobby: Lobby; state: State; room: R
     </div></div>
       <footer class="launch">
         <div class="state">
-          {problem ? <Notice text={problem} onClose={lobby.dismiss} /> : <p role="status">{!online ? lost : 'Choose a game to start.'}</p>}
+          {problem ? <Notice text={problem} onClose={lobby.dismiss} /> : <p role="status">{!online ? reconnecting : 'Choose a game to start.'}</p>}
         </div>
         <Ending lobby={lobby} state={state} />
         <div class="row">

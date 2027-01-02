@@ -91,7 +91,9 @@ function useFocusFollows(box: { current: HTMLDivElement | null }, selfId: string
   useLayoutEffect(() => {
     if (!id || document.activeElement !== document.body) return
     const row = box.current?.querySelector(`[data-player="${CSS.escape(id)}"]`)
-    follow((from!.id ? row?.querySelector<HTMLElement>('#' + from!.id) : row?.querySelector<HTMLElement>('button:not(:disabled), select')) ?? document.getElementById('place'))
+    const place = document.getElementById('place')
+    if (id === selfId && !from!.id && place) return follow(place)
+    follow((from!.id ? row?.querySelector<HTMLElement>('#' + from!.id) : row?.querySelector<HTMLElement>('button:not(:disabled), select')) ?? place)
   })
 }
 

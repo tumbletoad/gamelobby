@@ -95,6 +95,7 @@ const people = (count: number, teams = true): Player[] => names.slice(0, count).
 function room(count: number, mapId = 'sluice', patch: Partial<Room> = {}): Room {
   const map = game.maps.find(({ id }) => id === mapId)!
   const players = people(count, map.teams.length > 0)
+  if (patch.seats) for (const player of players) if (!patch.seats.includes(player.id)) player.team = null
   return {
     code: 'QK7MX2RD', hostId: 'p0', players, gameId: 'arena', mapId, gameSettings: defaults(game.settings), mapSettings: defaults(map.settings),
     spectators: [], readyUp: [], downloads: {}, autoNext: false, queue: [{ id: 'q0', gameId: 'arena', mapId, addedById: 'p0', addedBy: players[0].name }],
@@ -128,10 +129,10 @@ const inParty = (value: EmptyRoom, patch: Partial<State> = {}): State => ({
 const desktop = {} as State['desktop']
 const team = room(4)
 const waiting = room(6, 'sluice', {
-  seats: team.seats, players: [...team.players, ...people(6, false).slice(4)]
+  seats: team.seats, sittingOut: ['p4', 'p5']
 })
 const organizer = room(5, 'sluice', {
-  seats: ['p1', 'p2', 'p3', 'p4'], players: [...people(1, false), ...people(5).slice(1)]
+  seats: ['p1', 'p2', 'p3', 'p4'], sittingOut: ['p0']
 })
 const browserHost: Partial<State> = { inviteUrl: 'http://192.168.1.20:4200/#join=QK7MX2RD' }
 const minutes = (n: number) => Date.now() + n * 60_000
@@ -163,6 +164,8 @@ const sizes: Catalog = { ...shelf, games: [{ ...game, maps: sized(2, 4, 3) }, { 
 
 /** A game that somebody can watch. */
 const shown: Catalog = { ...catalog, games: catalog.games.map(game => ({ ...game, spectators: true as const })) }
+const sixPlaces: Catalog = { ...shown, games: shown.games.map(game => ({ ...game, maps: game.maps.map(map => ({ ...map, maxPlayers: 6 })) })) }
+const full = room(8, 'sluice', { seats: people(6).map(({ id }) => id), sittingOut: ['p7'] })
 
 const watched = matchOf({ ...room(4), players: room(4).players.filter(({ id }) => id !== 'p2') })
 /** What five friends still want to play, in the order the host keeps. */
@@ -321,17 +324,19 @@ export const states: Record<string, State> = {
   // Every game is for two or for four.
   'party-empty-few': inParty(gathering(3), { ...hosting, catalog: { ...sizes, games: sizes.games.slice(1) } }),
   'party-empty-guest': inParty(gathering(3), { selfId: 'p1' }),
-  'party-sitting': inParty(room(8, 'sluice', { seats: ['p0', 'p1', 'p3', 'p4', 'p5'], sittingOut: ['p2'], disconnected: ['p6'] }), hosting),
-  // Many friends and a small map: who does not play still fits.
-  // Eight friends on a map for six. One waits for a larger map, and one wants no place.
-  'party-overflow': inParty(room(8, 'sluice', { seats: people(6).map(({ id }) => id), sittingOut: ['p7'] }), { selfId: 'p6', catalog: { ...catalog, games: catalog.games.map(game => ({ ...game, maps: game.maps.map(map => ({ ...map, maxPlayers: 6 })) })) } }),
-  'party-vacancy': inParty(room(5, 'sluice', { seats: ['p0', 'p1', 'p2', 'p3'] }), { selfId: 'p4', catalog: shown }),
+  'party-sitting': inParty(room(8, 'sluice', { seats: ['p0', 'p1', 'p3', 'p4', 'p5', 'p7'], sittingOut: ['p2'], disconnected: ['p6'] }), { ...hosting, catalog: sixPlaces }),
+  // Eight friends on a map for six. One waits for a place and one sits out.
+  'party-overflow': inParty(full, { selfId: 'p6', catalog: sixPlaces }),
+  'party-wait': inParty(full, { selfId: 'p7', catalog: sixPlaces }),
+  'party-vacancy': inParty(room(5, 'sluice', { seats: ['p0', 'p1', 'p2', 'p3'], sittingOut: ['p4'] }), { selfId: 'p4', catalog: shown }),
   'party-join': inParty({ ...room(5, 'sluice', { seats: ['p0', 'p1', 'p2', 'p3'], sittingOut: ['p4'] }), result: { match: matchOf(room(4)), scores, teamScores: { ebb: 61, flood: 100 }, winner: 'flood', stats } }, { selfId: 'p4', catalog: shown }),
-  'party-watching': inParty(room(6, 'sluice', { seats: ['p0', 'p1', 'p3'], spectators: ['p2', 'p4'] }), { selfId: 'p2', catalog: shown }),
-  'party-watch-next': inParty(room(6, 'sluice', { seats: ['p0', 'p1', 'p3'], spectators: ['p4'] }), { selfId: 'p2', catalog: shown }),
+  'party-watching': inParty(room(6, 'sluice', { seats: ['p0', 'p1', 'p3'], spectators: ['p2', 'p4'], sittingOut: ['p2', 'p4', 'p5'] }), { selfId: 'p2', catalog: shown }),
+  'party-watch-next': inParty(room(6, 'sluice', { seats: ['p0', 'p1', 'p3'], spectators: ['p4'], sittingOut: ['p2', 'p4', 'p5'] }), { selfId: 'p2', catalog: shown }),
+  'party-watch-countdown': inParty(room(5, 'sluice', { seats: ['p0', 'p1', 'p3', 'p4'], spectators: ['p2'], autoNext: true, advanceAt: 1, result: { match: matchOf(room(5, 'heliostat')), scores, teamScores: {}, winner: 'p1' } }), { selfId: 'p2', catalog: shown, due: Infinity }),
   'party-watch-running': inParty({ ...room(5, 'sluice', { seats: ['p0', 'p1', 'p3'], spectators: ['p4'], phase: 'playing', teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }), match: watched }, { selfId: 'p2', catalog: shown }),
   'match-watching': inParty({ ...room(5, 'sluice', { seats: ['p0', 'p1', 'p3'], spectators: ['p2', 'p4'], phase: 'playing', teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }), match: watched }, { selfId: 'p4', catalog: shown, started: true, prepared: true }),
   'match-watching-late': inParty({ ...room(5, 'sluice', { seats: ['p0', 'p1', 'p3'], spectators: ['p4'], phase: 'playing', teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }), match: watched }, { selfId: 'p4', catalog: shown, progress: 0.38 }),
+  // Many friends and a small map. Whoever does not play still fits.
   'party-crowd': inParty(crowd, hosting),
   'party-crowd-guest': inParty(crowd, { selfId: 'p20' }),
   'party-ready': inParty({ ...queued, readyUp: ['p1', 'p2', 'p4'], downloads: { p0: 'ready', p1: 'ready', p2: { percent: 47 }, p3: 'missing', p4: 'ready' } }, hosting),

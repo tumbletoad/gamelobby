@@ -443,9 +443,15 @@ export class Party {
   private nextRound() {
     const room = this.room
     // Keep a final choice available for a rematch. Never silently loop.
-    if (room.queue.length < 2) return
-    room.queue.shift()
-    this.applyHead()
+    const advance = room.queue.length > 1
+    if (advance) {
+      room.queue.shift()
+      this.applyHead()
+    }
+    // Offering places on the previous map first would put those friends at the back
+    // of the line if the new map had no room for them.
+    this.fill()
+    if (!advance) return
     const { hostId, queue: [head] } = room
     const canStart = () => {
       if (!room.autoNext || room.phase !== 'lobby' || room.queue[0] !== head || hostId !== room.hostId ||
@@ -479,7 +485,7 @@ export class Party {
     player.team = teams[side]?.id ?? null
   }
 
-  private reset(note: string) {
+  private reset(note: string, result: Room['result'] = null) {
     this.cancelAdvance()
     this.stopMatch()
     const room = this.room, over = room.phase !== 'lobby'
@@ -493,9 +499,10 @@ export class Party {
     room.scores = {}
     room.teamScores = {}
     room.startedAt = null
-    room.result = null
+    room.result = result
     room.note = note
-    if (over) this.fill()
+    if (result) this.nextRound()
+    else if (over) this.fill()
   }
 
   /** The connected friends who wait for a place, and the longest wait first. Every change of the room keeps that order up to date. */
@@ -634,9 +641,7 @@ export class Party {
           // The match is a snapshot. Later edits must leave its result and these defaults alone.
           if (game.settings.length) this.playedGames.set(game, match.gameSettings)
           if (map.settings.length) this.playedMaps.set(rulesKey(match), match.mapSettings)
-          this.reset('')
-          room.result = result
-          this.nextRound()
+          this.reset('', result)
         } else {
           this.host.warn(match, 'result', undefined, undefined, resultDetail(result, game, map))
           this.reset('The game returned an invalid result.')

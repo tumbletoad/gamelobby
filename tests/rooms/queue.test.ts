@@ -202,6 +202,28 @@ test('a later round uses the last played rules for that game, map and mode', asy
   assert.deepEqual(match?.mapSettings, next.mapSettings)
 })
 
+test('a smaller queued map preserves the order in which friends asked to play', async t => {
+  const { clients, games } = await lobby(t, 4)
+  const [host, second, later, first] = clients
+  await edit(clients, add('duel'))
+  for (const friend of [later, first]) await edit(clients, { type: 'seat', seated: false }, friend)
+  const loading = await edit(clients, { type: 'launch' }, host, 'loading')
+  for (const player of [host, second]) {
+    await edit(clients, { type: 'ready', matchId: loading.match!.id }, player, 'loading')
+  }
+  await state(clients, 'playing')
+  // They join the line in the opposite order to the one in which they joined the party.
+  for (const friend of [first, later]) {
+    await edit(clients, { type: 'seat', seated: true, wait: true }, friend, 'playing')
+  }
+  games[0].output.finish({})
+  const duel = await state(clients, 'lobby')
+  assert.equal(duel.mapId, 'duel')
+  assert.deepEqual(duel.seats, [host.id, second.id])
+  const open = await edit(clients, { type: 'seat', seated: false }, second)
+  assert.deepEqual(open.seats, [host.id, first.id])
+})
+
 test('only completed rules follow a rematch across other maps and modes', async t => {
   const { clients, games } = await lobby(t)
   await edit(clients, { type: 'setting', scope: 'map', id: 'mist', value: false })
@@ -252,6 +274,30 @@ test('a friend taking an open place explains why the countdown stopped', async t
   assert.equal(joined.autoNext, true)
   clients[0].send({ type: 'launch' })
   assert.equal((await state(clients, 'loading')).note, '')
+})
+
+test('a waiting friend who returns during a countdown takes the open place and stops the launch', async t => {
+  const { clients, connect, games } = await lobby(t, 3)
+  const [host, second, away] = clients, here = [host, second]
+  await edit(clients, add('duel', 'front'))
+  await edit(clients, auto(true))
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  away.socket.terminate()
+  await state(here, 'lobby')
+  const loading = await edit(here, { type: 'launch' }, host, 'loading')
+  await play(here, loading.match!.id)
+  games[0].output.finish({})
+  const next = await state(here, 'lobby')
+  assert.ok(next.advanceAt)
+  assert.deepEqual(next.seats, [host.id, second.id])
+  const back = await connect()
+  back.send({ type: 'resume', token: away.token })
+  const joined = await state([...here, back], 'lobby')
+  assert.deepEqual(joined.seats, [host.id, second.id, away.id])
+  assert.equal(joined.advanceAt, undefined)
+  assert.match(joined.note, /friend joined/)
+  t.mock.timers.tick(advanceDelay)
+  assert.equal((await edit([...here, back], auto(false))).autoNext, false)
 })
 
 test('a countdown pins the next round and starts loading it only after the full delay', async t => {
