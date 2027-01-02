@@ -1750,8 +1750,8 @@ progress:indeterminate::-moz-progress-bar {
   border-top: 1px solid var(--line);
 }
 
-/* One button more than usual. */
-.launch > .row:has(#cancel-visit) {
+/* As wide as its buttons. They take a second line before one of them leaves the window. */
+.launch > .row {
   flex-wrap: wrap;
   justify-content: flex-end;
   max-width: 100%;
@@ -2711,13 +2711,12 @@ kbd {
 
   /* Reserve the same row for the question, even when the status wraps or there is no Launch button. */
   .launch > .row {
-    flex: 0 1 16em;
-    justify-content: flex-end;
     align-self: flex-end;
+    min-width: min(100%, 16em);
   }
 
   .launch > .row:has(.primary) {
-    flex-basis: 27em;
+    min-width: min(100%, 27em);
   }
 
   .launch > .row:has(.asking) .to-invite {
@@ -2792,17 +2791,13 @@ kbd {
     padding-inline: 1rem;
   }
 
-  .launch > .row {
-    max-width: 100%;
-  }
-
   .launch > .row .button {
     gap: 0.375rem;
     padding-inline: 0.5rem;
   }
 
   .launch > .row:has(.primary) {
-    flex-basis: 23em;
+    min-width: min(100%, 23em);
   }
 
   .launch .primary {
@@ -2939,7 +2934,7 @@ kbd {
 @container app (max-width: 26.875rem) {
   .launch > .row {
     flex-basis: 12em;
-    flex-wrap: wrap;
+    min-width: 0;
   }
 
   /* One button leaves the rest to the words. */

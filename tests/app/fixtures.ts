@@ -459,6 +459,7 @@ export const states: Record<string, State> = {
   'party-watch-next': inParty(room(6, 'sluice', { seats: ['p0', 'p1', 'p3'], spectators: ['p4'], sittingOut: ['p2', 'p4', 'p5'] }), { selfId: 'p2', catalog: shown }),
   'party-watch-countdown': inParty(room(5, 'sluice', { seats: ['p0', 'p1', 'p3', 'p4'], spectators: ['p2'], autoNext: true, advanceAt: 1, result: { match: matchOf(room(5, 'heliostat')), scores, teamScores: {}, winner: 'p1' } }), { selfId: 'p2', catalog: shown, due: Infinity }),
   'party-watch-running': inParty({ ...room(5, 'sluice', { seats: ['p0', 'p1', 'p3'], spectators: ['p4'], phase: 'playing', teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }), match: watched }, { selfId: 'p2', catalog: shown }),
+  'party-loading-out': inParty({ ...room(5, 'sluice', { seats: ['p1', 'p2', 'p3'], sittingOut: ['p0', 'p4'], phase: 'loading' }), match: matchOf({ ...room(4), players: room(4).players.slice(1), hostId: 'p1' }) }, { catalog: shown }),
   'match-watching': inParty({ ...room(5, 'sluice', { seats: ['p0', 'p1', 'p3'], spectators: ['p2', 'p4'], phase: 'playing', teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }), match: watched }, { selfId: 'p4', catalog: shown, started: true, prepared: true }),
   'match-watching-late': inParty({ ...room(5, 'sluice', { seats: ['p0', 'p1', 'p3'], spectators: ['p4'], phase: 'playing', teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }), match: watched }, { selfId: 'p4', catalog: shown, progress: 0.38 }),
   // Many friends and a small map. Whoever does not play still fits.

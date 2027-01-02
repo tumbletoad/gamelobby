@@ -182,7 +182,7 @@ function measure() {
   if (ends.length && Math.max(...ends) < scope.querySelector('.scores').getBoundingClientRect().right - size(12)) lost.push('the scores at the edge')
   lost.push(...away)
   // Whoever returns from a round sees that there is a result without scrolling. A party without a game has to pick one first.
-  const table = !document.querySelector('.ideas') && document.querySelector('.stacked tbody tr, .scores:not(.stacked) thead'), footer = document.querySelector('.launch')
+  const table = !document.querySelector('.ideas') && document.querySelector('.board > header h2')?.textContent !== 'Getting ready' && document.querySelector('.stacked tbody tr, .scores:not(.stacked) thead'), footer = document.querySelector('.launch')
   // In the narrowest window, the heading is enough. Its words are really there then, and whole.
   const brief = innerWidth <= size(320), result = brief ? table && document.querySelector('.board > header h2') : table
   if (table && footer && brief) {
