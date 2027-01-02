@@ -18,7 +18,7 @@ const details = {
 }
 const publication: Publication = { public: true, revision: catalog.revision, server: details }
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, readOrigin?: string) {
   const approvals = new Map<string, AbortController>()
   function approve() {
     const bearer = randomBytes(32).toString('base64url')
@@ -28,7 +28,7 @@ async function fixture(t: TestContext) {
   }
   let time = 0
   const { origin, open, reserve, close } = await listenDirectory({
-    catalog, approve: bearer => approvals.get(bearer)?.signal, now: () => time
+    catalog, readOrigin, approve: bearer => approvals.get(bearer)?.signal, now: () => time
   })
   t.after(close)
   const host = approve()
@@ -318,6 +318,75 @@ test('reject private fields, arbitrary strings, invalid counts and unsupported s
   assert.equal((await write('POST', '/servers', { ...publication, revision })).status, 409)
   assert.deepEqual(await listServers(origin, { ...catalog, revision }, filter), { ok: false, reason: 'incompatible' })
   assert.deepEqual(await list(), { ok: true, servers: [] })
+})
+
+const app = 'http://127.0.0.1:4200'
+const query = '/servers?gameId=example'
+
+test('browser reads require a canonical HTTP loopback origin with a fixed port', async t => {
+  for (const value of [
+    '', '*', 'null', 'https://127.0.0.1:4200', 'http://localhost:4200', 'http://[::1]:4200',
+    'http://127.1:4200', 'http://127.0.0.2:4200', 'http://0.0.0.0:4200', 'http://example.invalid:4200',
+    'http://127.0.0.1', 'http://127.0.0.1:0', 'http://127.0.0.1:80', 'http://127.0.0.1:04200',
+    'http://127.0.0.1:65536', 'http://user@127.0.0.1:4200', app + '/', app + '?x', app + '#x', app + ' '
+  ]) await assert.rejects(fixture(t, value), /Invalid directory read origin/)
+  const { origin } = await fixture(t)
+  const response = await fetch(origin + query, { headers: { Origin: app } })
+  assert.equal(response.status, 403)
+  assert.equal(response.headers.has('access-control-allow-origin'), false)
+})
+
+test('only the configured app can read public rows across origins without credentials', async t => {
+  const { origin, publish, reserve, approve, host } = await fixture(t, app)
+  const row = await publish()
+  assert(reserve(approve().signal, publication))
+  const response = await fetch(origin + query, { headers: { Origin: app, 'Sec-Fetch-Site': 'same-site' } })
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('access-control-allow-origin'), app)
+  assert.equal(response.headers.get('vary'), 'Origin')
+  assert.equal(response.headers.has('access-control-allow-credentials'), false)
+  assert.deepEqual(await response.json(), { revision: catalog.revision, servers: [row] })
+  for (const localOrigin of [undefined, origin]) {
+    const local = await fetch(origin + query, { headers: localOrigin ? { Origin: localOrigin } : undefined })
+    assert.equal(local.status, 200)
+    assert.equal(local.headers.get('vary'), 'Origin')
+    assert.equal(local.headers.has('access-control-allow-origin'), false)
+  }
+  const rejected: HeadersInit[] = [
+    { Origin: 'http://127.0.0.1:4201' }, { Origin: 'null' }, { Origin: app + '/' }, { Origin: app + ', ' + app },
+    { Origin: app, 'Sec-Fetch-Site': 'cross-site' }, { Origin: app, Cookie: 'sample=private' },
+    { Origin: app, Authorization: 'Bearer ' + host.bearer }
+  ]
+  for (const headers of rejected) {
+    const denied = await fetch(origin + query, { headers })
+    assert(!denied.ok)
+    assert.equal(denied.headers.has('access-control-allow-origin'), false)
+    assert.equal(await denied.text(), '')
+  }
+  const invalid = await fetch(origin + '/catalog.json', { headers: { Origin: app } })
+  assert.equal(invalid.status, 400)
+  assert.equal(invalid.headers.has('access-control-allow-origin'), false)
+})
+
+test('the browser read origin grants no preflight or write access even with an approved bearer', async t => {
+  const { origin, publish, host, list } = await fixture(t, app)
+  const row = await publish()
+  const preflight = await fetch(origin + query, {
+    method: 'OPTIONS', headers: { Origin: app, 'Access-Control-Request-Method': 'GET' }
+  })
+  assert.equal(preflight.status, 403)
+  assert.equal(preflight.headers.has('access-control-allow-origin'), false)
+  for (const method of ['POST', 'PUT', 'DELETE']) {
+    const path = method === 'POST' ? '/servers' : '/servers/' + row.id
+    const response = await fetch(origin + path, {
+      method, headers: { Origin: app, Authorization: 'Bearer ' + host.bearer, 'Content-Type': 'application/json' },
+      body: method === 'POST' || method === 'PUT' ? JSON.stringify(publication) : undefined
+    })
+    assert.equal(response.status, 403)
+    assert.equal(response.headers.has('access-control-allow-origin'), false)
+    assert.equal(response.headers.has('access-control-allow-methods'), false)
+  }
+  assert.deepEqual(await list(), { ok: true, servers: [row] })
 })
 
 test('loopback HTTP limits routes, origins, request size and capacity', async t => {

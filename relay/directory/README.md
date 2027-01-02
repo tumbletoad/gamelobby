@@ -13,12 +13,23 @@ The caller supplies `approve(bearer)`. It returns `undefined` for an unknown cre
 `AbortSignal` for every request from one approved host. Give each host a separate signal.
 Abort the signal to revoke approval and remove its listing from subsequent results.
 The directory neither issues credentials nor connects to an account service.
-Use only synthetic approvals on this plain HTTP listener. The service does not enable cross-origin browser reads.
+Use only synthetic approvals on this plain HTTP listener.
 
 [`listServers(origin, catalog, { gameId, modeId? }, signal?)`](../../web/network/directory.ts)
 returns `{ ok: true, servers }` for a successful query, including an empty array for no matches.
 On failure, `{ ok: false, reason }` distinguishes `unreachable`, `incompatible`, `invalid`, `busy`, and `cancelled`.
 The viewer checks the full catalog revision before accepting any rows, even an empty list.
+
+## Optional browser reads
+
+Cross-origin reads are off by default. To let one local app browse public listings, pass its exact
+`readOrigin` to `listenDirectory`, for example `http://127.0.0.1:4200`. Use a canonical HTTP origin
+with an explicit nonzero port. Paths, trailing slashes, host aliases, and the default port 80 are invalid.
+
+Only successful `GET /servers` queries from that origin receive `Access-Control-Allow-Origin`.
+GET responses vary by `Origin`. The app must omit credentials, as `listServers` does.
+The directory rejects cross-origin writes, preflights, and requests carrying cookies or authorization.
+The origin controls browser reads only. Local clients can still query public listings without an `Origin` header.
 
 ## Trusted operator
 

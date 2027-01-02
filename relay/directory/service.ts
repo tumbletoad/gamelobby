@@ -16,6 +16,8 @@ interface Options {
   catalog: Catalog
   /** Return the same signal for one approved host. Abort it to revoke that approval. */
   approve(bearer: string): AbortSignal | undefined
+  /** One local browser app may read public listings without credentials. */
+  readOrigin?: string
   now?: () => number
 }
 
@@ -67,8 +69,13 @@ function reply(res: ServerResponse, status: number, value?: unknown) {
 }
 
 /** One local operator, one trusted release. No party service or game code runs here. */
-export async function listenDirectory({ catalog, approve, now = () => performance.now() }: Options) {
+export async function listenDirectory({ catalog, approve, readOrigin, now = () => performance.now() }: Options) {
   if (catalog.protocolVersion !== protocolVersion || !revisionId(catalog.revision)) throw new Error('Invalid release')
+  if (readOrigin !== undefined) {
+    const url = typeof readOrigin === 'string' && URL.parse(readOrigin)
+    if (!url || url.origin !== readOrigin || url.protocol !== 'http:' ||
+        url.hostname !== '127.0.0.1' || Number(url.port) <= 0) throw new Error('Invalid directory read origin')
+  }
   const leases = new Map<AbortSignal, Registration>()
   const requests = budget(20, 100)
   let host: string
@@ -146,15 +153,19 @@ export async function listenDirectory({ catalog, approve, now = () => performanc
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const { method, url = '', headers, headersDistinct } = req
+    if (readOrigin && method === 'GET') res.setHeader('Vary', 'Origin')
     if (!requests()) return reply(res, 429)
     if (headersDistinct.host?.length !== 1 || headers.host !== host) return reply(res, 421)
-    if (headers.origin !== undefined && headers.origin !== 'http://' + host) return reply(res, 403)
+    const crossOrigin = headers.origin !== undefined && headers.origin !== 'http://' + host
+    if (crossOrigin && (method !== 'GET' || headers.origin !== readOrigin || headersDistinct.origin?.length !== 1 ||
+        headers.cookie !== undefined || (headers['sec-fetch-site'] ?? 'same-site') !== 'same-site')) return reply(res, 403)
     if (headers['transfer-encoding'] || headers['content-encoding']) return reply(res, 415)
     const size = Number(headers['content-length'] ?? 0)
     if (size > envelopeLimit) return reply(res, 413)
     if (method === 'GET') {
       const filter = /^\/servers\?gameId=([a-z][a-z0-9-]{0,47})(?:&modeId=([a-z][a-z0-9-]{0,47}))?$/.exec(url)
       if (!filter || size || headers.authorization !== undefined) return reply(res, 400)
+      if (crossOrigin && readOrigin) res.setHeader('Access-Control-Allow-Origin', readOrigin)
       const [, gameId, modeId] = filter
       prune()
       const servers = []
