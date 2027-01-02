@@ -2,12 +2,39 @@ import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { digest } from '../../scripts/site'
 import { fileURL, type PackageGroups } from '../../shared/package'
-import { legacyMaps, summarize } from '../../web/package-index'
+import { installs, legacyMaps, summarize, validLibrary } from '../../web/package-index'
 import { clearPackageCache, download, packageInventory, packageStorage, removePackage, saveCore } from '../../web/packages'
+import { beginWrite, remember, saved } from '../../web/storage'
 
 const signal = new AbortController().signal
 const river = { gameId: 'sample', mapId: 'river' }
 const resource = (data: string, path = '') => ({ path, bytes: data.length, digest: digest(data) })
+
+test('one file too large for the memory fallback leaves previous downloads available', async t => {
+  t.after(clearPackageCache)
+  const write = await beginWrite('sample')
+  const small = resource('art')
+  const bytes = new TextEncoder().encode('art').buffer
+  await remember(small, bytes, write)
+  // The fallback only inspects the length. Avoid allocating hundreds of MB.
+  const big = { ...resource('mesh'), bytes: 300_000_000 }
+  await remember(big, Object.defineProperty(new ArrayBuffer(0), 'byteLength', { value: big.bytes }), write)
+  assert.equal(await saved(small), bytes)
+  assert.equal(await saved(big), undefined)
+})
+
+test('the inventory accepts large groups, counts aliases once and rejects inexact sizes', () => {
+  const big = digest('mesh'), other = digest('height')
+  const groups: PackageGroups = { '': [[big, 3_000_000_000]], river: [[big, 3_000_000_000], [other, 2_500_000_000]] }
+  assert.ok(validLibrary({ sample: groups }))
+  const library = { sample: { groups } }
+  assert.deepEqual(installs(library), library)
+  groups.river[0][1]--
+  assert.ok(!validLibrary({ sample: groups }), 'one digest cannot have two sizes')
+  groups.river = [[other, Number.MAX_SAFE_INTEGER]]
+  assert.ok(!validLibrary({ sample: groups }), 'the sum of distinct files must stay exact')
+  assert.deepEqual(installs(library), {})
+})
 
 function fixture(t: TestContext) {
   t.after(clearPackageCache)

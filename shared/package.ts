@@ -21,8 +21,12 @@ export function groupFiles(files: Resource[]): [string, number][] {
   return [...new Map(files.filter(file => file.bytes).map(file => [file.digest, file.bytes]))]
 }
 
+export function fileKey(digest: string): string {
+  return digest.replaceAll('+', '-').replaceAll('/', '_')
+}
+
 export function fileURL(digest: string): string {
-  return '/files/' + digest.replaceAll('+', '-').replaceAll('/', '_')
+  return '/files/' + fileKey(digest)
 }
 
 export function playURL(gameId: string, mapId: string): string {

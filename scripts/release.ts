@@ -1,9 +1,13 @@
-import { lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { constants, createReadStream } from 'node:fs'
+import { copyFile, lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { gunzipSync } from 'node:zlib'
-import { protocolVersion, packageLimit, type Catalog } from '../sdk/catalog'
+import { pipeline } from 'node:stream/promises'
+import { createGunzip } from 'node:zlib'
+import { protocolVersion, type Catalog } from '../sdk/catalog'
 import type { Route } from '../server/assets'
 import { claimBuild } from '../shared/build'
+import { fileKey } from '../shared/package'
 import { derivedTypes, digest, routeDigest } from './site'
 import { bundleNode, bundleWeb, packagingDigest, processDigests, releaseId } from './stage'
 
@@ -15,11 +19,13 @@ function rebuild(detail = '', cause?: unknown) {
   return new Error(detail ? detail + '. ' + action : action, { cause })
 }
 
-async function read(path: string, limit = packageLimit) {
+async function read(path: string) {
   try {
     const stat = await lstat(path)
-    if (!stat.isFile() || stat.size > limit) throw new Error('Invalid release file')
-    return await readFile(path)
+    if (!stat.isFile() || !Number.isSafeInteger(stat.size)) throw new Error('Invalid release file')
+    const data = await readFile(path)
+    if (data.length !== stat.size) throw new Error('Incomplete release file')
+    return data
   } catch (error) {
     throw rebuild('Could not read ' + path, error)
   }
@@ -63,7 +69,7 @@ async function checkModules(target: Target, dist: string, catalog: Catalog) {
   const authorities: string[] = []
   for (const [i, game] of release.packages.entries()) {
     const file = 'game-' + i + '.mjs'
-    const content = await read(join(dist, file), Infinity)
+    const content = await read(join(dist, file))
     if (digest(content) !== game?.authority) throw rebuild()
     authorities.push(game.authority)
     if (target.type === 'desktop') await put(target, file, content)
@@ -76,6 +82,30 @@ async function checkModules(target: Target, dist: string, catalog: Catalog) {
     await put(target, 'relay.mjs', compiled.relay)
   }
   return { web, routes: release.routes, files: release.files, authorities }
+}
+
+// A compressed route can be much larger than its on-disk representation. Stop at
+// the declared length and verify both representations without buffering a whole asset.
+async function checkRoute(source: string, route: Route) {
+  const stat = await lstat(source)
+  if (!stat.isFile() || stat.size !== route.stored) throw new Error('Invalid stored size')
+  const raw = createHash('sha384'), decoded = createHash('sha384')
+  let bytes = 0
+  const input = createReadStream(source)
+  input.on('data', chunk => { raw.update(chunk) })
+  async function measure(stream: AsyncIterable<Buffer>) {
+    for await (const chunk of stream) {
+      bytes += chunk.length
+      if (bytes > route.bytes) throw new Error('Decoded length exceeds declared size')
+      decoded.update(chunk)
+    }
+  }
+  if (route.gzip) await pipeline(input, createGunzip(), measure)
+  else await measure(input)
+  const hash = decoded.digest('base64')
+  const file = 'site/' + fileKey(hash) + (route.gzip ? '.gz' : '')
+  if (input.bytesRead !== route.stored || bytes !== route.bytes || file !== route.file) throw new Error('Wrong file or size')
+  return { hash, storedHash: raw.digest('base64') }
 }
 
 async function checkRelease(target: Target, dist: string, log?: Report) {
@@ -103,32 +133,32 @@ async function checkRelease(target: Target, dist: string, log?: Report) {
     const written = new Set<string>()
     for (const [path, route] of Object.entries(routes)) {
       if (!route || typeof route.gzip !== 'boolean' || !/^site\/[\w-]{64}(?:\.gz)?$/.test(route.file) ||
-          !Number.isSafeInteger(route.bytes) || route.bytes < 0 || route.bytes > packageLimit) {
+          !Number.isSafeInteger(route.bytes) || route.bytes < 0 ||
+          !Number.isSafeInteger(route.stored) || route.stored < 0) {
         throw rebuild('Invalid release route: ' + path)
       }
       if ((path === '/app.js' || path === '/catalog.json' || path === '/revision.json') &&
           (route.type !== derivedTypes[path] || route.immutable !== false || route.hashes !== undefined)) {
         throw rebuild('Invalid release route: ' + path)
       }
-      const raw = await read(join(dist, route.file))
-      let bytes: Buffer
-      try {
-        bytes = route.gzip ? gunzipSync(raw, { maxOutputLength: Math.max(1, route.bytes) }) : raw
-      } catch (error) {
+      const source = join(dist, route.file)
+      const { hash, storedHash } = await checkRoute(source, route).catch(error => {
         throw rebuild('Damaged release file: ' + path, error)
-      }
-      if (raw.length !== route.stored || bytes.length !== route.bytes ||
-          route.file !== 'site/' + releaseId(bytes) + (route.gzip ? '.gz' : '')) throw rebuild('Damaged release file: ' + path)
-      if (path === '/' && !bytes.equals(web.html)) throw rebuild()
-      if (path === '/app.css' && !bytes.equals(web.styles)) throw rebuild()
-      if (path === '/files.json' && digest(bytes) !== files) throw rebuild('Wrong game file list')
-      if (path === '/app.js' && !bytes.equals(Buffer.from(web.application(catalog.revision, files)))) {
+      })
+      if (path === '/' && hash !== digest(web.html)) throw rebuild()
+      if (path === '/app.css' && hash !== digest(web.styles)) throw rebuild()
+      if (path === '/files.json' && hash !== files) throw rebuild('Wrong game file list')
+      if (path === '/app.js' && hash !== digest(web.application(catalog.revision, files))) {
         throw new Error('Different lobby script in release')
       }
-      if (path === '/catalog.json' && !bytes.equals(manifest)) throw new Error('Different catalogs in release')
-      if (path === '/revision.json' && bytes.toString() !== JSON.stringify({ revision: catalog.revision })) throw new Error('Different revision in release')
-      if (written.has(route.file)) continue
-      await put(target, route.file, raw)
+      if (path === '/catalog.json' && hash !== digest(manifest)) throw new Error('Different catalogs in release')
+      if (path === '/revision.json' && hash !== digest(JSON.stringify({ revision: catalog.revision }))) throw new Error('Different revision in release')
+      if (target.type === 'verify' || written.has(route.file)) continue
+      const destination = join(target.out, route.file)
+      await copyFile(source, destination, constants.COPYFILE_EXCL)
+      const copy = createHash('sha384')
+      for await (const chunk of createReadStream(destination)) copy.update(chunk)
+      if (copy.digest('base64') !== storedHash) throw new Error('Incomplete release copy: ' + route.file)
       written.add(route.file)
     }
     if (routeDigest(Object.entries(routes)) !== expected) throw rebuild()

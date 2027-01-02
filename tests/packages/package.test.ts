@@ -7,7 +7,6 @@ import { once } from 'node:events'
 import { createServer, get } from 'node:http'
 import { pathToFileURL } from 'node:url'
 import { beginGameBuild } from '../../sdk/build.mjs'
-import { packageLimit } from '../../sdk/catalog'
 import { serveSite } from '../../server/assets'
 import { digest, Site } from '../../scripts/site'
 import { packageGame } from '../../scripts/package'
@@ -37,13 +36,6 @@ test('count the core and maps independently, including template and nested asset
   assert.equal(game.coreBytes, await size('index.html') + await size('core.js') + await size('core/media/fixture.bin'))
   for (const map of game.maps) {
     assert.equal(map.bytes, await size('maps/' + map.id + '.js') + await size('maps/' + map.id + '/fixture.bin'))
-  }
-  // Reject before reading a large file. Each file alone fits under the cap, the package does not.
-  for (const path of ['core/media/fixture.bin', 'maps/relay/fixture.bin']) {
-    const bytes = await readFile(join(dist, path))
-    await truncate(join(dist, path), packageLimit)
-    await assert.rejects(packageIt(), /exceeds 100 MB/)
-    await writeFile(join(dist, path), bytes)
   }
 })
 
@@ -213,7 +205,7 @@ test('a bundled game must match the SDK and the actual scripts used for its rele
   await assert.rejects(packageIt(), /Rebuild signal/)
 })
 
-test('validate standalone host modules without executing them, and keep preview images small', async t => {
+test('validate standalone host modules without executing them, and preserve large preview images', async t => {
   const { dist, packageIt } = await setup(t)
   const module = join(dist, 'authority.mjs')
   await writeFile(module, 'export const other = 1')
@@ -223,7 +215,12 @@ test('validate standalone host modules without executing them, and keep preview 
   await writeFile(module, "throw new Error('executed'); export function createAuthority() {}")
   await packageIt()
   await truncate(join(dist, 'art/cover.png'), 2_000_001)
-  await assert.rejects(packageIt(), /artwork exceeds/)
+  const { site, game } = await packageIt()
+  const routes = JSON.parse(await readFile(join(site.out, 'routes.json'), 'utf8'))
+  const picture = routes[game.image]
+  assert.equal(picture.bytes, 2_000_001)
+  assert.equal(picture.gzip, false)
+  assert.deepEqual(await readFile(join(site.out, picture.file)), await readFile(join(dist, 'art/cover.png')))
 })
 
 test('pictures in a guide are served like the other artwork', async t => {
