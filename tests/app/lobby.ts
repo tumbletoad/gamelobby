@@ -4707,6 +4707,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     const ada = await create('Ada'), zoe = await invite(ada, 'Zoë')
     const panel = zoe.getByRole('complementary', { name: 'Guide' }), { press, reach, place } = keyboard(zoe)
     let arrive = () => {}, gate = Promise.resolve()
+    // The guide comes after everything else, so the way out of it is back.
+    const backwards = tabKey.replace('Tab', 'Shift+Tab')
     await zoe.route('**/play/**', async route => { await gate; await route.continue() })
     /** Loading lasts until the player has done what they do meanwhile. */
     async function begin(meanwhile = async () => {}) {
@@ -4740,16 +4742,23 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await read()
       await begin()
       await hears('with a guide that was open in the party')
+      await read()
+      await begin(async () => {
+        assert.equal(await zoe.evaluate(() => !!document.activeElement?.closest('.guide-panel')), true, `who reads the guide goes on in ${at} window`)
+        await press('Escape')
+        await panel.waitFor({ state: 'detached' })
+      })
+      await hears('after Escape closed the guide')
       await begin(async () => { await reach('Guide'); await press('Enter'); await panel.waitFor() })
       await hears('with a guide that was opened during loading')
 
       // A question or Preferences that the player opened meanwhile keeps the keyboard.
       await read()
-      await begin(async () => { await reach('Leave'); await press('Enter') })
+      await begin(async () => { await reach('Leave', backwards); await press('Enter') })
       assert.equal(await place(), 'Leave the party?', `the question keeps the keyboard in ${at} window`)
       await end()
       await read()
-      await begin(async () => { await reach('Preferences'); await press('Enter'); await zoe.locator('.sheet').waitFor() })
+      await begin(async () => { await reach('Preferences', backwards); await press('Enter'); await zoe.locator('.sheet').waitFor() })
       assert.equal(await zoe.evaluate(() => !!document.activeElement?.closest('.sheet')), true, `Preferences keep the keyboard in ${at} window`)
       await press('Escape')
       await hears('after Preferences')

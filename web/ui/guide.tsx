@@ -20,7 +20,7 @@ export function GuideButton({ lobby, state: { guide, room, selfId }, game, map }
 }
 
 /** The parts and entries of a guide. The panel and the window have the same ones, whatever their width. */
-const places = (page: Document) => [...page.querySelectorAll('.parts > div, .parts li')]
+const places = (page: Document) => [...page.querySelectorAll('.parts > div, .this-map > section, .parts li')]
 /** The last one that begins at the top of the panel or above it. The first one is the start of the guide. */
 function placeInPanel() {
   const edge = Math.max(...[...document.querySelectorAll('.guide-panel .guide, .guide-panel .reading')].map(node => node.getBoundingClientRect().top))
