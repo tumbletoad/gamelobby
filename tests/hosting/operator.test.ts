@@ -49,7 +49,8 @@ async function setup(t: TestContext, access: Access = { accountsOnly: false }, s
   const mail: string[] = []
   const tokens: string[] = []
   let revoked = 0
-  const accounts = createAccounts({ deliver: async message => { mail.push(message.code) } })
+  let elapsed = 0
+  const accounts = createAccounts({ deliver: async message => { mail.push(message.code) }, clock: () => performance.now() + elapsed })
   const operator = await listenCommunity({ catalog, accounts: {
     resolve: accounts.resolve,
     handle(value, token) {
@@ -118,7 +119,7 @@ async function setup(t: TestContext, access: Access = { accountsOnly: false }, s
     return { prompt, submit: (step: string, turn: number, value: string, status?: number) => post({ step, turn, value }, status) }
   }
   return { raw, open, accounts, tokens, mail, page, operator, host, owner, party, hello, server,
-    propose, home, answer, games, desktop, revocations: () => revoked }
+    propose, home, answer, games, desktop, revocations: () => revoked, advanceMailbox: () => { elapsed += 60_001 } }
 }
 
 test('the lobby accepts its own origin only and binds each route to its exact release and operator', async t => {
@@ -322,6 +323,64 @@ test('the operator holds a verified session through password retry, recovery and
   assert.equal(await restored.closing, 4002)
   assert.equal(accounts.resolve(tokens[0]), undefined)
   assert.equal(revocations(), 1)
+})
+
+test('blocking a player during a public round ends their visit and keeps their private party', async t => {
+  const { open, owner, party, home, propose, answer, tokens, mail, page, accounts, hello, advanceMailbox, revocations, games } =
+    await setup(t, { accountsOnly: true }, 2)
+  const [leader, other] = party.clients
+  const id = await propose()
+  leader.send({ type: 'answer', id, choice: 'pass' })
+  await home()
+  const guest = await open()
+  guest.send(await answer(other, id, 'play'))
+  const { key, challenge } = await guest.route(true)
+  const approval = await page(challenge!)
+  await approval.submit('email', 1, address)
+  assert.equal((await approval.submit('code', 2, mail[0])).step, 'approved')
+  assert.equal(await guest.next(), '{"type":"waiting"}')
+  assert.equal((await home()).proposal?.answers[other.id].access, 'approved')
+  leader.send({ type: 'confirm', id })
+  assert.deepEqual((await home()).visiting?.members, [other.id])
+  const seat = await guest.room()
+  assert.notEqual(seat.id, other.id)
+  assert.deepEqual((await owner.state('lobby')).seats, [owner.id, seat.id])
+
+  owner.send({ type: 'launch' })
+  const matchId = (await owner.state('loading')).match!.id
+  owner.send({ type: 'ready', matchId })
+  await owner.state('loading')
+  guest.send({ type: 'ready', matchId })
+  await owner.state('loading')
+  await owner.state('playing')
+  owner.send({ type: 'remove', playerId: seat.id })
+  assert.equal(await guest.closing, 4002)
+  const remaining = await owner.state('playing')
+  assert.deepEqual(remaining.seats, [owner.id])
+  assert.equal(remaining.match?.id, matchId)
+  assert.deepEqual(games[0].events, ['lost ' + seat.id])
+  assert(!accounts.resolve(tokens[0]))
+  const back = await home()
+  assert.equal(back.visiting, undefined)
+  assert.equal(back.code, party.code)
+  assert.deepEqual(back.seats, [leader.id, other.id])
+
+  const recovery = await open()
+  recovery.send({ type: 'recover', key })
+  assert.equal(await recovery.closing, visitFailure.gone)
+  // Sign in again with a fresh session and a different name and role on the same rotation.
+  advanceMailbox()
+  const again = await open()
+  again.send({ ...hello, choice: 'watch', name: 'Another' })
+  const retry = await page((await again.route(true)).challenge!)
+  await retry.submit('email', 1, address)
+  assert.equal(mail.length, 2)
+  await retry.submit('code', 2, mail[1], 403)
+  assert.equal(await again.closing, visitFailure.refused)
+  assert.equal(tokens.length, 2)
+  assert(!accounts.resolve(tokens[1]))
+  assert.equal(revocations(), 2)
+  assert.deepEqual(await owner.drain(), [])
 })
 
 test('a map change during sign-in ends the old route instead of asking for a password retry', async t => {
