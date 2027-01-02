@@ -132,8 +132,15 @@ test(engine + ' lists a checked rotation, runs two maps and restores the visitin
     step = 'finishing Double'
     await tap.click()
     await tap.click()
-    await heading(guest, 'You win').waitFor()
-    await heading(owner, 'River wins').waitFor()
+    // Double awards the win to a team. Check it against the scoring player's group on both screens.
+    const winner = heading(guest, /^(Sun|Moon) wins$/)
+    const title = await winner.innerText()
+    for (const page of [owner, guest]) {
+      await heading(page, title).waitFor()
+      const team = page.getByRole('table', { name: 'Scores' }).getByRole('rowgroup').filter({ hasText: 'River' })
+      await team.getByRole('rowheader', { name: title.split(' ')[0], exact: true }).waitFor()
+      await team.getByRole('row', { name: /River/ }).getByRole('cell', { name: '4', exact: true }).waitFor()
+    }
     await button(guest, 'Back to party').waitFor()
     step = 'closing the rotation with a visitor still present'
     await button(owner, 'Close server').click()
