@@ -329,9 +329,14 @@ async function snapshot(detailed: boolean) {
   const owned = keys ? installs(read?.result) : {}
   const sizes = diskSizes(keys ?? [])
   if (keys && release && memory.size) reconcile(version, owned, legacy(release.result).protectLegacy, sizes)
-  for (const [digest, data] of memory) sizes.set(digest, data.byteLength)
-  return { sizes, persistent: !!keys && memory.size === 0,
-    owned, outdated: !!keys && stale(release?.result, read?.result) }
+  // A fallback may keep a protective copy of a file already on disk.
+  let persistent = !!keys
+  for (const [digest, data] of memory) {
+    if (sizes.get(digest) === data.byteLength) continue
+    persistent = false
+    sizes.set(digest, data.byteLength)
+  }
+  return { sizes, persistent, owned, outdated: !!keys && stale(release?.result, read?.result) }
 }
 
 export async function inventory() {

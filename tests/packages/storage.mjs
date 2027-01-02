@@ -473,6 +473,18 @@ export async function cacheInventory(browser, base) {
     assert.equal(await total(blocked), held.signal.coreBytes)
     await blocked.evaluate(() => packages.removePackage('signal'))
     assert.equal(await total(blocked), 0)
+    await save(first, 'signal')
+    await save(blocked, 'signal', 'relay')
+    assert.equal((await storage(blocked)).persistent, false)
+    await blocked.evaluate(() => packages.removePackage('signal', 'relay'))
+    const coreOnly = await storage(blocked)
+    assert.equal(coreOnly.bytes, held.signal.coreBytes)
+    assert.equal(coreOnly.persistent, true, 'the remaining core is on disk despite its protective copy')
+    await first.evaluate(() => packages.removePackage('signal'))
+    const localCore = await storage(blocked)
+    assert.equal(localCore.bytes, held.signal.coreBytes)
+    assert.equal(localCore.persistent, false, 'the protective copy survives removal in another tab')
+    await blocked.evaluate(() => packages.removePackage('signal'))
     await save(blocked, 'signal', 'relay')
     await blocked.evaluate(async () => {
       // Finish another memory-only save before the removal callback runs.
