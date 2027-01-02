@@ -12,7 +12,7 @@ const titles = (...given: Parameters<typeof mapParts>) => mapParts(...given).map
 
 test('the guide of a map is about the mode the party plays there', () => {
   assert.deepEqual(titles(game, sluice, { ...versus, modeId: undefined }), [['Sluice', 'Flood control', 'Raise your water', 'Good to know']])
-  assert.deepEqual(mapParts(game, sluice, versus), [{ name: 'Sluice', mode: 'Team deathmatch', description: 'Two teams on the same routes. Bring down the other side.', sections: [] }])
+  assert.deepEqual(mapParts(game, sluice, versus), [{ id: 'sluice', name: 'Sluice', mode: 'Team deathmatch', description: 'Two teams on the same routes. Bring down the other side.', sections: [] }])
   // The party hands over the map with the rules of its mode already in place.
   assert.deepEqual(mapParts(game, findMap(moded, versus), versus), mapParts(game, sluice, versus))
 })

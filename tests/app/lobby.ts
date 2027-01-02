@@ -155,6 +155,8 @@ async function prepare() {
     { id: 'pace', label: 'Pace', kind: 'choice', default: 'slow', options: [{ value: 'slow', label: 'Slow', description: 'One tap a second.' }, { value: 'free', label: 'Free' }] }] }] })
   const echo = Object.assign(definition('echo'), { name: 'Echo', guide: [{ title: 'Listen', text: 'Tap when it sounds.' },
     { title: 'Sounds', entries: Array.from({ length: 32 }, (_, i) => ({ name: `Sound ${i + 1}`, text: 'Comes from behind you, a little later than the one before it.' })) }] })
+  // A map with more to read than fits, in two parts.
+  echo.maps[1]!.guide = ['Caves', 'Cliffs'].map(title => ({ title, entries: Array.from({ length: 12 }, (_, i) => ({ name: `${title} ${i + 1}`, text: 'Every sound comes back here, and the second one counts too.' })) }))
   await stage(join(out, 'guides'), [await makeFixture(join(out, 'games/guided'), guided), games[1]!, await makeFixture(join(out, 'games/echo'), echo)])
   // More actions than a panel opens with.
   const many = definition('signal')
@@ -4808,6 +4810,15 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await further.waitForFunction(() => document.querySelector('.reading')?.scrollTop)
     assert.equal(await further.evaluate(top), 'Sound 12')
     await further.close()
+    // Also in a later part of a map, which has parts of its own.
+    await button(zoe, 'Guide').click()
+    const cliffs = () => { const { top } = document.querySelector('.reading')!.getBoundingClientRect(); return [...document.querySelectorAll('.this-map h3')].filter(name => name.getBoundingClientRect().top <= top + 1).at(-1)?.textContent }
+    await panel.locator('.this-map > section', { hasText: 'Cliffs 1' }).evaluate(part => part.scrollIntoView())
+    assert.equal(await zoe.evaluate(cliffs), 'Cliffs')
+    const mapped = await detach()
+    await mapped.waitForFunction(() => document.querySelector('.reading')?.scrollTop)
+    assert.equal(await mapped.evaluate(cliffs), 'Cliffs')
+    await mapped.close()
     // From the top it starts at the top.
     await button(zoe, 'Guide').click()
     const whole = await detach()
@@ -4843,6 +4854,88 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(ada, 'Stop').click()
     await button(ada, 'Guide').click()
     await over.waitFor()
+  },
+
+  /** The host picks something else while this player reads. What they read stays where it is, and when it is gone the keyboard is still in the guide. */
+  async guideFollows() {
+    const { create } = await serve(4, 'guides')
+    const ada = await create('Ada'), zoe = await invite(ada, 'Zoë')
+    const panel = zoe.getByRole('complementary', { name: 'Guide' }), { press, place } = keyboard(zoe)
+    const signal = 0, echo = 2
+    const part = (name: string) => panel.getByRole('heading', { name, exact: true })
+    const read = async () => { await button(zoe, 'Guide').click(); await panel.waitFor() }
+    /** How far below the edge of the panel something begins. */
+    const below = (name: string) => part(name).evaluate(node => Math.round(node.getBoundingClientRect().top - node.closest('.guide-panel')!.getBoundingClientRect().top))
+    async function goTo(name: string) {
+      await button(panel, name).click()
+      assert.equal(await place(), name)
+    }
+    /** The keyboard did not fall out of the guide, so Escape closes it. */
+    async function escapes(after: string) {
+      assert.equal(await zoe.evaluate(() => document.activeElement?.closest('.guide-panel') ? 'guide' : document.activeElement?.tagName), 'guide', after)
+      await press('Escape')
+      await panel.waitFor({ state: 'detached' })
+    }
+    let arrive = () => {}, gate = Promise.resolve()
+    await zoe.route('**/play/**', async route => { await gate; await route.continue() })
+    for (const [at, width, height] of [['a narrow', 720, 540], ['a wide', 1280, 800], ['a low', 720, 340]] as const) {
+      await zoe.setViewportSize({ width, height })
+      gate = new Promise(done => { arrive = done })
+      await chooseMap(ada, 'Double', signal)
+      await read()
+
+      // The map goes and comes back above a part that the whole game shares.
+      await goTo('Moves')
+      await chooseMap(ada, 'Relay', signal)
+      await part('Double').waitFor({ state: 'detached' })
+      assert.equal(await place(), 'Moves', `the map went away in ${at} window`)
+      await chooseMap(ada, 'Double', signal)
+      await part('Double').waitFor()
+      assert.equal(await place(), 'Moves', `the map came back in ${at} window`)
+
+      // The part itself goes, and then the whole game.
+      await goTo('Double')
+      await chooseMap(ada, 'Relay', signal)
+      await part('Double').waitFor({ state: 'detached' })
+      await escapes(`after its map went away in ${at} window`)
+      await read()
+      await part('Moves').click()
+      await chooseMap(ada, 'Double', echo)
+      await part('Sounds').waitFor()
+      assert.equal(await zoe.evaluate(() => [...document.querySelectorAll('.guide-panel .guide, .guide-panel .reading')].some(node => node.scrollTop)), false, `another game starts at the top in ${at} window`)
+      await escapes(`after another game in ${at} window`)
+
+      // The eye stays where it was as well, whatever happens above it.
+      await read()
+      await goTo('Sounds')
+      await part('Sound 12').evaluate(name => name.closest('li')!.scrollIntoView())
+      const before = await below('Sound 12')
+      const stays = async (after: string) => assert.ok(Math.abs(await below('Sound 12') - before) <= 1, `${after} in ${at} window moves the page from ${before} to ${await below('Sound 12')}`)
+      await chooseMap(ada, 'Relay', echo)
+      await part('Double').waitFor({ state: 'detached' })
+      await stays('a shorter guide')
+      await chooseMap(ada, 'Double', echo)
+      await part('Double').waitFor()
+      await stays('a longer guide')
+      assert.equal(await place(), 'Sounds')
+      // A launch draws another page beside the guide.
+      await button(ada, 'Launch').click()
+      await zoe.locator('.matchbar').waitFor()
+      await stays('a launch')
+      assert.equal(await place(), 'Sounds', `a launch in ${at} window`)
+      arrive()
+      await Promise.all([playing(ada), playing(zoe)])
+      await button(ada, 'End match').click()
+      await button(ada, 'End for everyone?').click()
+      await Promise.all([heading(ada, 'Your party').waitFor(), heading(zoe, "Ada's party").waitFor()])
+      await read()
+      // A map that is gone leaves nothing to go on reading, so the guide starts again.
+      await part('Cliffs 6').evaluate(name => name.closest('li')!.scrollIntoView())
+      await chooseMap(ada, 'Relay', echo)
+      await part('Double').waitFor({ state: 'detached' })
+      assert.ok(await below('Listen') < height && await below('Listen') > 0, `the guide starts again in ${at} window`)
+      await escapes(`at the end in ${at} window`)
+    }
   },
 
   async keys({ open }) {

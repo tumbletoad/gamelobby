@@ -32,7 +32,7 @@ export function mapParts(game: Game, chosen: GameMap | undefined, room: Room | n
     if (!rules) return []
     const sections = [...modeId === undefined && map.guide || [], ...choicesAsSections(rules.settings)]
     // The party also reads what its mode is about. The library leaves out a map with nothing of its own to tell.
-    return sections.length || chosen && map.modes ? [{ name: map.name, ...map.modes && { mode: modeName(map, modeId), description: rules.description }, sections }] : []
+    return sections.length || chosen && map.modes ? [{ id: map.id, name: map.name, ...map.modes && { mode: modeName(map, modeId), description: rules.description }, sections }] : []
   })
 }
 
