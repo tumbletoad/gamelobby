@@ -67,7 +67,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: tumbletoad/gamelobby-arena
-          ref: 2b9f49cfe6f26c761eeb049a3f83bdcb1fb729cd
+          ref: 41b09ec3140ca2595a8a30b82959e018463877a2
           path: gamelobby-arena
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
