@@ -2,9 +2,10 @@ import type { Catalog } from '../sdk/catalog'
 import { sharingExpired, sharingStopped } from '../relay/wire'
 import {
   advancesLoading, allowance, controlLimit, inputLimit, inputRate, loadingReport, matchHeader, packet, readPacket,
-  reconnectWindow, revisionChanged, selectionKey, snapshotLimit, spectatorLimit, validDownload, type Command, type Event, type Room
+  reconnectWindow, revisionChanged, selectionKey, snapshotLimit, spectatorLimit, validDownload, type Command, type Event, type Room, type VisitCommand
 } from '../shared/protocol'
 import { noticeReader } from './network/validate'
+import type { ServerListing } from '../shared/directory'
 import { guestRoute, type Admission } from './network/internet'
 
 export interface Handlers {
@@ -12,6 +13,20 @@ export interface Handlers {
   onReconnecting?(): void
   onEvent(event: Event): void
   onClose(reason: string, cause?: 'internet-expired' | 'internet-stopped'): void
+  /** The operator lets this member in with the party. Only on the private connection, and only for their latest answer. */
+  onVisit?(invitation: VisitInvitation): void
+}
+/** Opaque beyond the proposal it belongs to. */
+export interface VisitInvitation { id: string }
+export interface VisitHandlers extends Handlers {
+  /** Where this player shows the operator a password or an account. Nothing once that is over. */
+  onAccess?(url: string | undefined): void
+}
+export type VisitEntry = { invitation: VisitInvitation } | { server: ServerListing; choice: 'play' | 'watch'; name: string }
+
+// Stands in for the transport of the networking lead.
+export function connectVisit(origin: string, catalog: Catalog, handlers: VisitHandlers, entry: VisitEntry) {
+  return connectRoom(catalog, handlers, { url: `${origin}/visit?${'invitation' in entry ? entry.invitation.id : entry.server.id}` })
 }
 
 const utf8 = new TextEncoder()
@@ -84,7 +99,7 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
     if (reason) handlers.onClose(reason, cause)
   }
 
-  function send(command: Command) {
+  function send(command: Command | VisitCommand) {
     if (closed) return
     if (command.type === 'leave') return stop()
     if (command.type === 'watching') {

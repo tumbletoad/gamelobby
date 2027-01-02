@@ -1,3 +1,4 @@
+import type { Proposal } from '../../shared/proposal'
 import { selectedRoom, type Room } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
 import { Confirm } from './confirm'
@@ -11,9 +12,21 @@ function filesOf({ downloads }: Room, id: string): string {
   return typeof report === 'object' ? `downloading ${report.percent}%` : report === 'missing' ? 'not downloaded' : ''
 }
 
+/** While the party settles on a visit, what each of them does counts. */
+function answered({ server, answers }: Proposal, id: string): Standing {
+  const answer = answers[id]
+  if (!answer) return { tone: 'here', text: 'Deciding' }
+  if (answer.choice === 'pass') return { tone: 'out', text: 'Stays here' }
+  if (answer.access === 'refused') return { tone: 'here', text: 'Not let in' }
+  if (answer.access === 'needed' && (server.password || server.accountsOnly)) return { tone: 'here', text: server.password ? 'Needs password' : 'Needs to sign in' }
+  return { tone: answer.access === 'approved' ? 'ready' : 'here', text: answer.choice === 'play' ? 'Plays' : 'Watches' }
+}
+
 /** The one thing worth knowing about a member right now. Nothing is said about somebody who is simply there. */
 export function standing(room: Room, id: string): Standing {
   if (room.disconnected.includes(id)) return { tone: 'away', text: 'Reconnecting' }
+  if (room.visiting?.members.includes(id)) return { tone: 'out', text: 'On a server' }
+  if (room.proposal) return answered(room.proposal, id)
   if (!selectedRoom(room)) return { tone: 'here', text: '' }
   if (room.spectators.includes(id)) return { tone: 'here', text: 'Watching' }
   if (room.publicServer?.waiting.includes(id)) return { tone: 'here', text: 'Next round' }

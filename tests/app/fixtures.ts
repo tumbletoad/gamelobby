@@ -7,6 +7,7 @@ import { loadAdvice } from '../../web/rules'
 import { firstView } from '../../web/library'
 import { library } from './shelf'
 import { serverName, type ServerListing } from '../../shared/directory'
+import type { Proposal } from '../../shared/proposal'
 import { anyServer, type Servers } from '../../web/servers'
 
 // Neutral stand-ins, so the gallery never depends on a game's build.
@@ -96,8 +97,7 @@ const people = (count: number, teams = true): Player[] => names.slice(0, count).
 
 function room(count: number, mapId = 'sluice', patch: Partial<Room> = {}): Room {
   const map = game.maps.find(({ id }) => id === mapId)!
-  const players = people(count, map.teams.length > 0)
-  if (patch.seats) for (const player of players) if (!patch.seats.includes(player.id)) player.team = null
+  const players = people(count, map.teams.length > 0).map(player => patch.seats?.includes(player.id) === false ? { ...player, team: null } : player)
   return {
     code: 'QK7MX2RD', hostId: 'p0', players, gameId: 'arena', mapId, gameSettings: defaults(game.settings), mapSettings: defaults(map.settings),
     spectators: [], readyUp: [], downloads: {}, autoNext: false, queue: [{ id: 'q0', gameId: 'arena', mapId, addedById: 'p0', addedBy: players[0].name }],
@@ -123,7 +123,7 @@ const stats = Object.fromEntries(Object.entries(scores).map(([id, n]) => [id, { 
 const alone: State = {
   catalog, page: 'games', view: firstView, tuning: null, before: {}, link: 'offline', room: null, due: null, counted: '', selfId: '', invited: '', waiting: false, pasted: '', inviteUrl: '', hosting: false, problem: '', offer: '', progress: 0, preparation: null, started: false, prepared: false, raw: {}, ahead: null, saving: null, interrupted: null, paused: '', held: false,
   profile: { name: 'Morgan', theme: 'light', fullscreen: true, ahead: 256, favorites: [], games: {} }, rounds: [], recording: true, cleared: false, unsaved: false, cores: [], kept: {}, keptBytes: 0, fleeting: false, ready: '', files: 0, desktop: null, sharing: null, network: '', guide: null, servers: null,
-  internet: null, created: false, guest: null, elsewhere: ''
+  internet: null, created: false, guest: null, elsewhere: '', going: null, stranded: '', home: null
 }
 const inParty = (value: EmptyRoom, patch: Partial<State> = {}): State => ({
   ...alone, page: 'party', link: 'online', room: value, selfId: 'p0', inviteUrl: `http://192.168.1.20:4200/#join=${value.code}`, ...patch
@@ -262,7 +262,9 @@ const visiting = (selfId: string, server: Partial<NonNullable<Room['publicServer
   publicServer: { id: listed[0]!.id, places: 8, waiting: [], watchOnly: [], rotating: false, ...server }, ...patch
 }), { catalog: moded, selfId, inviteUrl: '', servers: publicly().servers, ...more })
 const between = { match: matchOf(room(6, 'heliostat')), scores, teamScores: {}, winner: 'p1', stats }
-const publicly = (patch: Partial<Servers> = {}): State => ({ ...alone, catalog: moded, page: 'servers', servers: { gameId: 'arena', list: listed, looking: false, problem: '', filters: anyServer, ...patch } })
+const publicly = (patch: Partial<Servers> = {}, more: Partial<State> = {}): State => ({ ...alone, catalog: moded, page: 'servers', servers: { gameId: 'arena', list: listed, looking: false, problem: '', filters: anyServer, ...patch }, ...more })
+const answers: Proposal['answers'] = { p0: { choice: 'play', access: 'approved' }, p1: { choice: 'pass' }, p2: { choice: 'play', access: 'needed' }, p3: { choice: 'watch', access: 'refused' } }
+const proposed = (selfId: string, n: number, answers: Proposal['answers'], more: Partial<State> = {}): State => inParty({ ...room(5, 'heliostat'), proposal: { id: 'plan', server: listed[n]!, expiresAt: 0, answers } }, { selfId, catalog: { ...moded, games: moded.games.map(game => ({ ...game, spectators: true as const })) }, ...more })
 const pick = ({ room, link, selfId, servers }: State) => ({ room, link, selfId, ...servers && { servers } })
 
 export const states: Record<string, State> = {
@@ -335,6 +337,26 @@ export const states: Record<string, State> = {
   // The other pages, for somebody who visits a server alone.
   'servers-visiting': { ...publicly(), ...pick(visiting('p4', { rotating: true })) },
   'library-visiting': { ...browsing({ tab: 'explore', open: 'arena' }), ...pick(visiting('p0', { rotating: true }, { advanceAt: Date.now() + 8000 })), due: 8000 },
+  'visit-asked': proposed('p4', 3, { p0: { choice: 'play', access: 'approved' } }),
+  'visit-password': proposed('p0', listed.findIndex(({ password }) => password), answers),
+  'visit-full': proposed('p0', 0, { p0: { choice: 'play', access: 'approved' }, p1: { choice: 'play', access: 'approved' } }),
+  'visit-ready': proposed('p0', 3, { p0: answers.p0!, p1: answers.p1!, p2: answers.p0!, p3: answers.p0!, p4: { choice: 'watch', access: 'approved' } }),
+  // The server did not let this player in.
+  'visit-failed': proposed('p2', 3, answers, { stranded: 'plan', problem: 'This server is full.' }),
+  'visit-failed-leader': proposed('p0', 3, { ...answers, p0: { choice: 'play', access: 'needed' } }, { stranded: 'plan', problem: 'The connection to the server was lost.' }),
+  'visit-failed-elsewhere': { ...browsing({ tab: 'explore' }), ...pick(proposed('p2', 3, answers)), stranded: 'plan' },
+  'visit-pass': proposed('p1', 3, { p0: answers.p0!, p1: answers.p1!, p2: answers.p0!, p3: answers.p0!, p4: answers.p0! }),
+  'visit-away': inParty({ ...room(5, 'heliostat'), visiting: { id: '', server: listed[3]!, members: ['p0', 'p1', 'p2', 'p3'] } }, { selfId: 'p4', catalog: moded }),
+  'visit-away-leader': inParty({ ...room(5, 'heliostat'), visiting: { id: '', server: listed[0]!, members: ['p1'] } }, { ...hosting, catalog: moded }),
+  'visit-sign-in': proposed('p2', listed.findIndex(({ password }) => password), answers, { going: { server: listed.find(({ password }) => password)!, access: 'http://127.0.0.1:1/' } }),
+  'visit-playing': visiting('p4', { rotating: true }, { result: between, advanceAt: Date.now() + 8000 }, { due: 8000, home: { room: { ...room(5, 'heliostat'), visiting: { id: '', server: listed[0]!, members: ['p0', 'p1', 'p3'] } }, selfId: 'p0', link: 'online' } }),
+  'visit-playing-many': visiting('p4', { rotating: true }, { result: between, advanceAt: Date.now() + 8000 }, { due: 8000, home: { room: { ...crowd, visiting: { id: '', server: listed[0]!, members: ['p0', 'p1', 'p3'] } }, selfId: 'p0', link: 'online' } }),
+  // On another page, while the operator asks this player something.
+  'visit-sign-in-elsewhere': { ...browsing({ tab: 'explore' }), ...pick(proposed('p2', 3, answers)), going: { server: listed[3]!, access: 'http://127.0.0.1:1/' } },
+  'servers-joining': publicly({}, { going: { server: listed[1]!, access: '' } }),
+  'servers-password': publicly({}, { going: { server: listed.find(({ password }) => password)!, access: 'http://127.0.0.1:1/' } }),
+  'servers-nameless': publicly({}, { profile: { ...alone.profile, name: '' } }),
+  'visit-elsewhere': { ...browsing({ tab: 'explore' }), ...pick(proposed('p4', 3, {})) },
   'library-servers': { ...browsing({ tab: 'explore', open: 'arena' }), servers: publicly().servers },
   'library-guest': { ...browsing({ tab: 'explore', open: 'arena' }), ...pick(inParty(room(4))), selfId: 'p1' },
   'library-desktop': { ...browsing({ tab: 'explore', open: 'arena' }), desktop },
@@ -396,7 +418,7 @@ export const states: Record<string, State> = {
   'library-countdown': { ...browsing({ tab: 'explore' }), ...pick(inParty({ ...queued, autoNext: true, advanceAt: 1 })), due: Infinity },
   'library-countdown-stopped': { ...browsing({ tab: 'explore' }), ...pick(inParty({ ...queued, autoNext: true, note: 'The countdown stopped because the party changed. The host can start when everyone is ready.', result: { match: matchOf(room(5, 'heliostat')), scores, teamScores: {}, winner: 'p1' } })), counted: matchOf(room(5)).id },
   'party-empty-result': inParty({ ...gathering(4), result: { match: matchOf(room(4, 'heliostat')), scores, teamScores: {}, winner: 'p1' } }, hosting),
-  'party-countdown-out': inParty({ ...queued, seats: queued.seats.filter(id => id !== 'p1'), sittingOut: ['p1'], players: queued.players.map(player => player.id === 'p1' ? { ...player, team: null } : player), autoNext: true, advanceAt: 1, result: { match: matchOf(room(5, 'heliostat')), scores, teamScores: {}, winner: 'p1' } }, { selfId: 'p1', due: Infinity, problem: 'The selection changed. Check the lobby and try again.' }),
+  'party-countdown-out': inParty({ ...queued, seats: queued.seats.filter(id => id !== 'p1'), sittingOut: ['p1'], players: queued.players.map(player => player.id === 'p1' ? { ...player, team: null } : player), autoNext: true, advanceAt: 1, result: { match: { ...matchOf(room(5, 'heliostat')), players: people(5, false).filter(({ id }) => id !== 'p1') }, scores: { p0: 14, p2: 7, p3: 11, p4: 0 }, teamScores: {}, winner: 'p0' } }, { selfId: 'p1', due: Infinity, problem: 'The selection changed. Check the lobby and try again.' }),
   'library-queue-full': { ...browsing({ tab: 'explore', open: 'arena' }), ...pick(inParty({ ...queued, queue: Array.from({ length: 32 }, (_, index) => ({ ...queued.queue[index % 4]!, id: `q${index}` })) })), selfId: 'p1' },
   'library-queue': { ...browsing({ tab: 'explore', open: 'arena' }), ...pick(inParty(queued)), selfId: 'p1' },
   'party-alone': inParty(room(1), { desktop, hosting: true, inviteUrl: '', sharing: { on: false, addresses: [], port: null, error: null } }),

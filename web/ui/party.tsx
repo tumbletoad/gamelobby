@@ -21,6 +21,7 @@ import { Name } from './preferences'
 import { Countdown, startText, UpNext } from './queue'
 import { Results, sameSetup, verdict } from './results'
 import { ServerRoom } from './server'
+import { Away, Visit } from './visit'
 
 export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room: Room }) {
   // Counts the times the list of maps opened, and is 0 while it is closed. A browser tells late that a list closed, and by then the next one can be open.
@@ -69,6 +70,8 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
       {room.note && <Notice text={room.note} mistake={false} />}
       <div class="columns">
         <div class={mainOf(room)}>
+          {room.proposal && <Visit lobby={lobby} state={state} room={room} proposal={room.proposal} />}
+          {room.visiting && <Away lobby={lobby} state={state} room={room} visiting={room.visiting} />}
           <Stage lobby={lobby} state={state} room={room} game={game} map={map}>
             {isHost && <Button icon="swap" disabled={!open || coming} onClick={() => setPicking(turn => turn + 1)}>{catalog.games.length > 1 ? 'Change game or map' : 'Change map'}</Button>}
             {isHost && askable(catalog).length > 0 && <Button kind="quiet" disabled={!open} onClick={() => { setTab('match'); setTimeout(showMode) }}>Change mode</Button>}
@@ -240,6 +243,8 @@ function Gathering({ lobby, state, room }: { lobby: Lobby; state: State; room: R
       {room.note && <Notice text={room.note} mistake={false} />}
       <div class="columns">
         <div class="main">
+          {room.proposal && <Visit lobby={lobby} state={state} room={room} proposal={room.proposal} />}
+          {room.visiting && <Away lobby={lobby} state={state} room={room} visiting={room.visiting} />}
           <section class="ideas" aria-labelledby="ideas-title">
             <header>
               <h2 id="ideas-title">What will you play?</h2>

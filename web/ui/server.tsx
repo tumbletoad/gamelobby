@@ -10,6 +10,7 @@ import { Board, lost, mainOf, Setup, Stage, type Tab, type View } from './party'
 import { onlyWatches, PlaceAction } from './places'
 import { Countdown, startText } from './queue'
 import { sameSetup } from './results'
+import { Companions } from './visit'
 
 type Server = NonNullable<SelectedRoom['publicServer']>
 
@@ -47,6 +48,7 @@ export function ServerRoom({ lobby, state, room, server }: { lobby: Lobby; state
           <Rotation state={state} room={room} />
         </div>
         <div class="side">
+          {state.home && <Companions lobby={lobby} home={state.home} />}
           <Members lobby={lobby} state={state} room={room} />
           <Setup lobby={lobby} state={state} room={room} map={map} isHost={own} online={online && resting} tab={tab} setTab={setTab} />
         </div>
@@ -60,7 +62,7 @@ export function ServerRoom({ lobby, state, room, server }: { lobby: Lobby; state
           <p class="missing" role="status">{fallback(catalog, map, room.modePreference)}</p>
         </div>
         <div class="row">
-          <LeaveServer lobby={lobby} own={own} />
+          <LeaveServer lobby={lobby} own={own} home={!!state.home} />
           {own && !resting && <Confirm icon="stop" ask="End for everyone?" disabled={!online} onConfirm={() => lobby.send({ type: 'return' })}>End match</Confirm>}
           {own && resting && server.rotating && <Button id="stop" disabled={!online} onClick={() => lobby.send({ type: 'return' })}>Stop</Button>}
           <PlaceAction lobby={lobby} room={room} map={map} selfId={selfId} online={online} />
@@ -74,9 +76,9 @@ export function ServerRoom({ lobby, state, room, server }: { lobby: Lobby; state
   )
 }
 
-/** A server ends with its owner. */
-export const LeaveServer = ({ lobby, own }: { lobby: Lobby; own: boolean }) =>
-  <Confirm kind="quiet" icon="leave" ask={own ? 'Close it for everyone?' : 'Leave the server?'} onConfirm={lobby.leave}>{own ? 'Close server' : 'Leave'}</Confirm>
+/** A server ends with its owner. A party waits for whoever came with one. */
+export const LeaveServer = ({ lobby, own, home }: { lobby: Lobby; own: boolean; home: boolean }) =>
+  <Confirm kind="quiet" icon="leave" ask={own ? 'Close it for everyone?' : 'Leave the server?'} onConfirm={lobby.leave}>{own ? 'Close server' : home ? 'Back to party' : 'Leave'}</Confirm>
 
 /** Every round the server plays, over and over. */
 function Rotation({ state: { catalog, ahead }, room }: { state: State; room: SelectedRoom }) {

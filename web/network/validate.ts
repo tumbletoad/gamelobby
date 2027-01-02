@@ -1,3 +1,5 @@
+import { validListing } from '../../shared/directory'
+import { validProposal } from '../../shared/proposal'
 import {
   hasMode, preferredMode, statColumns, validSettings, type Setting, type Catalog, type Game, type MapDefinition
 } from '../../sdk/catalog'
@@ -20,7 +22,7 @@ const liveFields = new Set(['type', 'base', 'ping', 'scores', 'teamScores'])
 const queueFields = new Set(['id', 'gameId', 'mapId', 'modeId', 'addedBy', 'addedById'])
 const roomFields = new Set([...selectedFields, ...scoreFields, 'code', 'phase', 'ready', 'loading', 'disconnected', 'ping',
   'startedAt', 'result', 'note', 'modePreference', 'teamPolicy', 'seats', 'spectators', 'sittingOut', 'queue', 'autoNext', 'advanceAt', 'readyUp', 'downloads',
-  'publicServer'])
+  'publicServer', 'proposal', 'visiting'])
 
 function only(value: Record<string, unknown>, fields: Set<string>) {
   return Object.keys(value).every(key => fields.has(key))
@@ -110,6 +112,15 @@ function validRoom(catalog: Catalog, value: unknown, selfId: string): value is R
       !record(ping) || Object.keys(ping).length !== ids.size || !Object.entries(ping).every(([id, n]) =>
         ids.has(id) && (n === null || (typeof n === 'number' && Number.isSafeInteger(n) && n >= 0)))) return false
   const server = value.publicServer
+  const { proposal, visiting } = value
+  if (proposal !== undefined || visiting !== undefined) {
+    if (server !== undefined || phase !== 'lobby' || value.advanceAt !== undefined) return false
+    if (proposal !== undefined) {
+      if (visiting !== undefined || !validProposal(catalog, proposal, [...ids])) return false
+    } else if (!record(visiting) || Object.keys(visiting).length !== 3 ||
+        typeof visiting.id !== 'string' || !uuid.test(visiting.id) || !validListing(catalog, visiting.server) ||
+        !subset(visiting.members) || !visiting.members.length) return false
+  }
   if (server !== undefined) {
     if (!selected || !value.autoNext || !record(server) ||
         Object.keys(server).length !== (server.interrupted === undefined ? 5 : 6) ||

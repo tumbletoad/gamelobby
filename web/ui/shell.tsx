@@ -5,6 +5,7 @@ import { Button, Notice } from './controls'
 import { Icon, type IconName } from './icons'
 import { Crew } from './members'
 import { Coming } from './queue'
+import { Going, VisitAsked } from './visit'
 
 /** Seats around one table, the last one yours. The same drawing as desktop/icon/icon.svg. */
 export function Mark() {
@@ -36,7 +37,7 @@ export function Shell({ lobby, state, children }: { lobby: Lobby; state: State; 
       <nav class="rail" aria-label="Main">
         {pages.map(item => (!state.guest || room || item.page !== 'games') && (state.servers && state.catalog.games.length || item.page !== 'servers') && (
           <Fragment key={item.page}>
-          {item.page === 'settings' && room && <Crew lobby={lobby} room={room} />}
+          {item.page === 'settings' && room && <Crew lobby={lobby} room={state.home?.room ?? room} />}
           <button type="button" class={item.page} aria-current={page === item.page ? 'page' : undefined}
             onClick={() => item.page === 'servers' ? lobby.showServers() : lobby.show(item.page)}>
             <Icon name={item.icon} /><span>{visiting && item.page === 'party' ? 'This server' : item.label}</span>
@@ -48,6 +49,8 @@ export function Shell({ lobby, state, children }: { lobby: Lobby; state: State; 
       <main class="content">
         {unsaved && <Unsaved lobby={lobby} />}
         {page !== 'party' && state.link === 'online' && room && (room.advanceAt !== undefined || counted && room.note) && <Coming lobby={lobby} state={state} room={room} />}
+        {page !== 'party' && room?.proposal && (!room.proposal.answers[state.selfId] || state.stranded === room.proposal.id) && <VisitAsked lobby={lobby} room={room} stranded={!!room.proposal.answers[state.selfId]} />}
+        {state.going && (state.going.access || !room?.proposal) && <Going lobby={lobby} going={state.going} />}
         {children}
       </main>
       <Status state={state} />

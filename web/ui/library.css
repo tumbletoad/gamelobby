@@ -1162,6 +1162,15 @@
   background: var(--card);
 }
 
+/* One column for the button, also beside a server without it. */
+.asks .server {
+  grid-template-columns: 84px minmax(0, 1fr) minmax(0, 190px) 190px 130px 88px;
+}
+
+.asks .button {
+  justify-self: end;
+}
+
 .server + .server {
   margin-top: 6px;
 }
@@ -1180,6 +1189,11 @@
   gap: 0 12px;
   color: var(--dim);
   font-size: 12px;
+}
+
+/* Which server it is counts as much as its mode, so nothing of this stays out of view. */
+.server .title p {
+  height: auto;
 }
 
 .server .needs span {
@@ -1216,8 +1230,46 @@
   opacity: 0.6;
 }
 
+.bring {
+  padding: 0 16px 14px;
+}
+
+/* A visit that the party settles on. */
+.visit {
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--card);
+  container: list / inline-size;
+}
+
+.visit > header {
+  padding: 12px 16px 4px;
+}
+
+.visit .server {
+  margin: 0 10px;
+  border: 0;
+}
+
+.visit .row {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 16px 14px;
+}
+
+.visit .row p {
+  flex: 1 1 160px;
+  color: var(--dim);
+}
+
+.visit .lead {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
 @container list (max-width: 760px) {
-  .server {
+  :is(.server, .asks .server) {
     grid-template-columns: 84px minmax(0, 1fr) 150px;
     row-gap: 4px;
   }
@@ -1235,6 +1287,10 @@
     grid-column: 3;
     grid-row: 2;
   }
+
+  .server > .button {
+    grid-column: 1 / -1;
+  }
 }
 
 @container library (max-width: 520px) {
@@ -1250,7 +1306,7 @@
 }
 
 @container list (max-width: 420px) {
-  .server {
+  :is(.server, .asks .server) {
     grid-template-columns: minmax(0, 1fr) 130px;
     padding: 10px 12px;
   }

@@ -1,9 +1,13 @@
-import type { ServerListing } from '../../shared/directory'
+import { useState } from 'preact/hooks'
+import type { Catalog } from '../../sdk/index'
+import { serverName, type ServerListing } from '../../shared/directory'
+import { validName } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
 import { findGame, findMap, modeName, partySize } from '../rules'
 import { anyServer, choose, fitsParty, freePlaces, gameModes, type ServerFilters } from '../servers'
 import { Button, Notice } from './controls'
 import { Icon } from './icons'
+import { useName } from './start'
 
 const own = 'You can still play with friends.'
 const troubles = {
@@ -19,6 +23,8 @@ export function ServerList({ lobby, state }: { lobby: Lobby; state: State }) {
   const { catalog, room } = state, { gameId, list, looking, problem, filters } = state.servers!
   const party = partySize(room) || 1, game = findGame(catalog, gameId)
   const ask = (patch: Partial<ServerFilters>) => lobby.filterServers({ ...filters, ...patch })
+  const asks = party > 1 && room?.hostId === state.selfId, alone = party === 1 && !room?.publicServer
+  const { entry, named } = useName(lobby, state), [nameless] = useState(!validName(state.profile.name.trim()))
   const shown = choose(list ?? [], filters, party), modes = game ? gameModes(game) : []
   return (
     <div class="scroll"><div class="page library servers">
@@ -39,8 +45,10 @@ export function ServerList({ lobby, state }: { lobby: Lobby; state: State }) {
         <Wish label="No password" on={filters.open} onChange={open => ask({ open })} />
         <Wish label="No account needed" on={filters.anyone} onChange={anyone => ask({ anyone })} />
       </div>
+      {state.problem && <Notice text={state.problem} onClose={lobby.dismiss} />}
+      {alone && nameless && entry}
       {problem && <Notice text={list?.length ? 'Showing the previous list. Places may have changed. ' + troubles[problem] : troubles[problem]} />}
-      {shown.length ? <div class="list"><ul>{shown.map(server => <Row key={server.id} server={server} state={state} party={party} />)}</ul></div>
+      {shown.length ? <div class={asks || alone ? 'list asks' : 'list'}><ul>{shown.map(server => <Row key={server.id} lobby={lobby} server={server} state={state} party={party} asks={asks} join={alone ? choice => named(() => lobby.visit(server, choice)) : undefined} />)}</ul></div>
         : list && !looking && (!problem || list.length > 0) && (
           <div class="empty">
             <Icon name="servers" />
@@ -56,27 +64,43 @@ export function ServerList({ lobby, state }: { lobby: Lobby; state: State }) {
 const Wish = ({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) =>
   <label class="check"><input type="checkbox" checked={on} onChange={event => onChange(event.currentTarget.checked)} /><span>{label}</span></label>
 
-function Row({ server, state: { catalog }, party }: { server: ServerListing; state: State; party: number }) {
+function Row({ lobby, server, state, party, asks, join }: { lobby: Lobby; server: ServerListing; state: State; party: number; asks: boolean; join?: (choice: 'play' | 'watch') => void }) {
+  const { catalog, room, link, going } = state, free = freePlaces(server) > 0, watchable = server.space > 0 && !!findGame(catalog, server.gameId)?.spectators
+  if (!findMap(catalog, server)) return null
+  // Some can watch or stay behind, so a server too small for everyone is still worth asking about.
+  const some = free || watchable
+  return (
+    <li class={fitsParty(server, party) ? 'server' : 'server full'}>
+      <ServerFacts server={server} catalog={catalog} party={party} />
+      {asks && some && <Button label={`Ask party to visit ${serverName(server.id)}`} disabled={link !== 'online' || !!room?.proposal || !!room?.visiting} onClick={() => lobby.propose(server)}>Ask party</Button>}
+      {join && some && <Button label={`${free ? 'Join' : 'Watch'} ${serverName(server.id)}`} disabled={!!going || !!room?.proposal} onClick={() => join(free ? 'play' : 'watch')}>{free ? 'Join' : 'Watch'}</Button>}
+    </li>
+  )
+}
+
+/** Everything a server says about itself, and whether the party fits when that is still a question. Nobody counts its players for a party that is already there.
+ *  The list is about one game. Anywhere else `named` says which one. */
+export function ServerFacts({ server, catalog, party = 1, past, named }: { server: ServerListing; catalog: Catalog; party?: number; past?: boolean; named?: boolean }) {
   const map = findMap(catalog, server)
   if (!map) return null
   const { players, places, spectators, password, accountsOnly } = server
-  const free = freePlaces(server), fits = fitsParty(server, party)
+  const free = freePlaces(server)
   return (
-    <li class={fits ? 'server' : 'server full'}>
+    <>
       <img src={map.image} alt="" loading="lazy" />
       <div class="title">
         <h3>{map.name}</h3>
-        <p><span>{modeName(map, server.modeId) ?? map.format}</span><span>{server.name}</span></p>
+        <p>{named && <span>{findGame(catalog, server.gameId)?.name}</span>}<span>{modeName(map, server.modeId) ?? map.format}</span><span>{server.name}</span></p>
       </div>
       <div class="needs">
         {password && <span><Icon name="lock" />Password</span>}
         {accountsOnly && <span><Icon name="account" />Account</span>}
       </div>
-      <div class="places">
+      {!past && <div class="places">
         <p><b>{players} of {places}</b> players{spectators > 0 && `, ${spectators} watching`}</p>
         <progress value={players} max={places} aria-hidden="true" />
-      </div>
-      <p class="free">{!free ? 'Full' : fits ? `${free} free` : `${free} free, you are ${party}`}</p>
-    </li>
+      </div>}
+      {!past && <p class="free">{!free ? 'Full' : fitsParty(server, party) ? `${free} free` : `${free} free, you are ${party}`}</p>}
+    </>
   )
 }
