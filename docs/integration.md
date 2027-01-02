@@ -319,7 +319,7 @@ If the party launches during a matching manual download, the lobby reuses comple
 
 ### Preload the next map during play
 
-After the player opts in, the lobby can call `preload({ gameId, mapId }, kibPerSecond, signal, onProgress?)` from [the package loader](../web/packages.ts) for the next queue entry. Use a whole number from 32 to 2048 KiB/s. Call the controller’s `abort()` if play slows down or the queue changes. The promise resolves when the cache holds the verified core and map. Progress counts decoded file bytes. Preloading never runs game code.
+Unless the player turns it off in **Settings → Downloads**, the lobby calls `preload({ gameId, mapId }, kibPerSecond, signal, onProgress?)` from [the package loader](../web/packages.ts) for the next queue entry. Use a whole number from 32 to 2048 KiB/s. Call the controller’s `abort()` if play slows down or the queue changes. The promise resolves when the cache holds the verified core and map. Progress counts decoded file bytes. Preloading never runs game code.
 
 Each page allows one preload. A replacement, a manual save, a launch, clearing downloads or removing that selection cancels it. A preload requested during a manual save or launch rejects with `AbortError`. Completed files remain reusable.
 

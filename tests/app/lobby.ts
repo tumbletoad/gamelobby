@@ -9,7 +9,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { constants } from 'node:os'
 import { join } from 'node:path'
 import { setImmediate as turn } from 'node:timers/promises'
-import type { Browser, BrowserContext, BrowserContextOptions, Locator, Page, WebSocketRoute } from 'playwright-core'
+import type { Browser, BrowserContext, BrowserContextOptions, Locator, Page, Route, WebSocketRoute } from 'playwright-core'
 import { WebSocket } from 'ws'
 import { partyLimit } from '../../shared/protocol.ts'
 import { stage } from '../../scripts/stage'
@@ -1212,6 +1212,66 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(host, 'Leave the party?').click()
     await guest.locator('#launch').waitFor()
     assert.equal(await guest.evaluate(() => document.activeElement?.id), 'launch-status')
+  },
+
+  /** The next game comes along behind a round, slowly, and at full speed once nobody plays. */
+  async behind({ create }) {
+    const host = await create('Morgan'), guest = await invite(host, 'River')
+    const paced: string[] = [], plain: string[] = []
+    let finished = 0, heard = 0
+    guest.on('requestfinished', request => { if (request.headers()['gamelobby-preload'] && request.url().includes('/files/')) { finished++; heard = performance.now() } })
+    async function until(there: () => boolean, what: string) {
+      for (const end = performance.now() + 8000; !there(); await guest.waitForTimeout(50)) assert.ok(performance.now() < end, what)
+    }
+    let letGo!: () => void
+    let gate = new Promise<void>(done => { letGo = done })
+    const files = async (route: Route) => {
+      const rate = route.request().headers()['gamelobby-preload']
+      ;(rate ? paced : plain).push(rate ?? route.request().url())
+      if (rate) await gate
+      await route.continue().catch(() => {})
+    }
+    await guest.route('**/files/**', files)
+    // The host wants nothing behind a round.
+    await button(host, 'Settings').click()
+    await host.getByLabel('Download the next game during a round').selectOption('Off')
+    const quiet: string[] = []
+    host.on('request', request => { if (request.headers()['gamelobby-preload']) quiet.push(request.url()) })
+    await openGame(host, 'Signal')
+    await button(host, 'Add Double to the queue').click()
+    await host.locator('.rail .party').click()
+    await button(host, 'Launch').click()
+    await Promise.all([host, guest].map(playing))
+    await until(() => paced.length > 0, 'the next map downloads while the round runs')
+    assert.deepEqual([...new Set(paced)], ['256'])
+    const before = plain.length
+    for (let taps = 0; taps < 3; taps++) await game(guest).getByText('Tap').click()
+    await guest.locator('.stage h2', { hasText: 'Double' }).waitFor()
+    // The paced request never got an answer, so what comes now comes at full speed.
+    await until(() => plain.length > before, 'the lobby brings it')
+    await host.locator('.members li', { hasText: 'River' }).locator('.state', { hasText: / ms$/ }).waitFor()
+    await host.locator('.members li', { hasText: 'Morgan' }).locator('.state', { hasText: 'Not downloaded' }).waitFor()
+    assert.deepEqual(quiet, [])
+
+    // Without a hurry it is here before the round ends, and the next launch asks for nothing.
+    letGo()
+    gate = Promise.resolve()
+    finished = 0
+    await button(guest, 'Settings').click()
+    await button(guest, 'Clear game files').click()
+    await button(guest, 'Clear all?').click()
+    await openGame(guest, 'Signal')
+    await button(guest, 'Add Relay to the queue').click()
+    await button(host, 'Launch').click()
+    await Promise.all([host, guest].map(playing))
+    const last = plain.length
+    await until(() => finished > 0 && performance.now() - heard > 1000, 'the next one came whole')
+    for (let taps = 0; taps < 2; taps++) await game(guest).getByText('Tap').click()
+    await guest.locator('.stage h2', { hasText: 'Relay' }).waitFor()
+    await host.locator('.members li', { hasText: 'River' }).locator('.state', { hasText: / ms$/ }).waitFor()
+    await button(host, 'Launch').click()
+    await Promise.all([host, guest].map(playing))
+    assert.equal(plain.length, last, 'the launch has every file already')
   },
 
   /** The first guest lookup must not decide readiness for the next game on a map with the same ID. */

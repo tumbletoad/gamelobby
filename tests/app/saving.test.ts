@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Catalog } from '../../sdk/index'
 import { digest } from '../../scripts/site'
-import { fileURL } from '../../shared/package'
+import { fileURL, preloadHeader } from '../../shared/package'
 import { selectionKey, type Command, type DownloadStatus, type Room } from '../../shared/protocol'
 import { clearPackageCache, saveCore } from '../../web/packages'
 import { catalog } from './fixtures'
@@ -41,12 +41,15 @@ function open(t: { after(run: () => void): void; mock: typeof test.mock }, ...si
     return resource
   }
   const core = [file(1, 1)], packs = new Map(maps.map(({ id, bytes }, index) => [`/play/big/${id}/package.json`, { core, map: [file(bytes, index + 2)] }]))
-  const net: { down: boolean; asked: string[]; hold?: (bytes: number) => Promise<void> } = { down: false, asked: [] }
+  const net: { down: boolean; asked: string[]; hold?: (bytes: number) => Promise<void>; seen?: (path: string) => void } = { down: false, asked: [] }
   t.mock.method(globalThis, 'fetch', async (path: string, init?: RequestInit) => {
     if (net.down) throw new TypeError('Down')
+    net.seen?.(path)
     if (bodies.has(path) || packs.has(path)) net.asked.push(path)
     if (bodies.has(path) && net.hold) await Promise.race([net.hold(bodies.get(path)!.length), new Promise((_, stop) => init?.signal?.addEventListener('abort', () => stop(init.signal!.reason)))])
-    return path === '/cores.json' ? Response.json({ big: core }) : packs.has(path) ? Response.json(packs.get(path)) : new Response(bodies.get(path))
+    // A host confirms the pace that was asked for.
+    const pace = new Headers(init?.headers).get(preloadHeader), headers = pace ? { [preloadHeader]: pace } : undefined
+    return path === '/cores.json' ? Response.json({ big: core }) : packs.has(path) ? Response.json(packs.get(path), { headers }) : new Response(bodies.get(path), { headers })
   })
   const big: Catalog = { ...catalog, games: [{ ...game!, id: 'big', maps }] }
   return { lobby: new Lobby(big, () => {}), net }
@@ -202,4 +205,122 @@ test('Ready for another round or mode says nothing and brings nothing', t => {
   assert.deepEqual(sent.find(({ type }) => type === 'ready-up'), { type: 'ready-up', ready: true, expected: stale })
   assert.equal(lobby.state.saving?.mapId, 'map-0')
   lobby.cancelSaving()
+})
+
+test('the next round of the queue downloads behind the one that runs, and lets go in time', async t => {
+  const { lobby, net } = open(t, 10, 20, 30), sent: string[] = []
+  const queue = (...maps: number[]) => maps.map(map => ({ id: `q${map}`, gameId: 'big', mapId: `map-${map}`, addedById: 'p0', addedBy: 'Ada' }))
+  const room = (phase: string, match: string | null, maps: number[], ping: number | null, seats = ['p0']) =>
+    ({ phase, match: match && { id: match }, gameId: 'big', mapId: `map-${maps[0]}`, queue: queue(...maps), ping: { p0: ping }, seats, readyUp: [], downloads: {} }) as unknown as Room
+  const internals = lobby as unknown as { confirmed: Room; prepare(room: Room | null): void; keepSaving(room: Room): void; windows: { onmessage(event: { data: string }): void } }
+  const settle = () => new Promise(done => setTimeout(done, 30))
+  const tell = async (now: Room) => {
+    Object.assign(lobby.state, { room: now, link: 'online', selfId: 'p0' })
+    internals.confirmed = now
+    internals.keepSaving(now)
+    internals.prepare(now)
+    await settle()
+  }
+  const play = (match: string, maps = [0, 1], ping: number | null = 15) => tell(room('playing', match, maps, ping))
+  const ahead = () => lobby.state.ahead?.mapId, saving = () => lobby.state.saving?.mapId
+  const back = async (...maps: number[]) => { await tell(room('lobby', null, maps, 15)); return [ahead(), saving()] }
+  /** Leaves the party with an empty device, on a line that does not move. */
+  const over = async () => {
+    lobby.cancelSaving()
+    internals.prepare(null)
+    await settle()
+    await clearPackageCache()
+    Object.assign(lobby.state, { kept: {}, saving: null })
+    net.down = false
+    net.hold = () => new Promise(() => {})
+  }
+  net.hold = () => new Promise(() => {})
+  net.seen = path => sent.push(path)
+
+  await play('one', [0, 1], null)
+  assert.deepEqual([ahead(), sent.length], [undefined, 0], 'without a ping nobody would know what it does to the round')
+  await play('one')
+  assert.equal(ahead(), 'map-1')
+  await play('one', [0, 1], 75)
+  assert.equal(ahead(), undefined, 'the ping rose')
+  const before = sent.length
+  await play('one', [0, 2])
+  lobby.remember({ ahead: 128 })
+  await settle()
+  assert.deepEqual([ahead(), sent.length], [undefined, before], 'neither another choice nor another speed starts it again in this round')
+  assert.deepEqual(await back(2), [undefined, 'map-2'], 'the lobby brings it at full speed')
+  await tell(room('loading', 'next', [2, 1], 15, []))
+  assert.equal(saving(), undefined, 'a round without this player needs the line')
+  await over()
+  await play('missed')
+  await back(1)
+  await tell(room('playing', 'next', [1], 15, []))
+  assert.equal(saving(), undefined, 'also for somebody who was away when it began')
+  await over()
+
+  await play('press')
+  await back(1)
+  lobby.cancelSaving()
+  await settle()
+  void lobby.saveGame('big', 'map-1')
+  await tell(room('loading', 'next', [1, 2], 15, []))
+  assert.equal(saving(), 'map-1', 'what the player pressed for goes on')
+  await over()
+
+  await play('two')
+  lobby.remember({ ahead: 0 })
+  assert.equal(ahead(), undefined, 'switched off')
+  assert.deepEqual(await back(1), [undefined, undefined], 'off also holds in the lobby')
+  lobby.remember({ ahead: 256 })
+  await over()
+
+  for (const arrived of [false, true]) {
+    if (arrived) net.hold = undefined
+    await play('three')
+    for (let tries = 0; arrived && !lobby.state.kept.big && tries < 100; tries++) await settle()
+    if (arrived) assert.deepEqual(lobby.state.kept.big?.maps, ['map-1'])
+    else assert.equal(ahead(), 'map-1')
+    if (arrived) await lobby.removeFiles('big', 'map-1')
+    else internals.windows.onmessage({ data: '*' })
+    await settle()
+    net.hold = () => new Promise(() => {})
+    lobby.remember({ ahead: arrived ? 256 : 128 })
+    await play('three')
+    assert.equal(ahead(), undefined, 'what somebody removed stays away')
+    assert.deepEqual(await back(1), [undefined, undefined], 'also in the lobby')
+    await over()
+  }
+
+  await play('four')
+  internals.windows.onmessage({ data: 'big/map-1' })
+  await play('four', [0, 2])
+  assert.equal(ahead(), 'map-2', 'another choice has nothing to do with it')
+  assert.deepEqual(await back(2), [undefined, 'map-2'])
+  await over()
+
+  const library = lobby.saveGame('big', 'map-2', false)
+  await play('five')
+  assert.equal(ahead(), undefined, 'a download from the library goes first')
+  lobby.cancelSaving()
+  await library
+  await settle()
+  assert.equal(ahead(), 'map-1', 'and then this one gets its turn, also when nothing happens in the room')
+  await over()
+
+  net.down = true
+  await play('six')
+  for (let tries = 0; ahead() && tries < 100; tries++) await settle()
+  net.down = false
+  await play('six')
+  assert.equal(ahead(), undefined, 'one that failed waits for the lobby')
+  assert.deepEqual(await back(1), [undefined, 'map-1'])
+  await over()
+
+  await play('seven')
+  Object.assign(lobby.state, { link: 'reconnecting' })
+  internals.prepare(internals.confirmed)
+  await play('seven')
+  assert.equal(ahead(), undefined, 'the connection broke')
+  assert.deepEqual(await back(1), [undefined, 'map-1'])
+  await over()
 })

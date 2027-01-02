@@ -5,7 +5,7 @@ import { fetchCatalog } from './catalog'
 import { openGuidePage, type Guide } from './guide'
 import { connectRoom } from './network'
 import { askAgain, redeem } from './network/internet'
-import { VerificationError, clearPackageCache, packageInventory, removePackage, saveCore } from './packages'
+import { VerificationError, clearPackageCache, packageInventory, preload, removePackage, saveCore } from './packages'
 import { inventory, packageInventory as heldPackages } from './storage'
 import { focusGame, mountGame, type LoadFailure } from './frame'
 import { fitSettings, found, loadProfile, profileKey, saveProfile, type Profile } from './profile'
@@ -60,8 +60,10 @@ export interface State {
   preparation: number | null
   /** Whether a game got the mouse without the system's acceleration, as it last said itself. */
   raw: Record<string, boolean>
+  /** The next round of the queue, while it downloads behind the one that runs. */
+  ahead: { gameId: string; mapId: string; progress: number } | null
   /** A game the player asked to download ahead, or the one that did not finish. With several maps, `progress` is about all of them and `current` about the one on its way. */
-  saving: { gameId: string; mapId?: string; all?: string[]; party: boolean; progress: number; current?: { index: number; progress: number }; state: 'busy' | 'failed'; outdated?: boolean; /** Everything arrived, and this browser had no room to keep it all. */ full?: boolean } | null
+  saving: { gameId: string; mapId?: string; all?: string[]; party: boolean; progress: number; current?: { index: number; progress: number }; state: 'busy' | 'failed'; /** It came with the party, without a press for this download. */ auto?: boolean; outdated?: boolean; /** Everything arrived, and this browser had no room to keep it all. */ full?: boolean } | null
   /** Games this browser holds completely, as far as it last could tell. */
   cores: string[]
   /** What this browser holds per game, complete or not, and all of it together. Files that games share count once in the total. */
@@ -143,6 +145,18 @@ const sameRound = (a: Room, b: Room) => a.queue[0]?.id === b.queue[0]?.id &&
   a.gameId === b.gameId && a.mapId === b.mapId && a.modeId === b.modeId
 
 export const choice = (gameId: string, mapId: string) => gameId + '/' + mapId
+/** What a round taught about the download behind it. It outlives one that stops. */
+interface Pace {
+  round: string
+  /** The choice that follows. */
+  next: string
+  /** The ping before anything downloaded. */
+  lag: number | null
+  /** The line has to stay free for the rest of this round. */
+  strained: boolean
+  /** What came or failed. The lobby brings the rest. */
+  tried: Set<string>
+}
 /** Whether what somebody removed, a map, a game or everything, holds this choice. */
 const takes = (removed: string, chosen: string) => !!removed && (removed === '*' || `${chosen}/`.startsWith(`${removed}/`))
 /** Whether a download ends with the files of the next round here. */
@@ -208,7 +222,7 @@ export class Lobby {
     this.known = stored !== 'nothing' || rounds.some(({ game }) => game === 'Arena')
     this.state = {
       catalog, page: invited || guest ? 'party' : 'games', view: firstView, tuning: null, before: {}, profile: loaded, rounds, recording: keepsHistory(), cleared: false, unsaved: false, link: 'offline', room: null, due: null, counted: '', selfId: '', invited, waiting: false, pasted: '',
-      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : app?.trouble ? unreadable : older ? historyOff : '', offer: '', progress: 0, preparation: null, raw: {}, saving: null, cores: [], kept: {}, keptBytes: null, fleeting: false, ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', guide: null, internet: null, created: false, guest, elsewhere: ''
+      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : app?.trouble ? unreadable : older ? historyOff : '', offer: '', progress: 0, preparation: null, raw: {}, ahead: null, saving: null, cores: [], kept: {}, keptBytes: null, fleeting: false, ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', guide: null, internet: null, created: false, guest, elsewhere: ''
     }
     this.state.profile = this.current(loaded)
     // Stored at once, because later a new player of Arena looks like an old one. What nobody could read stays as it is until the player changes something.
@@ -339,6 +353,7 @@ export class Lobby {
     if (patch.name !== undefined) this.renaming(patch.name)
     this.change(profile => ({ ...profile, ...patch }))
     if (patch.theme) this.state.desktop?.setTheme(patch.theme)
+    if (patch.ahead !== undefined) this.prepare(this.confirmed)
   }
 
   /** What is stored, with what this window could not store yet. */
@@ -383,14 +398,15 @@ export class Lobby {
 
   /** Goes on while the player looks elsewhere. The launch of another game ends it, because that needs the connection more. */
   /** One for the party ends when the player leaves it, or it goes on with another game. A new download ends an earlier one. */
-  readonly saveGame = (gameId: string, mapId?: string, party = !!mapId) => this.save({ gameId, mapId, party }, [mapId])
+  readonly saveGame = (gameId: string, mapId?: string, party = !!mapId, auto = false) => this.save({ gameId, mapId, party, auto }, [mapId])
   /** The game with every map that is not here yet, one after the other. */
   readonly saveAll = (gameId: string) => {
     const maps = findGame(this.state.catalog, gameId)?.maps.map(map => map.id).filter(id => !this.state.kept[gameId]?.maps.includes(id)) ?? []
     return this.save({ gameId, all: maps, party: false }, maps)
   }
-  private async save(wanted: Pick<NonNullable<State['saving']>, 'gameId' | 'mapId' | 'all' | 'party'>, maps: (string | undefined)[]) {
+  private async save(wanted: Pick<NonNullable<State['saving']>, 'gameId' | 'mapId' | 'all' | 'party' | 'auto'>, maps: (string | undefined)[]) {
     const { gameId } = wanted
+    if (!wanted.auto) for (const mapId of maps) this.gone.delete(choice(gameId, mapId ?? ''))
     const download = this.download = new AbortController()
     const show = (saving: State['saving']) => {
       if (this.download !== download) return
@@ -415,6 +431,8 @@ export class Lobby {
       show((error as Error).name === 'AbortError' ? null : { ...wanted, progress: 0, state: 'failed', outdated: error instanceof VerificationError })
       this.filesChanged()
     }
+    // The next round may have waited for this one.
+    if (this.download === download) this.prepare(this.confirmed)
   }
   /** Without storage of its own a browser keeps files in memory, where a late map can push out an early one. */
   private async lost(gameId: string): Promise<boolean> {
@@ -424,7 +442,10 @@ export class Lobby {
   private complete(gameId: string, kept: State['kept']): boolean {
     return !!findGame(this.state.catalog, gameId)?.maps.every(({ id }) => kept[gameId]?.maps.includes(id))
   }
-  readonly cancelSaving = () => this.download?.abort()
+  readonly cancelSaving = () => {
+    this.after = ''
+    this.download?.abort()
+  }
 
   /** On another map the game itself still comes, since the player asked for it. The new map waits for a new press. */
   private keepSaving(room: Room | null) {
@@ -433,14 +454,61 @@ export class Lobby {
     if (!saving?.party) return
     if (room?.gameId === saving.gameId) {
       if (!saving.mapId || saving.mapId === room.mapId) return
-      if (saving.state === 'busy' && !cores.includes(saving.gameId)) return void this.saveGame(saving.gameId, undefined, true)
+      if (saving.state === 'busy' && !cores.includes(saving.gameId)) return void this.saveGame(saving.gameId, undefined, true, saving.auto)
     }
     this.cancelSaving()
     this.set({ saving: null })
   }
 
+  private behind?: { choice: string; rate: number; controller: AbortController }
+  private pace?: Pace
+  /** Choices in the queue whose files somebody took away. They come back with a press. */
+  private readonly gone = new Set<string>()
+  /** Downloads the next round of the queue while this one runs. Nobody plays in the lobby, so what is not here by then comes at full speed. */
+  private prepare(room: Room | null) {
+    const { desktop, profile, link, selfId, kept, saving } = this.state, queue = room?.queue.map(item => choice(item.gameId, item.mapId)) ?? []
+    for (const chosen of this.gone) if (!queue.includes(chosen)) this.gone.delete(chosen)
+    // A round without this player needs the line for the others.
+    if (room && room.phase !== 'lobby' && saving?.state === 'busy' && saving.auto && !room.seats.includes(selfId)) this.cancelSaving()
+    if (room?.phase !== 'playing' || !room.match || desktop) {
+      const next = this.pace?.next
+      this.stopBehind()
+      this.pace = undefined
+      if (room?.phase === 'lobby' && next && next === queue[0] && profile.ahead && !this.gone.has(next)) this.fetchRound()
+      return
+    }
+    const { id } = room.match, next = room.queue[1], wanted = queue[1] ?? '', ping = room.ping[selfId] ?? null
+    const pace = this.pace = this.pace?.round === id ? this.pace : { round: id, next: '', lag: null, strained: false, tried: new Set<string>() }
+    pace.next = wanted
+    if (this.behind && (link !== 'online' || (ping ?? 0) >= pace.lag! + 60)) pace.strained = true
+    // Without a first ping nothing tells whether the download slows the round down.
+    const go = !!next && link === 'online' && !!profile.ahead && !pace.strained && (pace.lag ?? ping) !== null && saving?.state !== 'busy' &&
+      !pace.tried.has(wanted) && !this.gone.has(wanted) && !kept[next.gameId]?.maps.includes(next.mapId)
+    if (go && this.behind?.choice === wanted && this.behind.rate === profile.ahead) return
+    this.stopBehind()
+    if (!go) return
+    pace.lag ??= ping
+    const { gameId, mapId } = next, own = this.behind = { choice: wanted, rate: profile.ahead, controller: new AbortController() }
+    const show = (ahead: State['ahead']) => { if (this.behind === own) this.set({ ahead }) }
+    show({ gameId, mapId, progress: 0 })
+    void preload({ gameId, mapId }, own.rate, own.controller.signal, progress => show({ gameId, mapId, progress })).then(() => {
+      pace.tried.add(wanted)
+      this.filesChanged([...this.state.cores, gameId], wanted)
+    }, error => {
+      // One that made way for another download gets another turn.
+      if ((error as Error).name !== 'AbortError') pace.tried.add(wanted)
+    }).finally(() => { if (this.behind === own) this.stopBehind() })
+  }
+  private stopBehind() {
+    if (!this.behind) return
+    this.behind.controller.abort()
+    this.behind = undefined
+    this.set({ ahead: null })
+  }
   /** Files that somebody takes away do not come back by themselves. */
   private letGo(removed: string) {
+    for (const { gameId, mapId } of this.state.room?.queue ?? []) if (takes(removed, choice(gameId, mapId))) this.gone.add(choice(gameId, mapId))
+    if (this.behind && takes(removed, this.behind.choice)) this.stopBehind()
     if (takes(removed, this.state.ready)) this.set({ ready: '' })
     if (takes(removed, this.after)) this.after = ''
   }
@@ -510,7 +578,7 @@ export class Lobby {
     if (desktop || room?.phase !== 'lobby' || !room.gameId || !room.mapId || kept[room.gameId]?.maps.includes(room.mapId)) return
     const here = saving?.state === 'busy' && brings(saving, room)
     if (saving?.state === 'busy' && !saving.party && !here) this.after = choice(room.gameId, room.mapId)
-    else if (!here) void this.saveGame(room.gameId, room.mapId)
+    else if (!here) void this.saveGame(room.gameId, room.mapId, true, true)
   }
 
   private stock = 0
@@ -603,6 +671,7 @@ export class Lobby {
     const games = Object.fromEntries(Object.entries(now.games).map(([id, kept]) => [id, { ...kept, player: shown.games[id]?.player }]))
     this.set({ profile: { ...now, name: shown.name, games } })
     this.retune()
+    if (now.ahead !== shown.ahead) this.prepare(this.confirmed)
   }
 
   private revert(problem = '') {
@@ -794,6 +863,7 @@ export class Lobby {
         if (this.launching === 'sent') this.launching = 'unsettled'
         this.revert()
         this.set({ link: 'reconnecting' })
+        this.prepare(this.confirmed)
       },
       onEvent: event => this.receive(event),
       onClose: (reason, cause) => {
@@ -837,6 +907,7 @@ export class Lobby {
         : entered || before.phase !== room.phase ? '' : this.state.problem
     })
     this.keepSaving(room)
+    this.prepare(room)
     this.report()
     // A round brings its files along, and nobody looked before the party.
     if (!this.state.desktop && !playing && before?.phase !== 'lobby') void this.takeStock()
@@ -962,6 +1033,7 @@ export class Lobby {
     this.played = ''
     this.edits.clear()
     this.keepSaving(null)
+    this.prepare(null)
     this.closeGame()
     if (this.hostOrigin !== location.origin || this.state.link === 'connecting') void this.state.desktop?.leaveHost()
     if (this.state.internet && this.state.internet.state !== 'off') this.openInternet(false)

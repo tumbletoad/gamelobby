@@ -9,7 +9,7 @@ import { Icon } from './icons'
 export const isLocked = ({ phase, advanceAt }: Room) => phase !== 'lobby' || advanceAt !== undefined
 
 /** What the party plays after this. Everyone adds to it, and the host keeps the order. */
-export function UpNext({ lobby, state: { catalog, selfId }, room, online }: { lobby: Lobby; state: State; room: SelectedRoom; online: boolean }) {
+export function UpNext({ lobby, state: { catalog, selfId, ahead }, room, online }: { lobby: Lobby; state: State; room: SelectedRoom; online: boolean }) {
   const isHost = room.hostId === selfId, coming = room.queue.slice(1)
   const box = useRef<HTMLElement>(null)
   useFocusInRow(box)
@@ -28,7 +28,7 @@ export function UpNext({ lobby, state: { catalog, selfId }, room, online }: { lo
           return (
             <li key={item.id} data-entry={item.id}>
               <img src={map.image} alt="" loading="lazy" />
-              <div><b>{map.name}</b><small>{game.name}{item.addedById !== selfId && `, added by ${item.addedBy}`}</small></div>
+              <div><b>{map.name}</b><small>{game.name}{item.addedById !== selfId && `, added by ${item.addedBy}`}{at === 1 && ahead?.gameId === item.gameId && ahead.mapId === item.mapId && `, downloading ${Math.round(ahead.progress * 100)}%`}</small></div>
               {isHost && <>
                 <button type="button" data-act="up" class="star up" disabled={!online || at === 1 && !first} aria-label={first ? `Play ${map.name} first` : `Move ${map.name} up`} title={first ? 'Play this first' : 'Move up'}
                   {...pressOnce} onClick={() => to(room.queue[at - 1]!.id)}><Icon name="down" /></button>

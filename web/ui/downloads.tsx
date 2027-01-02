@@ -3,6 +3,7 @@ import type { Game } from '../../sdk/index'
 import { choice, type Lobby, type State } from '../lobby'
 import { downloadRange } from '../library'
 import { packageStorage } from '../packages'
+import { aheadRates } from '../profile'
 import { megabytes, type GameMap } from '../rules'
 import { Confirm } from './confirm'
 import { Button } from './controls'
@@ -34,7 +35,7 @@ function useStored(lobby: Lobby, files: number, gameId = '', mapId = '') {
 }
 
 /** What the games keep on this device, and a way to get the space back. */
-export function Downloads({ lobby, state: { catalog, saving, cores, files, desktop } }: { lobby: Lobby; state: State }) {
+export function Downloads({ lobby, state: { catalog, saving, cores, files, desktop, profile } }: { lobby: Lobby; state: State }) {
   const held = useStored(lobby, files)
   const [failed, setFailed] = useState(false)
   const active = saving?.state === 'busy'
@@ -46,6 +47,17 @@ export function Downloads({ lobby, state: { catalog, saving, cores, files, deskt
       {!desktop && catalog.games.map(game => (
         <Ahead key={game.id} game={game} lobby={lobby} saving={saving} held={cores.includes(game.id)} />
       ))}
+      {!desktop && (
+        <div class="setting">
+          <div>
+            <label for="ahead">Download the next game during a round</label>
+            <p id="ahead-about">It stops for the rest of the round if your ping rises sharply. After the round the rest comes at full speed.</p>
+          </div>
+          <select id="ahead" class="field" value={String(profile.ahead)} aria-describedby="ahead-about" onChange={event => lobby.remember({ ahead: Number(event.currentTarget.value) })}>
+            {aheadRates.map(rate => <option key={rate} value={rate}>{rate ? `Up to ${rate} KB/s` : 'Off'}</option>)}
+          </select>
+        </div>
+      )}
       <div class="setting">
         <div>
           <span>Game files</span>
