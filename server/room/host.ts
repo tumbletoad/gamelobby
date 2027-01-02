@@ -41,12 +41,15 @@ export class Host {
   private readonly limit = Math.max(1, Math.min(8, availableParallelism() - 1))
 
   private readonly source: AuthorityFactory | ReadonlyMap<string, string>
+  private readonly worker: URL
   private readonly timer?: (captain: string) => TimerReceipt | undefined
   private readonly logged = new WeakMap<Match, Set<Problem>>()
   private readonly allowLog = allowance(0.5, 8)
 
-  constructor(source: AuthoritySource, games: readonly { id: string }[], timer?: (captain: string) => TimerReceipt | undefined) {
+  constructor(source: AuthoritySource, games: readonly { id: string }[], timer?: (captain: string) => TimerReceipt | undefined,
+      worker?: URL) {
     this.timer = timer
+    this.worker = worker ? new URL(localFile(worker)) : new URL('./worker.mjs', import.meta.url)
     // Snapshot the registry at startup. Neither a subsequent mutation nor a client can add a module.
     this.source = typeof source === 'function' ? source :
       new Map(games.map(({ id }) => [id, localFile(source instanceof URL ? source : source.get(id))]))
@@ -125,7 +128,7 @@ export class Host {
         }
       } else {
         const budget = new PortBudget(match.players)
-        const worker = new Worker(new URL('./worker.mjs', import.meta.url), {
+        const worker = new Worker(this.worker, {
           workerData: { match, url: source, pending: budget.pending, timer: this.timer?.(partyHost) },
           resourceLimits: { maxOldGenerationSizeMb: 256 }
         })

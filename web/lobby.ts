@@ -1366,7 +1366,8 @@ export class Lobby {
     // The player opened another invitation a moment ago. The browser tells this page about it next, and then it needs the address.
     if (code && code !== room.code && code !== this.state.invited && !(this.party && code === this.state.home?.room.code)) {
       // Nothing to do here.
-    } else if (entered && room.publicServer && !this.party && code) {
+    } else if (!before?.publicServer && room.publicServer && !this.party && code) {
+      // The local owner can turn a party into a server without changing connections.
       history.replaceState(null, '', location.pathname)
     } else if (!room.publicServer && !guest && location.hash !== `#join=${room.code}` && this.hostOrigin === location.origin) {
       history.replaceState(null, '', `#join=${room.code}`)
