@@ -16,10 +16,11 @@ The handle runs in memory in one Node process. It opens no listener.
   Keep each token with the consenting visitor at the operator. Omit the password on open listings.
 - `gate.redeem([token, ...])` checks 1 to 64 distinct principals together. Success consumes the
   tokens and returns server-local aliases in input order. Approval and redemption both return
-  `undefined` on refusal. A failed group consumes no tokens and adds no members.
-- `gate.ban(alias)` returns `true` for an alias previously admitted here. The ban covers pending
-  approvals and future sessions for that identity until shutdown. Authenticate host commands
-  and disconnect the matching room member separately.
+  `undefined` on refusal. A failed group consumes no tokens.
+- Before calling `gate.ban(alias)`, authenticate the host and look up the current member in the room.
+  A server-specific prefix catches foreign aliases but cannot prove membership. A `true` result
+  blocks pending approvals and future sessions until shutdown. Disconnect the member separately.
+  At 2,048 bans the handle keeps existing bans and returns `false` for new ones.
 - `gate.close()` or host revocation permanently clears the handle. Close it on withdrawal or
   lease expiry. A new handle has different aliases and no prior bans.
 
@@ -37,10 +38,10 @@ and principals out of host and game messages. Only the moderation alias may go t
 Check the roster and capacity before redemption. Install the entire group without yielding.
 The room owns seat allocation, duplicate attendance checks, and continued session enforcement.
 
-Each listing allows 256 pending approvals, four per identity, and 2,048 distinct admitted identities
-over its lifetime. Expired records are pruned on use. Password attempts replenish once per second
-with a burst of 64. Password updates have a separate burst of four at the same rate.
-Malformed passwords and requests refused at the concurrent job limit spend neither budget.
+Each listing allows 256 pending approvals, four per identity. Each identity gets five password
+checks and recovers one every 12 seconds. The listing allows a burst of 64 checks and four
+password updates. Each budget recovers one per second. Malformed passwords and busy refusals
+at the job limit spend no attempts. Expired approvals and idle rate limits are pruned on use.
 The module accepts at most 16 concurrent [scrypt](https://nodejs.org/api/crypto.html#cryptoscryptpassword-salt-keylen-options-callback)
 jobs across listings. It uses [OWASP's 16 MiB parameters](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#scrypt).
 Refusals can differ in timing. Any future network adapter needs its own transport protection,

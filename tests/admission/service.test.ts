@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import { syncBuiltinESMExports } from 'node:module'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { createAdmission, type Principal } from '../../relay/admission/service.ts'
 
 const listingId = 'a'.repeat(32)
@@ -45,6 +45,7 @@ test('only ordered aliases leave the operator, scoped to one server and identity
   assert.ok(foreign)
   assert.notEqual(foreign[0], aliases[1])
   assert.equal(gate.ban(foreign[0]), false)
+  assert.equal(gate.ban(aliases[1].slice(0, -1) + '!'), false)
   assert.equal(gate.ban(a), false)
   assert.equal(gate.redeem(aliases), undefined)
 })
@@ -133,25 +134,35 @@ test('access changes invalidate outstanding and in-flight checks and fail closed
   assert.equal(await gate.approve(local), undefined)
 })
 
-test('a full protected party retries busy checks without spending extra attempts', async t => {
-  // Hold the rate limit clock still and simulate only the expensive password work.
-  t.mock.method(performance, 'now', () => 0)
+function simulatePasswords(t: TestContext) {
+  let time = 0
+  t.mock.method(performance, 'now', () => time)
   const derive = t.mock.method(crypto, 'scrypt', (...args: Parameters<typeof crypto.scrypt>) => {
-    queueMicrotask(() => args[4](null, Buffer.alloc(32)))
+    queueMicrotask(() => args[4](null, Buffer.alloc(32, args[0] === locked.password ? 1 : 0)))
   })
   syncBuiltinESMExports()
   t.after(() => {
     derive.mock.restore()
     syncBuiltinESMExports()
   })
+  return { calls: () => derive.mock.callCount(), advance: (ms: number) => { time += ms } }
+}
 
+test('a full protected party retries busy checks without spending extra attempts', async t => {
+  const work = simulatePasswords(t)
   const gate = listing()
   assert.ok(await gate.setAccess({ ...open, password: locked.password }))
   for (const invalid of ['', 'x'.repeat(129), '\ud800']) assert.equal(await gate.approve(local, invalid), undefined)
   let waiting = Array.from({ length: 64 }, (_, i) => visitor(i))
   const tokens: string[] = []
   for (let wave = 0; wave < 4; wave++) {
-    const results = await Promise.all(waiting.map(member => gate.approve(member, locked.password)))
+    const checks = waiting.map(member => gate.approve(member, locked.password))
+    if (wave === 0) {
+      // This member still needs a first real attempt after five extra busy refusals.
+      const retries = Array.from({ length: 5 }, () => gate.approve(waiting[63], locked.password))
+      assert.ok((await Promise.all(retries)).every(token => token === undefined))
+    }
+    const results = await Promise.all(checks)
     const issued = results.filter(token => token !== undefined)
     assert.equal(issued.length, 16)
     tokens.push(...issued)
@@ -160,7 +171,29 @@ test('a full protected party retries busy checks without spending extra attempts
   }
   assert.equal(gate.redeem(tokens)?.length, 64)
   assert.equal(await gate.approve(local, locked.password), undefined)
-  assert.equal(derive.mock.callCount(), 65) // One setup and exactly 64 checks.
+  assert.equal(work.calls(), 65) // One setup and exactly 64 checks.
+})
+
+test('one identity cannot spend the listing budget and gains one retry after 12 seconds', async t => {
+  const work = simulatePasswords(t)
+  const gate = listing()
+  await gate.setAccess({ ...open, password: locked.password })
+  for (let i = 0; i < 5; i++) assert.equal(await gate.approve(account, 'wrong'), undefined)
+  for (let i = 0; i < 64; i++) assert.equal(await gate.approve({ ...account }, locked.password), undefined)
+  assert.equal(work.calls(), 6)
+  for (let i = 0; i < 59; i++) await gate.issue(visitor(i), locked.password)
+  assert.equal(await gate.approve(local, locked.password), undefined)
+  work.advance(11_999)
+  assert.equal(await gate.approve(account, locked.password), undefined)
+  work.advance(1)
+  await gate.issue(account, locked.password)
+  assert.equal(await gate.approve(account, locked.password), undefined)
+  // Two fresh parties would overflow the identity table without pruning.
+  for (let wave = 1; wave <= 2; wave++) {
+    work.advance(64_000)
+    gate.advance(64_000)
+    for (let i = 0; i < 64; i++) await gate.issue(visitor(64 * wave + i), locked.password)
+  }
 })
 
 test('a ban follows the account across session and access changes on this server alone', async () => {
@@ -235,18 +268,20 @@ test('pending approvals are bounded per visitor and listing, and expire without 
   assert.ok(await gate.issue(local))
 })
 
-test('member storage fills atomically and never evicts returning members or bans', async () => {
+test('turnover consumes no ban slots and a full ban list preserves existing bans', async () => {
   const gate = listing()
   await gate.setAccess(open)
   const aliases = gate.redeem([await gate.issue(account), await gate.issue(local)])
   assert.ok(aliases)
   assert.ok(gate.ban(aliases[0]))
-  for (let i = 0; i < 2045; i++) assert.ok(gate.redeem([await gate.issue(visitor(i))]))
-  const a = await gate.issue(visitor(2045))
-  const b = await gate.issue(visitor(2046))
-  assert.equal(gate.redeem([a, b]), undefined)
-  assert.ok(gate.redeem([a]))
-  assert.equal(gate.redeem([b]), undefined)
+  for (let i = 0; i < 2048; i++) {
+    const alias = gate.redeem([await gate.issue(visitor(i))])
+    assert.ok(alias)
+    if (i > 0) assert.ok(gate.ban(alias[0]))
+  }
+  assert.ok(gate.ban(aliases[0]))
+  assert.equal(gate.ban(aliases[1]), false)
+  assert.ok(gate.redeem([await gate.issue(visitor(2048))]))
   assert.deepEqual(gate.redeem([await gate.issue(local)]), [aliases[1]])
   assert.equal(await gate.approve(account), undefined)
 })

@@ -57,11 +57,12 @@ function active(current: () => boolean) {
 export function createAdmission({ listingId, signal, clock = () => performance.now() }: Options) {
   if (typeof listingId !== 'string' || !/^[a-f0-9]{32}$/.test(listingId)) throw new Error('Invalid listing')
   const key = randomBytes(32)
+  const scope = randomBytes(12).toString('base64url')
   const pending = new Map<string, Approval>()
-  const members = new Set<string>()
   const banned = new Set<string>()
   // A full party must be able to finish password checks inside one approval lifetime.
   const attempt = budget(1, partyLimit)
+  const attempts = new Map<string, { take: Budget; expires: number }>()
   const changePassword = budget(1, 4)
   let policy: { accountsOnly: boolean; proof?: { salt: Buffer; hash: Buffer } } | undefined
   let revision = 0
@@ -78,7 +79,7 @@ export function createAdmission({ listingId, signal, clock = () => performance.n
     closed = true
     signal.removeEventListener('abort', close)
     revoke()
-    members.clear()
+    attempts.clear()
     banned.clear()
     key.fill(0)
   }
@@ -112,6 +113,18 @@ export function createAdmission({ listingId, signal, clock = () => performance.n
     return outstanding
   }
 
+  function chargeAttempt(alias: string) {
+    const now = performance.now()
+    for (const [id, entry] of attempts) if (entry.expires <= now) attempts.delete(id)
+    // At most one listing burst plus 60 seconds of refills can be active here.
+    const entry = attempts.get(alias)
+    if (!entry && attempts.size >= 128) return false
+    const take = entry?.take ?? budget(1 / 12, 5, attempt)
+    if (!take()) return false
+    attempts.set(alias, { take, expires: now + 60_000 })
+    return true
+  }
+
   async function approve(principal: Principal, password?: unknown) {
     const access = policy
     if (!access || signal.aborted || !principal || typeof principal !== 'object') return
@@ -123,11 +136,11 @@ export function createAdmission({ listingId, signal, clock = () => performance.n
       if (access.accountsOnly || typeof principal.visitorId !== 'string' || !/^[\w-]{16,128}$/.test(principal.visitorId)) return
       subject = 'visitor:' + principal.visitorId
     }
-    const alias = createHmac('sha256', key).update(subject).digest('base64url')
+    const alias = scope + createHmac('sha256', key).update(subject).digest().subarray(0, 20).toString('base64url')
     const { current } = principal
     if (banned.has(alias) || !active(current)) return
     if (access.proof) {
-      const hash = await derive(password, access.proof.salt, attempt)
+      const hash = await derive(password, access.proof.salt, () => chargeAttempt(alias))
       if (!hash || !timingSafeEqual(hash, access.proof.hash) || !active(current)) return
     } else if (password !== undefined) return
     if (access !== policy || signal.aborted || banned.has(alias) || prune(alias) >= 4 || pending.size >= 256) return
@@ -155,18 +168,19 @@ export function createAdmission({ listingId, signal, clock = () => performance.n
     // No callbacks or yields between this final pass and committing the whole group.
     prune()
     if (signal.aborted) return
-    let size = members.size
     for (const [id, entry] of group) {
       if (pending.get(id) !== entry || banned.has(entry.alias)) return
-      if (!members.has(entry.alias) && ++size > 2048) return
     }
     for (const id of group.keys()) pending.delete(id)
-    for (const alias of aliases) members.add(alias)
     return [...aliases]
   }
 
+  /** The room authenticates the command and verifies current membership. */
   function ban(alias: string) {
-    if (signal.aborted || typeof alias !== 'string' || alias.length !== 43 || !members.has(alias)) return false
+    if (closed || signal.aborted || typeof alias !== 'string' || alias.length !== 43 ||
+        !alias.startsWith(scope) || !/^[\w-]+$/.test(alias)) return false
+    if (banned.has(alias)) return true
+    if (banned.size >= 2048) return false
     banned.add(alias)
     return true
   }
