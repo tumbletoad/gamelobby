@@ -35,8 +35,13 @@ const server = createServer(async (request, response) => {
 await new Promise(done => server.listen(0, '127.0.0.1', done))
 const base = `http://127.0.0.1:${server.address().port}/`, browser = await launch()
 const tab = engine === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab'
-const open = async (options, scale = 100) => {
+const open = async (options, scale = 100, touchscreen = false) => {
   const context = await browser.newContext({ reducedMotion: 'reduce', ...options })
+  // A device with a touchscreen whose player uses the mouse. A test browser with touch has no mouse at all.
+  if (touchscreen) await context.addInitScript(() => {
+    const ask = window.matchMedia.bind(window)
+    window.matchMedia = query => ask(query === '(any-pointer: coarse)' ? 'all' : query)
+  })
   await context.addInitScript(scale => localStorage.setItem('gamelobby.profile', JSON.stringify({ name: 'Noor', scale })), scale)
   const page = await context.newPage()
   page.setDefaultTimeout(8000)
@@ -124,9 +129,7 @@ try {
   // The five tabs beside the page stay whole in every low window, whatever the scale. They scroll only where a finger needs more height than there is.
   let scrolled = 0
   for (const [scale, kind] of [[75, 'mouse'], [100, 'mouse'], [125, 'mouse'], [75, 'laptop'], ...engine === 'firefox' ? [] : [[75, 'finger'], [100, 'finger']]]) {
-    const page = await open({ viewport: { width: 680, height: 480 }, ...kind !== 'mouse' && { hasTouch: true }, ...kind === 'finger' && { isMobile: true } }, scale)
-    // The device has a touchscreen, and its player uses the mouse.
-    if (kind === 'laptop') await page.mouse.click(340, 24)
+    const page = await open({ viewport: { width: 680, height: 480 }, ...kind === 'finger' && { hasTouch: true, isMobile: true } }, scale, kind === 'laptop')
     for (let height = 480; height >= 180; height -= 5) {
       await page.setViewportSize({ width: 680, height })
       const seen = await page.locator('.rail').evaluate(async rail => {
@@ -143,10 +146,10 @@ try {
           before = top + box.height
         }
         rail.scrollTop = 0
-        return { tabs: tabs.length, high: innerHeight / unit, lost, scrolls, can: getComputedStyle(rail).overflowY, finger: 'finger' in document.documentElement.dataset }
+        return { tabs: tabs.length, high: innerHeight / unit, lost, scrolls, can: getComputedStyle(rail).overflowY, finger: 'finger' in document.documentElement.dataset, touch: 'touch' in document.documentElement.dataset }
       })
       const what = `680 x ${height} at ${scale}% with a ${kind}, ${seen.high.toFixed(2)} rem high`
-      assert.deepEqual([seen.tabs, seen.finger, seen.lost], [5, kind === 'finger', []], what)
+      assert.deepEqual([seen.tabs, seen.finger, seen.touch, seen.lost], [5, kind === 'finger', kind !== 'mouse', []], what)
       if (seen.scrolls) {
         assert.ok(kind === 'finger' || seen.high < 15, `the tabs scroll in ${what}`)
         assert.equal(seen.can, 'auto', what)
