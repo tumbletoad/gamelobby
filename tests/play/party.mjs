@@ -15,11 +15,10 @@ export async function openParty(browser, base, mapIndex, count, prepare) {
     return page
   }
   const first = await visit(base, 'Player 1', createParty)
-  if (mapIndex > 0) {
-    await changeMap(first).click()
-    await first.getByRole('dialog').locator('.choice').nth(mapIndex).click()
-    await button(first, 'Use this map').click()
-  }
+  // The suggested game and map may suit a party of one better than the requested one.
+  await changeMap(first).click()
+  await first.getByRole('dialog').locator('.choice').nth(mapIndex).click()
+  await button(first, 'Use this map').click()
   const invitation = new URL(first.url())
   if (invitation.origin !== new URL(base).origin || !/^#join=[A-Z2-9]{8}$/.test(invitation.hash)) {
     throw new Error('Expected an invitation on the test host')
