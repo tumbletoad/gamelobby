@@ -268,7 +268,7 @@ try {
       if (['squat', 'lowest', 'taller'].includes(size) && !/^(party-countdown|party-countdown-out|results-rotated|results-teams)$/.test(name)) continue
       if ((['thumb', 'pocket'].includes(size) || began[size]) && !/^match(-(bots|ahead|duel|names|four|hundred|teams|lost|watched|many|two|short|below|coached|observed|titled|practice))?$|^server-playing$/.test(name) && !(size === 'thumb' && /^party-(nine|dozen)$/.test(name)) && !(size === 'pocket' && /^(party|visit|server)-/.test(name) && !/elsewhere|^party-words$|^server-(late|reserve|blind)$|^party-(organizer|watch-running)$/.test(name))) continue
       if (['full', 'widest'].includes(size) && !/^(party-(teams|queue|empty|watch-running)|results-teams|server-(own|next)|servers|visit-(asked|away))$/.test(name)) continue
-      if (['laptop', 'window'].includes(size) && !/^(results|library|guide|documents|settings|controls|servers|visit)/.test(name) || size === 'least' && !name.startsWith('guide-page') || ['between', 'above'].includes(size) && !/^(visit|party)/.test(name) || size === 'beside' && !/^(library|documents)/.test(name) || size === 'narrow' && !winners[name] && !/^(library|documents|settings|controls|match-controls|servers|visit)/.test(name)) continue
+      if (['laptop', 'window'].includes(size) && !/^(results|library|guide|documents|settings|account|controls|servers|visit)/.test(name) || size === 'least' && !name.startsWith('guide-page') || ['between', 'above'].includes(size) && !/^(visit|party)/.test(name) || size === 'beside' && !/^(library|documents)/.test(name) || size === 'narrow' && !winners[name] && !/^(library|documents|settings|account|controls|match-controls|servers|visit)/.test(name)) continue
       // Some states have a second view behind a button.
       const second = { 'modes-default': 'Change map', 'modes-fallback': 'Change map', 'party-teams': 'Change map', 'party-alone': 'Change map', 'party-shelf': 'Change game or map', 'match-names': 'Leave', 'match-four': 'Leave', 'match-bots': 'End match', 'match-duel': 'End match', 'match-teams': 'End match', 'match-hundred': 'End match', 'match-two': 'End match', 'match-short': 'End match', 'match-watched': 'End match', 'match-many': 'Leave', 'match-below': 'Leave', 'match-lost': 'Players', 'match-unsaved': 'Preferences', 'match-controls': 'Preferences', 'settings-downloads': 'Maps in Arena', 'match-internet': 'Preferences', match: 'Players', 'loading-preparing': 'Players', 'server-playing': 'Players', 'server-refused': 'Players' }[name]
       for (const press of second ? ['', second] : ['']) {
@@ -349,6 +349,11 @@ try {
         if (/^controls-(game|defaults)$/.test(name)) {
           await page.locator('.table').evaluate(group => group.scrollIntoView({ block: 'end' }))
           await page.screenshot({ path: new URL(`${name}-end-${size}${theme === 'dark' ? '-dark' : ''}.png`, shots).pathname.replace(/^\/(\w:)/, '$1') })
+        }
+        // The questions of an account can be longer than a window.
+        if (await page.locator('.part > .account').count()) {
+          await page.locator('.part > .account').evaluate(section => section.scrollIntoView({ block: 'end' }))
+          await page.screenshot({ path: new URL(`${label}-end.png`, shots).pathname.replace(/^\/(\w:)/, '$1') })
         }
         const { art, wide, lost } = await page.evaluate(measure)
         if (art >= 0.5) faults.push(`${label}: artwork covers ${Math.round(art * 100)}% of the window`)

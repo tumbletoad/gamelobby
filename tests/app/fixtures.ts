@@ -6,6 +6,7 @@ import { otherBuild, type State } from '../../web/lobby'
 import { isControl } from '../../web/bindings'
 import { loadAdvice } from '../../web/rules'
 import { firstView } from '../../web/library'
+import { signedOut, type AccountView } from '../../web/account'
 import { noDocuments, open as openDocument, type Doc, type Place } from '../../web/documents'
 import { library } from './shelf'
 import { serverName, type ServerListing } from '../../shared/directory'
@@ -130,7 +131,7 @@ const stats = Object.fromEntries(Object.entries(scores).map(([id, n]) => [id, { 
 const alone: State = {
   catalog, page: 'games', view: firstView, section: 'general', places: {}, origin: null, before: {}, link: 'offline', room: null, due: null, counted: '', selfId: '', invited: '', waiting: false, pasted: '', inviteUrl: '', hosting: false, problem: '', offer: '', progress: 0, preparation: null, started: false, prepared: false, raw: {}, ahead: null, saving: null, interrupted: null, paused: '', held: false,
   profile: { name: 'Morgan', theme: 'light', fullscreen: true, ahead: 256, favorites: [], games: {} }, rounds: [], recording: true, cleared: false, unsaved: false, cores: [], kept: {}, keptBytes: 0, fleeting: false, ready: '', files: 0, desktop: null, sharing: null, network: '', guide: null, documents: noDocuments, servers: null,
-  internet: null, created: false, guest: null, elsewhere: '', going: null, stranded: '', home: null
+  internet: null, created: false, guest: null, elsewhere: '', going: null, stranded: '', home: null, account: null
 }
 const inParty = (value: EmptyRoom, patch: Partial<State> = {}): State => ({
   ...alone, page: 'party', link: 'online', room: value, selfId: 'p0', inviteUrl: `http://192.168.1.20:4200/#join=${value.code}`, ...patch
@@ -292,6 +293,17 @@ const between = { match: matchOf(room(6, 'heliostat')), scores, teamScores: {}, 
 const publicly = (patch: Partial<Servers> = {}, more: Partial<State> = {}): State => ({ ...alone, catalog: moded, page: 'servers', servers: { gameId: 'arena', list: listed, looking: false, problem: '', filters: anyServer, ...patch }, ...more })
 const answers: Proposal['answers'] = { p0: { choice: 'play', access: 'approved' }, p1: { choice: 'pass' }, p2: { choice: 'play', access: 'needed' }, p3: { choice: 'watch', access: 'refused' } }
 const proposed = (selfId: string, n: number, answers: Proposal['answers'], more: Partial<State> = {}): State => inParty({ ...room(5, 'heliostat'), proposal: { id: 'plan', server: listed[n]!, expiresAt: 0, answers } }, { selfId, catalog: { ...moded, games: moded.games.map(game => ({ ...game, spectators: true as const })) }, ...more })
+/** Arena with the settings that can go along to an account. */
+const carried: Catalog = { ...shelf, games: [{ ...game,
+  playerSettings: [{ id: 'color', label: 'Armour colour', kind: 'choice', default: 'amber', options: [{ value: 'amber', label: 'Amber' }, { value: 'sky', label: 'Sky' }] }],
+  localSettings: [...game.localSettings,
+    { id: 'crosshair', label: 'Crosshair', kind: 'choice', default: 'dot-cross', options: [{ value: 'dot-cross', label: 'Dot and cross' }, { value: 'circle', label: 'Circle' }] },
+    { id: 'crosshairColor', label: 'Crosshair colour', kind: 'choice', default: 'white', options: [{ value: 'white', label: 'White' }, { value: 'green', label: 'Green' }] },
+    ...[['damageNumbers', 'Damage numbers'], ['motion', 'Tool sway and bob'], ['autoSwitch', 'Switch to new tools']].map(([id, label]) => ({ id: id!, label: label!, kind: 'toggle' as const, default: true }))] }, ...shelf.games.slice(1)] }
+const account = (patch: Partial<AccountView>, more: Partial<State> = {}): State =>
+  ({ ...alone, page: 'settings', section: 'account', catalog: carried, account: { ...signedOut, ...patch }, ...more })
+const signedIn = { step: 'in', until: Date.UTC(2026, 11, 29, 20, 15), checked: Date.UTC(2026, 11, 29, 12, 20) } as const
+const themed = { id: 'theme', here: 'dark', account: 'light' }
 const pick = ({ room, link, selfId, servers }: State) => ({ room, link, selfId, ...servers && { servers } })
 
 /** Opened one after the other, so the last one is in view. */
@@ -445,6 +457,43 @@ export const states: Record<string, State> = {
   'settings-downloads': { ...browsing(), page: 'settings', section: 'downloads', kept: { ...held, ...away } },
   'settings-downloads-app': { ...alone, page: 'settings', section: 'downloads', desktop },
   'controls-words': { ...tuning('wordy', { wordy: { local: { jump: 'NumpadEnter', fire: 'NumpadEnter' } } }), catalog: wordy },
+  'account-out': account({}),
+  'account-out-offline': account({ trouble: 'offline' }),
+  'account-out-address': account({ trouble: 'address' }),
+  'account-ended': account({ news: 'ended' }),
+  'account-left': account({ news: 'left' }),
+  'account-code': account({ step: 'code' }),
+  'account-out-trial': account({ codes: 'terminal' }),
+  'account-out-trial-address': account({ codes: 'terminal', trouble: 'address' }),
+  'account-code-trial': account({ step: 'code', codes: 'terminal' }),
+  'account-code-waiting': account({ step: 'code', busy: true, renewable: true }),
+  'account-code-renewed': account({ step: 'code', news: 'renewed' }),
+  'account-code-wrong': account({ step: 'code', trouble: 'wrong', renewable: true }),
+  'account-code-expired': account({ step: 'code', trouble: 'expired', renewable: true }),
+  'account-code-busy': account({ step: 'code', trouble: 'busy', renewable: true }),
+  'account-unconfirmed': account({ ...signedIn, step: 'unconfirmed', trouble: 'offline' }),
+  'account-off': account(signedIn),
+  'account-checking': account({ ...signedIn, sync: 'checking' }),
+  'account-synced': account({ ...signedIn, sync: 'synced' }),
+  'account-away': account({ ...signedIn, sync: 'away' }),
+  'account-refused': account({ ...signedIn, sync: 'refused' }),
+  'account-erased': account({ ...signedIn, news: 'erased' }),
+  'account-erase-waiting': account({ ...signedIn, busy: true }),
+  'account-unerased': account({ ...signedIn, unerased: true }),
+  'account-unerased-ended': account({ news: 'ended', unerased: true }),
+  'account-unerased-code': account({ step: 'code', unerased: true }),
+  'account-unerased-unconfirmed': account({ ...signedIn, step: 'unconfirmed', trouble: 'offline', unerased: true }),
+  'account-unreadable': account({ ...signedIn, sync: 'synced', unreadable: ['arena/player/color'] }),
+  'account-differs-unreadable': account({ ...signedIn, sync: 'differs', differences: [themed], unreadable: ['arena/player/color'] }),
+  'account-differs-one': account({ ...signedIn, sync: 'differs', differences: [themed] }),
+  'account-differs': account({ ...signedIn, sync: 'differs', differences: [themed, { id: 'favorites', here: ['arena', 'circuit'], account: ['arena', 'command'] },
+    { id: 'arena/player/color', here: 'sky', account: 'amber' }, { id: 'arena/local/crosshair', here: 'dot-cross', account: 'circle' }, { id: 'arena/local/motion', here: false, account: true }] }),
+  'account-aside-away': account({ ...signedIn, sync: 'away', aside: 'away' }, { page: 'history', rounds }),
+  'account-aside-differs': account({ ...signedIn, sync: 'differs', aside: 'differs' }, { page: 'history', rounds }),
+  'account-aside-ended': account({ news: 'ended', aside: 'ended' }, { page: 'games', unsaved: true }),
+  'account-aside-settings': account({ ...signedIn, sync: 'differs', aside: 'differs' }, { section: 'general' }),
+  'documents-aside-window': account({ ...signedIn, sync: 'differs', aside: 'differs' }, documents('window', 'game/cairn')),
+  'documents-aside-page': account({ ...signedIn, sync: 'differs', aside: 'differs' }, documents('page', 'game/cairn')),
   'controls-fresh': tuning(''),
   'controls-kind': tuning('@shooter', habits),
   'controls-game': tuning('arena', habits, { raw: { arena: true } }),

@@ -2,6 +2,7 @@ import { Fragment, type ComponentChildren } from 'preact'
 import { useLayoutEffect } from 'preact/hooks'
 import type { Lobby, Page, State } from '../lobby'
 import { findGame } from '../rules'
+import { AccountAside } from './account'
 import { Button, Notice } from './controls'
 import { Icon, type IconName } from './icons'
 import { Crew } from './members'
@@ -68,10 +69,11 @@ export function Shell({ lobby, state, behind, onLeave, children }: { lobby: Lobb
 
 /** What cannot wait until the player looks at the right page. The party page says part of it itself, unless something covers that page. */
 export function News({ lobby, state, elsewhere, onLeave }: { lobby: Lobby; state: State; elsewhere: boolean; onLeave?: () => void }) {
-  const { room, selfId, unsaved, stranded, going } = state, plan = room?.proposal, answered = !!plan?.answers[selfId]
+  const { room, selfId, page, section, account, unsaved, stranded, going } = state, plan = room?.proposal, answered = !!plan?.answers[selfId]
   return (
     <>
       {unsaved && <Unsaved lobby={lobby} />}
+      {account?.aside && (onLeave || page !== 'settings' || section !== 'account') && <AccountAside lobby={lobby} aside={account.aside} onLeave={onLeave} />}
       {elsewhere && isComing(state) && <Coming lobby={lobby} state={state} room={room!} />}
       {elsewhere && plan && (!answered || stranded === plan.id) && <VisitAsked room={room} stranded={answered} onOpen={() => { onLeave?.(); lobby.show('party'); focusVisit() }} />}
       {going && (going.access || !plan) && <Going lobby={lobby} going={going} />}

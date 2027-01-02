@@ -1,5 +1,5 @@
 import {
-  accountBytes, accountPath, accountReply, accountRequest, settingsBytes, settingsPath, settingsReply, settingsRequest,
+  accountBytes, accountPath, accountReply, accountRequest, settingsPath, settingsReply, settingsRequest, snapshotBytes,
   type AccountRequest, type PreferenceChanges, type SettingsReply, type SettingsRequest, type SyncCatalog
 } from '../../shared/accounts'
 
@@ -60,7 +60,7 @@ export function accountClient(origin: string, sync?: SyncCatalog) {
         method: 'POST', headers, body: JSON.stringify(request), credentials: 'omit',
         redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(8000)
       })
-      return { data: await read(response, path === settingsPath ? settingsBytes : accountBytes), status: response.status }
+      return { data: await read(response, path === settingsPath ? snapshotBytes : accountBytes), status: response.status }
     } catch {
       return
     }

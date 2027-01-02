@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { test, type TestContext } from 'node:test'
 import { listenAccounts } from '../../relay/accounts/http'
-import { accountPath, settingsBytes, settingsPath, settingsReply, type SyncCatalog } from '../../shared/accounts'
+import { accountPath, reviewedBy, settingsBytes, settingsPath, settingsReply, type SyncCatalog } from '../../shared/accounts'
 import { accountClient } from '../../web/network/accounts'
 import { definition } from '../packages/fixture'
 
@@ -14,7 +14,8 @@ const sync: SyncCatalog = {
   fields: { signal: { player: ['badge'], local: ['tap', 'volume'] }, orbit: { local: ['tap'] } }
 }
 const reduced: SyncCatalog = { games: [game], fields: { signal: { local: ['tap'] } } }
-const initial = { type: 'settings', version: 0, preferences: {} }
+const reviewed = { signal: { player: ['badge'], local: ['tap', 'volume'] }, orbit: { local: ['tap'] } }, fewer = { signal: { local: ['tap'] } }
+const initial = { type: 'settings', reviewed, version: 0, preferences: {} }
 const overrides = {
   signal: { player: { badge: 'mint' }, local: { tap: 'KeyJ', volume: 0.3 } },
   orbit: { local: { tap: 'KeyO' } }
@@ -76,15 +77,15 @@ test('different catalogs share sparse changes without overwriting hidden fields 
   const small = await s.login('one', reduced)
   const other = await s.login('two')
   assert.deepEqual(await full.updateSettings(0, { theme: 'dark', games: overrides }),
-    { type: 'settings', version: 1, preferences: { theme: 'dark', games: overrides } })
+    { type: 'settings', reviewed, version: 1, preferences: { theme: 'dark', games: overrides } })
   assert.deepEqual(await small.readSettings(), {
-    type: 'settings', version: 1, preferences: { theme: 'dark', games: { signal: { local: { tap: 'KeyJ' } } } }
+    type: 'settings', reviewed, version: 1, preferences: { theme: 'dark', games: { signal: { local: { tap: 'KeyJ' } } } }
   })
   assert.equal((await small.updateSettings(1, { games: overrides })).type, 'invalid')
   assert.deepEqual(await small.updateSettings(1, { theme: null, games: { signal: { local: { tap: null } } } }),
-    { type: 'settings', version: 2, preferences: {} })
+    { type: 'settings', reviewed, version: 2, preferences: {} })
   assert.deepEqual(await full.readSettings(), {
-    type: 'settings', version: 2, preferences: { games: {
+    type: 'settings', reviewed, version: 2, preferences: { games: {
       signal: { player: { badge: 'mint' }, local: { volume: 0.3 } }, orbit: overrides.orbit
     } }
   })
@@ -93,6 +94,33 @@ test('different catalogs share sparse changes without overwriting hidden fields 
   assert.equal((await small.revoke()).type, 'revoked')
   assert.equal((await small.readSettings()).type, 'invalid')
   assert.equal((await full.readSettings()).type, 'settings')
+})
+
+test('what an account can hold stays readable for a catalog that knows none of its values', async t => {
+  const ids = Array.from({ length: 96 }, (_, n) => 'f' + n)
+  const catalog = (min: number): SyncCatalog => {
+    const games = Array.from({ length: 24 }, (_, n) => ({ ...definition('g' + n), playerSettings: [],
+      localSettings: ids.map(id => ({ id, kind: 'number' as const, label: id, min, max: min + 9, step: 1, default: min + 1 })) }))
+    return { games, fields: Object.fromEntries(games.map(({ id }) => [id, { local: ids }])) }
+  }
+  const dir = mkdtempSync('tests/accounts/full-'), file = { path: dir + '/accounts.sqlite', key: randomBytes(32) }
+  const old = await setup(t, catalog(0), file), before = await old.login('one', catalog(0))
+  let version = 0
+  for (let n = 0; n < 24; n++) {
+    const { type } = await before.updateSettings(version, { games: { ['g' + n]: { local: Object.fromEntries(ids.map(id => [id, 0])) } } })
+    if (type !== 'settings') break
+    version++
+  }
+  assert(version > 5 && version < 24, `the account is full after ${version} games`)
+  await old.close()
+  const s = await setup(t, catalog(100), file), after = await s.login('one', catalog(100))
+  // Each service closes the file first.
+  t.after(() => rmSync(dir, { recursive: true }))
+  const found = await after.readSettings()
+  assert(found.type === 'settings')
+  assert.deepEqual(Object.keys(found.preferences.games!).length, version)
+  assert(Object.values(found.preferences.games!).every(({ local }) => Object.values(local!).every(value => value === null)))
+  assert.equal((await after.updateSettings(version, { theme: 'dark' })).type, 'settings')
 })
 
 test('exactly one racing update wins and erase blocks stale updates and deletes', async t => {
@@ -117,13 +145,13 @@ test('favorites keep the newest last, including entries unknown to the second de
   const small = await s.login('one', reduced)
   const favorites = ['signal', 'orbit']
   assert.deepEqual(await full.updateSettings(0, { favorites: { add: favorites } }),
-    { type: 'settings', version: 1, preferences: { favorites } })
-  assert.deepEqual(await small.readSettings(), { type: 'settings', version: 1, preferences: { favorites: ['signal'] } })
+    { type: 'settings', reviewed, version: 1, preferences: { favorites } })
+  assert.deepEqual(await small.readSettings(), { type: 'settings', reviewed, version: 1, preferences: { favorites: ['signal'] } })
   assert.equal((await small.updateSettings(1, { favorites: { remove: ['orbit'] } })).type, 'invalid')
   assert.deepEqual(await small.updateSettings(1, { favorites: { remove: ['signal'] } }),
-    { type: 'settings', version: 2, preferences: { favorites: [] } })
+    { type: 'settings', reviewed, version: 2, preferences: { favorites: [] } })
   assert.equal((await small.updateSettings(2, { favorites: { add: ['signal'] } })).type, 'settings')
-  assert.deepEqual(await full.readSettings(), { type: 'settings', version: 3, preferences: { favorites: ['orbit', 'signal'] } })
+  assert.deepEqual(await full.readSettings(), { type: 'settings', reviewed, version: 3, preferences: { favorites: ['orbit', 'signal'] } })
 })
 
 test('a restart preserves settings, hidden overrides and the version after erase', async t => {
@@ -140,14 +168,14 @@ test('a restart preserves settings, hidden overrides and the version after erase
     assert.equal((await first.updateSettings(0, { games: overrides })).type, 'settings')
     const small = await restart(reduced)
     assert.deepEqual(await small.updateSettings(1, { theme: 'dark' }), {
-      type: 'settings', version: 2, preferences: { theme: 'dark', games: { signal: { local: { tap: 'KeyJ' } } } }
+      type: 'settings', reviewed: fewer, version: 2, preferences: { theme: 'dark', games: { signal: { local: { tap: 'KeyJ' } } } }
     })
     const full = await restart(sync)
     assert.deepEqual(await full.readSettings(), {
-      type: 'settings', version: 2, preferences: { theme: 'dark', games: overrides }
+      type: 'settings', reviewed, version: 2, preferences: { theme: 'dark', games: overrides }
     })
     const erase = await restart(reduced)
-    assert.deepEqual(await erase.eraseSettings(2), { ...initial, version: 3 })
+    assert.deepEqual(await erase.eraseSettings(2), { ...initial, reviewed: fewer, version: 3 })
     const last = await restart(sync)
     assert.deepEqual(await last.readSettings(), { ...initial, version: 3 })
     assert.equal((await last.updateSettings(2, { games: overrides })).type, 'conflict')
@@ -216,13 +244,33 @@ test('server rejects malformed patches, unrelated data and unsupported manifest 
   assert.deepEqual(await s.post({ type: 'read' }, token), initial)
 })
 
-test('client rejects mismatched replies and filters values its manifest no longer accepts', () => {
+test('client rejects mismatched replies and marks values its manifest no longer accepts', () => {
   const input = { type: 'update', version: 0, changes: { theme: 'dark' } } as const
-  const response = { type: 'settings', version: 1, preferences: { games: { signal: { local: { tap: 'Escape' } } } } }
-  assert.deepEqual(settingsReply(response, 200, input, sync), { ...initial, version: 1 })
+  const response = { type: 'settings', reviewed, version: 1, preferences: { games: { signal: { local: { tap: 'Escape' } } } } }
+  assert.deepEqual(settingsReply(response, 200, input, sync), { ...response, preferences: { games: { signal: { local: { tap: null } } } } })
   assert(!settingsReply({ ...response, version: 2 }, 200, input, sync))
   assert(!settingsReply({ ...response, accountId: 'test' }, 200, input, sync))
+  for (const odd of [undefined, null, [], { Signal: {} }, { signal: null }, { signal: { other: [] } }, { signal: { local: 'tap' } }, { signal: { local: ['tap', 'tap'] } }, { signal: { local: [1] } },
+    { signal: { local: ['constructor'] } }, { signal: { player: Array.from({ length: 33 }, (_, n) => 'f' + n) } }, Object.fromEntries(Array.from({ length: 2000 }, (_, n) => ['game' + n, {}]))]) {
+    assert(!settingsReply({ ...response, reviewed: odd }, 200, input, sync), JSON.stringify(odd))
+  }
   assert(!settingsReply({ ...response, preferences: { name: 'test' } }, 200, input, sync))
   assert(!settingsReply(response, 200, { type: 'erase', version: 0 }, sync))
   assert(!settingsReply({ type: 'conflict' }, 200, input, sync))
+})
+
+test('a catalog that changes under a running service changes neither what it says nor what it takes', async t => {
+  const live = structuredClone(sync), s = await setup(t, live), device = await s.login()
+  const first = await device.updateSettings(0, { games: { signal: { player: { badge: 'mint' } } } })
+  assert(first.type === 'settings')
+  live.fields.signal = { local: ['tap'] }
+  live.games = []
+  assert.deepEqual(await device.readSettings(), first)
+  assert.equal((await device.updateSettings(1, { games: { signal: { player: { badge: null } } } })).type, 'settings')
+})
+
+test('a service starts only with a catalog that fits beside the largest account', () => {
+  const many: SyncCatalog = { games: Array.from({ length: 2000 }, (_, n) => definition('game' + n)), fields: {} }
+  assert.throws(() => reviewedBy(many), RangeError)
+  assert.deepEqual(reviewedBy(sync), reviewed)
 })

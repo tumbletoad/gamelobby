@@ -4,16 +4,13 @@ import type { Game } from '../../sdk/index'
 import type { Lobby, SectionId, State } from '../lobby'
 import { fitSettings, type Theme } from '../profile'
 import { isControl } from '../bindings'
+import { AccountSettings, themes } from './account'
 import { ControlSettings, controlPlaces, focusControls } from './bindings'
 import { Button, Fields, forDevice, forOthers, nameField, Notice, Segments, Switch } from './controls'
 import { Downloads } from './downloads'
 import { Icon, type IconName } from './icons'
 import { InterfaceSize } from './scale'
 import { Return } from './shell'
-
-const themes: readonly { value: Theme; label: string }[] = [
-  { value: 'system', label: 'System' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }
-]
 
 export function Name({ lobby, name, note }: { lobby: Lobby; name: string; note?: string }) {
   return (
@@ -57,7 +54,7 @@ function General({ lobby, state: { profile, catalog, room, desktop, sharing } }:
       <Card title="Display">
         <div class="setting">
           <div><span>Theme</span></div>
-          <Segments name="theme" legend="Theme" value={profile.theme} options={themes} onChange={theme => lobby.remember({ theme })} />
+          <Segments name="theme" legend="Theme" value={profile.theme as Theme} options={themes} onChange={theme => lobby.remember({ theme })} />
         </div>
         <InterfaceSize lobby={lobby} chosen={profile.scale} />
         {desktop && (
@@ -104,6 +101,10 @@ interface Section {
   id: SectionId
   name: string
   icon: IconName
+  /** Whether this page has it. */
+  has?: (state: State) => boolean
+  /** It has a title of its own, where the keyboard goes when a step is over. */
+  titled?: true
   /** A part with places shows one of them. Without any it has nothing to say, and stays away. */
   places?: (state: State) => Places
   view: (props: Shown & { place: string }) => JSX.Element | null
@@ -111,6 +112,8 @@ interface Section {
 /** Every part of Settings, in order. A new one is a line here and its view. */
 const sections: readonly Section[] = [
   { id: 'general', name: 'General', icon: 'settings', view: General },
+  { id: 'account', name: 'Account', icon: 'account', has: ({ account }) => !!account, titled: true,
+    view: ({ lobby, state: { account, catalog } }) => <AccountSettings lobby={lobby} view={account!} catalog={catalog} /> },
   { id: 'controls', name: 'Controls and mouse', icon: 'keyboard', places: controlPlaces, view: ControlSettings },
   { id: 'games', name: 'Game settings', icon: 'games', view: GameSettings,
     places: ({ catalog }) => ({ label: 'Settings for', groups: [{ places: adjustable(catalog.games).map(({ id, name }) => ({ id, name })) }] }) },
@@ -122,7 +125,7 @@ const ownText = (own?: number) => own ? `${own} of its own` : ''
 
 export function Preferences({ lobby, state }: Shown) {
   const content = useRef<HTMLDivElement>(null)
-  const open = sections.map(section => ({ ...section, places: section.places?.(state) })).filter(({ places }) => !places || placesIn(places).length)
+  const open = sections.filter(({ has }) => !has || has(state)).map(section => ({ ...section, places: section.places?.(state) })).filter(({ places }) => !places || placesIn(places).length)
   const at = open.find(({ id }) => id === state.section) ?? open[0]!, all = at.places ? placesIn(at.places) : []
   const place = (all.find(({ id }) => id === state.places[at.id]) ?? all[0])?.id ?? '', View = at.view
   // Another part starts at its top. In a low window the whole page scrolls instead.
@@ -167,7 +170,7 @@ export function Preferences({ lobby, state }: Shown) {
         <Return lobby={lobby} state={state} />
         {state.problem && <Notice text={state.problem} onClose={lobby.dismiss} />}
         {/* Where one place shows, its own name is the title. */}
-        {!at.places && <h2 class="heading">{at.name}</h2>}
+        {!at.places && !at.titled && <h2 class="heading">{at.name}</h2>}
         <View key={at.id + '/' + place} lobby={lobby} state={state} place={place} />
       </div>
     </div></div>

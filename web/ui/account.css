@@ -1,0 +1,144 @@
+/* Account: signing in, and what differs between this device and the account */
+
+.account {
+  max-width: 44rem;
+}
+
+.account > :is(.note, .mistake):not(:empty) {
+  margin-bottom: 0.75rem;
+}
+
+/* A card without a title begins with its first row. */
+.account .setting:first-child {
+  border-top: 0;
+}
+
+.part .step {
+  padding: 1rem;
+}
+
+.step > p:not(.mistake) {
+  color: var(--dim);
+}
+
+.step > p + p {
+  margin-top: 0.5rem;
+}
+
+.step > label {
+  display: block;
+  margin-top: 0.75rem;
+  font-weight: 600;
+}
+
+.step > .row {
+  flex-wrap: wrap;
+  margin-top: 0.375rem;
+}
+
+.step > .row:has(.field) {
+  max-width: 30rem;
+}
+
+.step .row .field {
+  flex: 1 1 11rem;
+}
+
+.step .row + .mistake {
+  margin-top: 0.375rem;
+}
+
+.step .digits {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.12em;
+}
+
+.step > .others {
+  margin-top: 0.75rem;
+}
+
+/* Their words begin where the other lines do. */
+.step > .others:has(> .quiet:first-child) {
+  margin-left: -0.875rem;
+}
+
+.step > .others + p {
+  font: var(--type-small);
+  margin-top: 0.25rem;
+}
+
+.sync {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  padding: 0.625rem 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.differences fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
+  gap: 0.375rem 0.5rem;
+  min-width: 0;
+  margin: 1rem 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.differences legend {
+  padding: 0 0 0.25rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.differences label {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  min-width: 0;
+  min-height: var(--control);
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.differences label:hover {
+  background: var(--hover);
+}
+
+.differences label:has(:checked) {
+  border-color: var(--accent);
+  background: var(--tint);
+}
+
+/* The line goes around the whole answer. */
+.differences label:has(:focus-visible) {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+.differences input {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  margin: 0.125rem 0 0;
+  outline: 0;
+  accent-color: var(--accent);
+}
+
+.differences label span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.differences small {
+  font: var(--type-small);
+  display: block;
+  color: var(--dim);
+}
+
+.differences > .button {
+  margin-top: 1rem;
+}

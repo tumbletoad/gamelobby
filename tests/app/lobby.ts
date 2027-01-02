@@ -12,7 +12,9 @@ import { setImmediate as turn } from 'node:timers/promises'
 import type { Browser, BrowserContext, BrowserContextOptions, Locator, Page, Route, WebSocketRoute } from 'playwright-core'
 import { WebSocket } from 'ws'
 import { partyLimit } from '../../shared/protocol.ts'
+import { listenAccounts } from '../../relay/accounts/http'
 import { stage } from '../../scripts/stage'
+import { portable } from '../../shared/sync'
 import { definition, makeFixture } from '../packages/fixture'
 import { checkWebKitPointer } from '../play/pointer.ts'
 import { teamBar, watchInventory } from './mode-inventory'
@@ -97,8 +99,8 @@ function end(handle: object, work: () => Promise<void>) {
   endings.set(handle, ending)
   return ending
 }
-// A signal during launch may still see the previous browser.
-const closeBrowser = (current = browser) => current && end(current, () => current.close())
+let closed: Promise<void> | undefined
+const closeBrowser = () => closed ??= browser?.close()
 
 /** Every window belongs to the scenario that opened it. */
 function newContext(options?: BrowserContextOptions) {
@@ -127,6 +129,10 @@ async function release() {
   if (browser?.isConnected()) await attempt('Looking for other windows', async () => assert.equal(browser.contexts().length, 0, 'open them with newContext'))
   for (const service of servers) await attempt('Stopping a server', () => stop(service))
 }
+
+/** Arena with two of the settings an account may hold, and some that it may not. */
+const synced = Object.assign(definition('arena'), { name: 'Arena', playerSettings: [{ id: 'color', label: 'Armour colour', kind: 'choice', default: 'amber', options: [{ value: 'amber', label: 'Amber' }, { value: 'sky', label: 'Sky' }, { value: 'mint', label: 'Mint' }] }] })
+synced.localSettings.push({ id: 'motion', label: 'Tool sway and bob', kind: 'toggle', default: true })
 
 async function prepare() {
   const games = await Promise.all(['signal', 'orbit'].map(id => makeFixture(join(out, 'games', id), id)))
@@ -198,6 +204,7 @@ async function prepare() {
     { ...relay, id: 'heliostat', name: 'Heliostat', modeName: 'The light', modes: [all, sides], minPlayers: 4 },
     { ...relay, id: 'counterweight', name: 'Counterweight', modeName: 'Last team standing', modes: [sides], format: 'Two teams', teams: sides!.teams, maxPlayers: 2 }] })
   await stage(join(out, 'named'), [games[0]!, await makeFixture(join(out, 'games/arena'), arena)])
+  await stage(join(out, 'synced'), [games[0]!, await makeFixture(join(out, 'games/synced'), synced)])
 }
 
 /** Every scenario has a server of its own. A server runs one game less than it has processors, so scenarios that share one
@@ -511,6 +518,232 @@ async function joinOtherBuild(base: string, friend: Host) {
 }
 
 const scenarios: Record<string, (host: Host) => Promise<void>> = {
+  /** Two devices of one player, and a second window with somebody else's account. The real account service stands behind the address of the page, and its mail never leaves this process. */
+  async account({ open }) {
+    const without = await open()
+    await toPart(without, 'General')
+    assert.equal(await without.getByText('Email address').count() + await button(without, 'Account').count(), 0, 'a page without the service says nothing about it')
+    await without.close()
+
+    const address = 'player@example.test', other = 'other@example.test', codes: string[] = [], said: string[] = []
+    let elapsed = 0
+    const { base, close } = await serve(4, 'synced'), { origin } = new URL(base)
+    const service = await listenAccounts({ clock: () => elapsed, deliver: async ({ code }) => { codes.push(code) }, sync: portable([definition('signal'), synced].map(game => ({ ...game, coreBytes: 0, maps: [] }))) })
+    async function device(name: string, beside?: Page, codesBy = 'mail') {
+      const context = beside?.context() ?? await newContext({ viewport: { width: 1280, height: 800 } }), sent: string[] = [], net = { down: false, wait: Promise.resolve() }
+      const page = await context.newPage(), account = page.getByRole('region', { name: 'Account' })
+      await page.route('**/catalog.json', async route => {
+        const response = await route.fetch()
+        await route.fulfill({ response, headers: { ...response.headers(), 'x-gamelobby-accounts': codesBy } })
+      })
+      // The service takes only its own address, as a proxy in front of both would give it.
+      await page.route(/\/accounts(\/settings)?$/, async route => {
+        if (net.down) return route.abort()
+        const request = route.request(), { host, ...headers } = await request.allHeaders(), url = new URL(request.url())
+        assert.equal(headers.origin, origin)
+        sent.push(url.pathname === '/accounts' ? request.postDataJSON().type : 'settings ' + request.postDataJSON().type)
+        const { wait } = net
+        await wait
+        await route.fulfill({ response: await route.fetch({ url: service.origin + url.pathname, headers: { ...headers, origin: service.origin } }) })
+      })
+      page.setDefaultTimeout(8000)
+      page.on('pageerror', error => { failed = true; console.error('FAIL  account', error.message) })
+      page.on('console', message => said.push(message.text()))
+      await page.goto(base)
+      if (!beside) await enterName(page, name)
+      // Whoever is there already keeps the keyboard where it is.
+      const settings = async () => { if (!await account.isVisible()) await toPart(page, 'Account') }
+      const status = async (text: string | RegExp) => { await settings(); await account.getByRole('status').filter({ hasText: text }).waitFor() }
+      const focused = () => page.evaluate(() => { const at = document.activeElement!; return at.id || `${at.tagName} ${at.textContent}` })
+      const kept = () => page.evaluate(() => JSON.parse(localStorage.getItem('gamelobby.profile')!) as Record<string, unknown>)
+      const star = async (game: string) => { await page.locator('.rail .games').click(); await page.getByRole('button', { name: `Favorite ${game}` }).first().click() }
+      const theme = async (name: string) => { await toPart(page, 'General'); await page.getByRole('radiogroup', { name: 'Theme' }).getByRole('radio', { name }).check() }
+      /** In the part of Settings about one game. */
+      const colour = async () => { await toPart(page, 'Game settings', 'Arena'); return page.getByLabel('Armour colour') }
+      const motion = async () => { await toPart(page, 'Game settings', 'Arena'); return page.getByRole('switch', { name: 'Tool sway and bob' }) }
+      const rows = () => account.locator('fieldset').evaluateAll(rows => rows.map(row => [row.querySelector('legend'), ...row.querySelectorAll('span')].map(part => part!.textContent)))
+      const pick = (row: string, side: RegExp) => account.getByRole('group', { name: row, exact: true }).getByRole('radio', { name: side }).check()
+      async function signIn(email = address) {
+        elapsed += 60_000
+        await settings()
+        await account.getByLabel('Email address').fill(email)
+        await page.keyboard.press('Enter')
+        await account.getByLabel('Code', { exact: true }).waitFor()
+        assert.equal(await focused(), 'account-code', 'the keyboard goes along to the code')
+      }
+      const enter = async () => {
+        await account.getByLabel('Code', { exact: true }).fill(codes.at(-1)!)
+        await button(account, 'Sign in').click()
+        await account.getByText(/^Signed in until \d\d:\d\d$/).waitFor()
+        assert.equal(await focused(), 'H2 Account')
+      }
+      return { page, account, sent, net, settings, status, focused, kept, star, theme, colour, motion, rows, pick, signIn, enter, sync: account.getByRole('switch', { name: 'Sync settings on this device' }) }
+    }
+    try {
+      const one = await device('Morgan', undefined, 'terminal'), two = await device('Morgan')
+      await one.star('Signal')
+      await one.theme('Dark')
+      await (await one.colour()).selectOption('Sky')
+      await one.settings()
+      await one.account.getByText('The trial sends no mail. Use a made-up address that ends in @example.test, such as player@example.test.').waitFor()
+      await one.account.getByLabel('Email address').fill('nobody')
+      await button(one.account, 'Ask for a code').click()
+      await one.account.getByRole('alert').filter({ hasText: 'This trial only takes an address that ends in @example.test' }).waitFor()
+      await one.signIn()
+      await one.account.getByText('This trial sends no mail. Look for a code of eight digits in the terminal window').waitFor()
+      await one.account.getByLabel('Code', { exact: true }).fill(codes[0] === '00000000' ? '00000001' : '00000000')
+      await one.page.keyboard.press('Enter')
+      await one.account.getByRole('alert').filter({ hasText: 'That code is not right or no longer works.' }).waitFor()
+      await one.enter()
+      const before = await one.kept()
+      assert.deepEqual(one.sent, ['request', 'verify', 'verify'], 'signing in moves no settings')
+      assert.equal(await one.sync.isChecked(), false)
+
+      // The first sync shows what this device has and sends nothing yet.
+      await one.sync.click()
+      await one.status('This device and your account differ.')
+      assert.deepEqual(await one.rows(), [['Theme', 'This device Dark', 'My account System'], ['Favorites', 'This device Signal', 'My account None'], ['Arena: Armour colour', 'This device Sky', 'My account Amber']])
+      assert.deepEqual(one.sent.slice(3), ['settings read'])
+      assert.equal(await button(one.account, 'Keep these').isEnabled(), false)
+      await button(one.account, 'All from this device').click()
+      await button(one.account, 'Keep these').click()
+      await one.status('This device and your account are the same.')
+      assert.equal(await one.focused(), 'H2 Account', 'the keyboard stays there when the question leaves')
+      assert.deepEqual(await one.kept(), before)
+
+      // Sync in one window starts nothing in another. What another window changed is a question, because another account can be behind it.
+      const beside = await device('Morgan', one.page)
+      await beside.signIn(other)
+      await beside.enter()
+      assert.equal(await beside.sync.isChecked(), false)
+      await one.theme('Light')
+      await one.status('This device and your account are the same.')
+      assert.equal(await beside.page.evaluate(() => document.documentElement.dataset.theme), 'light')
+      assert.deepEqual(beside.sent, ['request', 'verify'])
+      await beside.sync.click()
+      await beside.status('This device and your account differ.')
+      await button(beside.account, 'All from this device').click()
+      await button(beside.account, 'Keep these').click()
+      await beside.status('This device and your account are the same.')
+      await one.theme('Dark')
+      await beside.status('This device and your account differ.')
+      assert.deepEqual(await beside.rows(), [['Theme', 'This device Dark', 'My account Light']])
+      assert.equal(beside.sent.filter(type => type === 'settings update').length, 1)
+      await beside.page.close()
+
+      // Another device has its own choices, and takes some of each.
+      await two.star('Arena')
+      await two.theme('Light')
+      await (await two.motion()).uncheck()
+      await two.signIn()
+      await two.account.getByText('Look in your mail for a code of eight digits.').waitFor()
+      await two.enter()
+      const own = await two.kept()
+      await two.sync.click()
+      await two.status('This device and your account differ.')
+      assert.deepEqual(await two.rows(), [['Theme', 'This device Light', 'My account Dark'], ['Favorites', 'This device Arena', 'My account Signal', 'Both All 2'],
+        ['Arena: Armour colour', 'This device Amber', 'My account Sky'], ['Arena: Tool sway and bob', 'This device Off', 'My account On']])
+      assert.deepEqual(await two.kept(), own, 'nothing changes before the answer')
+      for (const [row, side] of [['Theme', /^My account/], ['Favorites', /^Both/], ['Arena: Armour colour', /^My account/], ['Arena: Tool sway and bob', /^This device/]] as const) await two.pick(row, side)
+      await button(two.account, 'Keep these').click()
+      await two.status('This device and your account are the same.')
+      assert.equal(await two.page.evaluate(() => document.documentElement.dataset.theme), 'dark')
+      assert.equal(await (await two.colour()).inputValue(), 'sky')
+      assert.deepEqual((await two.kept()).favorites, ['signal', 'arena'])
+
+      // The first device writes without knowing that. It hears only about what really differs.
+      await one.theme('System')
+      await one.status('This device and your account differ.')
+      assert.deepEqual(await one.rows(), [['Favorites', 'This device Only the 1 in both', 'My account Arena and 1 in both'], ['Arena: Tool sway and bob', 'This device On', 'My account Off']])
+      await button(one.account, 'All from my account').click()
+      await button(one.account, 'Keep these').click()
+      await one.status('This device and your account are the same.')
+      assert.equal(await (await one.motion()).isChecked(), false)
+
+      // Without the service the player goes on, hears it once, and nothing is lost on either side.
+      two.net.down = true
+      await two.star('Signal')
+      const aside = two.page.getByText('This device is not in sync with your account right now.')
+      await aside.waitFor()
+      // An open tab covers the page, and not this.
+      await openGame(two.page, 'Signal')
+      await two.page.locator('.documents').filter({ has: aside }).waitFor()
+      await two.page.keyboard.press('Escape')
+      await two.page.locator('.documents').waitFor({ state: 'detached' })
+      await button(two.page, 'Dismiss').click()
+      await createParty(two.page, 'Signal')
+      await heading(two.page, 'Your party').waitFor()
+      await (await two.colour()).selectOption('Mint')
+      await two.status('Not in sync right now')
+      await two.page.locator('.rail .history').click()
+      await heading(two.page, 'History').waitFor()
+      assert.equal(await aside.count(), 0, 'once is enough')
+      await two.settings()
+      two.net.down = false
+      await button(two.account, 'Try now').click()
+      await two.status('This device and your account differ.')
+      assert.deepEqual(await two.rows(), [['Theme', 'This device Dark', 'My account System']], 'only what the other device chose meanwhile')
+      await two.pick('Theme', /^My account/)
+      await button(two.account, 'Keep this').click()
+      await two.status('This device and your account are the same.')
+      await one.settings()
+      await button(one.account, 'Check now').click()
+      await one.status('This device and your account differ.')
+      assert.deepEqual(await one.rows(), [['Favorites', 'This device Signal and 1 in both', 'My account Only the 1 in both'], ['Arena: Armour colour', 'This device Sky', 'My account Mint']])
+      await button(one.account, 'All from my account').click()
+      await button(one.account, 'Keep these').click()
+      await one.status('This device and your account are the same.')
+
+      // Off means off, and everything stays.
+      const all = await two.kept()
+      await two.sync.click()
+      await two.status('Sync is off.')
+      const count = two.sent.length
+      await two.theme('Light')
+      assert.deepEqual(await two.kept(), { ...all, theme: 'light' })
+      assert.equal(two.sent.length, count)
+
+      // Erasing asks first and leaves the devices alone.
+      const held = await one.kept()
+      await button(one.account, 'Erase').click()
+      assert.ok(!one.sent.includes('settings erase'))
+      let answer = () => {}
+      one.net.wait = new Promise(done => { answer = done })
+      await button(one.account, 'Erase them now?').click()
+      await one.status('Waiting for the account service.')
+      assert.ok(await one.sync.isDisabled() && !await one.sync.isChecked(), 'an erase cannot be undone by sync meanwhile')
+      answer()
+      await one.status('Your account stores no settings any more.')
+      assert.equal(await one.sync.isChecked(), false)
+      assert.equal(await one.sync.isEnabled(), true)
+      assert.deepEqual(await one.kept(), held)
+      await two.settings()
+      await two.sync.click()
+      await two.status('This device and your account differ.')
+      assert.deepEqual((await two.rows()).map(([name, , account]) => [name, account]), [['Theme', 'My account System'], ['Favorites', 'My account None'], ['Arena: Armour colour', 'My account Amber'], ['Arena: Tool sway and bob', 'My account On']], 'no device fills the account again by itself')
+
+      // A sign-out that the service did not hear is not called done.
+      two.net.down = true
+      await button(two.account, 'Sign out').click()
+      await two.account.getByText('The account service did not confirm the sign-out.').waitFor()
+      two.net.down = false
+      await button(two.account, 'Try again').click()
+      await two.status('You are signed out.')
+      assert.deepEqual(await two.kept(), { ...all, theme: 'light' })
+      // The sign-in lasts as long as the page.
+      await one.page.reload()
+      await one.settings()
+      await one.account.getByLabel('Email address').waitFor()
+
+      for (const { page } of [one, two]) said.push(page.url(), await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie])))
+      const seen = said.join('\n')
+      assert.ok(![address, other, ...codes].some(secret => seen.includes(secret)) && !/[a-f0-9]{64}/.test(seen), 'no address, code or credential is in storage, in the link or in a log')
+    } finally {
+      await service.close()
+      await close()
+    }
+  },
+
   async party({ create }) {
     const host = await create('Morgan')
     await button(host, 'Copy link').click()

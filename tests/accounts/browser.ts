@@ -56,19 +56,19 @@ test('two devices sync without affecting another account or storing sessions in 
   elapsed += 60_000 // Allow a second code for the same mailbox.
   const otherDevice = await visit('a')
   assert.deepEqual(await otherDevice.evaluate(() => window.signedIn.readSettings()),
-    { type: 'settings', version: 0, preferences: {} })
+    { type: 'settings', reviewed: {}, version: 0, preferences: {} })
   assert.deepEqual(await a.evaluate(() => window.signedIn.updateSettings(0, { theme: 'dark' })),
-    { type: 'settings', version: 1, preferences: { theme: 'dark' } })
+    { type: 'settings', reviewed: {}, version: 1, preferences: { theme: 'dark' } })
   assert.deepEqual(await otherDevice.evaluate(() => window.signedIn.updateSettings(0, { theme: 'system' })),
     { type: 'conflict' })
   assert.deepEqual(await otherDevice.evaluate(() => window.signedIn.readSettings()),
-    { type: 'settings', version: 1, preferences: { theme: 'dark' } })
+    { type: 'settings', reviewed: {}, version: 1, preferences: { theme: 'dark' } })
   assert.deepEqual(await b.evaluate(() => window.signedIn.readSettings()),
-    { type: 'settings', version: 0, preferences: {} })
+    { type: 'settings', reviewed: {}, version: 0, preferences: {} })
   assert.deepEqual(await otherDevice.evaluate(() => window.signedIn.eraseSettings(1)),
-    { type: 'settings', version: 2, preferences: {} })
+    { type: 'settings', reviewed: {}, version: 2, preferences: {} })
   assert.deepEqual(await a.evaluate(() => window.signedIn.readSettings()),
-    { type: 'settings', version: 2, preferences: {} })
+    { type: 'settings', reviewed: {}, version: 2, preferences: {} })
   for (const page of [a, b, otherDevice]) {
     assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0)
     assert.equal((await page.context().cookies()).length, 0)

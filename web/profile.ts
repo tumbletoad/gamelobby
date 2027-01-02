@@ -8,7 +8,8 @@ export type Theme = 'system' | 'light' | 'dark'
 /** Everything this device remembers. Nothing here identifies an account. */
 export interface Profile {
   name: string
-  theme: Theme
+  /** As it is stored, also one that only a newer version knows. See `themeOf`. */
+  theme: unknown
   /** The size of the interface in percent. Missing follows the screen. It suits this device alone, so it never belongs to an account. */
   scale?: number
   fullscreen: boolean
@@ -63,10 +64,14 @@ export function found(from: Store = store): 'nothing' | 'damaged' | 'profile' {
   }
 }
 
+export const knowsTheme = (theme: unknown): theme is Theme => theme === 'system' || theme === 'light' || theme === 'dark'
+/** What shows. A theme that this version does not know looks like the system's. */
+export const themeOf = ({ theme }: Profile): Theme => knowsTheme(theme) ? theme : 'system'
+
 /** Only the fields and shapes that this version knows. */
 const fit = ({ name, theme, scale, fullscreen, ahead, documents, favorites, folded, games }: Record<string, unknown>): Profile => ({
   name: typeof name === 'string' ? fitName(name)[0] : '',
-  theme: theme === 'light' || theme === 'dark' ? theme : 'system',
+  theme: theme === undefined ? 'system' : theme,
   ...isScale(scale) && { scale },
   fullscreen: fullscreen !== false,
   ahead: aheadRates.includes(ahead as number) ? ahead as number : 256,
@@ -76,14 +81,14 @@ const fit = ({ name, theme, scale, fullscreen, ahead, documents, favorites, fold
   games: Object.fromEntries(Object.entries(isRecord(games) ? games : {}).flatMap(([id, entry]) => isRecord(entry) ? [[id, { ...entry, ...Object.fromEntries(oddParts(entry).map(part => [part, undefined])) }]] : []))
 })
 
-// Storage can be blocked or hold an older shape. The profile is a convenience, so start fresh.
-export function loadProfile(from: Store = store): Profile {
+/** Undefined while storage is blocked, which says nothing about what is in it. */
+export function readProfile(from: Store = store): Profile | undefined {
   try {
     return fit(raw(from) ?? {})
-  } catch {
-    return fit({})
-  }
+  } catch {}
 }
+// Storage can be blocked or hold an older shape. The profile is a convenience, so start fresh.
+export const loadProfile = (from: Store = store): Profile => readProfile(from) ?? fit({})
 
 /** The text to store after a change. Whatever did not change stays as it was written, also what only a newer version knows. */
 export function changed(from: Store, change: (profile: Profile) => Profile): string {

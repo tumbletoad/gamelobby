@@ -63,6 +63,13 @@ test('brings two old ports together without losing a setting', t => {
   assert.deepEqual([own.name, own.theme, own.games], ['Noor', 'dark', { arena: { ...keys.arena, aim: 'old' }, tag: { local: { jump: 'KeyT' } } }])
 })
 
+test('brings along a theme that only a newer version knows, under its own name', t => {
+  const pc = computer(t)
+  pc.at(4200).set('gamelobby.profile', '{"theme":"sepia"}')
+  const { app } = pc.start(4200)
+  assert.deepEqual(JSON.parse(app.get('gamelobby.profile')!), { theme: 'sepia', games: { arena: { aim: 'old' } } })
+})
+
 const number = { kind: 'number', min: 0.1, step: 0.01 } as const
 const arena = { id: 'arena', name: 'Arena', controls: 'shooter', localSettings: [{ ...number, id: 'sensitivity', label: 'Mouse', default: 1.25, max: 10, shared: 'sensitivity' },
   { ...number, id: 'zoomSensitivity', label: 'Zoom', default: 1, max: 3, shared: 'zoomSensitivity' },
