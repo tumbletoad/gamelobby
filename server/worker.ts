@@ -16,8 +16,12 @@ const local = new AbortController()
 // Only the host's fixed, reviewed package URL reaches this worker.
 const { createAuthority }: { createAuthority: AuthorityFactory } = await import(url)
 const dispatch = simulation(createAuthority, match, report => {
-  if (report.type !== 'data') return port.postMessage(report)
-  if (budget.claim('snapshot', report.playerId)) port.postMessage(report, [report.payload.buffer as ArrayBuffer])
+  if (report.type === 'data') {
+    if (!budget.claim('snapshot', report.playerId)) return
+  } else if (report.type === 'spectators') {
+    if (!budget.claim('spectators')) return
+  } else return port.postMessage(report)
+  port.postMessage(report, [report.payload.buffer as ArrayBuffer])
 }, url, timer && desktopWake(timer, local.signal))
 const receive: Dispatch = request => {
   if (request.type === 'handoff') return local.abort()

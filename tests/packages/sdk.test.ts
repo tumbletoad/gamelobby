@@ -71,12 +71,12 @@ async function clientHarness(t: TestContext) {
   const bundle = await build({ entryPoints: ['sdk/index.ts'], platform: 'browser', format: 'iife',
     globalName: 'sdk', bundle: true, write: false })
   const code = new Script(bundle.outputFiles[0].text + '\nsdk.connect()')
-  return (receive: (event: MessageEvent) => void) => {
+  return (receive: (event: MessageEvent) => void, spectator?: true) => {
     const parent = {
       postMessage(_hello: string, _origin: string, [port]: MessagePort[]) {
         t.after(() => port.close())
         port.onmessage = receive
-        port.postMessage({ type: 'init', selfId: 'player', match: {}, localSettings: {}, assets: {} })
+        port.postMessage({ type: 'init', selfId: 'player', match: {}, localSettings: {}, assets: {}, spectator })
       }
     }
     return code.runInNewContext({
@@ -84,6 +84,24 @@ async function clientHarness(t: TestContext) {
     })
   }
 }
+
+test('a spectator can prepare but cannot send input, even by changing the returned object', { timeout: 10_000 }, async t => {
+  const open = await clientHarness(t)
+  const messages: string[] = []
+  let finish!: () => void
+  const done = new Promise<void>(resolve => { finish = resolve })
+  const session = await open(({ data }) => {
+    messages.push(data.type)
+    if (data.type === 'ready') finish()
+  }, true)
+  assert.equal(session.spectator, true)
+  session.send(Uint8Array.of(42))
+  delete session.spectator
+  session.send(Uint8Array.of(1))
+  session.ready()
+  await done
+  assert.deepEqual(messages, ['ready'])
+})
 
 test('measured preparation sends only increasing percentages and stops after ready or failure', { timeout: 10_000 }, async t => {
   const open = await clientHarness(t)

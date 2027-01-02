@@ -6,6 +6,14 @@ import { accepts, acceptsKey, defaults, validSettings, type GameDefinition, type
 import { ManifestError, validateGame } from '../../scripts/manifest'
 import { definition } from './fixture'
 
+test('only an explicit spectator declaration enables game viewing', () => {
+  assert.equal(validateGame(definition()).spectators, undefined)
+  assert.equal(validateGame({ ...definition(), spectators: true }).spectators, true)
+  for (const spectators of [false, 0, 'true', [], null]) {
+    assert.throws(() => validateGame({ ...definition(), spectators }), { pointer: '/spectators' })
+  }
+})
+
 test('a map selects rules while the game, player and local fields stay distinct', () => {
   const game = validateGame(definition())
   assert.deepEqual(defaults(game.settings), { practice: false })

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { getEventListeners } from 'node:events'
 import { test, type TestContext } from 'node:test'
-import { reconnectWindow, type Room } from '../../shared/protocol.ts'
+import { matchHeader, packet, reconnectWindow, spectatorLimit, type Room } from '../../shared/protocol.ts'
 import { connectRoom } from '../../web/network.ts'
 import { catalog } from '../rooms/support.ts'
 
@@ -9,7 +9,7 @@ const token = 'A'.repeat(43)
 const selfId = 'c6053aa3-93ea-4163-b727-a68e95b28646'
 const room: Room = {
   code: 'ABCDEFGH', phase: 'lobby', seats: [selfId], hostId: selfId, gameId: 'example', mapId: 'solo',
-  readyUp: [], downloads: {}, autoNext: false, queue: [{ id: crypto.randomUUID(), gameId: 'example', mapId: 'solo', addedById: selfId, addedBy: 'Guest' }],
+  spectators: [], readyUp: [], downloads: {}, autoNext: false, queue: [{ id: crypto.randomUUID(), gameId: 'example', mapId: 'solo', addedById: selfId, addedBy: 'Guest' }],
   players: [{ id: selfId, name: 'Guest', team: null, settings: { kit: 'plain' } }],
   gameSettings: { minutes: 3 }, mapSettings: { mist: true }, ping: { [selfId]: null },
   match: null, startedAt: null, ready: [], disconnected: [], scores: {}, teamScores: {}, result: null, note: ''
@@ -26,7 +26,7 @@ async function connected(t: TestContext) {
     sent: unknown[] = []
     onopen!: () => void
     onclose!: (event: { code: number }) => void
-    onmessage!: (event: { data: string }) => void
+    onmessage!: (event: { data: string | ArrayBufferLike }) => void
     constructor() { routes.push(this) }
     open() { this.readyState = 1; this.onopen() }
     send(text: string) { this.sent.push(JSON.parse(text)) }
@@ -123,6 +123,50 @@ test('download reports have a trailing value and never cross a map change or rec
   first.drop()
   advance(500)
   assert.deepEqual(first.sent.at(-1), { ...report, mapId: 'duel', status: 'missing' })
+})
+
+test('spectator sockets only subscribe after local start and restore that subscription on resume', async t => {
+  const { link, advance, routes, status, first } = await connected(t)
+  t.after(() => link.close())
+  link.send({ type: 'spectate', spectating: true })
+  assert.deepEqual(first.sent, [{ type: 'spectate', spectating: true, expected: room.queue[0].id }])
+  const hostId = crypto.randomUUID(), matchId = crypto.randomUUID()
+  const host = { ...room.players[0], id: hostId, name: 'Host' }
+  const match = { id: matchId, hostId, players: [host], gameId: room.gameId, mapId: room.mapId,
+    gameSettings: room.gameSettings, mapSettings: room.mapSettings }
+  const watching = { ...room, hostId, match, phase: 'loading', players: [host, ...room.players],
+    seats: [hostId], spectators: [selfId], ping: { [selfId]: null, [hostId]: null } }
+  const subscribe = { type: 'watching', matchId, active: true } as const
+  first.receive({ type: 'state', selfId, room: watching })
+  link.send(subscribe)
+  link.send({ type: 'failed', matchId })
+  link.send({ type: 'ready', matchId })
+  link.send({ type: 'progress', matchId, percent: 99 })
+  const playing = { ...watching, phase: 'playing', startedAt: 123, ready: [hostId] }
+  first.receive({ type: 'state', selfId, room: playing })
+  const data = (size: number) => ({ data: packet(matchHeader(matchId), new Uint8Array(size)).buffer })
+  first.onmessage(data(1))
+  assert.equal(status.at(-1), 'state')
+  link.send({ type: 'data', matchId, payload: Uint8Array.of(42) })
+  assert.equal(first.sent.length, 1)
+  link.send(subscribe)
+  assert.deepEqual(first.sent.at(-1), subscribe)
+  first.onmessage(data(spectatorLimit + 1))
+  assert.equal(status.at(-1), 'state')
+  first.onmessage(data(spectatorLimit))
+  assert.equal(status.at(-1), 'data')
+  first.drop()
+  advance(151)
+  const back = routes[1]
+  back.open()
+  back.receive({ type: 'session', token: 'B'.repeat(43) })
+  back.receive({ type: 'state', selfId, room: playing })
+  assert.deepEqual(back.sent, [{ type: 'resume', token }, { type: 'session-ack' }, subscribe])
+  link.send({ type: 'spectate', spectating: false })
+  assert.deepEqual(back.sent.at(-1), { type: 'spectate', spectating: false, expected: matchId })
+  back.receive({ type: 'state', selfId, room: { ...playing, spectators: [] } })
+  back.onmessage(data(1))
+  assert.equal(status.at(-1), 'state')
 })
 
 test('online can use the last gap once, without interrupting a resume or joining twice', async t => {

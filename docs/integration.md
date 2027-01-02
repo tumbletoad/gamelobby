@@ -264,7 +264,7 @@ try {
 }
 ```
 
-All files remain required. Play waits for verification and readiness across the party. A failed transfer still stops the launch. Compare a first visit, a rematch and a change of map on a slow connection before turning this on. Smaller files help on every new device.
+All files remain required. Play waits for verification and readiness from every seat. A failed transfer still stops the launch. Compare a first visit, a rematch and a change of map on a slow connection before turning this on. Smaller files help on every new device.
 
 ## Run one round
 
@@ -284,12 +284,24 @@ If your build generates `game.json`, finish writing it before calling `beginGame
 
 The package provides TypeScript source. Use a bundler that resolves [package imports](https://www.typescriptlang.org/docs/handbook/modules/reference.html#packagejson-imports-and-self-name-imports), such as esbuild. For the browser, TypeScript's `module: "ESNext"`, `moduleResolution: "Bundler"`, `target: "ES2022"` and the `ES2022` and `DOM` libraries work with strict checking. The simulation can use `import type { AuthorityFactory, Match, Scores } from 'gamelobby-sdk/authority'` without a DOM library. A [compilation test](../tests/packages/sdk.test.ts) exercises both imports in an independent project.
 
-1. GameLobby freezes a new `Match` with a fresh ID, the game and map IDs, an optional mode ID, the active settings, the party host and the human roster. The lobby starts a fresh sandbox. It fetches only the core and the selected map. Once both entry scripts and their initial assets pass verification, the core runs first, then the map. With `loadLast`, the game can prepare while the last files arrive. The lobby waits for those files to pass verification before it accepts readiness.
+1. GameLobby freezes a new `Match` with a fresh ID, the game and map IDs, an optional mode ID, the active settings, a participating captain and the seated human roster. The lobby starts a fresh sandbox. It fetches only the core and the selected map. Once both entry scripts and their initial assets pass verification, the core runs first, then the map. With `loadLast`, the game can prepare while the last files arrive. The lobby waits for those files to pass verification before it accepts readiness.
 2. Call `await connect()` once from the game. Use `session.match`, `session.selfId` and `session.localSettings`. Read binary assets with `await session.asset('map', 'mesh.glb')` or `await session.asset('core', 'sound/jump.ogg')`. Each call returns its own buffer. The path is relative to that package.
-3. Register `onMessage`, `onStart` and `onLocalSettings`. Apply live preferences without restarting the game. If preferences changed after the connection opened and before you registered the listener, it runs immediately with the latest settings. Warm up graphics and initialize controls. Call `session.ready()` when play can start, or `session.failed()` on a loading error. The party waits for every connected player. The loading timeout is two minutes without progress, ten minutes total.
+3. Register `onMessage`, `onStart` and `onLocalSettings`. Apply live preferences without restarting the game. If preferences changed after the connection opened and before you registered the listener, it runs immediately with the latest settings. Warm up graphics and initialize controls. Call `session.ready()` when play can start, or `session.failed()` on a loading error. The party waits for every seated player. The loading timeout is two minutes without progress, ten minutes total.
 4. The service creates a worker for this match and loads the game's host module. The game can send commands as soon as the `onStart` callback runs. It can run before the first simulation tick. If a command depends on the initial board, wait for that snapshot too. Request pointer lock and resume audio on a user gesture. Releasing the pointer makes the common match controls available again.
 5. Send commands with `session.send(bytes)`. Only the host simulation can publish game state. Incoming `onMessage(sender, bytes)` identifies it as `'server'`. The lobby owns the network connection, including short interruptions.
 6. The simulation publishes the result. GameLobby removes the frame, stops the worker and shows the scores in the same party. Rematching creates another match ID. After the start, `session.failed()` or an uncaught script error closes the affected frame. That player stays in the party for the result. The host can keep the match running for everyone else. Ending the whole round early returns the party without inventing a winner.
+
+### Offer a spectator view
+
+Set `"spectators": true` in the game manifest only when every map can show a round to someone who joins halfway through. Leave the field out otherwise. Rebuild both the game and the lobby with the same SDK.
+
+Check `session.spectator` before looking up the local player. A spectator has a `selfId` outside `match.players`. Create the camera locally. Register `onStart` and `onMessage`, then call `ready()` as usual. The viewer starts as soon as the game is playing and its own files and scene are ready. Neither a slow viewer nor a failed viewer delays the players.
+
+In the simulation check `output.spectators` before building a view. Call `output.sendSpectators?.(bytes)` once per snapshot. This sends the same bytes to all viewers. Each snapshot can hold up to 16 KiB. The host allows 20 snapshots per second on average and a burst of two to absorb timing jitter. Include enough state to recover after a gap without an acknowledgement. Keep private objectives and hidden hands out of the stream. If watching would give away information that must stay secret, leave spectators off.
+
+Each viewer shares the host's upload capacity with the players. At both limits, each adds 320 KiB/s before transport overhead. Keep the stream small and measure it with several viewers.
+
+Player broadcasts and private replies go only to players. `session.send` has no effect for a viewer. The [test game](../tests/network/fixture.ts) sends a single byte to viewers and replies to players separately. The [connection test](../tests/network/recovery.test.ts) joins a running round, breaks the viewer's connection and checks that viewing returns with the same result as the players.
 
 ### Report a graphics failure
 
@@ -319,7 +331,7 @@ If the party launches during a matching manual download, the lobby reuses comple
 
 ### Preload the next map during play
 
-For a seated player in the browser, the lobby calls `preload({ gameId, mapId }, kibPerSecond, signal, onProgress?)` from [the package loader](../web/packages.ts) for the next queue entry. Players can change the speed or switch this off in **Settings → Downloads** or in **Preferences** during a round. The desktop app already includes the game files.
+Once the browser starts playing or showing the current round, the lobby calls `preload({ gameId, mapId }, kibPerSecond, signal, onProgress?)` from [the package loader](../web/packages.ts) for the next queue entry. Players can change the speed or switch this off in **Settings → Downloads** or in **Preferences** during a round. The desktop app already includes the game files.
 
 Use a whole number from 32 to 2048 KiB/s. Call the controller’s `abort()` if play slows down or the queue changes. The promise resolves when the cache holds the verified core and map. Progress counts decoded file bytes. Preloading never runs game code.
 

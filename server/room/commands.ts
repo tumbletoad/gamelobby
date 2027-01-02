@@ -17,11 +17,13 @@ export function parseCommand(text: string): Control | null {
     case 'create':
     case 'join': {
       if (typeof name !== 'string' || settings !== undefined && !record(settings)) return null
+      if (value.spectator !== undefined && (type !== 'join' || value.spectator !== true)) return null
       // Saved choices from a previous build may be missing, obsolete, or wrongly typed.
       const saved = settings && Object.fromEntries(Object.entries(settings).filter(
         (pair): pair is [string, Value] => scalar(pair[1])))
       if (type === 'join') {
-        return typeof code === 'string' ? { type, name, code: code.trim().toUpperCase(), settings: saved } : null
+        return typeof code === 'string' ? { type, name, code: code.trim().toUpperCase(), settings: saved,
+          ...(value.spectator && { spectator: true }) } : null
       }
       if (gameId !== undefined && typeof gameId !== 'string' ||
           mapId !== undefined && typeof mapId !== 'string') return null
@@ -58,6 +60,12 @@ export function parseCommand(text: string): Control | null {
     case 'rename': return typeof name === 'string' ? { type, name } : null
     case 'remove': return typeof playerId === 'string' ? { type, playerId } : null
     case 'team': return typeof team === 'string' && (playerId === undefined || typeof playerId === 'string') ? { type, team, playerId, expected } : null
+    case 'spectate':
+      return typeof value.spectating === 'boolean' && playerId === undefined
+        ? { type, spectating: value.spectating, expected } : null
+    case 'watching':
+      return typeof matchId === 'string' && typeof value.active === 'boolean' && playerId === undefined
+        ? { type, matchId, active: value.active } : null
     case 'seat':
       if (typeof value.seated !== 'boolean' || playerId !== undefined && typeof playerId !== 'string' ||
           team !== undefined && (!value.seated || typeof team !== 'string')) return null

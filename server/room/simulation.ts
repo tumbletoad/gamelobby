@@ -1,10 +1,11 @@
 import type { AuthorityFactory } from '../../sdk/authority'
-import { record, snapshotLimit, type Match, type RoundInfo, type Scores } from '../../shared/protocol'
+import { allowance, record, snapshotLimit, spectatorLimit, type Match, type RoundInfo, type Scores } from '../../shared/protocol'
 import { startClock, type WakeSource } from './clock'
 import { exceptionDetail } from './diagnostic'
 
 export type Request =
   | { type: 'start' | 'stop' }
+  | { type: 'spectators'; active: boolean }
   | { type: 'input'; id: string; payload: Uint8Array; rttMs: number }
   | { type: 'disconnect' | 'reconnect'; id: string }
 
@@ -20,6 +21,7 @@ export type Report =
   | { type: 'alive'; tick: number; longestStepMs: number }
   | { type: 'failed'; operation: Failure; tick?: number; stall?: Stall; detail?: string }
   | { type: 'data'; payload: Uint8Array; playerId?: string }
+  | { type: 'spectators'; payload: Uint8Array }
   | { type: 'update'; scores: Scores; teamScores: Scores }
   | { type: 'finish'; scores: Scores; teamScores: Scores; winner: string | null; stats?: Record<string, Scores> }
 
@@ -28,7 +30,17 @@ export type ReportToHost = (report: Report) => void
 /** The only adapter that calls the game. Production runs it inside a dedicated Node worker. */
 export function simulation(factory: AuthorityFactory, match: Match, emit: ReportToHost, bundle?: string, wake?: WakeSource) {
   let stop: (() => void) | undefined
+  let ended = false
   let disposed = false
+  let spectators = false
+  // Keep the same allowance across subscriptions. Two credits absorb scheduling jitter.
+  const allowSpectators = allowance(20, 2)
+  function end() {
+    ended = true
+    const cancel = stop
+    stop = undefined
+    cancel?.()
+  }
   let lastScore = -Infinity
   let pending: Extract<Report, { type: 'update' }> | undefined
   function flush() {
@@ -45,6 +57,12 @@ export function simulation(factory: AuthorityFactory, match: Match, emit: Report
       // Copy only the active view. Games may reuse a much larger encoding buffer.
       emit({ type: 'data', payload: new Uint8Array(payload), playerId })
     },
+    get spectators() { return spectators && !!stop },
+    sendSpectators(payload) {
+      if (!spectators || !stop || !(payload instanceof Uint8Array) ||
+          payload.length < 1 || payload.length > spectatorLimit || !allowSpectators()) return
+      emit({ type: 'spectators', payload: new Uint8Array(payload) })
+    },
     update(scores, teamScores = {}) {
       if (!stop) return
       // Preserve malformed values for validation. Spreading a Map or null
@@ -55,25 +73,27 @@ export function simulation(factory: AuthorityFactory, match: Match, emit: Report
     },
     finish(scores, teamScores = {}, winner = null, stats) {
       if (!stop) return
-      stop()
-      stop = undefined
+      end()
       emit({ type: 'finish', scores, teamScores, winner, stats })
     }
   })
   // Both host transports clone synchronously, before the game can change its roster.
   emit({ type: 'online', computerPlayers: game.computerPlayers, practice: game.practice })
   let current = 0
-  const failed = (operation: Failure, error: unknown) =>
+  const failed = (operation: Failure, error: unknown) => {
+    end()
     emit({ type: 'failed', operation, tick: current, detail: exceptionDetail(error, bundle) })
+  }
 
   return (request: Request) => {
-    if (disposed) return
+    if (disposed || (ended && request.type !== 'stop')) return
     try {
       if (request.type === 'stop') {
         disposed = true
-        stop?.()
-        stop = undefined
+        end()
         game.dispose?.()
+      } else if (request.type === 'spectators') {
+        spectators = request.active === true
       } else if (request.type === 'start' && !stop) {
         let lastSignal = performance.now()
         let lastStep = lastSignal

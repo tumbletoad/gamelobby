@@ -14,6 +14,7 @@ type Problem = Failure | 'roster' | 'scores' | 'result'
 const reasons: Record<Problem, string> = {
   startup: 'Could not load or create the authority.',
   start: 'Could not start the simulation clock.',
+  spectators: 'Could not change the spectator stream.',
   input: 'The authority threw while processing input.',
   tick: 'The simulation step failed.',
   disconnect: 'The disconnect handler failed.',
@@ -72,6 +73,7 @@ export class Host {
     if (!source) return
     this.active++
     let closed = false
+    let spectators = false
     let last = performance.now()
     let checked = last
     let longestHostCheckMs = 0
@@ -97,7 +99,7 @@ export class Host {
     }, 1000)
     const receive = (report: Report) => {
       if (report.type === 'failed' && report.operation === 'stop') this.warn(match, 'stop', report.tick, undefined, report.detail)
-      if (closed) return
+      if (closed || (report.type === 'spectators' && !spectators)) return
       if (report.type === 'online') online = true
       if (report.type === 'online' || report.type === 'alive') {
         last = performance.now()
@@ -129,6 +131,7 @@ export class Host {
         })
         worker.on('message', (report: Report) => {
           if (report.type === 'data') budget.received('snapshot', report.playerId)
+          if (report.type === 'spectators') budget.received('spectators')
           receive(report)
         })
         const stopped = () => failed(online ? 'worker' : 'startup')
@@ -157,6 +160,7 @@ export class Host {
     }
     return request => {
       if (closed) return
+      if (request.type === 'spectators') spectators = request.active === true
       if (request.type === 'stop') {
         closed = true
         clearInterval(check)

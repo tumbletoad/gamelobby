@@ -67,6 +67,9 @@ function rulesKey({ gameId, mapId, modeId }: Pick<QueueEntry, 'gameId' | 'mapId'
 export class Party {
   readonly room: Room
   private readonly members = new Map<string, Member>()
+  // Only viewers whose frame has started need snapshots. Unlike a seat, a
+  // subscription belongs to a connection and lasts for at most one round.
+  private readonly viewers = new Set<string>()
   private mergedSides?: { count: number; assignments: Map<number, number> }
   private loadingTimer?: NodeJS.Timeout
   private loadingDeadline?: NodeJS.Timeout
@@ -86,7 +89,7 @@ export class Party {
               private selected: Choice | undefined, private readonly host: Host) {
     this.room = {
       code, hostId, players: [], seats: [], queue: [], autoNext: false, disconnected: [], ping: {}, phase: 'lobby',
-      readyUp: [], downloads: {},
+      spectators: [], readyUp: [], downloads: {},
       ...(selected && { gameId: selected.game.id, mapId: selected.map.id }),
       gameSettings: defaults(selected?.game.settings ?? []), mapSettings: defaults(selected?.map.settings ?? []),
       match: null, ready: [], scores: {}, teamScores: {}, startedAt: null, result: null, note: ''
@@ -172,7 +175,11 @@ export class Party {
     }
   }
 
-  add(member: Member, name: string, saved?: Settings) {
+  canSpectate() {
+    return this.selected?.game.spectators === true
+  }
+
+  add(member: Member, name: string, saved?: Settings, spectator = false) {
     const fields = this.selected?.game.playerSettings ?? []
     const { players, seats } = this.room
     const settings = defaults(fields)
@@ -180,7 +187,10 @@ export class Party {
       if (saved && Object.hasOwn(saved, field.id) && accepts(field, saved[field.id])) settings[field.id] = saved[field.id]
     }
     let team = null
-    if (this.selected && seats.length < this.selected.map.maxPlayers) {
+    if (spectator) {
+      member.sittingOut = true
+      this.room.spectators.push(member.id)
+    } else if (this.selected && seats.length < this.selected.map.maxPlayers) {
       this.cancelAdvance(friendJoined)
       const { teams } = this.selected.map
       member.side = teams.length > 1 ? smallestSide(teams, players) : undefined
@@ -202,6 +212,9 @@ export class Party {
     // That was about the round before this one.
     if ([playersChanged, friendJoined, networkOff].includes(room.note)) room.note = ''
     room.readyUp = []
+    // Choosing to watch one game does not opt a friend into a different
+    // game. Stay out of the roster until they take a place again.
+    if (room.gameId !== head?.gameId) room.spectators = []
     if (room.gameId !== head?.gameId || room.mapId !== head?.mapId) room.downloads = {}
     // Two changes can arrive before the next broadcast. A client that
     // never saw the intervening game won't know to resend its preferences.
@@ -298,11 +311,19 @@ export class Party {
     }
   }
 
+  private watch(id: string, active: boolean) {
+    const before = this.viewers.size > 0
+    if (active) this.viewers.add(id)
+    else this.viewers.delete(id)
+    if (before !== (this.viewers.size > 0)) this.dispatch?.({ type: 'spectators', active })
+  }
+
   private clearReady(id: string) {
     this.room.readyUp = this.room.readyUp.filter(p => p !== id)
   }
 
   private clearStatus(id: string) {
+    this.watch(id, false)
     this.clearReady(id)
     delete this.room.downloads[id]
   }
@@ -352,6 +373,7 @@ export class Party {
     const seated = room.seats.includes(id)
     if (seated || room.hostId === id) this.cancelAdvance(playersChanged)
     room.seats = room.seats.filter(p => p !== id)
+    room.spectators = room.spectators.filter(p => p !== id)
     room.players = room.players.filter(p => p.id !== id)
     room.disconnected = room.disconnected.filter(p => p !== id)
     room.ready = room.ready.filter(p => p !== id)
@@ -361,9 +383,16 @@ export class Party {
     if (!room.players.length) return this.dispose()
     if (room.hostId === id) {
       room.autoNext = false
-      // When a non-playing organizer leaves, keep the captain everyone is already loading.
-      room.hostId = phase === 'loading' && !seated ? room.match!.hostId
-        : room.players.find(p => this.members.get(p.id)?.peer)?.id ?? room.players[0].id
+      if (phase === 'loading' && !seated) {
+        // Keep the captain everyone is already loading.
+        room.hostId = room.match!.hostId
+      } else if (phase === 'playing' && room.seats.length) {
+        // A viewer must not gain the power to end a round, even while the players reconnect.
+        room.hostId = room.players.find(p => this.members.get(p.id)?.peer && room.seats.includes(p.id))?.id ?? room.seats[0]
+      } else {
+        const online = room.players.filter(p => this.members.get(p.id)?.peer)
+        room.hostId = online.find(p => !room.spectators.includes(p.id))?.id ?? online[0]?.id ?? room.players[0].id
+      }
       this.clearReady(room.hostId)
       // The worker can already have the organizer's timer while it starts.
       this.dispatch?.({ type: 'handoff' })
@@ -388,6 +417,7 @@ export class Party {
 
   private stopMatch() {
     this.stopLoading()
+    this.viewers.clear()
     this.dispatch?.({ type: 'stop' })
     this.dispatch = undefined
     this.header = undefined
@@ -528,6 +558,12 @@ export class Party {
         this.dispatch!({ type: 'start' })
         for (const id of room.disconnected) if (room.seats.includes(id)) this.dispatch!({ type: 'disconnect', id })
         break
+      case 'spectators': {
+        if (!this.header || !this.viewers.size) return
+        const bytes = packet(this.header, event.payload)
+        for (const id of this.viewers) this.members.get(id)?.peer?.write(bytes)
+        return
+      }
       case 'data': {
         if (!this.header) return
         const bytes = packet(this.header, event.payload)
@@ -585,6 +621,35 @@ export class Party {
     const { players, hostId, phase } = room
     const player = players.find(p => p.id === id)
     if (!player) return
+    if (command.type === 'spectate') {
+      if (command.expected !== undefined && command.expected !== (room.match?.id ?? room.queue[0]?.id)) {
+        return error('The selection changed. Check the lobby and try again.')
+      }
+      if (!this.canSpectate()) return error('This game does not offer a spectator view.')
+      if (room.spectators.includes(id) === command.spectating) return
+      if (command.spectating) {
+        if (room.seats.includes(id)) {
+          if (phase !== 'lobby') return error('Finish this round before watching.', 'in-progress')
+          this.cancelAdvance(playersChanged)
+          room.seats = room.seats.filter(p => p !== id)
+          this.clearReady(id)
+          player.team = null
+        }
+        this.members.get(id)!.sittingOut = true
+        room.spectators.push(id)
+      } else {
+        this.watch(id, false)
+        room.spectators = room.spectators.filter(p => p !== id)
+      }
+      this.publishChanges()
+      return
+    }
+    if (command.type === 'watching') {
+      if (phase === 'playing' && command.matchId === room.match?.id && room.spectators.includes(id)) {
+        this.watch(id, command.active)
+      }
+      return
+    }
     if ('matchId' in command) {
       if (phase !== 'loading' || command.matchId !== room.match?.id || !room.seats.includes(id)) return
       if (command.type === 'progress' || command.type === 'preparing') {
@@ -659,7 +724,9 @@ export class Party {
       (command.type === 'team' || command.type === 'seat') && (command.playerId ?? id) === id ||
       command.type === 'setting' && command.scope === 'player'
     if (!personal && id !== hostId) return error('Only the host can do that.')
-    if (command.type !== 'return' && phase !== 'lobby') return error('Return to the lobby first.', 'in-progress')
+    // The host can remove a viewer immediately without changing the active roster.
+    const outside = command.type === 'remove' && !room.seats.includes(command.playerId)
+    if (command.type !== 'return' && !outside && phase !== 'lobby') return error('Return to the lobby first.', 'in-progress')
     if ('expected' in command && command.expected !== undefined && command.expected !== selectionKey(room, command)) {
       return error('The selection changed. Check the lobby and try again.')
     }
@@ -732,6 +799,7 @@ export class Party {
           return
         }
         if (!seated && command.type === 'team') return error(target === player ? 'Take a seat first.' : 'That player is sitting out.')
+        if (id !== target.id && room.spectators.includes(target.id)) return error('Ask the spectator to take a seat first.')
         if (!seated && room.seats.length >= map.maxPlayers) return error('This map has no open seats.')
         if (command.team !== undefined) {
           if (room.teamPolicy === 'shuffle') return error('Teams will be drawn when the match starts.')
@@ -759,6 +827,7 @@ export class Party {
         this.cancelAdvance(playersChanged)
         if (!seated) {
           delete member.sittingOut
+          room.spectators = room.spectators.filter(p => p !== target.id)
           room.seats.push(target.id)
         }
         this.publishChanges()

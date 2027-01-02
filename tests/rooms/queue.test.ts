@@ -383,7 +383,7 @@ test('the reason for a stopped countdown leaves with the round it was about', as
   assert.equal(empty.note, '')
 })
 
-for (const action of ['disable', 'leave', 'disconnect', 'rules', 'roster', 'launch'] as const) {
+for (const action of ['disable', 'leave', 'disconnect', 'rules', 'roster', 'watch', 'launch'] as const) {
   test('the pending start is cancelled on ' + action, async t => {
     const { clients, leader, room } = await countdown(t)
     const guest = clients[1]
@@ -396,6 +396,7 @@ for (const action of ['disable', 'leave', 'disconnect', 'rules', 'roster', 'laun
       remaining = [leader]
     } else if (action === 'rules') leader.send({ type: 'setting', scope: 'map', id: 'mist', value: false })
     else if (action === 'roster') guest.send({ type: 'seat', seated: false })
+    else if (action === 'watch') guest.send({ type: 'spectate', spectating: true })
     else if (action === 'launch') leader.send({ type: 'launch' })
     else leader.send(auto(false))
     const changed = await state(remaining, action === 'launch' ? 'loading' : 'lobby')
@@ -403,7 +404,7 @@ for (const action of ['disable', 'leave', 'disconnect', 'rules', 'roster', 'laun
     assert.equal(changed.autoNext, action !== 'disable' && action !== 'leave')
     assert.deepEqual(changed.queue, room.queue)
     // What the host did needs no words.
-    assert.equal(changed.note, ['leave', 'disconnect', 'roster'].includes(action) ? 'The countdown stopped because the party changed. The host can start when everyone is ready.' : '')
+    assert.equal(changed.note, ['leave', 'disconnect', 'roster', 'watch'].includes(action) ? 'The countdown stopped because the party changed. The host can start when everyone is ready.' : '')
     if (action === 'leave') assert.equal(changed.hostId, guest.id)
     if (action === 'launch') {
       leader.send({ type: 'return' })

@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef } from 'preact/hooks'
 import type { Game, Player, Team } from '../../sdk/index'
-import { seatedPlayers, type SelectedRoom } from '../../shared/protocol'
+import { seatedPlayers, selectionKey, type SelectedRoom } from '../../shared/protocol'
 import type { Lobby } from '../lobby'
 import { company, teamsAreDrawn, type GameMap } from '../rules'
-import { Button, follow } from './controls'
+import { Button, clickOnce, follow } from './controls'
 import { Avatar, BotMark } from './members'
 
 type Shared = { lobby: Lobby; room: SelectedRoom; map: GameMap; selfId: string; open: boolean }
@@ -23,7 +23,8 @@ export function Places({ game, ...shared }: Shared & { game: Game }) {
   const { lobby, room, map, selfId, open } = shared
   const players = seatedPlayers(room), teams = sidesOf(room, map)
   const own = players.find(player => player.id === selfId)
-  const out = room.players.filter(player => !room.seats.includes(player.id))
+  const watching = room.players.filter(player => room.spectators.includes(player.id))
+  const out = room.players.filter(player => !room.seats.includes(player.id) && !watching.includes(player))
   const { sides } = company(room, game, map)
   const free = map.maxPlayers - players.length
   // Open places keep their rows, so a friend who joins never moves a control. Large maps show eight, and one more for every team.
@@ -73,12 +74,12 @@ export function Places({ game, ...shared }: Shared & { game: Game }) {
           </div>
         )) : list(players, length, Math.max(0, sides.reduce((sum, size) => sum + size, 0) - players.length))}
       </div>
-      {out.length > 0 && (
-        <div class="apart">
-          <h3>Not in this round</h3>
-          <ul>{out.map(player => <Place key={player.id} {...shared} player={player} out />)}</ul>
+      {([['Watching', watching], ['Not in this round', out]] as const).map(([name, players]) => players.length > 0 && (
+        <div key={name} class="apart">
+          <h3>{name}</h3>
+          <ul>{players.map(player => <Place key={player.id} {...shared} player={player} out shown={!!game.spectators} />)}</ul>
         </div>
-      )}
+      ))}
     </div>
   )
 }
@@ -90,13 +91,15 @@ function useFocusFollows(box: { current: HTMLDivElement | null }, selfId: string
   useLayoutEffect(() => {
     if (!id || document.activeElement !== document.body) return
     const row = box.current?.querySelector(`[data-player="${CSS.escape(id)}"]`)
-    follow(row?.querySelector<HTMLElement>('button:not(:disabled), select'))
+    follow(from!.id ? row?.querySelector<HTMLElement>('#' + from!.id) : row?.querySelector<HTMLElement>('button:not(:disabled), select'))
   })
 }
 
-function Place({ player, out, lobby, room, map, selfId, open }: Shared & { player: Player; out?: boolean }) {
-  const self = player.id === selfId, teams = sidesOf(room, map)
+function Place({ player, out, shown, lobby, room, map, selfId, open }: Shared & { player: Player; out?: boolean; /** Somebody can watch this game. */ shown?: boolean }) {
+  const self = player.id === selfId, watching = room.spectators.includes(player.id), teams = sidesOf(room, map)
   const full = out && room.seats.length >= map.maxPlayers
+  // A press counts for the game and the map it began on, and the second click of a double click for nothing.
+  const seat = selectionKey(room, { type: 'seat', seated: !!out }), entry = room.queue[0]?.id
   function move(to: string) {
     const playerId = player.id, team = to.startsWith('team:') ? to.slice(5) : undefined
     lobby.send(team && !out ? { type: 'team', team, playerId } : { type: 'seat', seated: to !== '', playerId, ...team && { team } })
@@ -105,9 +108,10 @@ function Place({ player, out, lobby, room, map, selfId, open }: Shared & { playe
     <li class={self ? 'self' : ''} data-player={player.id}>
       <Avatar id={player.id} name={player.name} tone={!out && room.readyUp.includes(player.id) ? 'ready' : undefined} />
       <span class="name" title={player.name}>{player.name}</span>{self && <span class="tags">you</span>}
-      {open && self && (out ? <Button kind="quiet" disabled={full} onClick={() => lobby.send({ type: 'seat', seated: true })}>{full ? 'No place left' : 'Join round'}</Button>
-        : <Button kind="quiet" onClick={() => lobby.send({ type: 'seat', seated: false })}>Sit out</Button>)}
-      {open && !self && !full && room.hostId === selfId && (
+      {open && self && (out ? <Button key={`in ${seat}`} kind="quiet" disabled={full} onClick={clickOnce(() => lobby.send({ type: 'seat', seated: true, expected: seat }))}>{full ? 'No place left' : 'Join round'}</Button>
+        : <Button key="out" kind="quiet" onClick={clickOnce(() => lobby.send({ type: 'seat', seated: false }))}>Sit out</Button>)}
+      {open && self && shown && <Button key={`${watching} ${entry}`} kind="quiet" id="watch" onClick={clickOnce(() => lobby.send({ type: 'spectate', spectating: !watching, expected: entry }))}>{watching ? 'Stop watching' : 'Watch'}</Button>}
+      {open && !self && !full && !watching && room.hostId === selfId && (
         <label class="move" title={`Move ${player.name}`}>
           <span aria-hidden="true">Move</span>
           <select aria-label={`Move ${player.name}`} value={out ? '' : player.team && teams.length ? 'team:' + player.team : 'in'} onChange={event => move(event.currentTarget.value)}>

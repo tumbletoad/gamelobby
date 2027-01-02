@@ -1,3 +1,4 @@
+import type { ComponentChildren } from 'preact'
 import { useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { validName } from '../../shared/protocol'
 import { otherBuild, type Lobby, type State } from '../lobby'
@@ -5,7 +6,17 @@ import { inputCaution } from '../rules'
 import { Button, nameField, Notice } from './controls'
 import { disclosure } from './internet'
 
-const roundRuns = 'A round is in progress. We’ll try again when it ends.'
+/** What a friend who came during a round can do meanwhile. */
+function RoundRuns({ lobby, state: { waiting }, children }: { lobby: Lobby; state: State; children?: ComponentChildren }) {
+  const message = waiting === 'unwatchable' ? 'Nobody can watch this game. We’ll try again when the round ends.'
+    : waiting === 'watching' ? 'Opening the spectator view…' : 'A round is in progress. We’ll try again when it ends.'
+  return waiting && (
+    <Notice text={message} mistake={false}>
+      {(waiting === true || waiting === 'joining') && <Button keepFocus disabled={waiting === 'joining'} onClick={lobby.watchRound}>Watch</Button>}
+      {children}
+    </Notice>
+  )
+}
 
 /** The name field, and an action that waits until it holds a name. */
 function useName(lobby: Lobby, state: State) {
@@ -32,7 +43,7 @@ function useName(lobby: Lobby, state: State) {
 
 /** The Party page of somebody who is in no party. */
 export function Start({ lobby, state }: { lobby: Lobby; state: State }) {
-  const { catalog: { games }, problem, link, waiting, pasted, elsewhere } = state
+  const { catalog: { games }, problem, link, pasted, elsewhere } = state
   const { entry, named } = useName(lobby, state)
   const invitation = useRef<HTMLInputElement>(null)
   const busy = link === 'connecting' || link === 'reconnecting'
@@ -47,7 +58,7 @@ export function Start({ lobby, state }: { lobby: Lobby; state: State }) {
       {problem && <Notice text={problem} onClose={lobby.dismiss}>
         {elsewhere && problem === otherBuild(elsewhere) && <Button onClick={() => void openInvite()}>Open in browser</Button>}
       </Notice>}
-      {waiting && <Notice text={roundRuns} mistake={false}><Button onClick={() => { lobby.withdraw(); invitation.current?.focus() }}>Stop waiting</Button></Notice>}
+      <RoundRuns lobby={lobby} state={state}><Button onClick={() => { lobby.withdraw(); invitation.current?.focus() }}>Stop waiting</Button></RoundRuns>
       {entry}
       <div class="ways">
         <section aria-labelledby="start-title">
@@ -91,7 +102,7 @@ export function Invited({ lobby, state }: { lobby: Lobby; state: State }) {
       <h1 tabIndex={-1}>You are invited</h1>
       <p id={guest ? 'guest-notice' : undefined} class="lead">A friend asked you to join their party.{guest && ' ' + disclosure(guest.host)}</p>
       {problem && <Notice text={problem} />}
-      {waiting && <Notice text={roundRuns} mistake={false} />}
+      <RoundRuns lobby={lobby} state={state} />
       {caution && <Notice text={caution} mistake={false} />}
       {entry}
       <div class="row">

@@ -9,14 +9,16 @@ declare global {
 function exercise() {
   const state = {
     id: '', room: null as Room | null, opens: 0, drops: 0, error: '', ticks: [] as number[],
-    readyDuringDrop: false, privateFieldsSeen: false
+    readyDuringDrop: false, privateFieldsSeen: false, views: 0
   }
-  const code = new URLSearchParams(location.hash.slice(1)).get('join')
-  const target = code ? 'ws://' + location.host + '/ws?slot=guest' : undefined
+  const invite = new URLSearchParams(location.hash.slice(1))
+  const code = invite.get('join')
+  const spectator = invite.has('watch') ? true : undefined
+  const target = code ? 'ws://' + location.host + '/ws?slot=' + (spectator ? 'viewer' : 'guest') : undefined
   const network = connectRoom(window.catalog, {
     onOpen() {
       if (++state.opens > 1) return
-      network.send(code ? { type: 'join', name: 'Guest', code } : { type: 'create', name: 'Leader' })
+      network.send(code ? { type: 'join', name: spectator ? 'Watcher' : 'Guest', code, spectator } : { type: 'create', name: 'Leader' })
     },
     onEvent(event) {
       if ('token' in event) state.privateFieldsSeen = true
@@ -27,6 +29,11 @@ function exercise() {
       }
       if (event.type === 'data') {
         const { payload } = event
+        if (spectator) {
+          if (payload.length !== 1 || payload[0] !== 42) throw new Error('Spectator received player data')
+          state.views++
+          return
+        }
         if (event.sender !== 'server' || payload.length !== 5) throw new Error('Unexpected game message')
         state.ticks.push(new DataView(payload.buffer, payload.byteOffset, payload.length).getUint32(1))
       }

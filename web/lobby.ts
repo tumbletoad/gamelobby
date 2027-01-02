@@ -47,7 +47,7 @@ export interface State {
   /** The result beside a countdown that this player saw outside the party page. Why it stopped belongs there too. */
   counted: string
   /** The party is still playing a round. This page tries to join when it ends. */
-  waiting: boolean
+  waiting: boolean | 'joining' | 'watching' | 'unwatchable'
   /** The invitation in the field on the first page. */
   pasted: string
   inviteUrl: string
@@ -58,6 +58,10 @@ export interface State {
   progress: number
   /** What the game measured of its own preparation, 0 to 1. Null until it reports anything. */
   preparation: number | null
+  /** Who only watches can be later than the round itself, and the lobby covers the game until then. */
+  started: boolean
+  /** The game here is ready. Of a player the room says so as well. */
+  prepared: boolean
   /** Whether a game got the mouse without the system's acceleration, as it last said itself. */
   raw: Record<string, boolean>
   /** The next round of the queue, while it downloads behind the one that runs. */
@@ -98,7 +102,7 @@ export interface State {
 
 type Connection = ReturnType<typeof connectRoom>
 /** The text is empty for the one-use link this page was opened with. */
-type Entry = { text: string; name: string; edited: boolean; tries: number }
+type Entry = { text: string; name: string; edited: boolean; tries: number; spectator?: true }
 type Edit = { scope: 'game' | 'map' | 'player'; id: string; value: Value; until: number }
 
 const refusals = {
@@ -154,8 +158,10 @@ interface Pace {
   strained: boolean
   /** Failures and successes the inventory has yet to confirm. */
   tried: Set<string>
+  /** Loading this game, even a second time to watch it, can displace a saved map. */
+  loads: boolean
   /** Check after launch and after a download displaces other files. */
-  checking?: boolean
+  checking: boolean
 }
 /** Whether what somebody removed, a map, a game or everything, holds this choice. */
 const takes = (removed: string, chosen: string) => !!removed && (removed === '*' || `${chosen}/`.startsWith(`${removed}/`))
@@ -222,7 +228,7 @@ export class Lobby {
     this.known = stored !== 'nothing' || rounds.some(({ game }) => game === 'Arena')
     this.state = {
       catalog, page: invited || guest ? 'party' : 'games', view: firstView, tuning: null, before: {}, profile: loaded, rounds, recording: keepsHistory(), cleared: false, unsaved: false, link: 'offline', room: null, due: null, counted: '', selfId: '', invited, waiting: false, pasted: '',
-      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : app?.trouble ? unreadable : older ? historyOff : '', offer: '', progress: 0, preparation: null, raw: {}, ahead: null, saving: null, cores: [], kept: {}, keptBytes: null, fleeting: false, ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', guide: null, internet: null, created: false, guest, elsewhere: ''
+      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : app?.trouble ? unreadable : older ? historyOff : '', offer: '', progress: 0, preparation: null, started: false, prepared: false, raw: {}, ahead: null, saving: null, cores: [], kept: {}, keptBytes: null, fleeting: false, ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', guide: null, internet: null, created: false, guest, elsewhere: ''
     }
     this.state.profile = this.current(loaded)
     // Stored at once, because later a new player of Arena looks like an old one. What nobody could read stays as it is until the player changes something.
@@ -467,14 +473,14 @@ export class Lobby {
   get preloadPaused() { return !!this.pace?.strained }
   /** Choices in the queue whose files somebody took away. They come back with a press. */
   private readonly gone = new Set<string>()
-  /** Downloads the next round of the queue while this one runs. Nobody plays in the lobby, so what is not here by then comes at full speed. */
+  /** Downloads the next round of the queue while this one runs. Nobody plays in the lobby, so what is not here by then comes at full speed. Only for who plays or watches. */
   private prepare(room: Room | null) {
     const { desktop, profile, link, selfId, kept, saving } = this.state, queue = room?.queue.map(item => choice(item.gameId, item.mapId)) ?? []
     const ping = room?.ping?.[selfId] ?? null
     if (!room) this.bestPing = Infinity
     else if (ping !== null && link === 'online') this.bestPing = Math.min(this.bestPing, ping)
     for (const chosen of this.gone) if (!queue.includes(chosen)) this.gone.delete(chosen)
-    const along = !!room && room.seats.includes(selfId)
+    const along = !!room && [...room.seats, ...room.spectators].includes(selfId)
     if (room && !along) {
       this.after = ''
       if (saving?.state === 'busy' && saving.auto) this.cancelSaving()
@@ -482,6 +488,8 @@ export class Lobby {
     if (room?.phase !== 'playing' || !room.match || desktop) {
       const next = this.pace?.next
       this.stopBehind()
+      // The round ended while its game still loaded here. Those files can have displaced others too.
+      if (room?.phase === 'lobby' && this.pace?.loads && Object.keys(kept).length) this.recheck(this.pace, true)
       // The room needs a fresh answer even if this player will not download the map.
       if (room?.phase === 'lobby' && this.pace?.checking) return
       if (along && room.phase === 'lobby' && next && next === queue[0] && profile.ahead && !this.gone.has(next)) {
@@ -491,10 +499,13 @@ export class Lobby {
       return
     }
     const { id } = room.match, next = room.queue[1], wanted = queue[1] ?? ''
-    const pace: Pace = this.pace = this.pace?.round === id ? this.pace : { round: id, next: '', strained: false, tried: new Set<string>() }
+    const pace: Pace = this.pace = this.pace?.round === id ? this.pace : { round: id, next: '', strained: false, tried: new Set<string>(), loads: along, checking: false }
     pace.next = wanted
-    if (along && pace.checking === undefined && Object.keys(kept).length) this.recheck(pace)
-    const eligible = along && !pace.checking && !!next && !!profile.ahead && saving?.state !== 'busy' &&
+    // The game of this round goes first, also for somebody who watches or comes back.
+    const running = this.frame?.matchId === id && this.state.started && !this.state.interrupted
+    if (along && !running) pace.loads = true
+    if (along && running && pace.loads && Object.keys(kept).length) this.recheck(pace, true)
+    const eligible = along && running && !pace.checking && !!next && !!profile.ahead && saving?.state !== 'busy' &&
       !pace.tried.has(wanted) && !this.gone.has(wanted) && !kept[next.gameId]?.maps.includes(next.mapId)
     if (!pace.strained && ((this.behind && link !== 'online') || (eligible && ping !== null && ping >= this.bestPing + 60))) {
       pace.strained = true
@@ -523,7 +534,8 @@ export class Lobby {
     this.set({ ahead: null })
     if (displaced && this.pace) this.recheck(this.pace)
   }
-  private recheck(pace: Pace) {
+  private recheck(pace: Pace, loaded = false) {
+    if (loaded) pace.loads = false
     pace.checking = true
     if (this.state.ready) this.set({ ready: '' })
     void this.look(++this.stock).catch(() => { /* Keep the last known inventory. */ })
@@ -755,7 +767,7 @@ export class Lobby {
     this.connect({ type: 'create', name, ...gameId && { gameId, mapId, settings: this.playerSettings(gameId) } })
   }
 
-  readonly join = async (text: string) => {
+  readonly join = async (text: string, spectator?: true) => {
     if (this.entry) return
     const { profile, desktop } = this.state
     if (guestLink(URL.parse(text.trim())?.hash ?? '')) return this.set({ problem: 'Open this link in your browser. It works once.' })
@@ -766,11 +778,12 @@ export class Lobby {
     if (desktop && !link) return this.set({ problem: 'A code alone is not enough here. Paste the whole link.' })
     // A browser opens the friend's own lobby. The app stays on its own files and only connects there.
     if (!desktop && link && link.origin !== location.origin) return location.assign(link)
-    this.entry = { text, name: profile.name.trim(), edited: false, tries: 0 }
+    this.entry = { text, name: profile.name.trim(), edited: false, tries: 0, spectator }
     return this.approach(this.entry)
   }
 
-  private async approach({ text, name }: Entry) {
+  private async approach(entry: Entry) {
+    const { text, name } = entry
     const { desktop } = this.state
     const { code, link } = readInvitation(text)!
     let url: string | undefined
@@ -805,9 +818,25 @@ export class Lobby {
   private waitForRound(entry: Entry) {
     this.connection = undefined
     this.attempt++
-    this.set({ link: 'connecting', waiting: true })
+    const waiting = entry.spectator ? 'watching' : this.state.waiting === 'unwatchable' ? 'unwatchable' : true
+    this.set({ link: 'connecting', waiting })
+    this.askLater(entry, askAgain(entry.tries++, !!this.state.guest))
+  }
+  private askLater(entry: Entry, delay: number) {
     clearTimeout(this.again)
-    this.again = setTimeout(() => void (this.state.guest ? this.present(entry) : this.approach(entry)), askAgain(entry.tries++, !!this.state.guest))
+    this.again = setTimeout(() => {
+      this.again = undefined
+      void (this.state.guest ? this.present(entry) : this.approach(entry))
+    }, delay)
+  }
+
+  /** Whoever waits for a round to end can look at it meanwhile. */
+  readonly watchRound = () => {
+    const { entry } = this
+    if (!entry || entry.spectator || this.state.waiting !== true) return
+    entry.spectator = true
+    this.set({ waiting: 'watching' })
+    if (this.again) this.askLater(entry, 0)
   }
 
   readonly paste = (pasted: string) => {
@@ -860,14 +889,15 @@ export class Lobby {
   private replaced = () => this.leaving || !!guestLink(location.hash)
 
   /** Joins with a one-use link. The relay shows its games only after it accepts the link, which stays good until there is a seat. */
-  readonly enter = async () => {
+  readonly enter = async (spectator?: true) => {
     if (this.leaving && this.state.link === 'offline') return this.reload()
     if (this.entry || this.replaced()) return
-    this.entry = { text: '', name: this.state.profile.name.trim(), edited: false, tries: 0 }
+    this.entry = { text: '', name: this.state.profile.name.trim(), edited: false, tries: 0, spectator }
     return this.present(this.entry)
   }
 
-  private async present({ name }: Entry) {
+  private async present(entry: Entry) {
+    const { name } = entry
     if (this.replaced()) return
     const attempt = ++this.attempt
     this.connection?.close()
@@ -877,6 +907,8 @@ export class Lobby {
     if (!answer.ok) {
       // The operator updated since this page opened. The link is still good, so begin again with it.
       if (answer.reason === 'version') return this.restart(this.link!, true)
+      // The last try may not be over there yet.
+      if (answer.reason === 'busy' && this.state.waiting) return this.waitForRound(entry)
       const { guest } = this.state
       const over = answer.reason === 'used' || answer.reason === 'expired'
       return this.refuse({ problem: refusals[answer.reason], guest: guest && { ...guest, used: over } })
@@ -896,7 +928,14 @@ export class Lobby {
     if (!url) void this.state.desktop?.leaveHost()
     this.set({ link: 'connecting', problem: '', elsewhere: '', hosting: !!this.state.desktop && !url, created: entry.type === 'create' })
     this.connection = connectRoom(this.state.catalog, {
-      onOpen: () => this.confirmed ? this.set({ link: 'online' }) : this.send(entry),
+      onOpen: () => {
+        if (this.confirmed) return this.set({ link: 'online' })
+        if (entry.type !== 'join') return this.send(entry)
+        // Watch can change the request until the socket is ready. Once sent, the host may
+        // already have given us a seat, even if the answer has not reached this page.
+        if (this.state.waiting === true) this.set({ waiting: 'joining' })
+        this.send({ ...entry, spectator: this.entry?.spectator })
+      },
       onReconnecting: () => {
         // Nothing reaches the host now, and what was on its way may be lost.
         this.synced = false
@@ -920,7 +959,15 @@ export class Lobby {
     if (event.type === 'data') return this.frame?.deliver(event)
     if (event.type === 'error') {
       this.launching = 'no'
-      if (!this.state.room && event.code === 'in-progress' && this.entry && !this.entry.edited) return this.waitForRound(this.entry)
+      if (!this.state.room && event.code === 'in-progress' && this.entry && !this.entry.edited) {
+        // The current game cannot be watched. A refusal outside a round must never
+        // turn a Watch into a request for a seat in the next game.
+        if (this.entry.spectator) {
+          this.entry.spectator = undefined
+          this.set({ waiting: 'unwatchable' })
+        }
+        return this.waitForRound(this.entry)
+      }
       if (!this.state.room) return this.end(entryProblems[event.code] ?? event.message)
       if (event.code === 'removed') return this.end(event.message)
       if (event.code === 'bad-name') this.remember({ name: this.self()?.name ?? '' })
@@ -992,7 +1039,8 @@ export class Lobby {
 
   /** Open, start or close the game to match the room. */
   private follow(room: Room, selfId: string) {
-    const match = room.phase === 'lobby' || !room.seats.includes(selfId) ? null : room.match
+    const spectator = room.spectators.includes(selfId)
+    const match = room.seats.includes(selfId) || spectator ? room.match : null
     if (this.frame && this.frame.matchId !== match?.id) this.closeGame()
     // The host who launched wants to play. A launch that was refused or never arrived says nothing.
     if (match?.hostId === selfId && this.launching !== 'no' && this.state.paused) this.allow()
@@ -1000,13 +1048,20 @@ export class Lobby {
     const held = !!match && !this.frame && !!this.state.paused
     if (held !== this.state.held) this.set({ held })
     if (match && !this.frame && !held) {
-      this.set({ progress: 0, preparation: null })
+      this.set({ progress: 0, preparation: null, started: false, prepared: false })
       this.failure = null
       this.state.desktop?.setPlaying(true, this.state.profile.fullscreen)
       // Electron closes a window without a word when a page objects, so the app never does.
       if (!this.state.desktop) window.addEventListener('beforeunload', askToStay)
       this.frame = mountGame(match, selfId, command => this.send(command), this.localSettings(match.gameId), {
+        spectator,
         title: findMap(this.state.catalog, match)?.name,
+        onReady: () => this.set({ prepared: true }),
+        onStarted: () => {
+          this.set({ started: true })
+          // The next game made way while this one loaded for somebody who watches.
+          this.prepare(this.confirmed)
+        },
         onProgress: progress => this.set({ progress }),
         onPreparation: preparation => this.set({ preparation }),
         onInput: raw => this.set({ raw: { ...this.state.raw, [match.gameId]: raw } }),
@@ -1019,11 +1074,12 @@ export class Lobby {
           this.state.desktop?.setPlaying(false, false)
           this.set({ interrupted: reason })
           if (reason === 'graphics') this.pause(match.gameId)
+          this.prepare(this.confirmed)
         }
       })
     }
     if (match && room.phase === 'playing') {
-      this.played = match.id
+      if (!spectator) this.played = match.id
       this.frame?.start()
     }
   }
@@ -1052,7 +1108,7 @@ export class Lobby {
 
   private closeGame() {
     window.removeEventListener('beforeunload', askToStay)
-    if (this.state.interrupted) this.set({ interrupted: null })
+    if (this.state.interrupted || this.state.prepared) this.set({ interrupted: null, started: false, prepared: false })
     this.frame?.dispose()
     this.frame = undefined
     this.state.desktop?.setPlaying(false, false)

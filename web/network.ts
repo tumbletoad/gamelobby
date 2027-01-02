@@ -2,7 +2,7 @@ import type { Catalog } from '../sdk/catalog'
 import { sharingExpired, sharingStopped } from '../relay/wire'
 import {
   advancesLoading, allowance, controlLimit, inputLimit, inputRate, loadingReport, matchHeader, packet, readPacket,
-  reconnectWindow, revisionChanged, selectionKey, snapshotLimit, validDownload, type Command, type Event, type Room
+  reconnectWindow, revisionChanged, selectionKey, snapshotLimit, spectatorLimit, validDownload, type Command, type Event, type Room
 } from '../shared/protocol'
 import { noticeReader } from './network/validate'
 import { guestRoute, type Admission } from './network/internet'
@@ -26,7 +26,7 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
   let token: string | undefined
   let identity: { selfId: string; code: string } | undefined
   let lobby: Pick<Room, 'gameId' | 'mapId' | 'modeId' | 'modePreference' | 'teamPolicy' | 'seats' | 'queue' | 'note'> | undefined
-  let active: { id: string; header: Uint8Array } | undefined
+  let active: { id: string; header: Uint8Array; spectator: boolean; watching: boolean } | undefined
   let roundId: string | undefined
   let pending: Extract<Command, { type: 'progress' | 'preparing' | 'ready' | 'failed' }> | undefined
   let phase: Room['phase'] | undefined
@@ -86,6 +86,11 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
   function send(command: Command) {
     if (closed) return
     if (command.type === 'leave') return stop()
+    if (command.type === 'watching') {
+      if (!active?.spectator || phase !== 'playing' || active.id !== command.matchId || typeof command.active !== 'boolean') return
+      active.watching = command.active
+      command = { type: 'watching', matchId: active.id, active: active.watching }
+    } else if ('matchId' in command && (!active || active.spectator || active.id !== command.matchId)) return
     // Keep at most one update across a broken link. A late progress callback
     // must never replace a ready or failed message.
     if (phase === 'loading' && 'matchId' in command && command.matchId === active?.id) {
@@ -109,6 +114,11 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
       if (!downloadTimer) sendDownload()
     } else {
       if (command.type === 'return') command = { ...command, roundId: command.roundId ?? roundId }
+      if (command.type === 'spectate') {
+        const expected = lobby ? lobby.queue[0]?.id : roundId
+        if (!expected || typeof command.spectating !== 'boolean' || command.expected !== undefined && command.expected !== expected) return
+        command = { type: 'spectate', spectating: command.spectating, expected }
+      }
       if (command.type === 'ready-up') {
         if (!lobby?.gameId || typeof command.ready !== 'boolean') return
         command = { type: 'ready-up', ready: command.ready, expected: command.expected ?? selectionKey(lobby, command) }
@@ -149,8 +159,8 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
   function receive(data: unknown, read: ReturnType<typeof noticeReader>) {
     lastMessage = performance.now()
     if (data instanceof ArrayBuffer) {
-      if (!active || phase !== 'playing' || deadline) return
-      const payload = readPacket(active.header, new Uint8Array(data), snapshotLimit)
+      if (!active || phase !== 'playing' || deadline || active.spectator && !active.watching) return
+      const payload = readPacket(active.header, new Uint8Array(data), active.spectator ? spectatorLimit : snapshotLimit)
       if (payload) handlers.onEvent({ type: 'data', sender: 'server', matchId: active.id, payload })
       return
     }
@@ -182,9 +192,10 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
       gameId, mapId, modeId, modePreference, teamPolicy, seats: seats.slice(), queue: queue.length ? [{ ...queue[0] }] : [], note
     } : undefined
     roundId = room.match?.id ?? room.result?.match.id
-    const match = seats.includes(selfId) ? room.match : null
-    if (active?.id !== match?.id) {
-      active = match ? { id: match.id, header: matchHeader(match.id) } : undefined
+    const spectator = room.spectators.includes(selfId)
+    const match = seats.includes(selfId) || spectator ? room.match : null
+    if (active?.id !== match?.id || active && active.spectator !== spectator) {
+      active = match ? { id: match.id, header: matchHeader(match.id), spectator, watching: false } : undefined
       pending = undefined
     }
     // A ready player can still fail while waiting for the others to load.
@@ -199,6 +210,7 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
       lastChance = undefined
       clearTimeout(retry)
       if (pending) send(pending)
+      if (active?.watching) send({ type: 'watching', matchId: active.id, active: true })
     }
     handlers.onEvent(event)
     // A resumed state may be the first one the app has seen. Install the

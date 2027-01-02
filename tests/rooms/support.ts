@@ -23,7 +23,7 @@ const pairs: ModeDefinition = {
 }
 const game: Game = {
   protocolVersion: 2, id: 'example', name: 'Example', description: 'Room fixture.', image: 'test.png',
-  genre: 'Fixture', version: '1', coreBytes: 120,
+  genre: 'Fixture', version: '1', coreBytes: 120, spectators: true,
   settings: [{ id: 'minutes', label: 'Minutes', kind: 'number', min: 1, max: 10, step: 0.5, default: 3 }],
   playerSettings: [{ id: 'kit', kind: 'choice', label: 'Kit', default: 'plain', options: [
     { value: 'plain', label: 'Plain' }, { value: 'swift', label: 'Swift' }
@@ -41,7 +41,7 @@ const game: Game = {
 }
 export const catalog: Catalog = {
   protocolVersion: 2, revision: 'room+tests/2',
-  games: [game, { ...game, id: 'other', settings: [], playerSettings: [], maps: [
+  games: [game, { ...game, id: 'other', spectators: undefined, settings: [], playerSettings: [], maps: [
     { ...map, id: 'race', modeName: 'Classic', modes: [{ ...pairs, teams: [
       { ...sides[0], id: 'clay', name: 'Clay' }, { ...sides[1], id: 'ice', name: 'Ice' }
     ] }] }

@@ -8,6 +8,7 @@ import { readNotice } from '../../web/network/validate'
 import { statText } from '../../web/rules'
 import { fitName, found, loadProfile, saveProfile } from '../../web/profile'
 import { catalog, moded, states } from './fixtures'
+import { lobby as party, play, state, catalog as roomCatalog } from '../rooms/support'
 
 // Entries are plain properties and methods are not, as in a browser.
 const storage = Object.create({
@@ -45,6 +46,121 @@ test('a waiting organizer sends profile edits once on return and keeps device se
     { type: 'rename', name: 'Organizer' },
     { type: 'setting', scope: 'player', id: 'suit', value: 'banded' }
   ])
+})
+
+for (const timing of ['before', 'after'] as const) {
+  test(timing === 'before' ? 'Watch changes the retry while its socket opens' : 'Watch waits for an answer once a normal join is sent', async t => {
+    const { room } = states['party-countdown-out']!
+    assert.ok(room)
+    const sent: Command[] = []
+    let socket!: Socket
+    class Socket {
+      static OPEN = 1
+      readyState = 1
+      onopen!: () => void
+      onmessage!: (event: { data: string }) => void
+      constructor() { socket = this }
+      send(text: string) { sent.push(JSON.parse(text)) }
+      close() { this.readyState = 3 }
+    }
+    for (const [name, value] of Object.entries({ window: new EventTarget(), location: new URL('http://localhost/'), WebSocket: Socket })) {
+      const previous = Object.getOwnPropertyDescriptor(globalThis, name)
+      Object.defineProperty(globalThis, name, { value, configurable: true })
+      t.after(() => {
+        if (previous) Object.defineProperty(globalThis, name, previous)
+        else Reflect.deleteProperty(globalThis, name)
+      })
+    }
+    const lobby = new Lobby(catalog, () => {})
+    const entry = lobby['entry'] = { text: room.code, name: 'River', edited: false, tries: 1 }
+    Object.assign(lobby.state, { link: 'connecting', waiting: true })
+    try {
+      await lobby['approach'](entry)
+      assert.deepEqual(sent, [])
+      if (timing === 'before') lobby.watchRound()
+      socket.onopen()
+      assert.deepEqual(sent, [{ type: 'join', name: 'River', code: room.code, ...timing === 'before' && { spectator: true } }])
+      if (timing === 'after') {
+        assert.equal(lobby.state.waiting, 'joining')
+        lobby.watchRound()
+        assert.equal(lobby['entry']?.spectator, undefined)
+        assert.equal(sent.length, 1)
+        // The retry was refused. The next one can now take a different route.
+        socket.onmessage({ data: JSON.stringify({ type: 'error', code: 'in-progress', message: 'A round is in progress.' }) })
+        assert.equal(lobby.state.waiting, true)
+        lobby.watchRound()
+        assert.equal(lobby.state.waiting, 'watching')
+        assert.equal(lobby['entry']?.spectator, true)
+      }
+    } finally {
+      lobby.withdraw()
+      lobby['windows'].close()
+    }
+  })
+}
+
+test('a late Watch for a game that ended never joins the next game as a player', { timeout: 5000 }, async t => {
+  const { leader, clients, host, code, games } = await party(t)
+  leader.send({ type: 'queue-add', position: 'end', gameId: 'other', mapId: 'race' })
+  await state(clients, 'lobby')
+  leader.send({ type: 'auto-next', enabled: true })
+  await state(clients, 'lobby')
+  await play(clients)
+  Object.assign(globalThis, { window: new EventTarget(), location: new URL(`http://${host}/#join=${code}`) })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'window')
+    Reflect.deleteProperty(globalThis, 'location')
+  })
+  const updates = new EventTarget()
+  const lobby = new Lobby(roomCatalog, () => updates.dispatchEvent(new Event('update')))
+  const waiting = () => lobby.state.waiting
+  const changed = () => new Promise<void>(resolve => updates.addEventListener('update', () => resolve(), { once: true }))
+  try {
+    lobby.rename('River')
+    await lobby.join(code)
+    while (lobby.state.link === 'connecting' && !waiting()) await changed()
+    assert.equal(waiting(), true)
+    lobby.watchRound()
+    // The host queues a game without a spectator view. Finish before the retry reaches it.
+    games[0].output.finish({})
+    const next = await state(clients, 'lobby')
+    assert.equal(next.gameId, 'other')
+    assert.ok(next.advanceAt)
+    while (lobby.state.link === 'connecting' && waiting() === 'watching') await changed()
+    assert.equal(lobby.state.link, 'offline')
+    assert.equal(lobby.state.waiting, false)
+    assert.equal(lobby['again'], undefined)
+    assert.match(lobby.state.problem, /spectator view/)
+    assert.equal(lobby.state.invited, code, 'joining as a player is still a choice')
+  } finally {
+    lobby.withdraw()
+    lobby['windows'].close()
+  }
+})
+
+test('a first party state after Watch never takes a seat or stops a countdown', t => {
+  const { room, selfId } = states['party-countdown-out']!
+  assert.ok(room?.advanceAt && !room.seats.includes(selfId))
+  Object.assign(globalThis, { window: new EventTarget(), location: new URL('http://localhost/#join=' + room.code) })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'window')
+    Reflect.deleteProperty(globalThis, 'location')
+  })
+  for (const link of ['connecting', 'reconnecting'] as const) {
+    const lobby = new Lobby(catalog, () => {})
+    t.after(() => lobby['windows'].close())
+    const sent: Command[] = []
+    t.mock.method(lobby, 'send', (command: Command) => { sent.push(command) })
+    lobby['entry'] = { text: room.code, name: 'River', edited: false, tries: 1 }
+    Object.assign(lobby.state, { link, waiting: true })
+    lobby.watchRound()
+    assert.equal(lobby['entry'].spectator, true)
+    // The round finished before the first reply, possibly during a reconnect.
+    lobby['receive']({ type: 'state', selfId, room: { ...room, spectators: [selfId] } })
+    assert.deepEqual(sent.filter(command => command.type === 'seat'), [], link)
+    assert.equal(lobby.state.room?.advanceAt, room.advanceAt)
+    assert.deepEqual(lobby.state.room?.spectators, [selfId])
+  }
 })
 
 test('a late host edit cannot carry over to another copy of the same map', t => {
@@ -154,7 +270,7 @@ test('a gap in the columns of a large party stays a gap', () => {
   const party = { hostId: first, gameId: game.id, mapId: map.id, gameSettings: [], mapSettings: [],
     players: [first, second].map((id, n) => ({ id, name: 'Racer ' + n, team: null, settings: [] })) }
   const room = { ...party, code: 'ABCDEFGH', phase: 'lobby', match: null, scores: {}, teamScores: {}, ready: [], disconnected: [], startedAt: null, note: '',
-    readyUp: [], downloads: {}, autoNext: false, queue: [{ id: crypto.randomUUID(), gameId: game.id, mapId: map.id, addedById: first, addedBy: 'Guest' }],
+    spectators: [], readyUp: [], downloads: {}, autoNext: false, queue: [{ id: crypto.randomUUID(), gameId: game.id, mapId: map.id, addedById: first, addedBy: 'Guest' }],
     seats: [0, 1], ping: [null, null], result: { match: { ...party, id: second }, scores: { [first]: 3, [second]: 2 }, teamScores: {}, winner: first,
       stats: { [first]: [3, 74.2, 0], [second]: [2, null, null] } } }
   const notice = readNotice(large, JSON.stringify({ type: 'columns', selfId: second, room }))

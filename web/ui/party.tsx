@@ -48,7 +48,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
   const host = room.players.find(player => player.id === room.hostId)
   // Nothing about a round can change while it runs. Whoever has no place in it can still see it here.
   const online = link === 'online', open = online && resting
-  const seated = room.seats.includes(selfId), full = room.seats.length >= map.maxPlayers
+  const seated = room.seats.includes(selfId), watching = room.spectators.includes(selfId), full = room.seats.length >= map.maxPlayers
   const next = seated ? 'You are in the next one.' : full ? 'You can join when a place opens.' : 'You can join the next one.'
   const blocker = !online ? lost : !resting ? room.phase === 'loading' ? 'The round is loading.' : `A round is running. ${next}` : launchBlocker(room, map)
   const { bots, alone } = company(room, game, map)
@@ -58,10 +58,10 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
   // Nobody has to wait for a launch that cannot come. Whoever sits out can do nothing about the sides.
   const fits = room.seats.length >= map.minPlayers && room.seats.length <= map.maxPlayers
   const ready = room.readyUp.includes(selfId), friends = room.seats.filter(id => id !== selfId), others = friends.filter(id => room.readyUp.includes(id)).length
-  const hosts = alone && seated ? 'Ready to launch alone, without bots.' : (!seated ? 'Ready to launch without you.' : 'Ready to launch.') +
+  const hosts = alone && seated ? 'Ready to launch alone, without bots.' : (seated ? 'Ready to launch.' : watching ? 'Ready to launch. You will watch.' : 'Ready to launch without you.') +
     (!others ? '' : others === friends.length ? ' Everyone is ready.' : ` ${others} of ${friends.length} friends ${others === 1 ? 'is' : 'are'} ready.`)
   const status = coming && online ? startText(room, selfId) : blocker && (isHost || seated || !open || !fits) ? blocker
-    : (isHost ? hosts : seated ? `${ready ? 'You are ready. ' : ''}Waiting for ${host?.name} to launch.` : full ? 'You are not in this round. All places are taken.' : 'You are not in this round.') + joining + shuffle
+    : (isHost ? hosts : seated ? `${ready ? 'You are ready. ' : ''}Waiting for ${host?.name} to launch.` : watching ? 'You will watch this round.' : full ? 'You are not in this round. All places are taken.' : 'You are not in this round.') + joining + shuffle
   const missing = fallback(catalog, map, room.modePreference)
   // Who wanted this, when it was somebody else than the host, who usually picks.
   const { id: entry, addedById, addedBy } = room.queue[0]!, waiting = room.queue.length - 1, picker = addedById === room.hostId ? '' : addedById === selfId ? 'you' : addedBy
@@ -136,8 +136,9 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
           {isHost && !resting && <Confirm icon="stop" ask="End for everyone?" disabled={!online} onConfirm={() => lobby.send({ type: 'return' })}>End match</Confirm>}
           {isHost && coming && <Button id="stop" disabled={!online} onClick={() => lobby.send({ type: 'auto-next', enabled: false })}>Stop</Button>}
           {!isHost && seated && open && <Button key={`${ready} ${readyKey}`} id="ready" kind={ready ? 'plain' : 'primary'} icon={ready ? undefined : 'check'} disabled={!ready && !!paused} onClick={clickOnce(() => lobby.readyUp(!ready, readyKey))}>{ready ? 'Not ready' : 'Ready'}</Button>}
+          {game.spectators && !seated && !resting && <Button kind="primary" icon="watch" disabled={!online} onClick={clickOnce(() => lobby.send({ type: 'spectate', spectating: true }))}>Watch</Button>}
           {isHost && resting && (
-            <Button key={launchKey} id="launch" kind="primary" icon="play" disabled={!!blocker} onClick={() => lobby.launch(launchKey)}>
+            <Button key={launchKey} id="launch" kind="primary" icon="play" disabled={!!blocker} onClick={clickOnce(() => lobby.launch(launchKey))}>
               {coming ? 'Launch now' : sameSetup(room) ? 'Rematch' : 'Launch'}
             </Button>
           )}

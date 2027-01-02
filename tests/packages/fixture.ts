@@ -46,7 +46,7 @@ globalThis.enter = async map => {
   if (match.modeId !== undefined) root.mode = match.modeId
   root.local = JSON.stringify(localSettings)
   root.rules = JSON.stringify(match.mapSettings)
-  root.player = JSON.stringify(match.players.find(p => p.id === session.selfId).settings)
+  root.player = session.spectator ? 'watches' : JSON.stringify(match.players.find(p => p.id === session.selfId).settings)
   globalThis.beforeAssets?.(session)
   root.core = new TextDecoder().decode(await session.asset('core', 'media/fixture.bin'))
   const [one, two] = await Promise.all([session.asset('map', 'fixture.bin'), session.asset('map', 'fixture.bin')])
@@ -82,7 +82,7 @@ export function createAuthority(match, out) {
   const teamScores = {}
   return {
     tickRate: 60,
-    tick() {},
+    tick() { if (out.spectators) out.sendSpectators(Uint8Array.of(Math.max(...Object.values(scores)))) },
     input(id, bytes) {
       if (bytes.length !== 1) return
       const team = match.players.find(p => p.id === id).team

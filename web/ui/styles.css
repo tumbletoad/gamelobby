@@ -314,15 +314,15 @@ b {
   cursor: pointer;
 }
 
-.button:hover:enabled {
+.button:hover:enabled:not([aria-disabled="true"]) {
   background: var(--hover);
 }
 
-.button:active:enabled {
+.button:active:enabled:not([aria-disabled="true"]) {
   color: var(--dim);
 }
 
-.button:disabled {
+.button:disabled, .button[aria-disabled="true"] {
   color: color-mix(in srgb, var(--dim) 75%, transparent);
   cursor: default;
 }

@@ -46,7 +46,7 @@ function lobby(game: Game): SelectedRoom {
   }))
   return {
     code: 'ABCDEFGH', phase: 'lobby', players, seats: players.map(p => p.id), hostId: players[0].id, match: null, result: null,
-    readyUp: [], downloads: {}, autoNext: false, queue: [{ id: randomUUID(), gameId: game.id, mapId: map.id, addedById: players[0].id, addedBy: players[0].name }],
+    spectators: [], readyUp: [], downloads: {}, autoNext: false, queue: [{ id: randomUUID(), gameId: game.id, mapId: map.id, addedById: players[0].id, addedBy: players[0].name }],
     gameId: game.id, mapId: map.id, gameSettings: defaults(game.settings), mapSettings: defaults(map.settings),
     scores: {}, teamScores: {}, ready: [], disconnected: [], startedAt: null, note: '',
     ping: Object.fromEntries(players.map(p => [p.id, null]))

@@ -15,8 +15,12 @@ export interface ComputerPlayer {
 }
 
 export interface AuthorityOutput {
-  /** Omit playerId to broadcast. */
+  /** Omit playerId to broadcast to all players. */
   send(payload: Uint8Array, playerId?: string): void
+  /** Check before encoding a public snapshot. True only while spectators are watching a running match. */
+  readonly spectators?: boolean
+  /** Send one public snapshot to all spectators. Up to 16 KiB each, 20 per second sustained with a two-snapshot burst. */
+  sendSpectators?(payload: Uint8Array): void
   update(scores: Scores, teamScores?: Scores): void
   /** Group stats by player, then by stat IDs from the game and the active map. */
   finish(scores: Scores, teamScores?: Scores, winner?: string | null, stats?: Record<string, Scores>): void

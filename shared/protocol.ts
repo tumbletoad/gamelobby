@@ -67,6 +67,8 @@ export interface Room extends Omit<Selection, 'gameId' | 'mapId'>, RoundInfo {
   players: Player[]
   /** Party member IDs in play order. Only these members take part in the round. */
   seats: string[]
+  /** Watching is opt-in. These members never appear in the active match roster. */
+  spectators: string[]
   /** Voluntary lobby signals. Neither can satisfy the match's loading barrier. */
   readyUp: string[]
   downloads: Record<string, DownloadStatus>
@@ -97,7 +99,7 @@ export function seatedPlayers({ players, seats }: Room): Player[] {
 
 export type Command =
   | { type: 'create'; name: string; gameId?: string; mapId?: string; settings?: Settings }
-  | { type: 'join'; name: string; code: string; settings?: Settings }
+  | { type: 'join'; name: string; code: string; settings?: Settings; spectator?: true }
   | { type: 'select'; gameId: string; mapId: string; expected?: string }
   | QueueEdit
   | { type: 'auto-next'; enabled: boolean }
@@ -111,6 +113,8 @@ export type Command =
   /** Only for somebody who has a seat. The host can name another player. */
   | { type: 'team'; team: string; playerId?: string; expected?: string }
   | { type: 'seat'; seated: boolean; playerId?: string; team?: string; expected?: string }
+  | { type: 'spectate'; spectating: boolean; expected?: string }
+  | { type: 'watching'; matchId: string; active: boolean }
   | { type: 'launch'; expected?: string }
   | { type: 'return'; roundId?: string }
   | { type: 'leave' }
@@ -179,6 +183,7 @@ export interface LoadingNotice {
 export const inputLimit = 16 * 1024
 export const inputRate = 90
 export const snapshotLimit = 64 * 1024
+export const spectatorLimit = 16 * 1024
 export const controlLimit = 16 * 1024
 export const stateLimit = 256 * 1024
 export const reconnectWindow = 15_000

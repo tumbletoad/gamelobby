@@ -15,6 +15,8 @@ type ButtonProps = {
   hint?: string
   id?: string
   disabled?: boolean
+  /** Keep a temporarily unavailable action in the tab order while a reply is on its way. */
+  keepFocus?: boolean
   expanded?: boolean
   describedBy?: string
   class?: string
@@ -36,10 +38,12 @@ export const pressOnce = {
 export const clickOnce = (act: () => void) => (event: MouseEvent) => { if (event.detail < 2) act() }
 
 /** Without onClick it submits its form. `label` names a button that shows only an icon. */
-export function Button({ children, icon, kind = 'plain', label, hint, id, disabled, expanded, describedBy, class: extra = '', onClick }: ButtonProps) {
+export function Button({ children, icon, kind = 'plain', label, hint, id, disabled, keepFocus, expanded, describedBy, class: extra = '', onClick }: ButtonProps) {
+  const pending = disabled && keepFocus && !!onClick
   return (
-    <button id={id} type={onClick ? 'button' : 'submit'} class={`button ${kind} ${extra}`} disabled={disabled}
-      aria-label={label} title={hint ?? label} aria-expanded={expanded} aria-describedby={describedBy} onClick={onClick} {...pressOnce}>
+    <button id={id} type={onClick ? 'button' : 'submit'} class={`button ${kind} ${extra}`} disabled={disabled && !pending}
+      aria-disabled={pending || undefined} aria-label={label} title={hint ?? label} aria-expanded={expanded} aria-describedby={describedBy}
+      onClick={disabled ? undefined : onClick} {...pressOnce}>
       {icon && <Icon name={icon} />}{children && <span>{children}</span>}
     </button>
   )

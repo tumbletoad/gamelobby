@@ -5,7 +5,52 @@ import { test, type TestContext } from 'node:test'
 import { WebSocket as Wire } from 'ws'
 import type { Room } from '../../shared/protocol.ts'
 import { connectRoom } from '../../web/network.ts'
-import { catalog, lobby, service, state, type Client } from '../rooms/support.ts'
+import { catalog, lobby, play, service, state, type Client } from '../rooms/support.ts'
+import { bundleHost } from './bundle.ts'
+
+test('a late viewer follows the bundled host through a broken connection and the result', async t => {
+  const { attach, authority, cleanup } = await bundleHost()
+  t.after(cleanup)
+  const { clients, leader, server, url, code } = await lobby(t, 1, authority, attach)
+  const matchId = await play(clients)
+  const routes: Duplex[] = []
+  server.on('upgrade', (_req, socket) => routes.push(socket))
+  const events = new EventEmitter()
+  const signal = AbortSignal.timeout(6000)
+  const next = (key: string) => once(events, key, { signal })
+  let opens = 0, id = ''
+  const first = next('view')
+  const viewer = connectRoom(catalog, {
+    onOpen() { if (!opens++) viewer.send({ type: 'join', name: 'Viewer', code, spectator: true }) },
+    onEvent(event) {
+      if (event.type === 'error') assert.fail(event.message)
+      if (event.type === 'data') {
+        assert.deepEqual(event.payload, Uint8Array.of(42))
+        events.emit('view', opens)
+      } else if (event.type === 'state' && !id) {
+        id = event.selfId
+        assert.deepEqual(event.room.spectators, [id])
+        assert.equal(event.room.match?.id, matchId)
+        viewer.send({ type: 'watching', matchId, active: true })
+      } else if (event.type === 'state' && event.room.result) events.emit('finish', event.room.result.winner)
+    },
+    onClose(reason) { assert.fail(reason) }
+  }, url)
+  try {
+    assert.deepEqual(await first, [1])
+    routes[0].destroy()
+    while (opens < 2) await next('view')
+    assert.deepEqual(await next('view'), [2])
+    viewer.send({ type: 'data', matchId, payload: Uint8Array.of(1) })
+    const finished = next('finish')
+    for (let i = 0; i < 3; i++) leader.data(matchId, 1)
+    assert.deepEqual(await finished, [leader.id])
+  } finally {
+    // Close the extra client before the shared fixture waits for server.close().
+    viewer.close()
+    for (const route of routes) route.destroy()
+  }
+})
 
 /** One raw host and the browser connection implementation on a loopback WebSocket. */
 async function pair(t: TestContext, holdFirstResume = false) {
