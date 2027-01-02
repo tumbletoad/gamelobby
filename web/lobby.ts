@@ -1,5 +1,5 @@
 import type { Catalog, Settings, Value } from '../sdk/index'
-import { advanceDelay, selectionKey, validName, type Command, type DownloadStatus, type Event, type Room } from '../shared/protocol'
+import { advanceDelay, selectedRoom, selectionKey, validName, type Command, type DownloadStatus, type Event, type Room } from '../shared/protocol'
 import type { DesktopBridge, Internet, Sharing } from '../desktop/bridge'
 import { fetchCatalog } from './catalog'
 import { openGuidePage, type Guide } from './guide'
@@ -47,7 +47,7 @@ export interface State {
   /** The result beside a countdown that this player saw outside the party page. Why it stopped belongs there too. */
   counted: string
   /** The party is still playing a round. This page tries to join when it ends. */
-  waiting: boolean
+  waiting: boolean | 'unwatchable'
   /** The invitation in the field on the first page. */
   pasted: string
   inviteUrl: string
@@ -58,6 +58,10 @@ export interface State {
   progress: number
   /** What the game measured of its own preparation, 0 to 1. Null until it reports anything. */
   preparation: number | null
+  /** Who only watches can be later than the round itself, and the lobby covers the game until then. */
+  started: boolean
+  /** The game here is ready. Of a player the room says so as well. */
+  prepared: boolean
   /** Whether a game got the mouse without the system's acceleration, as it last said itself. */
   raw: Record<string, boolean>
   /** The next round of the queue, while it downloads behind the one that runs. */
@@ -98,7 +102,7 @@ export interface State {
 
 type Connection = ReturnType<typeof connectRoom>
 /** The text is empty for the one-use link this page was opened with. */
-type Entry = { text: string; name: string; edited: boolean; tries: number; spectator?: true }
+type Entry = { text: string; name: string; edited: boolean; tries: number; spectator?: true; /** What the last try asked for. */ sent?: true }
 type Edit = { scope: 'game' | 'map' | 'player'; id: string; value: Value; until: number }
 
 const refusals = {
@@ -222,7 +226,7 @@ export class Lobby {
     this.known = stored !== 'nothing' || rounds.some(({ game }) => game === 'Arena')
     this.state = {
       catalog, page: invited || guest ? 'party' : 'games', view: firstView, tuning: null, before: {}, profile: loaded, rounds, recording: keepsHistory(), cleared: false, unsaved: false, link: 'offline', room: null, due: null, counted: '', selfId: '', invited, waiting: false, pasted: '',
-      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : app?.trouble ? unreadable : older ? historyOff : '', offer: '', progress: 0, preparation: null, raw: {}, ahead: null, saving: null, cores: [], kept: {}, keptBytes: null, fleeting: false, ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', guide: null, internet: null, created: false, guest, elsewhere: ''
+      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : app?.trouble ? unreadable : older ? historyOff : '', offer: '', progress: 0, preparation: null, started: false, prepared: false, raw: {}, ahead: null, saving: null, cores: [], kept: {}, keptBytes: null, fleeting: false, ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', guide: null, internet: null, created: false, guest, elsewhere: ''
     }
     this.state.profile = this.current(loaded)
     // Stored at once, because later a new player of Arena looks like an old one. What nobody could read stays as it is until the player changes something.
@@ -467,14 +471,14 @@ export class Lobby {
   get preloadPaused() { return !!this.pace?.strained }
   /** Choices in the queue whose files somebody took away. They come back with a press. */
   private readonly gone = new Set<string>()
-  /** Downloads the next round of the queue while this one runs. Nobody plays in the lobby, so what is not here by then comes at full speed. */
+  /** Downloads the next round of the queue while this one runs. Nobody plays in the lobby, so what is not here by then comes at full speed. Only for who plays or watches. */
   private prepare(room: Room | null) {
     const { desktop, profile, link, selfId, kept, saving } = this.state, queue = room?.queue.map(item => choice(item.gameId, item.mapId)) ?? []
     const ping = room?.ping?.[selfId] ?? null
     if (!room) this.bestPing = Infinity
     else if (ping !== null && link === 'online') this.bestPing = Math.min(this.bestPing, ping)
     for (const chosen of this.gone) if (!queue.includes(chosen)) this.gone.delete(chosen)
-    const along = !!room && room.seats.includes(selfId)
+    const along = !!room && [...room.seats, ...room.spectators].includes(selfId)
     if (room && !along) {
       this.after = ''
       if (saving?.state === 'busy' && saving.auto) this.cancelSaving()
@@ -482,6 +486,8 @@ export class Lobby {
     if (room?.phase !== 'playing' || !room.match || desktop) {
       const next = this.pace?.next
       this.stopBehind()
+      // The round ended while its game still loaded here. Those files can have displaced others too.
+      if (room?.phase === 'lobby' && this.pace && this.pace.checking === undefined && Object.keys(kept).length) this.recheck(this.pace)
       // The room needs a fresh answer even if this player will not download the map.
       if (room?.phase === 'lobby' && this.pace?.checking) return
       if (along && room.phase === 'lobby' && next && next === queue[0] && profile.ahead && !this.gone.has(next)) {
@@ -493,8 +499,10 @@ export class Lobby {
     const { id } = room.match, next = room.queue[1], wanted = queue[1] ?? ''
     const pace: Pace = this.pace = this.pace?.round === id ? this.pace : { round: id, next: '', strained: false, tried: new Set<string>() }
     pace.next = wanted
-    if (along && pace.checking === undefined && Object.keys(kept).length) this.recheck(pace)
-    const eligible = along && !pace.checking && !!next && !!profile.ahead && saving?.state !== 'busy' &&
+    // The game of this round goes first, also for somebody who watches or comes back.
+    const running = this.frame?.matchId === id && this.state.started && !this.state.interrupted
+    if (along && running && pace.checking === undefined && Object.keys(kept).length) this.recheck(pace)
+    const eligible = along && running && !pace.checking && !!next && !!profile.ahead && saving?.state !== 'busy' &&
       !pace.tried.has(wanted) && !this.gone.has(wanted) && !kept[next.gameId]?.maps.includes(next.mapId)
     if (!pace.strained && ((this.behind && link !== 'online') || (eligible && ping !== null && ping >= this.bestPing + 60))) {
       pace.strained = true
@@ -770,7 +778,8 @@ export class Lobby {
     return this.approach(this.entry)
   }
 
-  private async approach({ text, name, spectator }: Entry) {
+  private async approach(entry: Entry) {
+    const { text, name } = entry
     const { desktop } = this.state
     const { code, link } = readInvitation(text)!
     let url: string | undefined
@@ -793,7 +802,7 @@ export class Lobby {
       url = host.socketUrl
       this.hostOrigin = link.origin
     }
-    this.connect({ type: 'join', name, code, spectator }, { url })
+    this.connect({ type: 'join', name, code, spectator: entry.sent = entry.spectator }, { url })
   }
 
   private refuse(patch: Partial<State>) {
@@ -802,12 +811,28 @@ export class Lobby {
   }
 
   /** The round has no place for a friend who comes late, the party has. A one-use link stays good, and every try with it is a new admission. */
-  private waitForRound(entry: Entry) {
+  private waitForRound(entry: Entry, soon = false) {
     this.connection = undefined
     this.attempt++
-    this.set({ link: 'connecting', waiting: true })
+    this.set({ link: 'connecting', waiting: this.state.waiting || true })
+    // Somebody who chose to watch during a try that could not wait for that has waited enough.
+    this.askLater(entry, soon ? 1000 : askAgain(entry.tries++, !!this.state.guest))
+  }
+  private askLater(entry: Entry, delay: number) {
     clearTimeout(this.again)
-    this.again = setTimeout(() => void (this.state.guest ? this.present(entry) : this.approach(entry)), askAgain(entry.tries++, !!this.state.guest))
+    this.again = setTimeout(() => {
+      this.again = undefined
+      void (this.state.guest ? this.present(entry) : this.approach(entry))
+    }, delay)
+  }
+
+  /** Whoever waits for a round to end can look at it meanwhile. */
+  readonly watchRound = () => {
+    const { entry } = this
+    if (!entry || entry.spectator || !this.state.waiting) return
+    entry.spectator = true
+    // A try that is on its way may already hold the place behind a one-use link, so it ends first.
+    if (this.again) this.askLater(entry, 0)
   }
 
   readonly paste = (pasted: string) => {
@@ -867,7 +892,8 @@ export class Lobby {
     return this.present(this.entry)
   }
 
-  private async present({ name, spectator }: Entry) {
+  private async present(entry: Entry) {
+    const { name } = entry
     if (this.replaced()) return
     const attempt = ++this.attempt
     this.connection?.close()
@@ -877,6 +903,8 @@ export class Lobby {
     if (!answer.ok) {
       // The operator updated since this page opened. The link is still good, so begin again with it.
       if (answer.reason === 'version') return this.restart(this.link!, true)
+      // The last try may not be over there yet.
+      if (answer.reason === 'busy' && this.state.waiting) return this.waitForRound(entry)
       const { guest } = this.state
       const over = answer.reason === 'used' || answer.reason === 'expired'
       return this.refuse({ problem: refusals[answer.reason], guest: guest && { ...guest, used: over } })
@@ -885,7 +913,7 @@ export class Lobby {
     if (attempt !== this.attempt || this.replaced()) return
     if (!found?.catalog.revision) return this.refuse({ problem: refusals.offline })
     this.set({ catalog: found.catalog })
-    this.connect({ type: 'join', name, code: answer.code, spectator }, { admission: answer.admission })
+    this.connect({ type: 'join', name, code: answer.code, spectator: entry.sent = entry.spectator }, { admission: answer.admission })
   }
 
   private connect(entry: Command, route: Exclude<Parameters<typeof connectRoom>[2], string> = {}) {
@@ -920,7 +948,13 @@ export class Lobby {
     if (event.type === 'data') return this.frame?.deliver(event)
     if (event.type === 'error') {
       this.launching = 'no'
-      if (!this.state.room && event.code === 'in-progress' && this.entry && !this.entry.edited) return this.waitForRound(this.entry)
+      if (!this.state.room && event.code === 'in-progress' && this.entry && !this.entry.edited) return this.waitForRound(this.entry, this.entry.spectator && !this.entry.sent)
+      // This game cannot be watched. The friend still comes in when the round ends.
+      if (!this.state.room && event.code === 'other' && this.entry?.spectator) {
+        this.entry.spectator = undefined
+        this.set({ waiting: 'unwatchable' })
+        return this.waitForRound(this.entry)
+      }
       if (!this.state.room) return this.end(entryProblems[event.code] ?? event.message)
       if (event.code === 'removed') return this.end(event.message)
       if (event.code === 'bad-name') this.remember({ name: this.self()?.name ?? '' })
@@ -928,7 +962,7 @@ export class Lobby {
     }
     const { room, selfId } = event
     const before = this.confirmed
-    const entered = !before
+    const entered = !before, late = this.entry?.spectator && room.phase === 'lobby'
     this.confirmed = room
     this.entry = undefined
     if (!before || !sameRound(before, room) || room.phase !== 'lobby') this.edits.clear()
@@ -946,6 +980,8 @@ export class Lobby {
         this.failure !== 'graphics' && before.mapId === room.mapId && before.gameId === room.gameId ? this.whyUnable(before.gameId, this.failure)
         : entered || before.phase !== room.phase ? '' : this.state.problem
     })
+    // The round ended on the way, and that is what this friend was waiting for.
+    if (late && selectedRoom(room) && !room.seats.includes(selfId) && room.seats.length < (findMap(this.state.catalog, room)?.maxPlayers ?? 0)) this.send({ type: 'seat', seated: true })
     this.keepSaving(room)
     this.prepare(room)
     this.report()
@@ -1001,7 +1037,7 @@ export class Lobby {
     const held = !!match && !this.frame && !!this.state.paused
     if (held !== this.state.held) this.set({ held })
     if (match && !this.frame && !held) {
-      this.set({ progress: 0, preparation: null })
+      this.set({ progress: 0, preparation: null, started: false, prepared: false })
       this.failure = null
       this.state.desktop?.setPlaying(true, this.state.profile.fullscreen)
       // Electron closes a window without a word when a page objects, so the app never does.
@@ -1009,6 +1045,12 @@ export class Lobby {
       this.frame = mountGame(match, selfId, command => this.send(command), this.localSettings(match.gameId), {
         spectator,
         title: findMap(this.state.catalog, match)?.name,
+        onReady: () => this.set({ prepared: true }),
+        onStarted: () => {
+          this.set({ started: true })
+          // The next game made way while this one loaded for somebody who watches.
+          this.prepare(this.confirmed)
+        },
         onProgress: progress => this.set({ progress }),
         onPreparation: preparation => this.set({ preparation }),
         onInput: raw => this.set({ raw: { ...this.state.raw, [match.gameId]: raw } }),
@@ -1021,6 +1063,7 @@ export class Lobby {
           this.state.desktop?.setPlaying(false, false)
           this.set({ interrupted: reason })
           if (reason === 'graphics') this.pause(match.gameId)
+          this.prepare(this.confirmed)
         }
       })
     }
@@ -1054,7 +1097,7 @@ export class Lobby {
 
   private closeGame() {
     window.removeEventListener('beforeunload', askToStay)
-    if (this.state.interrupted) this.set({ interrupted: null })
+    if (this.state.interrupted || this.state.prepared) this.set({ interrupted: null, started: false, prepared: false })
     this.frame?.dispose()
     this.frame = undefined
     this.state.desktop?.setPlaying(false, false)

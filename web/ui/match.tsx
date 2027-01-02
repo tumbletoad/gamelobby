@@ -21,7 +21,7 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
   const game = findGame(catalog, match.gameId)
   const fields = game?.localSettings ?? []
   const map = findMap(catalog, match)
-  const isHost = room.hostId === selfId
+  const isHost = room.hostId === selfId, watching = room.spectators.includes(selfId)
   const reading = !!state.guide && !state.guide.page
   // Both have the same place.
   useLayoutEffect(() => { if (reading) setOpen(false) }, [reading])
@@ -41,10 +41,12 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
       <header class="matchbar">
         <Mark />
         <h1 tabIndex={-1}>{map?.name}</h1>
-        {room.phase === 'playing' && <Elapsed key={match.id} />}
+        {/* Somebody who watches can have missed the start. */}
+        {room.phase === 'playing' && !watching && <Elapsed key={match.id} />}
         <div class="report">
           {link === 'reconnecting' ? <span class="mistake" role="alert">Connection lost. Trying again</span>
             : room.phase === 'playing' && <>
+              {watching && <span class="practice">Watching</span>}
               {room.practice && <span class="practice">Practice</span>}
               <Scoreline state={state} room={room} match={match} />
             </>}
@@ -58,9 +60,10 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
         )}
         {game && map && <GuideButton lobby={lobby} state={state} game={game} map={map} />}
         {isHost && <Confirm kind="quiet" icon="stop" ask="End for everyone?" disabled={link !== 'online'} onConfirm={() => lobby.send({ type: 'return' })}>End match</Confirm>}
-        <Confirm kind="quiet" icon="leave" ask="Leave the party?" onConfirm={lobby.leave}>Leave</Confirm>
+        {watching ? <Button kind="quiet" icon="leave" disabled={link !== 'online'} onClick={() => lobby.send({ type: 'spectate', spectating: false })}>Stop watching</Button>
+          : <Confirm kind="quiet" icon="leave" ask="Leave the party?" onConfirm={lobby.leave}>Leave</Confirm>}
       </header>
-      {room.phase === 'loading' && <Loading key={match.id} lobby={lobby} room={room} match={match} state={state} values={lobby.localSettings(match.gameId)} />}
+      {(room.phase === 'loading' || watching && !state.started) && !interrupted && <Loading key={match.id} lobby={lobby} room={room} match={match} state={state} values={lobby.localSettings(match.gameId)} />}
       {interrupted && (
         <main class="loading"><Notice text={stoppedAdvice(game?.name ?? 'The game', interrupted)} /></main>
       )}
@@ -108,16 +111,16 @@ const patience = 10_000
 const calm = 'This can take a while on some devices.'
 
 /** Covers the game until everyone is ready, so no game needs a loading screen of its own. */
-function Loading({ lobby, room, match, state: { catalog, progress, preparation, selfId, desktop, link, paused, held }, values }:
+function Loading({ lobby, room, match, state: { catalog, progress, preparation, prepared, selfId, desktop, link, paused, held }, values }:
   { lobby: Lobby; room: Room; match: Match; state: State; values: Settings }) {
-  const map = findMap(catalog, match)
+  const map = findMap(catalog, match), watching = room.spectators.includes(selfId), playing = room.phase === 'playing'
   // Rounded down, so a step that still has work never looks finished. 0.29 * 100 is just below 29.
   const percent = (fraction: number) => Math.floor(fraction * 100 + 1e-6)
   const own: LoadingStage = progress < 1 ? { step: 'download', percent: percent(progress) }
     : { step: 'prepare', ...(preparation !== null && { percent: percent(preparation) }) }
   const ready = (player: Player) => room.ready.includes(player.id) && !room.disconnected.includes(player.id)
   const self = match.players.find(player => player.id === selfId)
-  const done = !!self && ready(self)
+  const done = watching ? prepared : !!self && ready(self)
   const words = stageText(own, !desktop)
   const share = done ? 100 : own.percent
   // Where the preparation is, and where it last stood still for long. Any progress makes these differ.
@@ -139,7 +142,7 @@ function Loading({ lobby, room, match, state: { catalog, progress, preparation, 
     const stage = player.id === selfId ? own : room.loading?.[player.id]
     return stage ? `${stageText(stage, player.id === selfId && !desktop)} ${stagePercent(stage)}`.trim() : 'Loading'
   }
-  const row = (player: Player) => (
+  const row = (player: Player) => playing ? <li key={player.id}><i /><span>{player.name}</span></li> : (
     <li key={player.id} class={player.id === selfId ? 'self' : ''}>
       {ready(player) ? <Icon name="check" /> : <i />}
       <span>{player.name}</span><small>{status(player)}</small>
@@ -157,8 +160,8 @@ function Loading({ lobby, room, match, state: { catalog, progress, preparation, 
         </div>
       </section>
       {held ? (
-        <Notice text={`${pausedAdvice(findGame(catalog, paused)?.name ?? 'a game', !!desktop)} Your party is waiting for you.`}>
-          <Button kind="primary" disabled={link !== 'online'} onClick={lobby.resume}>Start game</Button>
+        <Notice text={`${pausedAdvice(findGame(catalog, paused)?.name ?? 'a game', !!desktop)}${watching ? '' : ' Your party is waiting for you.'}`}>
+          <Button kind="primary" disabled={link !== 'online'} onClick={lobby.resume}>{watching ? 'Watch' : 'Start game'}</Button>
         </Notice>
       ) : <>
       {/* Another bar for another step, so none of them ever runs back. Without a measurement it has no value at all,
@@ -182,7 +185,7 @@ function Loading({ lobby, room, match, state: { catalog, progress, preparation, 
           ))}
         </div>
       ) : <ul>{match.players.map(row)}</ul>}
-      <KeyList fields={findGame(catalog, match.gameId)?.localSettings ?? []} values={values} />
+      {!watching && <KeyList fields={findGame(catalog, match.gameId)?.localSettings ?? []} values={values} />}
     </main>
   )
 }

@@ -10,6 +10,8 @@ export type LoadFailure = 'download' | 'verification' | 'timeout' | 'startup' | 
 interface FrameOptions {
   title?: string
   spectator?: boolean
+  onReady?: () => void
+  onStarted?: () => void
   onProgress?: (fraction: number) => void
   onPreparation?: (fraction: number) => void
   onLoadFailure?: (reason: LoadFailure) => void
@@ -132,6 +134,7 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
     if (ready || !prepared || !verified || loading.signal.aborted) return
     ready = true
     stopTimers()
+    options.onReady?.()
     if (!spectator) send({ type: 'ready', matchId })
     // A spectator can join a game already in progress, or prepare more
     // slowly than the players. Wait for verification and local readiness.
@@ -200,6 +203,7 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
     }
     if (loading.signal.aborted) return
     started = true
+    options.onStarted?.()
     port?.postMessage({ type: 'start' })
     if (spectator) send({ type: 'watching', matchId, active: true })
     // Under the guide this does nothing. The game gets it when the guide is gone.

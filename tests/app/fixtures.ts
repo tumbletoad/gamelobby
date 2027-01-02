@@ -118,7 +118,7 @@ const scores = { p0: 14, p1: 19, p2: 7, p3: 11 }
 const stats = Object.fromEntries(Object.entries(scores).map(([id, n]) => [id, { kills: n, deaths: 20 - n, damage: n * 137, accuracy: 20 + n, turns: n % 5, held: n * 9 }]))
 
 const alone: State = {
-  catalog, page: 'games', view: firstView, tuning: null, before: {}, link: 'offline', room: null, due: null, counted: '', selfId: '', invited: '', waiting: false, pasted: '', inviteUrl: '', hosting: false, problem: '', offer: '', progress: 0, preparation: null, raw: {}, ahead: null, saving: null, interrupted: null, paused: '', held: false,
+  catalog, page: 'games', view: firstView, tuning: null, before: {}, link: 'offline', room: null, due: null, counted: '', selfId: '', invited: '', waiting: false, pasted: '', inviteUrl: '', hosting: false, problem: '', offer: '', progress: 0, preparation: null, started: false, prepared: false, raw: {}, ahead: null, saving: null, interrupted: null, paused: '', held: false,
   profile: { name: 'Morgan', theme: 'light', fullscreen: true, ahead: 256, favorites: [], games: {} }, rounds: [], recording: true, cleared: false, unsaved: false, cores: [], kept: {}, keptBytes: 0, fleeting: false, ready: '', files: 0, desktop: null, sharing: null, network: '', guide: null,
   internet: null, created: false, guest: null, elsewhere: ''
 }
@@ -161,6 +161,10 @@ const sized = (...sizes: number[]) => sizes.map((size, n) => {
 })
 const sizes: Catalog = { ...shelf, games: [{ ...game, maps: sized(2, 4, 3) }, { ...shelf.games[1]!, maps: sized(2, 4) }] }
 
+/** A game that somebody can watch. */
+const shown: Catalog = { ...catalog, games: catalog.games.map(game => ({ ...game, spectators: true as const })) }
+
+const watched = matchOf({ ...room(4), players: room(4).players.filter(({ id }) => id !== 'p2') })
 /** What five friends still want to play, in the order the host keeps. */
 const queued = room(5, 'sluice', { queue: [['sluice', 2], ['heliostat', 0], ['sluice', 1], ['heliostat', 4]].map(([mapId, by], index) => (
   { id: `q${index}`, gameId: 'arena', mapId: String(mapId), addedById: `p${by}`, addedBy: people(5, false)[Number(by)]!.name })) })
@@ -294,6 +298,7 @@ export const states: Record<string, State> = {
   invited: { ...alone, page: 'party', invited: 'QK7MX2RD', profile: { ...alone.profile, name: '' } },
   'guest-waiting': { ...alone, page: 'party', link: 'connecting', waiting: true, guest: { host: internet.operator, used: false } },
   'invited-waiting': { ...alone, page: 'party', link: 'connecting', invited: 'QK7MX2RD', waiting: true },
+  'invited-unwatchable': { ...alone, page: 'party', link: 'connecting', invited: 'QK7MX2RD', waiting: 'unwatchable' },
   'games-waiting': { ...alone, page: 'party', link: 'connecting', waiting: true, pasted: 'http://192.168.1.20:4200/#join=QK7MX2RD', desktop },
   settings: { ...alone, page: 'settings', desktop, sharing: { on: false, addresses: [], port: null, error: null } },
   'settings-saving': { ...alone, page: 'settings', catalog: shelf, saving: { gameId: 'arena', party: false, progress: 0.42, state: 'busy' } },
@@ -318,6 +323,11 @@ export const states: Record<string, State> = {
   'party-empty-guest': inParty(gathering(3), { selfId: 'p1' }),
   'party-sitting': inParty(room(8, 'sluice', { seats: ['p0', 'p1', 'p3', 'p4', 'p5'], disconnected: ['p6'] }), hosting),
   // Many friends and a small map: who does not play still fits.
+  'party-watching': inParty(room(6, 'sluice', { seats: ['p0', 'p1', 'p3'], spectators: ['p2', 'p4'] }), { selfId: 'p2', catalog: shown }),
+  'party-watch-next': inParty(room(6, 'sluice', { seats: ['p0', 'p1', 'p3'], spectators: ['p4'] }), { selfId: 'p2', catalog: shown }),
+  'party-watch-running': inParty({ ...room(5, 'sluice', { seats: ['p0', 'p1', 'p3'], spectators: ['p4'], phase: 'playing', teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }), match: watched }, { selfId: 'p2', catalog: shown }),
+  'match-watching': inParty({ ...room(5, 'sluice', { seats: ['p0', 'p1', 'p3'], spectators: ['p2', 'p4'], phase: 'playing', teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }), match: watched }, { selfId: 'p4', catalog: shown, started: true, prepared: true }),
+  'match-watching-late': inParty({ ...room(5, 'sluice', { seats: ['p0', 'p1', 'p3'], spectators: ['p4'], phase: 'playing', teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }), match: watched }, { selfId: 'p4', catalog: shown, progress: 0.38 }),
   'party-crowd': inParty(crowd, hosting),
   'party-crowd-guest': inParty(crowd, { selfId: 'p20' }),
   'party-ready': inParty({ ...queued, readyUp: ['p1', 'p2', 'p4'], downloads: { p0: 'ready', p1: 'ready', p2: { percent: 47 }, p3: 'missing', p4: 'ready' } }, hosting),

@@ -632,6 +632,7 @@ export class Party {
           if (phase !== 'lobby') return error('Finish this round before watching.', 'in-progress')
           this.cancelAdvance(playersChanged)
           room.seats = room.seats.filter(p => p !== id)
+          this.clearReady(id)
           player.team = null
         }
         this.members.get(id)!.sittingOut = true

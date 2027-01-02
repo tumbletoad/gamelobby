@@ -12,7 +12,8 @@ import { Invited, Start } from './start'
 
 export function App({ lobby, state }: { lobby: Lobby; state: State }) {
   const { room, page, profile, guest, waiting, invited, rounds, guide, held, interrupted, link, selfId } = state
-  const inMatch = !!room?.match && room.phase !== 'lobby' && room.seats.includes(state.selfId)
+  const watching = !!room?.spectators.includes(selfId)
+  const inMatch = !!room?.match && room.phase !== 'lobby' && (watching || room.seats.includes(selfId))
   const inviting = !room && (!!guest || page === 'party' && !!invited)
   // Without a party its page has other faces: a start, an invitation and a link that was used.
   const shown = inMatch ? 'match' : page !== 'party' || room ? page : guest ? `guest ${guest.used}` : inviting ? 'invited' : 'start'
@@ -21,8 +22,8 @@ export function App({ lobby, state }: { lobby: Lobby; state: State }) {
     document.documentElement.dataset.theme = profile.theme
   }, [profile.theme])
   useLayoutEffect(() => {
-    document.title = inMatch ? 'Playing · GameLobby' : room ? `Party of ${room.players.length} · GameLobby` : 'GameLobby'
-  }, [inMatch, room?.players.length])
+    document.title = inMatch ? `${watching ? 'Watching' : 'Playing'} · GameLobby` : room ? `Party of ${room.players.length} · GameLobby` : 'GameLobby'
+  }, [inMatch, watching, room?.players.length])
   // A new page starts at its heading, for the eye and for a screen reader.
   useLayoutEffect(() => {
     // Whoever reads the guide goes on reading, and Escape still closes it.

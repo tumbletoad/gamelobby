@@ -304,11 +304,12 @@ test('a number moves on the steps of its setting, however small they are', () =>
 })
 
 test('each member shows the one thing that counts now', () => {
-  const room = { phase: 'loading', gameId: 'arena', mapId: 'sluice', disconnected: ['d'], seats: ['a', 'b', 'd'], ready: ['a'], readyUp: [], downloads: {} } as unknown as Room
+  const room = { phase: 'loading', gameId: 'arena', mapId: 'sluice', disconnected: ['d'], seats: ['a', 'b', 'd'], ready: ['a'], readyUp: [], spectators: [], downloads: {} } as unknown as Room
   const say = (phase: Room['phase']) => ['a', 'b', 'c', 'd'].map(id => standing({ ...room, phase }, id).text)
   assert.deepEqual(say('loading'), ['Ready', 'Loading', 'Not playing', 'Reconnecting'])
   assert.deepEqual(say('playing'), ['Playing', 'Playing', 'Not playing', 'Reconnecting'])
   assert.deepEqual(say('lobby'), ['', '', 'Not in this round', 'Reconnecting'])
+  assert.equal(standing({ ...room, phase: 'playing', spectators: ['c'] }, 'c').text, 'Watching')
   const waiting: Room = { ...room, phase: 'lobby', readyUp: ['a'], downloads: { a: { percent: 47 }, b: 'missing', c: 'missing' } }
   assert.deepEqual(['a', 'b', 'c'].map(id => standing(waiting, id)), [
     { tone: 'ready', text: 'Ready, downloading 47%' }, { tone: 'here', text: 'Not downloaded' }, { tone: 'out', text: 'Not in this round' }])

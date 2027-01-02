@@ -15,6 +15,7 @@ function filesOf({ downloads }: Room, id: string): string {
 export function standing(room: Room, id: string): Standing {
   if (room.disconnected.includes(id)) return { tone: 'away', text: 'Reconnecting' }
   if (!selectedRoom(room)) return { tone: 'here', text: '' }
+  if (room.spectators.includes(id)) return { tone: 'here', text: 'Watching' }
   if (!room.seats.includes(id)) return { tone: 'out', text: room.phase === 'lobby' ? 'Not in this round' : 'Not playing' }
   if (room.phase === 'loading') return room.ready.includes(id) ? { tone: 'ready', text: 'Ready' } : { tone: 'busy', text: 'Loading' }
   if (room.phase === 'playing') return { tone: 'busy', text: 'Playing' }

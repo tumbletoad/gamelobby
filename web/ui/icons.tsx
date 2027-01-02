@@ -26,7 +26,8 @@ const paths = {
   undo: 'M4 7.500h8.500a4 4 0 0 1 0 8H7M7 4.500l-3 3 3 3',
   bot: 'M5 7.500h10v8H5zM10 7.500V4.500M8 11v1M12 11v1M10 4.500v-.100',
   play: 'M6 4l10 6-10 6z',
-  stop: 'M5 5h10v10H5z'
+  stop: 'M5 5h10v10H5z',
+  watch: 'M2.500 10C4 7 6.800 5 10 5s6 2 7.500 5c-1.500 3-4.300 5-7.500 5s-6-2-7.500-5zM10 7.700a2.300 2.300 0 1 0 0 4.600 2.300 2.300 0 0 0 0-4.600z'
 } as const
 
 export type IconName = keyof typeof paths

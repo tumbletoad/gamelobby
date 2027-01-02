@@ -331,7 +331,7 @@ If the party launches during a matching manual download, the lobby reuses comple
 
 ### Preload the next map during play
 
-For a seated player in the browser, the lobby calls `preload({ gameId, mapId }, kibPerSecond, signal, onProgress?)` from [the package loader](../web/packages.ts) for the next queue entry. Players can change the speed or switch this off in **Settings → Downloads** or in **Preferences** during a round. The desktop app already includes the game files.
+Once the browser starts playing or showing the current round, the lobby calls `preload({ gameId, mapId }, kibPerSecond, signal, onProgress?)` from [the package loader](../web/packages.ts) for the next queue entry. Players can change the speed or switch this off in **Settings → Downloads** or in **Preferences** during a round. The desktop app already includes the game files.
 
 Use a whole number from 32 to 2048 KiB/s. Call the controller’s `abort()` if play slows down or the queue changes. The promise resolves when the cache holds the verified core and map. Progress counts decoded file bytes. Preloading never runs game code.
 

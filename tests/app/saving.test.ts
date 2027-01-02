@@ -17,13 +17,16 @@ Object.assign(globalThis, {
 const { Lobby } = await import('../../web/lobby')
 
 const round = (map: number, more: Partial<Room> = {}) =>
-  ({ phase: 'lobby', match: null, gameId: 'big', mapId: `map-${map}`, seats: [], queue: [{ id: `round-${map}` }], readyUp: [], downloads: {}, ...more }) as unknown as Room
-/** The party plays this now. What this device says goes into the room, as the host would do it. */
-function seat(lobby: InstanceType<typeof Lobby>, room: Room, sent: Command[] = []) {
-  const internals = lobby as unknown as { connection: { send(command: Command): void }; keepSaving(room: Room): void; report(): void }
+  ({ phase: 'lobby', match: null, gameId: 'big', mapId: `map-${map}`, seats: [], spectators: [], queue: [{ id: `round-${map}` }], readyUp: [], downloads: {}, ...more }) as unknown as Room
+/** The party plays this now, and its game runs here unless it still loads. What this device says goes into the room, as the host would do it. */
+function seat(lobby: InstanceType<typeof Lobby>, room: Room, sent: Command[] = [], runs = true) {
+  const internals = lobby as unknown as { connection: { send(command: Command): void }; confirmed: Room; keepSaving(room: Room): void; prepare(room: Room): void; report(): void }
   internals.connection = { send(command) { sent.push(command); if (command.type === 'download') lobby.state.room!.downloads.p0 = command.status } }
-  Object.assign(lobby.state, { room, link: 'online', selfId: 'p0' })
+  Object.assign(lobby, { frame: room.match && { matchId: room.match.id } })
+  Object.assign(lobby.state, { room, link: 'online', selfId: 'p0', started: runs && room.phase === 'playing' })
+  internals.confirmed = room
   internals.keepSaving(room)
+  internals.prepare(room)
   internals.report()
 }
 /** Ready, pressed for what the party plays now. */
@@ -227,15 +230,9 @@ test('loading a round can push its successor out of memory', async t => {
   await download({ gameId: 'big', mapId: 'map-2' }, signal)
   assert.equal((await packageInventory()).big?.maps.includes('map-0'), false)
   const queued = (n: number) => ({ id: 'q' + n, gameId: 'big', mapId: 'map-' + n, addedById: 'p0', addedBy: 'Ada' })
-  const internals = lobby as unknown as { confirmed: Room; prepare(room: Room): void; report(): void }
-  const tell = (room: Room) => {
-    seat(lobby, room)
-    internals.confirmed = room
-    internals.prepare(room)
-    internals.report()
-  }
-  const play = (id: string) => tell(round(2, { phase: 'playing', match: { id } as Room['match'],
-    seats: ['p0'], ping: { p0: 12 }, queue: [queued(2), queued(0)] }))
+  const tell = (room: Room, runs = true) => seat(lobby, room, [], runs)
+  const play = (id: string, runs = true) => tell(round(2, { phase: 'playing', match: { id } as Room['match'],
+    seats: ['p0'], ping: { p0: 12 }, queue: [queued(2), queued(0)] }), runs)
   const back = () => tell(round(0, { seats: ['p0'], queue: [queued(0)] }))
   net.hold = () => new Promise(() => {})
   const stale = lobby.state.kept
@@ -270,19 +267,36 @@ test('loading a round can push its successor out of memory', async t => {
   assert.equal(lobby.state.room!.downloads.p0, 'missing')
   assert.equal(lobby.state.saving, null)
   lobby.remember({ ahead: 256 })
+
+  // And this time it ends while its game still loads here, as for somebody who came late to watch.
+  Object.assign(lobby.state, { kept: stale, ready: 'big/map-0' })
+  play('late', false)
+  back()
+  assert.notEqual(lobby.state.room!.downloads.p0, 'ready')
+  await lobby.takeStock()
+  assert.equal(lobby.state.saving?.mapId, 'map-0', 'also when the game of the round never ran here')
+  lobby.cancelSaving()
+  await settle()
+
+  // A late spectator can end up back in the party without a seat or a running frame.
+  Object.assign(lobby.state, { kept: stale, ready: 'big/map-0' })
+  tell(round(2, { phase: 'playing', match: { id: 'watch' } as Room['match'],
+    spectators: ['p0'], ping: { p0: 12 }, queue: [queued(2), queued(0)] }), false)
+  tell(round(0, { queue: [queued(0)] }))
+  assert.notEqual(lobby.state.room!.downloads.p0, 'ready', 'the spectator left before the current map finished loading')
+  await lobby.takeStock()
+  assert.equal(lobby.state.room!.downloads.p0, 'missing')
+  assert.equal(lobby.state.saving, null)
 })
 
 test('changing the queue after one file evicts a previously preloaded map brings it back', async t => {
   const { lobby, net, file, packs } = open(t, 99_999_999, 99_999_999, 2)
   packs.get('/play/big/map-2/package.json')!.map.push({ ...file(3, 5), path: 'last' })
-  const internals = lobby as unknown as { confirmed: Room; prepare(room: Room): void }
   const tell = (playing: boolean, ...maps: number[]) => {
     const queue = maps.map(n => ({ id: 'q' + n, gameId: 'big', mapId: 'map-' + n, addedById: 'p0', addedBy: 'Ada' }))
     const room = round(maps[0]!, { phase: playing ? 'playing' : 'lobby', match: playing ? { id: 'one' } as Room['match'] : null,
       seats: ['p0'], ping: { p0: 12 }, queue })
     seat(lobby, room)
-    internals.confirmed = room
-    internals.prepare(room)
   }
   tell(true, 1, 0)
   for (let tries = 0; lobby.state.ahead && tries < 200; tries++) await settle()
@@ -314,12 +328,15 @@ test('the next round of the queue downloads behind the one that runs, and lets g
   const { lobby, net } = open(t, 10, 20, 30), sent: string[] = []
   const queue = (...maps: number[]) => maps.map(map => ({ id: `q${map}`, gameId: 'big', mapId: `map-${map}`, addedById: 'p0', addedBy: 'Ada' }))
   const room = (phase: string, match: string | null, maps: number[], ping: number | null, seats = ['p0']) =>
-    ({ phase, match: match && { id: match }, gameId: 'big', mapId: `map-${maps[0]}`, queue: queue(...maps), ping: { p0: ping }, seats, readyUp: [], downloads: {} }) as unknown as Room
+    ({ phase, match: match && { id: match }, gameId: 'big', mapId: `map-${maps[0]}`, queue: queue(...maps), ping: { p0: ping }, seats, spectators: [], readyUp: [], downloads: {} }) as unknown as Room
   const internals = lobby as unknown as { confirmed: Room; prepare(room: Room | null): void; keepSaving(room: Room): void; windows: { onmessage(event: { data: string }): void } }
   const settle = () => new Promise(done => setTimeout(done, 30))
+  let runs = true
   const tell = async (now: Room) => {
     Object.assign(lobby.state, { room: now, link: 'online', selfId: 'p0' })
     internals.confirmed = now
+    Object.assign(lobby, { frame: now.match && { matchId: now.match.id } })
+    lobby.state.started = runs && now.phase === 'playing'
     internals.keepSaving(now)
     internals.prepare(now)
     await settle()
@@ -363,6 +380,10 @@ test('the next round of the queue downloads behind the one that runs, and lets g
 
   await play('one', [0, 1], null)
   assert.deepEqual([ahead(), sent.length], [undefined, 0], 'without a ping nobody would know what it does to the round')
+  runs = false
+  await play('one')
+  assert.deepEqual([ahead(), sent.length], [undefined, 0], 'the game of this round still loads here')
+  runs = true
   await play('one')
   assert.equal(ahead(), 'map-1')
   await play('one', [0, 1], 75)

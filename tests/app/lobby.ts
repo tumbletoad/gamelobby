@@ -145,6 +145,9 @@ async function prepare() {
   crew.settings.push({ id: 'bots', label: 'Fill with bots up to', kind: 'number', default: 3, min: 0, max: 8, step: 1 },
     { id: 'pairs', label: 'Fill by four up to', kind: 'number', default: 0, min: 0, max: 8, step: 4 })
   await stage(join(out, 'caps'), [await makeFixture(join(out, 'games/crew'), crew)])
+  // A game that friends can watch, and one that they cannot.
+  const show = Object.assign(definition('show'), { name: 'Show', spectators: true as const })
+  await stage(join(out, 'shown'), [await makeFixture(join(out, 'games/show'), show), games[0]!])
   // A game and one of its maps with a guide, another map and another game without.
   const guided = definition('signal'), [, second] = guided.maps
   guided.guide = [{ title: 'The idea', text: 'Tap first.' }, { title: 'Moves', entries: [
@@ -1034,6 +1037,126 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     }
   },
 
+  /** Somebody without a place can watch, also when the round already runs, and goes back to playing. */
+  async watch() {
+    const { create, open, close } = await serve(4, 'shown')
+    try {
+      const host = await create('Morgan', 'Show'), guest = await invite(host, 'River'), third = await invite(host, 'Kit')
+      const watches = (page: Page) => page.locator('.matchbar').getByText('Watching', { exact: true }).waitFor()
+      const seen = (page: Page, score: number) => page.frameLocator('iframe').locator(`body[data-player="watches"][data-score="${score}"]`).waitFor()
+      const tap = () => game(guest).getByText('Tap').click()
+      assert.equal(await button(third, 'Watch').count(), 0, 'who has a place plays')
+      await button(third, 'Sit out').click()
+      await button(third, 'Watch').press('Enter')
+      await host.locator('.apart', { hasText: 'Watching' }).getByText('Kit').waitFor()
+      await host.locator('.members li', { hasText: 'Kit' }).getByText('Watching').waitFor()
+      await third.getByText('You will watch this round.').waitFor()
+      assert.equal(await third.evaluate(() => document.activeElement?.textContent), 'Stop watching', 'the same key takes it back')
+      // The second half of a double click is about the same wish. A press that began on one map says nothing about the next.
+      await button(third, 'Stop watching').click()
+      const over = async () => {
+        const { x, y, width, height } = (await button(third, 'Watch').boundingBox())!
+        await third.mouse.move(x + width / 2, y + height / 2)
+      }
+      await over()
+      for (const clickCount of [1, 2]) {
+        await third.mouse.down({ clickCount })
+        await third.mouse.up({ clickCount })
+        if (clickCount === 1) await button(third, 'Stop watching').waitFor()
+      }
+      await third.waitForTimeout(350)
+      assert.equal(await button(third, 'Stop watching').count(), 1, 'a double click is one wish to watch')
+      await button(third, 'Stop watching').click()
+      const first = await host.locator('.stage h2').innerText()
+      for (const [name, between] of [['Watch', 'Double'], ['Join round', first]] as const) {
+        await button(third, name).waitFor()
+        const { x, y, width, height } = (await button(third, name).boundingBox())!
+        await third.mouse.move(x + width / 2, y + height / 2)
+        await third.mouse.down()
+        await chooseMap(host, between)
+        await third.locator('.stage h2', { hasText: between }).waitFor()
+        await third.mouse.up()
+        await third.waitForTimeout(350)
+        assert.deepEqual([await button(third, 'Watch').count(), await button(third, 'Join round').count()], [1, 1], `${name} held through a new map does nothing`)
+      }
+      await button(third, 'Watch').click()
+      assert.equal(await host.getByRole('combobox', { name: 'Move Kit' }).count(), 0, 'only Kit decides to play again')
+      await button(host, 'Sit out').click()
+      await button(host, 'Watch').click()
+      await host.getByText('Ready to launch. You will watch.').waitFor()
+      await button(host, 'Join round').click()
+
+      // Who watches can be ready before the players.
+      let letGo!: () => void
+      const gate = new Promise<void>(done => { letGo = done })
+      await guest.route('**/files/**', async route => { await gate; await route.continue().catch(() => {}) })
+      await button(host, 'Launch').click()
+      await third.locator('.loading').getByText('Ready. Waiting for the others.').first().waitFor()
+      letGo()
+      await Promise.all([host, guest].map(playing))
+      await watches(third)
+      await tap()
+      await seen(third, 1)
+      assert.equal(await third.title(), 'Watching · GameLobby')
+      // Back in the party, and watching once more, while the others play on.
+      await button(third, 'Stop watching').click()
+      await heading(third, /'s party$/).waitFor()
+      await third.getByText('A round is running. You can join the next one.').waitFor()
+      await button(third, 'Watch').click()
+      await watches(third)
+      await seen(third, 1)
+      // After a graphics problem the games pause here, and watching again asks first.
+      await game(third).locator('#graphics').click()
+      await third.getByRole('alert').filter({ hasText: 'graphics problem' }).waitFor()
+      await button(third, 'Stop watching').click()
+      await button(third, 'Watch').click()
+      await third.locator('.loading').getByRole('button', { name: 'Watch' }).click()
+      await seen(third, 1)
+
+      // A friend who comes during the round can look at it instead of waiting.
+      const late = await visit('Ash', host.url())
+      await button(late, 'Join party').click()
+      await late.getByText('A round is in progress.').waitFor()
+      await button(late, 'Watch').click()
+      await watches(late)
+      await seen(late, 1)
+      for (let taps = 0; taps < 2; taps++) await tap()
+      for (const page of [third, late]) {
+        await heading(page, /'s party$/).waitFor()
+        await page.locator('.board h2', { hasText: 'River wins' }).waitFor()
+        await page.getByRole('radio', { name: 'Players' }).check()
+      }
+      await button(late, 'Join round').click()
+      await host.getByRole('radio', { name: 'Players' }).check()
+      await host.locator('.sides').getByText('Ash').waitFor()
+      await button(third, 'Stop watching').click()
+      await host.locator('.apart', { hasText: 'Not in this round' }).getByText('Kit').waitFor()
+
+      // Nobody can watch the other game, and who wants to hears so and keeps waiting.
+      await openGame(host, 'Signal')
+      await button(host, 'Play Relay next').click()
+      await third.locator('.stage .tag', { hasText: 'Signal' }).waitFor()
+      assert.equal(await button(third, 'Watch').count(), 0)
+      await button(late, 'Leave').click()
+      await button(late, 'Leave the party?').click()
+      await button(host, 'Launch').click()
+      await Promise.all([host, guest].map(playing))
+      await late.goto('about:blank')
+      await late.goto(host.url())
+      await button(late, 'Join party').click()
+      await button(late, 'Watch').click()
+      const unwatchable = late.getByText('Nobody can watch this game. We’ll try again when the round ends.')
+      await unwatchable.waitFor()
+      // The next tries change nothing about that.
+      await late.waitForTimeout(3000)
+      assert.deepEqual([await unwatchable.count(), await button(late, 'Watch').count()], [1, 0], 'the reason stays')
+      await button(host, 'End match').click()
+      await button(host, 'End for everyone?').click()
+      await heading(late, /'s party$/).waitFor()
+      await button(late, 'Sit out').waitFor()
+    } finally { await close() }
+  },
+
   /** Everybody sees who is ready and who still needs the files, and the host can launch without that. */
   async ready({ create }) {
     const host = await create('Morgan')
@@ -1282,6 +1405,71 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(host, 'Launch').click()
     await Promise.all([host, guest].map(playing))
     assert.equal(plain.length, last, 'the launch has every file already')
+  },
+
+  /** Somebody who sits out gets no files that they did not ask for. */
+  async aside() {
+    const { create, close } = await serve(3, 'shown')
+    try {
+      const host = await create('Morgan', 'Show'), guest = await invite(host, 'River'), third = await invite(host, 'Kit')
+      const download = third.locator('.stage .ahead').getByRole('button', { name: /^Download/ })
+      const asked: Record<'River' | 'Kit', string[]> = { River: [], Kit: [] }
+      let held = true
+      for (const [page, name] of [[guest, 'River'], [third, 'Kit']] as const) await page.route('**/files/**', async route => {
+        const behind = !!route.request().headers()['gamelobby-preload']
+        asked[name].push(behind ? 'behind' : 'full')
+        // The next game never arrives, so its download goes on until somebody ends it.
+        if (!behind && !held) await route.continue().catch(() => {})
+      })
+      async function getsNext(name: 'River' | 'Kit') {
+        for (const end = performance.now() + 8000; !asked[name].includes('behind'); await third.waitForTimeout(50)) assert.ok(performance.now() < end, `${name} gets the next game`)
+      }
+
+      // Ready brings the files, and sitting out ends that.
+      await button(third, 'Ready').click()
+      await third.locator('.stage .ahead').getByRole('button', { name: 'Cancel' }).waitFor()
+      await button(third, 'Sit out').click()
+      await download.waitFor()
+      held = false
+      asked.Kit = []
+      await openGame(host, 'Signal')
+      await button(host, 'Add Relay to the queue').click()
+      await host.locator('.rail .party').click()
+      await button(host, 'Launch').click()
+      await Promise.all([host, guest].map(playing))
+      await getsNext('River')
+      await third.waitForTimeout(1500)
+      assert.deepEqual(asked.Kit, [])
+
+      // Whoever watches goes along once their own view runs, until they stop.
+      const view = new Promise<Route>(done => void third.route(route => route.pathname.startsWith('/play/'), done, { times: 1 }))
+      await button(third, 'Watch').click()
+      const late = await view
+      await third.waitForTimeout(1500)
+      assert.deepEqual(asked.Kit, [], 'the game they watch goes first')
+      await late.continue()
+      await getsNext('Kit')
+      const ends = () => third.waitForEvent('requestfailed', request => !!request.headers()['gamelobby-preload'])
+      // A view that stopped working gets nothing either, until it runs again.
+      await Promise.all([ends(), game(third).locator('#graphics').click()])
+      asked.Kit = []
+      await third.waitForTimeout(1000)
+      await button(third, 'Stop watching').click()
+      await button(third, 'Watch').click()
+      await third.waitForTimeout(500)
+      assert.deepEqual(asked.Kit, [])
+      await third.locator('.loading').getByRole('button', { name: 'Watch' }).click()
+      await getsNext('Kit')
+      await Promise.all([ends(), button(third, 'Stop watching').click()])
+      await heading(third, /'s party$/).waitFor()
+      asked.Kit = []
+      for (let taps = 0; taps < 3; taps++) await game(guest).getByText('Tap').click()
+      await third.locator('.stage .tag', { hasText: 'Signal' }).waitFor()
+      await third.waitForTimeout(1000)
+      assert.deepEqual(asked.Kit, [], 'also not after the round')
+      await download.click()
+      await third.locator('.stage .ahead button').waitFor({ state: 'detached' })
+    } finally { await close() }
   },
 
   /** The first guest lookup must not decide readiness for the next game on a map with the same ID. */
@@ -3675,6 +3863,24 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await waits.waitFor()
     for (let i = 0; i < 80 && spent.length < tries + 1; i++) await page.waitForTimeout(100)
     assert.deepEqual([sent.length, spent.length, catalogs()], [tries + 2, tries + 1, lists + 2], 'once more by itself, with everything new')
+    // The relay may still hold the last try. That does not end the wait.
+    const again = async (count: number) => { for (let i = 0; i < 100 && sent.length < count; i++) await page.waitForTimeout(100) }
+    const welcome = answer
+    answer = { ok: false, reason: 'busy' }
+    await again(tries + 3)
+    await page.waitForTimeout(200)
+    assert.ok(await waits.isVisible())
+    // Watching goes along with a try that is on its way. Another one beside it could cost the link.
+    answer = welcome
+    let decide!: () => void
+    verdict = new Promise(done => { decide = done })
+    await again(tries + 4)
+    await button(page, 'Watch').click()
+    await page.waitForTimeout(500)
+    assert.equal(sent.length, tries + 4)
+    decide()
+    await page.getByText('Nobody can watch this game.').waitFor()
+    assert.equal(sent.length, tries + 4)
     await button(host, 'End match').click()
     await button(host, 'End for everyone?').click()
     await heading(host, 'Your party').waitFor()
@@ -3826,7 +4032,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await page.waitForTimeout(300)
     await arrive()
     await heading(page, 'You are invited').waitFor()
-    answer = good
+    answer = welcome
     expected = secret('j')
     await join.click()
     await heading(page, "Jip's party").waitFor()

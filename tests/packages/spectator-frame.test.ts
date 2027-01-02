@@ -39,7 +39,7 @@ async function watch(t: TestContext) {
   const mount: typeof mountGame = new Script(bundle.outputFiles[0].text + '\nframeAdapter.mountGame').runInNewContext({
     download, AbortController, setTimeout, clearTimeout, performance, Uint8Array, TextEncoder,
     window: { addEventListener(_type: string, handler: typeof accept) { accept = handler }, removeEventListener() {} },
-    document: { createElement: () => iframe, getElementById: () => ({}), body: { append() {} } }
+    document: { createElement: () => iframe, getElementById: () => ({}), querySelector: () => null, body: { append() {} } }
   })
   const frame = mount(match, 'visitor', command => outbound.push(structuredClone(command)), {}, {
     spectator: true, onInterrupted: reason => errors.push(reason), onLoadFailure: assert.fail
