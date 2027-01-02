@@ -132,8 +132,9 @@ export function PlaceAction({ lobby, room, map, selfId, online }: { lobby: Lobby
     if (here && document.activeElement === document.body) follow(document.querySelector<HTMLElement>('#place:not(:disabled), #ready:not(:disabled), .launch .primary:not(:disabled)') ?? document.querySelector('h1'))
   })
   if (seated) return null
-  // Each of these has a button of its own, so a press that began on one never counts for the next.
-  const act = (kind: 'plain' | 'primary', seated: boolean, words: string, wait?: true) => <Button key={words} id="place" kind={kind} disabled={!online} onClick={clickOnce(() => lobby.send({ type: 'seat', seated, wait }))}>{words}</Button>
+  // Each of these has a button of its own for each map, so a press that began on one never counts for the next.
+  const expected = selectionKey(room, { type: 'seat', seated: !seated })
+  const act = (kind: 'plain' | 'primary', seated: boolean, words: string, wait?: true) => <Button key={`${words} ${expected}`} id="place" kind={kind} disabled={!online} onClick={clickOnce(() => lobby.send({ type: 'seat', seated, wait, expected }))}>{words}</Button>
   if (room.phase === 'lobby' && free) return act(room.hostId === selfId ? 'plain' : 'primary', true, 'Join round')
   if (room.spectators.includes(selfId)) return null
   return out ? act('plain', true, 'Wait for a place', true) : act('plain', false, 'Sit out')
