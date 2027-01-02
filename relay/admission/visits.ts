@@ -30,7 +30,7 @@ export function discardVisit(consent: Consent) {
   return true
 }
 
-export function redeemVisits(gate: Gate, consents: readonly Consent[]) {
+export function redeemVisits(gate: Gate, consents: readonly Consent[], accept?: (aliases: readonly string[]) => boolean) {
   if (!Array.isArray(consents) || !consents.length || consents.length > partyLimit) return
   const group: Grant[] = []
   for (const consent of consents) {
@@ -38,7 +38,7 @@ export function redeemVisits(gate: Gate, consents: readonly Consent[]) {
     if (!grant || grant.gate !== gate) return
     group.push(grant)
   }
-  const aliases = gate.redeem(group.map(grant => grant.token))
+  const aliases = gate.redeem(group.map(grant => grant.token), accept)
   if (!aliases) return
   for (const consent of consents) grants.delete(consent)
   return aliases.map((alias, i) => ({ alias, current: group[i].current }))

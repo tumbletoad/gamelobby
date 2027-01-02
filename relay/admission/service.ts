@@ -173,7 +173,7 @@ export function createAdmission({ listingId, signal, clock = () => performance.n
     return typeof token === 'string' && token.length === 43 && /^[\w-]+$/.test(token) && pending.delete(digest(token))
   }
 
-  function redeem(approvals: readonly string[]) {
+  function redeem(approvals: readonly string[], accept?: (aliases: readonly string[]) => boolean) {
     if (!policy || !Array.isArray(approvals) || !approvals.length || approvals.length > partyLimit) return
     prune()
     const group = new Map<string, Approval>()
@@ -187,6 +187,8 @@ export function createAdmission({ listingId, signal, clock = () => performance.n
       aliases.add(entry.alias)
     }
     for (const entry of group.values()) if (!active(entry.current)) return
+    // Let the operator reject duplicate attendance or a lost place without spending consent.
+    if (accept && accept([...aliases]) !== true) return
 
     // A session check can take time, withdraw the listing, or invalidate another approval.
     // No callbacks or yields between this final pass and committing the whole group.

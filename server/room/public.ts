@@ -37,6 +37,7 @@ interface Operator {
 }
 
 export interface PublicServer {
+  ownerConnected(): boolean
   current(): Attendance | undefined
   accepts(group: readonly Arrival[]): boolean
   admit(group: readonly Arrival[]): Visit[] | undefined
@@ -44,6 +45,7 @@ export interface PublicServer {
 }
 
 export interface PublicOffer {
+  readonly revision: string
   current(): Attendance | undefined
   open(id: string, operator: Operator): PublicServer | undefined
 }
@@ -152,6 +154,7 @@ export function offerServer(catalog: Catalog, party: Party, owner: Member, route
 
     return {
       current: () => closed ? undefined : report(places),
+      ownerConnected: () => !closed && !!owner.peer,
       accepts,
       admit(group) {
         if (!accepts(group)) return
@@ -162,5 +165,5 @@ export function offerServer(catalog: Catalog, party: Party, owner: Member, route
       close
     }
   }
-  return { current, open }
+  return { revision: catalog.revision, current, open }
 }
