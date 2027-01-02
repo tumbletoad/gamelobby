@@ -1,21 +1,23 @@
 import { randomBytes } from 'node:crypto'
 import { addAbortListener, once } from 'node:events'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { isProxy } from 'node:util/types'
 import { protocolVersion, type Catalog } from '../../sdk/catalog'
 import {
-  listingId, matchesFilter, serverLimit, serverName, validDetails, type Publication, type ServerDetails, type ServerListing
+  listingId, matchesFilter, serverLimit, serverName, type Publication, type ServerDetails, type ServerListing
 } from '../../shared/directory'
-import { record } from '../../shared/protocol'
 import { budget } from '../operator-limits'
 import { envelopeLimit, handshakeMs, revisionId, secret } from '../wire'
+import { acceptPublishers } from './links'
+import { readPublication, refreshWindowMs } from './publication'
 
-export const refreshWindowMs = 30_000
+export { refreshWindowMs }
 
 interface Options {
   catalog: Catalog
   /** Return the same signal for one approved host. Abort it to revoke that approval. */
   approve(bearer: string): AbortSignal | undefined
+  /** Allow trusted player hosts to reserve and maintain listings over a loopback connection. */
+  publishers?: boolean
   /** Optional dedicated same-origin page. Its own handler performs all HTTP checks. */
   accessPage?(req: IncomingMessage, res: ServerResponse): void
   now?: () => number
@@ -38,28 +40,6 @@ interface Registration {
   close(): void
 }
 
-// In-process publications bypass JSON.parse. Copy only plain data before checking its values.
-function fields(value: unknown, limit: number) {
-  if (isProxy(value) || !record(value)) return
-  const keys = Reflect.ownKeys(value)
-  if (keys.length > limit) return
-  const copy: Record<string, unknown> = Object.create(null)
-  for (const key of keys) {
-    const field = Object.getOwnPropertyDescriptor(value, key)
-    if (typeof key !== 'string' || !field?.enumerable || !Object.hasOwn(field, 'value')) return
-    copy[key] = field.value
-  }
-  return copy
-}
-
-function readPublication(catalog: Catalog, value: unknown): ServerDetails | 400 | 409 {
-  const body = fields(value, 3)
-  if (!body || Object.keys(body).length !== 3 || body.public !== true || !revisionId(body.revision)) return 400
-  if (body.revision !== catalog.revision) return 409
-  const server = fields(body.server, 10)
-  return validDetails(catalog, server) ? server : 400
-}
-
 function reply(res: ServerResponse, status: number, value?: unknown) {
   const body = value === undefined ? '' : JSON.stringify(value)
   res.writeHead(status, {
@@ -69,7 +49,7 @@ function reply(res: ServerResponse, status: number, value?: unknown) {
 }
 
 /** One local operator, one trusted release. No party service or game code runs here. */
-export async function listenDirectory({ catalog, approve, accessPage, now = () => performance.now() }: Options) {
+export async function listenDirectory({ catalog, approve, publishers, accessPage, now = () => performance.now() }: Options) {
   if (catalog.protocolVersion !== protocolVersion || !revisionId(catalog.revision)) throw new Error('Invalid release')
   const leases = new Map<AbortSignal, Registration>()
   const requests = budget(20, 100)
@@ -221,13 +201,16 @@ export async function listenDirectory({ catalog, approve, accessPage, now = () =
   const address = http.address()
   if (!address || typeof address === 'string') throw new Error('Missing local address')
   host = '127.0.0.1:' + address.port
+  const reserve = (owner: AbortSignal, publication: Publication) => operatorLease(owner, publication, 'reserved')
+  const stop = publishers === true && acceptPublishers(http, host, { catalog, approve, requests, reserve })
   return {
     origin: 'http://' + host,
     open: (owner: AbortSignal, publication: Publication) => operatorLease(owner, publication, 'published'),
-    reserve: (owner: AbortSignal, publication: Publication) => operatorLease(owner, publication, 'reserved'),
+    reserve,
     close() {
       if (closing) return closing
       closing = new Promise<void>(resolve => http.close(() => resolve()))
+      if (stop) stop()
       http.closeAllConnections()
       for (const lease of leases.values()) lease.close()
       return closing

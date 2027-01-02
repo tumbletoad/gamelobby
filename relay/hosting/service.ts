@@ -17,7 +17,7 @@ interface Options {
 declare const brand: unique symbol
 /** Only the operator sees this handle. It binds the approved role, name and authenticated pipe. */
 export interface Permit { readonly [brand]: true }
-type Published = NonNullable<ReturnType<typeof reserve>>
+type Published = NonNullable<Awaited<ReturnType<typeof reserve>>>
 interface Pending {
   consent: Consent
   arrival: Arrival
@@ -35,6 +35,7 @@ export function createHosting({ catalog, directory, resolve }: Options) {
   const sessions = createVisits(resolve ?? (() => undefined))
   const pending = new WeakMap<Permit, Pending>()
   const hosts = new Set<Host>()
+  const shutdown = new AbortController()
   const live = new Map<string, { publication: Published; room: PublicServer }>()
   const timer = setInterval(check, 1_000).unref()
   let closed = false
@@ -46,16 +47,19 @@ export function createHosting({ catalog, directory, resolve }: Options) {
   async function publish(owner: AbortSignal, offer: PublicOffer, access: Access): Promise<Host | undefined> {
     if (closed || offer.revision !== catalog.revision || typeof access?.accountsOnly !== 'boolean' ||
         access.accountsOnly && !resolve) return
-    const publication = reserve(directory, owner, offer, access)
+    const policy = { accountsOnly: access.accountsOnly, password: access.password }
+    const attempt = reserve(directory, owner, offer, policy, shutdown.signal)
+    const publication = attempt instanceof Promise ? await attempt : attempt
     if (!publication) return
     const { host } = publication
+    if (closed || host.signal.aborted || [...hosts].some(other => other.id === host.id)) return void host.close()
     hosts.add(host)
     addAbortListener(host.signal, () => {
       hosts.delete(host)
       live.delete(host.id)
     })
     try {
-      const room = await publication.open(access)
+      const room = await publication.open(policy)
       if (!room || closed || host.signal.aborted) return
       live.set(host.id, { publication, room })
       return host
@@ -150,6 +154,7 @@ export function createHosting({ catalog, directory, resolve }: Options) {
     if (closed) return
     closed = true
     clearInterval(timer)
+    shutdown.abort()
     for (const host of hosts) host.close()
     sessions.close()
   }

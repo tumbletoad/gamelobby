@@ -118,19 +118,24 @@ The same browser choices apply. This check stays in the lobby throughout.
 ## Publish
 
 1. Create one `createHosting({ catalog, directory, resolve? })` per operator. Supply a directory
-   for this release. For verified visits, pass the [account service](../accounts/README.md)'s
+   for this release. Use the local directory or a [separate discovery service](../directory/README.md#publish-from-a-separate-player-lobby).
+   Only the local community trial wires up the visitor connections. For verified visits, pass the [account service](../accounts/README.md)'s
    synchronous session resolver. Keep it local and free of side effects.
 2. Authenticate the owner. Pass their stable approval signal, a dedicated room's `publicOffer`
    and `{ accountsOnly, password? }` to `await hosting.publish(owner, offer, access)`.
    Refusal returns `undefined`. A private reservation keeps the server out of queries during setup.
-   A changed selection or withdrawn approval cancels publication.
+   A changed selection or withdrawn approval cancels publication. With a separate directory, the host
+   dedicates the room before the first confirmation. Cancellation or link loss after that point closes
+   the room even while `publish` is pending.
 3. On success, `host.id` names the listing. The operator renews the 30-second lease every ten seconds
    and whenever a rotation changes the game, map or mode. A repeated map with the same rules needs no extra write.
-   Use `host.refresh()` to request an early update of the counts. If the directory is busy, all updates
+   Use `host.refresh()` to request an early update of the counts. It returns the latest confirmed
+   row, which can still show the previous counts while a remote update is pending. If the directory is busy, all updates
    wait at least a second. The next sweep retries with the current room until the lease expires.
    A read can still show the previous listing during that delay. An old selection cannot admit a visitor.
-4. `host.close()`, owner departure, approval revocation or lease expiry ends the dedicated room
-   and aborts `host.signal`. To change access, host a new rotation.
+4. `host.close()`, owner departure, approval revocation, directory disconnection or lease expiry
+   ends the dedicated room and aborts `host.signal`. Visitors leave that server. Independent
+   private parties keep running. To change access or recover after a loss, host a new rotation.
 
 ## Visit
 

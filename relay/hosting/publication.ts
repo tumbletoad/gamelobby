@@ -1,13 +1,16 @@
 import { addAbortListener } from 'node:events'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { Attendance, PublicOffer, PublicServer, Visit } from '../../server/room/public'
 import type { Publication, ServerDetails, ServerListing } from '../../shared/directory'
 import { createAdmission, type Access } from '../admission/service'
+import type { LinkedLease, publisherDirectory } from '../directory/publisher'
 import type { DirectoryLease, listenDirectory } from '../directory/service'
 
-export type Directory = Pick<Awaited<ReturnType<typeof listenDirectory>>, 'reserve'>
+export type Directory = Pick<Awaited<ReturnType<typeof listenDirectory>>, 'reserve'> | ReturnType<typeof publisherDirectory>
 export interface Host {
   readonly id: string
   readonly signal: AbortSignal
+  /** Request fresh counts and return the most recent listing confirmed by the directory. */
   refresh(): ServerListing | undefined
   close(): void
 }
@@ -28,7 +31,7 @@ export function sameDestination(a: ServerDetails, b: ServerDetails) {
 }
 
 /** One operator lease per dedicated room. An unpublished reservation covers asynchronous setup. */
-export function reserve(directory: Directory, owner: AbortSignal, offer: PublicOffer, access: Access) {
+export function reserve(directory: Directory, owner: AbortSignal, offer: PublicOffer, access: Access, shutdown: AbortSignal) {
   const attendance = offer.current()
   if (!attendance) return
   const { accountsOnly } = access
@@ -39,11 +42,16 @@ export function reserve(directory: Directory, owner: AbortSignal, offer: PublicO
   }
 
   const initial = report(attendance)
+  if ('connect' in directory) {
+    return directory.connect(owner, initial, shutdown).then(lease => {
+      if (lease && !lease.signal.aborted) return publication(lease, offer, initial, report)
+    })
+  }
   const lease = directory.reserve(owner, initial)
   if (lease) return publication(lease, offer, initial, report)
 }
 
-function publication(lease: DirectoryLease, offer: PublicOffer, initial: Publication,
+function publication(lease: DirectoryLease | LinkedLease, offer: PublicOffer, initial: Publication,
   report: (counts: Attendance) => Publication) {
   const { id, signal } = lease
   const gate = createAdmission({ listingId: id, signal })
@@ -54,6 +62,8 @@ function publication(lease: DirectoryLease, offer: PublicOffer, initial: Publica
   let closed = false
   let next = 0
   let retrying = false
+  let sending = false
+  let changed = false
 
   function close() {
     if (closed) return
@@ -78,8 +88,9 @@ function publication(lease: DirectoryLease, offer: PublicOffer, initial: Publica
     const counts = offer.current()
     if (!counts) return
     const update = report(counts)
-    if (!sameDestination(initial.server, update.server) || !lease.renew(update)) return
-    // Do not yield between first visibility, binding the room and withdrawing on failure.
+    if (!sameDestination(initial.server, update.server)) return
+    // Local visibility and binding are synchronous. For a separate directory, bind before advertising.
+    if ('renew' in lease && !lease.renew(update)) return
     server = offer.open(id, {
       ban(player) {
         const visitor = visitors.get(player)
@@ -91,7 +102,19 @@ function publication(lease: DirectoryLease, offer: PublicOffer, initial: Publica
       close()
       return
     }
-    next = performance.now() + 10_000
+    if ('announce' in lease) {
+      sending = true
+      // The room is dedicated now. Keep the reservation hidden on a busy first update.
+      while (!closed) {
+        const current = server.current()
+        if (!current) return
+        if (await lease.announce(report(current))) break
+        if (closed) return
+        await delay(1_000, undefined, { signal }).catch(() => {})
+      }
+      if (closed) return
+    }
+    scheduled(true)
     return server
   }
 
@@ -101,8 +124,19 @@ function publication(lease: DirectoryLease, offer: PublicOffer, initial: Publica
     if (row && counts && !closed) return { id, name: row.name, ...report(counts).server }
   }
 
+  function scheduled(accepted: boolean) {
+    sending = false
+    retrying = !accepted
+    next = performance.now() + (retrying || changed ? 1_000 : 10_000)
+    changed = false
+  }
+
   function refresh(rotation = false) {
     if (closed) return
+    if (sending) {
+      changed = true
+      return lease.current()
+    }
     if (retrying && performance.now() < next) return lease.current()
     const counts = server?.current()
     if (!counts) return
@@ -112,15 +146,18 @@ function publication(lease: DirectoryLease, offer: PublicOffer, initial: Publica
       if (!row || sameDestination(row, update.server)) return row
     }
     // If the shared directory budget is busy, retry until the original lease expires.
-    retrying = !lease.renew(update)
-    next = performance.now() + (retrying ? 1_000 : 10_000)
+    if ('renew' in lease) scheduled(lease.renew(update))
+    else {
+      sending = true
+      void lease.announce(update).then(scheduled)
+    }
     return lease.current()
   }
 
   function check() {
     if (!lease.current()) return
     for (const visitor of visitors.values()) visitor.current()
-    if (performance.now() >= next) refresh()
+    if (!sending && performance.now() >= next) refresh()
   }
 
   function track(visit: Visit, occupant: Occupant, session: AbortSignal): Guest {
