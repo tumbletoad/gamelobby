@@ -97,10 +97,15 @@ function world(t: { after(run: () => void): void }, file?: { path: string; key: 
       account.changed()
       beside?.(held)
     }
-    const account = createAccount(client, known, { read: () => held, refresh() {}, write }, view => views.push(view), 'terminal')
+    let applied: (() => void) | undefined
+    const account = createAccount(client, known, { read: () => held, refresh() {}, write(change) {
+      write(change)
+      applied?.()
+    } }, view => views.push(view), 'terminal')
     const view = () => account.view()
     return {
       account, view, views, calls, net, held: () => held,
+      onDecision(watch: () => void) { applied = watch },
       /** What the player does elsewhere in the app. */
       async set(patch: Partial<Profile>) { write(profile => ({ ...profile, ...patch })); await rest() },
       /** What another window of the same browser wrote. */
@@ -181,6 +186,81 @@ test('the first sync changes neither side before the player answers', async t =>
   one.account.check()
   await rest()
   assert.deepEqual(differing(one), [['favorites', ['arena'], ['arena', 'orbit']], ['arena/local/motion', true, false]])
+})
+
+test('a terminal trial cannot ask the service for a code for a real mailbox', async t => {
+  const one = world(t).device()
+  await one.account.ask('player@example.invalid')
+  assert.equal(one.view().trouble, 'address')
+  assert.deepEqual(one.calls, [])
+  await one.account.ask('player@Example.TEST')
+  assert.equal(one.view().step, 'code')
+})
+
+test('the account changed after the question was shown, so the player sees the new choice', async t => {
+  const { device } = world(t), one = device({ theme: 'dark' }), two = device({ theme: 'light' })
+  await one.signIn()
+  await one.sync()
+  await one.keep('here')
+  await two.signIn()
+  await two.sync()
+  assert.deepEqual(differing(two), [['theme', 'light', 'dark']])
+  await one.set({ theme: 'system' })
+  await two.keep('account')
+  assert.equal(two.held().theme, 'light')
+  assert.deepEqual(differing(two), [['theme', 'light', 'system']])
+  await two.keep('account')
+  assert.equal(two.held().theme, 'system')
+  assert.equal(two.view().sync, 'synced')
+  assert.ok(!two.calls.includes('update'))
+})
+
+test('a choice cannot overwrite a local edit that arrives while its account values are checked', async t => {
+  const one = world(t).device({ theme: 'dark' })
+  await one.signIn()
+  await one.sync()
+  one.net.hold = 'read'
+  const before = one.net.release
+  await one.keep('account')
+  assert.notEqual(one.net.release, before)
+  assert.equal(one.held().theme, 'dark')
+  await one.set({ theme: 'light' })
+  one.net.release()
+  await rest()
+  assert.deepEqual(differing(one), [['theme', 'light', 'system']])
+  assert.equal(one.held().theme, 'light')
+})
+
+test('a sign-out cancels a decision still waiting for the account', async t => {
+  const one = world(t).device({ theme: 'dark' })
+  await one.signIn()
+  await one.sync()
+  one.net.hold = 'read'
+  const seen = one.view().differences
+  await one.keep('account', seen)
+  await one.keep('here', seen)
+  assert.equal(one.view().sync, 'checking')
+  assert.equal(one.calls.filter(call => call === 'read').length, 2)
+  await one.account.leave()
+  one.net.release()
+  await rest()
+  assert.equal(one.view().step, 'out')
+  assert.equal(one.held().theme, 'dark')
+  assert.ok(!one.calls.includes('update'))
+})
+
+test('a decision that could not be checked waits for the player to choose again', async t => {
+  const one = world(t).device({ theme: 'dark' })
+  await one.signIn()
+  await one.sync()
+  one.net.down = true
+  await one.keep('account')
+  assert.equal(one.view().sync, 'away')
+  one.net.down = false
+  one.account.check()
+  await rest()
+  assert.deepEqual(differing(one), [['theme', 'dark', 'system']])
+  assert.ok(!one.calls.includes('update'))
 })
 
 test('an answer that leaves something out changes nothing', async t => {
@@ -405,7 +485,7 @@ test('a code can be wrong, expired, renewed, spent or lost on the way', async t 
   one.account.restart()
   await ask()
   assert.equal(one.view().step, 'code')
-  assert.equal(one.calls.filter(call => call === 'request').length, 3)
+  assert.equal(one.calls.filter(call => call === 'request').length, 2, 'a mistyped trial address never leaves this device')
   await pass(minute)
   assert.equal(one.view().renewable, true)
   await ask()
@@ -887,6 +967,7 @@ test('in any order nothing is replaced that the player of that window did not se
     const windows = [device(), device(), device({}, newer), device()].map((one, index) => ({
       one, index, account: '', token: '', /** What the account and this window had in common, or what the player was asked about. */ seen: {} as Side,
       foreign: new Set<string>(), sent: {} as Side, known: {} as Side, before: {} as Side,
+      choice: null as { rows: AccountView['differences']; kept: 'here' | 'account'; asked?: boolean; read?: Side } | null,
       /** What the player of this window has by their own acts, those in the other window, and their answers. */ mine: {} as Side,
       /** For each account the latest erase without a confirmation, and which one each sign-in sent. */ unerased: new Map<string, number>(), erases: new Map<string, { account: string; press: number }>(), press: 0, out: true
     }))
@@ -905,8 +986,26 @@ test('in any order nothing is replaced that the player of that window did not se
     const check = (right: boolean, text: string) => { if (!right) wrong.push(text) }
     for (const at of windows) {
       const { one } = at
+      // The player can still edit, leave or turn off sync while the answer waits
+      // for a new read. Check the write at the moment it really takes effect.
+      one.onDecision(() => {
+        const { choice } = at
+        at.choice = null
+        check(!!choice?.read && !at.out && one.view().sync !== 'off', 'a choice needs a fresh read in the same sign-in')
+        if (!choice?.read) return
+        const expected = { ...at.mine }
+        for (const { id, here, account } of choice.rows) {
+          check(same(here, at.mine[id]) && same(account, choice.read[id]), `window ${at.index} took an old answer for ${id}`)
+          at.seen[id] = account
+          at.foreign.delete(id)
+          if (choice.kept === 'account') expected[id] = account
+        }
+        if (choice.kept === 'account') answers++
+        at.mine = expected
+      })
       one.net.on = {
         asked(call, token) {
+          if (call === 'read' && at.choice && token === at.token) at.choice.asked = true
           if (['read', 'update', 'erase'].includes(call)) check(!at.out, `window ${at.index} sends ${call} after its sign-out`)
           if (call === 'erase') at.erases.set(token, { account: at.account, press: at.press })
           if (call !== 'update') return
@@ -934,6 +1033,7 @@ test('in any order nothing is replaced that the player of that window did not se
           }
           if (type !== 'settings' || call === 'erase' || token !== at.token || one.view().sync === 'off') return
           const account = there(list, newer, reply as Extract<SettingsReply, { type: 'settings' }>), mine = side(at)
+          if (call === 'read' && at.choice?.asked) at.choice.read = account
           for (const { id } of list) {
             if (same(account[id], mine[id])) at.foreign.delete(id)
             if (same(account[id], mine[id]) || call === 'update' && same(account[id], at.sent[id])) at.seen[id] = account[id]!
@@ -953,6 +1053,7 @@ test('in any order nothing is replaced that the player of that window did not se
       await one.signIn(account)
       net.wait = wait
       at.account = account
+      at.choice = null
       at.out = false
       at.seen = {}
       at.foreign.clear()
@@ -977,7 +1078,7 @@ test('in any order nothing is replaced that the player of that window did not se
         await edit({ favorites }, 'favorites', favorites)
       }
       if (act === 'on' || act === 'off') {
-        if (!view.busy && view.step === 'in' && (view.sync === 'off') === (act === 'on')) { at.seen = {}; at.foreign.clear() }
+        if (!view.busy && view.step === 'in' && (view.sync === 'off') === (act === 'on')) { at.seen = {}; at.foreign.clear(); at.choice = null }
         await one.sync(act === 'on')
       }
       if (act === 'check') one.account.check()
@@ -985,26 +1086,18 @@ test('in any order nothing is replaced that the player of that window did not se
         questions++
         const seen = view.differences
         if (act === 'old answer') await recolor()
-        const mine = side(at), kept = any(['here', 'account'] as const), current = seen.every(({ id, here }) => same(here, mine[id]))
+        const kept = any(['here', 'account'] as const)
         // Only what the player saw last can be answered, and only as they saw it.
-        if (one.view().sync === 'differs' && JSON.stringify(one.view().differences) === JSON.stringify(seen)) for (const { id, account } of seen) { at.seen[id] = account; at.foreign.delete(id) }
+        if (one.view().sync === 'differs' && JSON.stringify(one.view().differences) === JSON.stringify(seen)) at.choice = { rows: seen, kept }
         await one.keep(kept, seen)
-        // An accepted answer takes effect at once. Otherwise the player gets another question.
-        if (kept === 'account' && current && !(one.view().sync === 'differs' && JSON.stringify(one.view().differences) !== JSON.stringify(seen))) {
-          answers++
-          for (const { id, account } of seen) assert.ok(same(side(at)[id], account), `${where()}: the answer for ${id} did nothing`)
-        }
-        for (const { id } of list) if (!same(side(at)[id], mine[id])) {
-          const row = seen.find(row => row.id === id)
-          assert.ok(current && kept === 'account' && row && same(row.account, side(at)[id]), `${where()}: ${id} changed here`)
-        }
-        at.mine = side(at)
       }
       if (act === 'erase' && view.step === 'in' && !view.busy) {
+        at.choice = null
         at.unerased.set(at.account, ++at.press)
         void one.account.erase()
       }
       if (act === 'leave') {
+        at.choice = null
         at.out = true
         void one.account.leave()
       }

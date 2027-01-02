@@ -88,6 +88,7 @@ export function createAccount(client: Client, games: readonly Game[], device: De
     const own = ++turn
     // To the service only the part before the @ is case-sensitive.
     email = address = address.replace(/@.*/, domain => domain.toLowerCase())
+    if (codesBy === 'terminal' && !address.endsWith('@example.test')) return set({ trouble: 'address', news: null })
     const last = asked()[0]
     // A second request within a minute sends nothing.
     if (last && Date.now() - last.at < renewal) return enterCode()
@@ -185,6 +186,8 @@ export function createAccount(client: Client, games: readonly Game[], device: De
   // The settings. For each of them three values decide: the one here, the one in the account, and the last one that an answer of the account
   // showed on both sides. Where only this device moved on from that one, the change goes along. Everything else is for the player.
   let stored: { version: number; side: Side } | null = null
+  /** A comparison may still be on screen after another device changed the account. */
+  let decision: { kept: Record<string, Kept>; seen: Difference[] } | null = null
   /** What the account confirmed while it was the same here, or what it had when the player decided about it. A write without an answer changes
    *  nothing in here, because nobody knows who wrote an equal value. */
   let agreed: Record<string, Known> = {}
@@ -203,6 +206,7 @@ export function createAccount(client: Client, games: readonly Game[], device: De
   function forget() {
     era++
     stored = told = null
+    decision = null
     agreed = {}
     doubted.clear()
     overdue = false
@@ -280,18 +284,23 @@ export function createAccount(client: Client, games: readonly Game[], device: De
   async function compare() {
     const user = session, now = era
     if (!user || view.sync === 'off') return
-    if (!stored || overdue || compared().unproven) {
+    const answer = decision
+    decision = null
+    if (answer || !stored || overdue || compared().unproven) {
       looked = Date.now()
       // Whoever asks for another look meanwhile gets one.
       overdue = false
       const reply = await user.readSettings()
-      if (now !== era) return
+      // An answer given during this read has queued a fresh one of its own.
+      if (now !== era || decision) return
       if (reply.type !== 'settings') return fail(user, reply.type)
+      if (answer) device.refresh()
       hear(reply)
     }
-    const { device, open, own, unreadable } = compared()
+    const { device: local, open, own, unreadable } = compared()
     if (open.length) {
       clearTimeout(retry)
+      if (answer && JSON.stringify(open) === JSON.stringify(answer.seen)) return apply(answer.kept, open)
       return set({ sync: 'differs', differences: open, unreadable, ...tell('differs') })
     }
     if (!own.length) {
@@ -301,12 +310,12 @@ export function createAccount(client: Client, games: readonly Game[], device: De
       return set({ sync: 'synced', checked: heard, differences: [], unreadable, aside: null })
     }
     if (view.sync !== 'away') set({ sync: 'checking', differences: [], unreadable })
-    const reply = await user.updateSettings(stored!.version, changes(own, stored!.side, device))
+    const reply = await user.updateSettings(stored!.version, changes(own, stored!.side, local))
     if (now !== era) return
     if (reply.type === 'settings') {
-      hear(reply, device)
+      hear(reply, local)
       // It says yes and shows something else. Asking again would go on forever.
-      if (own.some(({ id }) => stored!.side[id] !== null && !same(stored!.side[id], device[id]))) return fail(user, 'invalid')
+      if (own.some(({ id }) => stored!.side[id] !== null && !same(stored!.side[id], local[id]))) return fail(user, 'invalid')
     } else if (reply.type === 'conflict') overdue = true
     else return fail(user, reply.type)
     again = true
@@ -347,6 +356,13 @@ export function createAccount(client: Client, games: readonly Game[], device: De
     const { open } = compared()
     if (JSON.stringify(open) !== JSON.stringify(seen)) return show(open)
     if (open.some(({ id }) => !kept[id])) return
+    decision = { kept, seen }
+    for (const { id } of open) doubted.add(id)
+    set({ sync: 'checking', differences: [], aside: null })
+    void run()
+  }
+
+  function apply(kept: Record<string, Kept>, open: Difference[]) {
     const chosen: Side = {}
     for (const { id, here, account } of open) {
       // They saw what the account has. From here on it only needs what this device has.
@@ -355,7 +371,6 @@ export function createAccount(client: Client, games: readonly Game[], device: De
       if (kept[id] === 'account') chosen[id] = account
       if (kept[id] === 'both' && Array.isArray(here) && Array.isArray(account)) chosen[id] = [...new Set([...account, ...here])]
     }
-    set({ sync: 'checking', differences: [], aside: null })
     device.write(take(items, games, chosen))
   }
 

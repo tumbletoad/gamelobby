@@ -99,8 +99,8 @@ function end(handle: object, work: () => Promise<void>) {
   endings.set(handle, ending)
   return ending
 }
-let closed: Promise<void> | undefined
-const closeBrowser = () => closed ??= browser?.close()
+// A signal during launch may still see the previous browser.
+const closeBrowser = (current = browser) => current && end(current, () => current.close())
 
 /** Every window belongs to the scenario that opened it. */
 function newContext(options?: BrowserContextOptions) {
@@ -586,7 +586,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await (await one.colour()).selectOption('Sky')
       await one.settings()
       await one.account.getByText('The trial sends no mail. Use a made-up address that ends in @example.test, such as player@example.test.').waitFor()
-      await one.account.getByLabel('Email address').fill('nobody')
+      assert.equal(await one.account.getByLabel('Email address').getAttribute('autocomplete'), 'off')
+      await one.account.getByLabel('Email address').fill('sample@example.invalid')
       await button(one.account, 'Ask for a code').click()
       await one.account.getByRole('alert').filter({ hasText: 'This trial only takes an address that ends in @example.test' }).waitFor()
       await one.signIn()
@@ -7839,9 +7840,9 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await section.selectOption('Game settings')
     const groups = (name: string) => page.getByRole('region', { name, exact: true })
     await groups('What others see').getByText('Everyone you play with sees this.').waitFor()
-    await groups('Only on this device').getByText('Nobody else sees this.').waitFor()
+    await groups('Just for you').getByText('Other players don’t see these settings.').waitFor()
     assert.deepEqual([await groups('What others see').locator('[id^=signal]').evaluateAll(all => all.map(one => one.id).filter(id => id.endsWith('badge'))),
-      await groups('Only on this device').getByRole('spinbutton').evaluateAll(all => all.map(one => one.id))], [['signal-player-badge'], ['signal-local-volume']])
+      await groups('Just for you').getByRole('spinbutton').evaluateAll(all => all.map(one => one.id))], [['signal-player-badge'], ['signal-local-volume']])
     // From here to the keys of the same game, whatever that list showed last.
     await page.getByRole('combobox', { name: 'Settings for' }).selectOption('Orbit')
     await button(page, 'Keys and mouse in Orbit').click()

@@ -182,7 +182,7 @@ function Control({ field, value, id, describedBy, onChange }:
 
 /** Who a setting of a game is for. The same words stand in Settings, in the party and beside a round. */
 export const forOthers = { title: 'What others see', note: 'Everyone you play with sees this.', icon: 'party' } as const
-export const forDevice = { title: 'Only on this device', note: 'Nobody else sees this.', icon: 'device' } as const
+export const forDevice = { title: 'Just for you', note: 'Other players don’t see these settings.', icon: 'device' } as const
 
 /** One look for every setting of every game. Without onChange it reads as plain values. */
 export function Fields({ scope, title, note, icon, fields, values, cap, onChange }: {

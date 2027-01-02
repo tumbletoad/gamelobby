@@ -49,7 +49,10 @@ export function AccountSettings({ lobby, view, catalog }: Props) {
   useLayoutEffect(() => { if (view.aside && !box.current!.closest('[inert]') && box.current!.checkVisibility({ visibilityProperty: true })) lobby.account!.seen() })
   const Step = { out: Address, code: Code, in: SignedIn, unconfirmed: Unconfirmed }[step]
   return (
-    <section ref={box} class="account" aria-label="Account" aria-busy={view.busy}>
+    <section ref={box} class="account" aria-label="Account" aria-busy={view.busy} onClickCapture={event => {
+      // WebKit can leave the keyboard on the page body after a button press.
+      if (document.activeElement === document.body && event.target instanceof Element) event.target.closest('button')?.focus({ preventScroll: true })
+    }}>
       <h2 class="heading" tabIndex={-1}>Account</h2>
       <p class="note" role="status">{view.busy ? 'Waiting for the account service.' : last && news[last]}</p>
       {view.unerased && step !== 'in' && <Unerased />}
@@ -75,7 +78,7 @@ function Address({ lobby, view }: Props) {
       {codes === 'terminal' && <p>The trial sends no mail. Use a made-up address that ends in @example.test, such as player@example.test. The code appears in the terminal window where the trial was started.</p>}
       <label for="account-address">Email address</label>
       <div class="row">
-        <input id="account-address" class="field" name="address" type="email" autocomplete="email" autocapitalize="none" spellcheck={false}
+        <input id="account-address" class="field" name="address" type="email" autocomplete={codes === 'terminal' ? 'off' : 'email'} autocapitalize="none" spellcheck={false}
           aria-invalid={trouble === 'address'} aria-describedby={trouble ? 'account-trouble' : undefined} />
         <Button>Ask for a code</Button>
       </div>

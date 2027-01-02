@@ -894,7 +894,7 @@ export class Lobby {
   /** Show the edit at once. An error restores what the server last confirmed. A field that was drawn for other rules comes too late:
    *  leaving the page can make it settle on what was typed. */
   readonly configure = (scope: Edit['scope'], id: string, value: Value, drawn?: Room) => {
-    if (this.confirmed?.phase !== 'lobby' || drawn && !sameRound(drawn, this.confirmed)) return
+    if (this.state.link !== 'online' || this.confirmed?.phase !== 'lobby' || drawn && !sameRound(drawn, this.confirmed)) return
     this.edits.set(scope + ' ' + id, { scope, id, value, until: performance.now() + editWindow })
     this.set({ room: this.edited(this.confirmed) })
     this.send({ type: 'setting', scope, id, value })
@@ -1493,6 +1493,9 @@ export class Lobby {
 
   /** Only the room says which game it plays. Bring this device's choices for that one, whenever the room can take them. */
   private sync(room: Room) {
+    // During a reconnect the room on screen is the last one we heard. A local
+    // choice still goes into the profile, ready for the first live room.
+    if (this.state.link !== 'online') return
     this.synced = true
     // With what is on its way there, or the answer to that would undo a choice made since.
     const self = this.edited(room).players.find(player => player.id === this.state.selfId)
