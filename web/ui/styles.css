@@ -270,6 +270,15 @@ b {
   margin: 8px 12px;
 }
 
+/* What a message above the page takes of the window. */
+.content:has(> .unsaved) {
+  --told: 68px;
+}
+
+.content:has(> .unsaved ~ .unsaved) {
+  --told: 136px;
+}
+
 .scroll {
   flex: 1;
   min-height: 0;
@@ -700,6 +709,7 @@ img {
   gap: 4px 8px;
 }
 
+.queue,
 .board,
 .invite,
 .setup {
@@ -745,6 +755,110 @@ img {
 
 .board .segments {
   flex: none;
+}
+
+.board > .row {
+  padding: 0 16px 14px;
+}
+
+.queue {
+  padding: 0 16px 8px;
+}
+
+.queue > header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+}
+
+.queue > header > span {
+  color: var(--dim);
+}
+
+.queue > header .button {
+  margin: 0 -8px 0 auto;
+}
+
+/* About five rounds. A party that plans the whole evening scrolls. */
+.queue ol {
+  max-height: 260px;
+  margin: 0 -16px;
+  padding: 0 16px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.queue li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 52px;
+  border-top: 1px solid var(--line);
+}
+
+.queue li img {
+  flex: none;
+  width: 64px;
+  height: 36px;
+  margin-right: 8px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+
+.queue li > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.queue li :is(b, small) {
+  display: block;
+}
+
+.queue li b {
+  font-weight: 600;
+}
+
+.queue li small {
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.queue .star {
+  flex: none;
+}
+
+.star:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.queue .up .icon {
+  rotate: 180deg;
+}
+
+.queue > .note {
+  padding-bottom: 8px;
+}
+
+.queue > .setting {
+  border-top: 1px solid var(--line);
+}
+
+.next {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.countdown {
+  flex: none;
+  min-width: 2ch;
+  color: var(--accent);
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
 }
 
 .sides {
@@ -2147,6 +2261,15 @@ kbd {
   .scroll {
     flex: none;
     overflow: visible;
+  }
+
+  /* Ten seconds are too short to look for it. */
+  .launch:has(.countdown) {
+    position: sticky;
+    z-index: 1;
+    bottom: 0;
+    padding-block: 4px;
+    background: var(--surface);
   }
 
   /* With their names alone all four tabs fit. In an even lower window they scroll by themselves, or they would take the whole window along. */

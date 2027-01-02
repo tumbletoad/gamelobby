@@ -6,6 +6,7 @@ const paths = {
   copy: 'M7 7h9.500v9.500H7zM13 7V3.500H3.500V13H7',
   check: 'M4 10.500l4 4 8-9',
   close: 'M5 5l10 10M15 5L5 15',
+  plus: 'M10 4v12M4 10h12',
   swap: 'M4 7.500h12l-3-3M16 12.500H4l3 3',
   leave: 'M11.500 4H4v12h7.500M8.500 10H17M14 7l3 3-3 3',
   warning: 'M10 3.500l7.500 13h-15zM10 8.500v4M10 14.500v.500',

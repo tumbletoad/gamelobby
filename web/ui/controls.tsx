@@ -21,13 +21,22 @@ type ButtonProps = {
   onClick?: (event: MouseEvent) => void
 }
 
+/** Gives the keyboard to a control that changed place. With the keyboard it comes into view, and a hand on the mouse keeps the page where it is. */
+export function follow(control?: HTMLElement | null) {
+  control?.focus({ preventScroll: true })
+  if (control?.matches(':focus-visible')) control.scrollIntoView({ block: 'nearest' })
+}
+
+/** A key held since another button had the focus is no press on this one. */
+export const pressOnce = {
+  onKeyDown: (event: KeyboardEvent) => { if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault() }
+}
+
 /** Without onClick it submits its form. `label` names a button that shows only an icon. */
 export function Button({ children, icon, kind = 'plain', label, hint, id, disabled, expanded, describedBy, class: extra = '', onClick }: ButtonProps) {
   return (
     <button id={id} type={onClick ? 'button' : 'submit'} class={`button ${kind} ${extra}`} disabled={disabled}
-      aria-label={label} title={hint ?? label} aria-expanded={expanded} aria-describedby={describedBy} onClick={onClick}
-      // A key held since another button had the focus is no press on this one.
-      onKeyDown={event => { if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault() }}>
+      aria-label={label} title={hint ?? label} aria-expanded={expanded} aria-describedby={describedBy} onClick={onClick} {...pressOnce}>
       {icon && <Icon name={icon} />}{children && <span>{children}</span>}
     </button>
   )
@@ -58,9 +67,9 @@ export function Notice({ text, mistake = true, children, onClose }: { text: stri
   )
 }
 
-export function Switch({ id, checked, label, describedBy, onChange }:
-  { id: string; checked: boolean; label?: string; describedBy?: string; onChange: (on: boolean) => void }) {
-  return <input id={id} type="checkbox" role="switch" class="switch" checked={checked} aria-label={label} aria-describedby={describedBy}
+export function Switch({ id, checked, disabled, label, describedBy, onChange }:
+  { id: string; checked: boolean; disabled?: boolean; label?: string; describedBy?: string; onChange: (on: boolean) => void }) {
+  return <input id={id} type="checkbox" role="switch" class="switch" checked={checked} disabled={disabled} aria-label={label} aria-describedby={describedBy}
     onChange={event => onChange(event.currentTarget.checked)} />
 }
 

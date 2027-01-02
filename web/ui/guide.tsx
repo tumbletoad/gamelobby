@@ -7,11 +7,16 @@ import { findGame, type GameMap } from '../rules'
 import { Button, Notice } from './controls'
 import { keyName } from './keys'
 
+/** Whether the guide lies over the page instead of beside it. The same width as in its styles. */
+export const covering = () => matchMedia('(max-width: 1079.98px)')
+
 /** Opens the guide of a game, on one map or on all of them. Nothing for a game without one. */
-export function GuideButton({ lobby, state: { guide }, game, map }: { lobby: Lobby; state: State; game: Game; map?: GameMap }) {
+export function GuideButton({ lobby, state: { guide, room, selfId }, game, map }: { lobby: Lobby; state: State; game: Game; map?: GameMap }) {
   if (!hasGuide(game, map)) return null
   const open = !!guide && !guide.page && guide.gameId === game.id && guide.mapId === map?.id
-  return <Button kind="quiet" icon="book" hint="Guide" class="to-guide" expanded={open} onClick={() => open ? lobby.closeGuide() : lobby.openGuide(game.id, map?.id)}>Guide</Button>
+  // The host has seconds to stop the next round, and a guide in front would hide that.
+  const late = !open && !!room && room.hostId === selfId && room.advanceAt !== undefined && covering().matches
+  return <Button kind="quiet" icon="book" hint="Guide" class="to-guide" disabled={late} expanded={open} onClick={() => open ? lobby.closeGuide() : lobby.openGuide(game.id, map?.id)}>Guide</Button>
 }
 
 /** The parts and entries of a guide. The panel and the window have the same ones, whatever their width. */

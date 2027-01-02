@@ -88,7 +88,7 @@
   position: sticky;
   top: 0;
   overflow: auto;
-  max-height: calc(100dvh - var(--bar) - 26px);
+  max-height: calc(100dvh - var(--bar) - var(--told, 0px) - 26px);
   margin-left: -8px;
   padding: 2px 8px 0;
   overscroll-behavior: contain;
@@ -625,6 +625,10 @@
 .library .opened .aside em:not(.mistake) {
   display: block;
   margin: 0;
+}
+
+.library .opened .map .queued {
+  color: var(--accent);
 }
 
 .library .opened .map .button {

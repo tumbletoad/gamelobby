@@ -1,5 +1,5 @@
 import type { Catalog, Settings, Value } from '../sdk/index'
-import { validName, type Command, type Event, type Room } from '../shared/protocol'
+import { advanceDelay, validName, type Command, type Event, type Room } from '../shared/protocol'
 import type { DesktopBridge, Internet, Sharing } from '../desktop/bridge'
 import { fetchCatalog } from './catalog'
 import { openGuidePage, type Guide } from './guide'
@@ -42,6 +42,8 @@ export interface State {
   selfId: string
   /** The code this page was opened with. */
   invited: string
+  /** When the next round starts by itself, on the clock of this page. Null also for who came halfway, because clocks differ. */
+  due: number | null
   /** The party is still playing a round. This page tries to join when it ends. */
   waiting: boolean
   /** The invitation in the field on the first page. */
@@ -193,7 +195,7 @@ export class Lobby {
     const older = takeOlder(catalog.games), rounds = loadRounds(), loaded = loadProfile(), stored = app?.trouble ? 'damaged' : found()
     this.known = stored !== 'nothing' || rounds.some(({ game }) => game === 'Arena')
     this.state = {
-      catalog, page: invited || guest ? 'party' : 'games', view: firstView, tuning: null, before: {}, profile: loaded, rounds, recording: keepsHistory(), cleared: false, unsaved: false, link: 'offline', room: null, selfId: '', invited, waiting: false, pasted: '',
+      catalog, page: invited || guest ? 'party' : 'games', view: firstView, tuning: null, before: {}, profile: loaded, rounds, recording: keepsHistory(), cleared: false, unsaved: false, link: 'offline', room: null, due: null, selfId: '', invited, waiting: false, pasted: '',
       inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : app?.trouble ? unreadable : older ? historyOff : '', offer: '', progress: 0, preparation: null, raw: {}, saving: null, cores: [], kept: {}, keptBytes: null, fleeting: false, ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', guide: null, internet: null, created: false, guest, elsewhere: ''
     }
     this.state.profile = this.current(loaded)
@@ -294,7 +296,7 @@ export class Lobby {
     const { guide } = this.state, { gameId, mapId, phase, seats } = room
     if (!guide || !guide.page && phase === 'playing' && before?.phase === 'loading' && seats.includes(this.state.selfId)) return null
     if (!gameId) return guide
-    const same = !!before && sameRules(before, room) && (before.phase !== 'lobby' || phase === 'lobby')
+    const same = !!before && before.gameId === gameId && before.mapId === mapId && (before.phase !== 'lobby' || phase === 'lobby')
     return same ? guide : { ...guide, gameId, mapId }
   }
 
@@ -752,10 +754,10 @@ export class Lobby {
     if (!guest && location.hash !== `#join=${room.code}` && this.hostOrigin === location.origin) {
       history.replaceState(null, '', `#join=${room.code}`)
     }
-    const playing = room.phase !== 'lobby'
+    const playing = room.phase !== 'lobby', { link } = this.state
     this.set({ selfId })
     this.set({
-      room: this.edited(room), guide: this.turnGuide(before, room), link: 'online', invited: '', waiting: false, pasted: '', guest: guest && { ...guest, used: true }, inviteUrl: this.inviteUrl(room.code),
+      room: this.edited(room), due: room.advanceAt === undefined ? null : room.advanceAt === before?.advanceAt ? this.state.due : before && link === 'online' ? performance.now() + advanceDelay : null, guide: this.turnGuide(before, room), link: 'online', invited: '', waiting: false, pasted: '', guest: guest && { ...guest, used: true }, inviteUrl: this.inviteUrl(room.code),
       problem: before?.phase === 'loading' && before.seats.includes(selfId) && before.gameId && !playing && this.failure &&
         this.failure !== 'graphics' && before.mapId === room.mapId && before.gameId === room.gameId ? this.whyUnable(before.gameId, this.failure)
         : entered || before.phase !== room.phase ? '' : this.state.problem,

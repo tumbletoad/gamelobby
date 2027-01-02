@@ -144,8 +144,8 @@ function measure() {
   for (const ending of scope.querySelectorAll('.launch .ending')) if (!/^Internet sharing ends at \d\d:\d\d\. /.test(ending.textContent)) lost.push('the time sharing ends')
   const ends = [...scope.querySelectorAll('.scores tbody td:last-child')].map(cell => cell.getBoundingClientRect().right)
   if (ends.length && Math.max(...ends) < scope.querySelector('.scores').getBoundingClientRect().right - 12) lost.push('the scores at the edge')
-  // Whoever returns from a round sees that there is a result without scrolling.
-  const table = document.querySelector('.stacked tbody tr, .scores:not(.stacked) thead'), footer = document.querySelector('.launch')
+  // Whoever returns from a round sees that there is a result without scrolling. A party without a game has to pick one first.
+  const table = !document.querySelector('.ideas') && document.querySelector('.stacked tbody tr, .scores:not(.stacked) thead'), footer = document.querySelector('.launch')
   if (table && footer && table.getBoundingClientRect().bottom > footer.getBoundingClientRect().top + 1) lost.push('the result without scrolling')
   const content = document.querySelector('.scroll, .loading') ?? document.documentElement
   return { art, lost, wide: Math.max(content.scrollWidth - content.clientWidth, document.documentElement.scrollWidth - innerWidth) }

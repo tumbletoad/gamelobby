@@ -118,7 +118,7 @@ const scores = { p0: 14, p1: 19, p2: 7, p3: 11 }
 const stats = Object.fromEntries(Object.entries(scores).map(([id, n]) => [id, { kills: n, deaths: 20 - n, damage: n * 137, accuracy: 20 + n, turns: n % 5, held: n * 9 }]))
 
 const alone: State = {
-  catalog, page: 'games', view: firstView, tuning: null, before: {}, link: 'offline', room: null, selfId: '', invited: '', waiting: false, pasted: '', inviteUrl: '', hosting: false, problem: '', offer: '', progress: 0, preparation: null, raw: {}, saving: null, interrupted: null, paused: '', held: false,
+  catalog, page: 'games', view: firstView, tuning: null, before: {}, link: 'offline', room: null, due: null, selfId: '', invited: '', waiting: false, pasted: '', inviteUrl: '', hosting: false, problem: '', offer: '', progress: 0, preparation: null, raw: {}, saving: null, interrupted: null, paused: '', held: false,
   profile: { name: 'Morgan', theme: 'light', fullscreen: true, favorites: [], games: {} }, rounds: [], recording: true, cleared: false, unsaved: false, cores: [], kept: {}, keptBytes: 0, fleeting: false, ready: '', files: 0, desktop: null, sharing: null, network: '', guide: null,
   internet: null, created: false, guest: null, elsewhere: ''
 }
@@ -161,6 +161,9 @@ const sized = (...sizes: number[]) => sizes.map((size, n) => {
 })
 const sizes: Catalog = { ...shelf, games: [{ ...game, maps: sized(2, 4, 3) }, { ...shelf.games[1]!, maps: sized(2, 4) }] }
 
+/** What five friends still want to play, in the order the host keeps. */
+const queued = room(5, 'sluice', { queue: [['sluice', 2], ['heliostat', 0], ['sluice', 1], ['heliostat', 4]].map(([mapId, by], index) => (
+  { id: `q${index}`, gameId: 'arena', mapId: String(mapId), addedById: `p${by}`, addedBy: people(5, false)[Number(by)]!.name })) })
 const settled: Room = { ...four, result: { match: matchOf(four), scores: { p0: 14 }, teamScores: { amber: 34, teal: 52, violet: 8, stone: 1000 }, winner: 'stone', stats } }
 /** The same maps with more ways to play. One of them has only one of the shared modes. */
 const sides = game.maps[0]!.teams, target = game.maps[1]!.settings
@@ -314,6 +317,14 @@ export const states: Record<string, State> = {
   // Many friends and a small map: who does not play still fits.
   'party-crowd': inParty(crowd, hosting),
   'party-crowd-guest': inParty(crowd, { selfId: 'p20' }),
+  'party-queue': inParty(queued, hosting),
+  'party-queue-guest': inParty({ ...queued, autoNext: true }, { selfId: 'p1' }),
+  'party-countdown': inParty({ ...queued, autoNext: true, advanceAt: 1, result: { match: matchOf(room(5, 'heliostat')), scores, teamScores: {}, winner: 'p1' } }, { ...hosting, due: Infinity }),
+  'library-countdown': { ...browsing({ tab: 'explore' }), ...pick(inParty({ ...queued, autoNext: true, advanceAt: 1 })), due: Infinity },
+  'party-empty-result': inParty({ ...gathering(4), result: { match: matchOf(room(4, 'heliostat')), scores, teamScores: {}, winner: 'p1' } }, hosting),
+  'party-countdown-out': inParty({ ...queued, seats: queued.seats.filter(id => id !== 'p1'), autoNext: true, advanceAt: 1, result: { match: matchOf(room(5, 'heliostat')), scores, teamScores: {}, winner: 'p1' } }, { selfId: 'p1', due: Infinity, problem: 'The selection changed. Check the lobby and try again.' }),
+  'library-queue-full': { ...browsing({ tab: 'explore', open: 'arena' }), ...pick(inParty({ ...queued, queue: Array.from({ length: 32 }, (_, index) => ({ ...queued.queue[index % 4]!, id: `q${index}` })) })), selfId: 'p1' },
+  'library-queue': { ...browsing({ tab: 'explore', open: 'arena' }), ...pick(inParty(queued)), selfId: 'p1' },
   'party-alone': inParty(room(1), { desktop, hosting: true, inviteUrl: '', sharing: { on: false, addresses: [], port: null, error: null } }),
   'party-teams': inParty(team, { desktop, hosting: true, sharing: { on: true, addresses: ['192.168.1.20'], port: 4200, error: null } }),
   'party-networks': inParty(team, { ...hosting, network: '10.20.30.0/24', inviteUrl: 'http://10.20.30.40:4200/#join=QK7MX2RD', sharing: { on: true, addresses: ['192.168.1.20', '10.20.30.40', '100.101.102.103'], port: 4200, error: null, networks: [

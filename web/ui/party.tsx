@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import type { Game } from '../../sdk/index'
-import { selectedRoom, type Room, type SelectedRoom, type TeamPolicy } from '../../shared/protocol'
+import type { Catalog, Game } from '../../sdk/index'
+import { queueLimit, selectedRoom, type Result, type Room, type SelectedRoom, type TeamPolicy } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
 import { fitSettings } from '../profile'
 import { askable, company, contenders, fallback, findGame, findMap, inputCaution, launchBlocker, modeName, partyFields, partySizes, pausedAdvice, players as playerCount, seatCap, teamsAreDrawn, unevenTeams, unfit, type GameMap } from '../rules'
@@ -17,6 +17,7 @@ import { MapPicker } from './maps'
 import { Members } from './members'
 import { Places } from './places'
 import { Name } from './preferences'
+import { Countdown, starts, startsWithout, UpNext } from './queue'
 import { Results, sameSetup, verdict } from './results'
 
 export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room: Room }) {
@@ -24,7 +25,9 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
   const [picking, setPicking] = useState(0)
   const [view, setView] = useState<'result' | 'players'>('result')
   const [tab, setTab] = useState<Tab>('match')
-  const { catalog, selfId, link, problem, paused } = state
+  const { catalog, selfId, link, problem, paused, due } = state
+  // A friend can take the last game back while the host looks at its maps.
+  useEffect(() => { if (!room.gameId) setPicking(0) }, [room.gameId])
   if (!selectedRoom(room)) return <Gathering lobby={lobby} state={state} room={room} />
   const game = findGame(catalog, room.gameId)
   const map = findMap(catalog, room)
@@ -48,14 +51,16 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
   const next = seated ? 'You are in the next one.' : full ? 'You can join when a place opens.' : 'You can join the next one.'
   const blocker = !online ? lost : !resting ? room.phase === 'loading' ? 'The round is loading.' : `A round is running. ${next}` : launchBlocker(room, map)
   const { bots, alone } = company(room, game, map)
+  const coming = room.advanceAt !== undefined
   const joining = blocker || !bots ? '' : bots === 1 ? ' 1 bot will join.' : ` ${bots} bots will join.`
   const shuffle = !blocker && room.seats.length > 1 && teamsAreDrawn(room, map) ? ' Teams are shuffled at launch.' : ''
   // Nobody has to wait for a launch that cannot come. Whoever sits out can do nothing about the sides.
   const fits = room.seats.length >= map.minPlayers && room.seats.length <= map.maxPlayers
-  const status = blocker && (isHost || seated || !open || !fits) ? blocker
+  const status = coming && online ? seated ? starts : startsWithout : blocker && (isHost || seated || !open || !fits) ? blocker
     : (isHost ? !seated ? 'Ready to launch without you.' : alone ? 'Ready to launch alone, without bots.' : 'Ready to launch.' : seated ? `Waiting for ${host?.name} to launch.` : full ? 'You are not in this round. All places are taken.' : 'You are not in this round.') + joining + shuffle
   const missing = fallback(catalog, map, room.modePreference)
-  const lastMap = result && findMap(catalog, result.match)
+  // Who wanted this, when it was somebody else than the host, who usually picks.
+  const { id: entry, addedById, addedBy } = room.queue[0]!, waiting = room.queue.length - 1, picker = addedById === room.hostId ? '' : addedById === selfId ? 'you' : addedBy
   const uneven = blocker ? '' : unevenTeams(room, game, map, selfId)
   return (
     <>
@@ -68,15 +73,16 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
             <img class="art" src={map.image} alt="" />
             <div>
               <div class="place">
-                <p class="tag">{game.name}</p>
+                <p class="tag">{game.name}{picker && `, picked by ${picker}`}</p>
                 <h2 tabIndex={-1}>{map.name}</h2>
-                <Facts items={[modeName(map, room.modeId), map.format, playerCount(map)]} />
+                <Facts items={[modeName(map, room.modeId), map.format, playerCount(map), waiting ? `${waiting} more after this` : undefined]} />
               </div>
               <p class="about">{map.description}</p>
               {caution && <p class="mistake">{caution}</p>}
               <div class="row actions">
-                {isHost && <Button icon="swap" disabled={!open} onClick={() => setPicking(turn => turn + 1)}>{catalog.games.length > 1 ? 'Change game or map' : 'Change map'}</Button>}
+                {isHost && <Button icon="swap" disabled={!open || coming} onClick={() => setPicking(turn => turn + 1)}>{catalog.games.length > 1 ? 'Change game or map' : 'Change map'}</Button>}
                 {isHost && askable(catalog).length > 0 && <Button kind="quiet" disabled={!open} onClick={() => { setTab('match'); setTimeout(showMode) }}>Change mode</Button>}
+                {(isHost || addedById === selfId) && <Button kind="quiet" label={isHost && waiting ? `Skip ${map.name}` : `Remove ${map.name} from the queue`} disabled={!open || coming} onClick={() => lobby.send({ type: 'queue-remove', id: entry })}>{isHost && waiting ? 'Skip' : 'Remove'}</Button>}
                 <GuideButton lobby={lobby} state={state} game={game} map={map} />
                 {!state.desktop && <PartyDownload lobby={lobby} state={state} game={game} map={map} />}
               </div>
@@ -86,15 +92,16 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
             <header>
               <div>
                 <h2>{result ? verdict(state, result) : title}</h2>
-                <span>{result ? lastMap && [lastMap.name, modeName(lastMap, result.match.modeId)].filter(Boolean).join(', ') : running ? `${taking} ${taking === 1 ? 'player' : 'players'}` : `${room.seats.length} of ${map.maxPlayers}`}</span>
+                <span>{result ? playedOn(catalog, result) : running ? `${taking} ${taking === 1 ? 'player' : 'players'}` : `${room.seats.length} of ${map.maxPlayers}`}</span>
               </div>
               {resting && room.result && <Segments name="view" legend="Show" value={view} onChange={setView}
                 options={[{ value: 'result', label: 'Last round' }, { value: 'players', label: 'Players' }]} />}
             </header>
-            {result ? <><Results state={state} result={result} />{state.offer === result.match.id && <p class="note">Open History to save future results on this computer.</p>}</>
+            {result ? <LastRound lobby={lobby} state={state} room={room} result={result} />
               : running ? <Results state={state} result={running} gone={gone} />
               : <Places lobby={lobby} room={room} game={game} map={map} selfId={selfId} open={open} />}
           </section>
+          <UpNext lobby={lobby} state={state} room={room} online={online} />
         </div>
         <div class="side">
           <Members lobby={lobby} state={state} room={room} />
@@ -110,7 +117,8 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
               {(!isHost || !seated) && <Button onClick={lobby.resume}>Allow games</Button>}
             </Notice>
           )}
-          {problem ? <Notice text={problem} onClose={lobby.dismiss} /> : <p role="status">{status}</p>}
+          {problem && <Notice text={problem} onClose={lobby.dismiss} />}
+          {(!problem || coming) && <div class="next">{coming && online && due !== null && <Countdown due={due} />}<p role="status">{status}</p></div>}
           {/* Beside Launch, so it is in view wherever the page is scrolled. */}
           <p class="missing" role="status">{missing}</p>
           <p class="uneven" role="status">{uneven}</p>
@@ -120,20 +128,40 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
           {!state.guest && <Button kind="quiet" icon="party" class="to-invite" onClick={showInvite}>Invite</Button>}
           <Confirm kind="quiet" icon="leave" ask="Leave the party?" onConfirm={lobby.leave}>Leave</Confirm>
           {isHost && !resting && <Confirm icon="stop" ask="End for everyone?" disabled={!online} onConfirm={() => lobby.send({ type: 'return' })}>End match</Confirm>}
+          {isHost && coming && <Button disabled={!online} onClick={() => lobby.send({ type: 'auto-next', enabled: false })}>Stop</Button>}
           {isHost && resting && (
             <Button kind="primary" icon="play" disabled={!!blocker} onClick={lobby.launch}>
-              {sameSetup(room) ? 'Rematch' : 'Launch'}
+              {coming ? 'Launch now' : sameSetup(room) ? 'Rematch' : 'Launch'}
             </Button>
           )}
         </div>
       </footer>
       {picking > 0 && isHost && <MapPicker key={picking} catalog={catalog} included={!!state.desktop} current={room} party={room.players.length} online={open} onClose={() => setPicking(turn => turn === picking ? 0 : turn)}
-        onPick={(gameId, mapId) => lobby.send({ type: 'select', gameId, mapId })} />}
+        onPick={({ gameId, mapId, instead }) => lobby.send({ type: 'select', gameId, mapId, expected: instead })} />}
     </>
   )
 }
 
 const lost = 'Connection lost. Your place is kept for a moment.'
+
+function playedOn(catalog: Catalog, { match }: Result): string {
+  const map = findMap(catalog, match)
+  return map ? [map.name, modeName(map, match.modeId)].filter(Boolean).join(', ') : ''
+}
+
+/** The scores everyone came back with, and a way to play that again when something else is next. */
+function LastRound({ lobby, state, room, result }: { lobby: Lobby; state: State; room: Room; result: Result }) {
+  const { gameId, mapId, id } = result.match, map = findMap(state.catalog, result.match)
+  return (
+    <>
+      <Results state={state} result={result} />
+      {state.offer === id && <p class="note">Open History to save future results on this computer.</p>}
+      {map && !(gameId === room.gameId && mapId === room.mapId) && <div class="row">
+        <Button icon="undo" disabled={state.link !== 'online' || room.advanceAt !== undefined || room.queue.length >= queueLimit} onClick={() => lobby.send({ type: 'queue-add', gameId, mapId, position: 'front' })}>Play {map.name} again</Button>
+      </div>}
+    </>
+  )
+}
 
 /** A word in time, wherever the party is. */
 function Ending({ lobby, state }: { lobby: Lobby; state: State }) {
@@ -159,18 +187,22 @@ function Gathering({ lobby, state, room }: { lobby: Lobby; state: State; room: R
         <div class="main">
           <section class="ideas" aria-labelledby="ideas-title">
             <header>
-              <h2 id="ideas-title">{isHost ? 'What will you play?' : `${host?.name} picks the first game`}</h2>
+              <h2 id="ideas-title">What will you play?</h2>
               <Button icon="games" onClick={() => lobby.show('games')}>Browse games</Button>
             </header>
-            {isHost && ideas.length > 0 && <ul>{ideas.map(game => (
+            {ideas.length > 0 && <ul>{ideas.map(game => (
               <li key={game.id}><button type="button" disabled={!online} aria-label={`${game.name}, ${partySizes(game.maps)}`}
-                onClick={() => lobby.send({ type: 'select', gameId: game.id, mapId: startMap(game, size)!.id })}>
+                onClick={() => lobby.send({ type: 'queue-add', gameId: game.id, mapId: startMap(game, size)!.id, position: 'front' })}>
                 <img src={game.image} alt="" /><b>{game.name}</b><small>{partySizes(game.maps)}</small>
               </button></li>
             ))}</ul>}
-            {isHost && games.length > 0 && !fitting.length && <p class="note">{unfit(games, size)}</p>}
-            {!isHost && <p class="note">Look around in the meantime. You stay in the party on every page.</p>}
+            {games.length > 0 && !fitting.length && <p class="note">{unfit(games, size)}</p>}
+            {!isHost && <p class="note">Everyone can pick. {host?.name} starts the round.</p>}
           </section>
+          {room.result && <section class="board" aria-label="Last round">
+            <header><div><h2>{verdict(state, room.result)}</h2><span>{playedOn(state.catalog, room.result)}</span></div></header>
+            <LastRound lobby={lobby} state={state} room={room} result={room.result} />
+          </section>}
         </div>
         <div class="side">
           <Members lobby={lobby} state={state} room={room} />
@@ -180,7 +212,7 @@ function Gathering({ lobby, state, room }: { lobby: Lobby; state: State; room: R
     </div></div>
       <footer class="launch">
         <div class="state">
-          {problem ? <Notice text={problem} onClose={lobby.dismiss} /> : <p role="status">{!online ? lost : isHost ? 'Choose a game to start.' : `Waiting for ${host?.name} to choose a game.`}</p>}
+          {problem ? <Notice text={problem} onClose={lobby.dismiss} /> : <p role="status">{!online ? lost : 'Choose a game to start.'}</p>}
         </div>
         <Ending lobby={lobby} state={state} />
         <div class="row">
@@ -297,7 +329,7 @@ type Tab = (typeof tabs)[number]['value']
 
 function Setup({ lobby, state, room, map, isHost, online, tab, setTab }:
   { lobby: Lobby; state: State; room: SelectedRoom; map: GameMap; isHost: boolean; online: boolean; tab: Tab; setTab: (tab: Tab) => void }) {
-  const game = findGame(state.catalog, room.gameId)!
+  const game = findGame(state.catalog, room.gameId)!, entry = room.queue[0]!.id
   const { profile, selfId } = state
   const editable = isHost && online
   // What the others see is what the room holds, not what this device would like.
@@ -311,9 +343,9 @@ function Setup({ lobby, state, room, map, isHost, online, tab, setTab }:
             values={{ mode: room.modePreference ?? '', teams: room.teamPolicy ?? 'default' }}
             onChange={editable ? (id, value) => lobby.send(id === 'mode' ? { type: 'mode', modeId: String(value) || null }
               : { type: 'teams', policy: value as TeamPolicy }) : undefined} />
-          <Fields key={[room.gameId, room.mapId, room.modeId].join('/')} scope="map" title={map.name} fields={map.settings} values={room.mapSettings}
+          <Fields key={[entry, room.mapId, room.modeId].join('/')} scope="map" title={map.name} fields={map.settings} values={room.mapSettings}
             onChange={editable ? (id, value) => lobby.configure('map', id, value, room) : undefined} />
-          <Fields key={game.id} scope="game" title="Every map" fields={game.settings} values={room.gameSettings} cap={seatCap(game, map)}
+          <Fields key={entry} scope="game" title="Every map" fields={game.settings} values={room.gameSettings} cap={seatCap(game, map)}
             onChange={editable ? (id, value) => lobby.configure('game', id, value, room) : undefined} />
           {!map.settings.length && !game.settings.length && <p class="note">This map has no options.</p>}
         </>

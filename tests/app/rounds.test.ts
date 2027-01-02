@@ -273,3 +273,35 @@ test('tells nothing stored from something nobody can read', async () => {
   assert.equal(found(), 'profile')
   await during('getItem', () => { throw new Error('Blocked') }, () => assert.deepEqual([found(), loadProfile().theme], ['nothing', 'system']))
 })
+
+test('the seconds until the next round are known only to who was there when they started', t => {
+  const { room, selfId } = states['party-countdown']!
+  assert.ok(room?.advanceAt)
+  Object.assign(globalThis, { window: new EventTarget(), location: new URL('http://localhost/#join=' + room.code) })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'window')
+    Reflect.deleteProperty(globalThis, 'location')
+  })
+  const { advanceAt, ...before } = room
+  const open = () => {
+    const lobby = new Lobby(catalog, () => {})
+    t.after(() => lobby['windows'].close())
+    t.mock.method(lobby, 'send', () => {})
+    return lobby
+  }
+  const late = open(), early = open(), returning = open()
+  late['receive']({ type: 'state', selfId, room })
+  assert.equal(late.state.due, null)
+  early['receive']({ type: 'state', selfId, room: before })
+  early['receive']({ type: 'state', selfId, room })
+  const { due } = early.state
+  assert.ok(due && due > performance.now())
+  early['receive']({ type: 'state', selfId, room: { ...room, autoNext: true } })
+  assert.equal(early.state.due, due)
+  early['receive']({ type: 'state', selfId, room: before })
+  assert.equal(early.state.due, null)
+  returning['receive']({ type: 'state', selfId, room: before })
+  returning['set']({ link: 'reconnecting' })
+  returning['receive']({ type: 'state', selfId, room })
+  assert.equal(returning.state.due, null)
+})

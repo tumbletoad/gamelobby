@@ -4,22 +4,28 @@ import type { SelectedRoom } from '../../shared/protocol'
 import { fallback, findGame, findMap, megabytes, players, tooSmall, wished } from '../rules'
 import { Button, Facts } from './controls'
 
-type Choice = Pick<Selection, 'gameId' | 'mapId'>
+/** It counts for as long as the party plays what this player saw when they chose. */
+type Choice = Pick<Selection, 'gameId' | 'mapId'> & { instead: string }
 
 /** A browser brings only the radio button into view, and nobody sees that. */
 const reveal = (radio: Element) => radio.parentElement!.scrollIntoView({ block: 'nearest' })
 
 export function MapPicker({ catalog, included, current, party, online, onPick, onClose }:
-  { catalog: Catalog; included: boolean; current: SelectedRoom; party: number; online: boolean; onPick: (gameId: string, mapId: string) => void; onClose: () => void }) {
+  { catalog: Catalog; included: boolean; current: SelectedRoom; party: number; online: boolean; onPick: (choice: Choice) => void; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const [choice, setChoice] = useState<Choice>({ gameId: current.gameId, mapId: current.mapId })
+  const { id: instead } = current.queue[0]!
+  const [opened] = useState(instead)
+  const [own, setChoice] = useState<Choice | null>(null)
+  const choice = own?.instead === instead ? own : { gameId: current.gameId, mapId: current.mapId, instead }
+  // Another choice of the party takes the mark along, and the keyboard with it.
   useLayoutEffect(() => {
-    dialog.current?.showModal()
-    const radio = dialog.current?.querySelector<HTMLElement>(':checked')
-    if (!radio) return
+    const list = dialog.current!, first = !list.open
+    if (first) list.showModal()
+    const radio = list.querySelector<HTMLElement>(':checked')
+    if (!radio || !first && !document.activeElement?.matches('[name=map]')) return
     radio.focus()
     reveal(radio)
-  }, [])
+  }, [instead])
   const chosen = findMap(catalog, choice)
   const way = chosen && wished(chosen, current.modePreference), map = way?.map
   const missing = map && fallback(catalog, map, current.modePreference)
@@ -28,7 +34,7 @@ export function MapPicker({ catalog, included, current, party, online, onPick, o
 
   function pick() {
     if (!online) return
-    if (choice.gameId !== current.gameId || choice.mapId !== current.mapId) onPick(choice.gameId, choice.mapId)
+    if (choice.gameId !== current.gameId || choice.mapId !== current.mapId) onPick(choice)
     dialog.current?.close()
   }
   return (
@@ -44,7 +50,7 @@ export function MapPicker({ catalog, included, current, party, online, onPick, o
                 {several && <h3 id={`picker-${gameId}`}>{name}</h3>}
                 {maps.map(item => {
                   const { map: { format }, mode = format } = wished(item, current.modePreference)
-                  const choose = () => setChoice({ gameId, mapId: item.id })
+                  const choose = () => setChoice({ gameId, mapId: item.id, instead })
                   return <label key={item.id} class="choice" onDblClick={pick}
                     // A press leaves the list where it is. Else the second one of a double click could land on another map.
                     onClick={event => {
@@ -79,7 +85,7 @@ export function MapPicker({ catalog, included, current, party, online, onPick, o
           )}
         </div>
         <div class="row end">
-          <p class="mistake" role="status">{!online && 'Connection lost. Trying again.'}</p>
+          <p class="mistake" role="status">{!online ? 'Connection lost. Trying again.' : instead !== opened && `The next map is now ${findMap(catalog, current)?.name}. Choose again to replace it.`}</p>
           <Button kind="quiet" onClick={() => dialog.current?.close()}>Cancel</Button>
           <Button kind="primary" disabled={!online}>Use this map</Button>
         </div>
