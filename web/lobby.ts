@@ -959,11 +959,13 @@ export class Lobby {
     if (event.type === 'data') return this.frame?.deliver(event)
     if (event.type === 'error') {
       this.launching = 'no'
-      if (!this.state.room && event.code === 'in-progress' && this.entry && !this.entry.edited) return this.waitForRound(this.entry)
-      // This game cannot be watched. The friend still comes in when the round ends.
-      if (!this.state.room && event.code === 'other' && this.entry?.spectator) {
-        this.entry.spectator = undefined
-        this.set({ waiting: 'unwatchable' })
+      if (!this.state.room && event.code === 'in-progress' && this.entry && !this.entry.edited) {
+        // The current game cannot be watched. A refusal outside a round must never
+        // turn a Watch into a request for a seat in the next game.
+        if (this.entry.spectator) {
+          this.entry.spectator = undefined
+          this.set({ waiting: 'unwatchable' })
+        }
         return this.waitForRound(this.entry)
       }
       if (!this.state.room) return this.end(entryProblems[event.code] ?? event.message)

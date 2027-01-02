@@ -8,6 +8,7 @@ import { readNotice } from '../../web/network/validate'
 import { statText } from '../../web/rules'
 import { fitName, found, loadProfile, saveProfile } from '../../web/profile'
 import { catalog, moded, states } from './fixtures'
+import { lobby as party, play, state, catalog as roomCatalog } from '../rooms/support'
 
 // Entries are plain properties and methods are not, as in a browser.
 const storage = Object.create({
@@ -97,6 +98,45 @@ for (const timing of ['before', 'after'] as const) {
     }
   })
 }
+
+test('a late Watch for a game that ended never joins the next game as a player', { timeout: 5000 }, async t => {
+  const { leader, clients, host, code, games } = await party(t)
+  leader.send({ type: 'queue-add', position: 'end', gameId: 'other', mapId: 'race' })
+  await state(clients, 'lobby')
+  leader.send({ type: 'auto-next', enabled: true })
+  await state(clients, 'lobby')
+  await play(clients)
+  Object.assign(globalThis, { window: new EventTarget(), location: new URL(`http://${host}/#join=${code}`) })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'window')
+    Reflect.deleteProperty(globalThis, 'location')
+  })
+  const updates = new EventTarget()
+  const lobby = new Lobby(roomCatalog, () => updates.dispatchEvent(new Event('update')))
+  const waiting = () => lobby.state.waiting
+  const changed = () => new Promise<void>(resolve => updates.addEventListener('update', () => resolve(), { once: true }))
+  try {
+    lobby.rename('River')
+    await lobby.join(code)
+    while (lobby.state.link === 'connecting' && !waiting()) await changed()
+    assert.equal(waiting(), true)
+    lobby.watchRound()
+    // The host queues a game without a spectator view. Finish before the retry reaches it.
+    games[0].output.finish({})
+    const next = await state(clients, 'lobby')
+    assert.equal(next.gameId, 'other')
+    assert.ok(next.advanceAt)
+    while (lobby.state.link === 'connecting' && waiting() === 'watching') await changed()
+    assert.equal(lobby.state.link, 'offline')
+    assert.equal(lobby.state.waiting, false)
+    assert.equal(lobby['again'], undefined)
+    assert.match(lobby.state.problem, /spectator view/)
+    assert.equal(lobby.state.invited, code, 'joining as a player is still a choice')
+  } finally {
+    lobby.withdraw()
+    lobby['windows'].close()
+  }
+})
 
 test('a first party state after Watch never takes a seat or stops a countdown', t => {
   const { room, selfId } = states['party-countdown-out']!

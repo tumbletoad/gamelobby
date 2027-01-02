@@ -12,7 +12,7 @@ function RoundRuns({ lobby, state: { waiting }, children }: { lobby: Lobby; stat
     : waiting === 'watching' ? 'Opening the spectator view…' : 'A round is in progress. We’ll try again when it ends.'
   return waiting && (
     <Notice text={message} mistake={false}>
-      {(waiting === true || waiting === 'joining') && <Button disabled={waiting === 'joining'} onClick={lobby.watchRound}>Watch</Button>}
+      {(waiting === true || waiting === 'joining') && <Button keepFocus disabled={waiting === 'joining'} onClick={lobby.watchRound}>Watch</Button>}
       {children}
     </Notice>
   )
