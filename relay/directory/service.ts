@@ -1,8 +1,11 @@
 import { randomBytes } from 'node:crypto'
-import { once } from 'node:events'
+import { addAbortListener, once } from 'node:events'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { isProxy } from 'node:util/types'
 import { protocolVersion, type Catalog } from '../../sdk/catalog'
-import { listingId, matchesFilter, serverLimit, serverName, validDetails, type ServerListing } from '../../shared/directory'
+import {
+  listingId, matchesFilter, serverLimit, serverName, validDetails, type Publication, type ServerDetails, type ServerListing
+} from '../../shared/directory'
 import { record } from '../../shared/protocol'
 import { budget } from '../operator-limits'
 import { envelopeLimit, handshakeMs, revisionId, secret } from '../wire'
@@ -16,6 +19,43 @@ interface Options {
   now?: () => number
 }
 
+export interface DirectoryLease {
+  readonly id: string
+  readonly signal: AbortSignal
+  current(): ServerListing | undefined
+  renew(publication: Publication): boolean
+  close(): void
+}
+
+interface Registration {
+  server: ServerListing
+  expires: number
+  operator: boolean
+  close(): void
+}
+
+// In-process publications bypass JSON.parse. Copy only plain data before checking its values.
+function fields(value: unknown, limit: number) {
+  if (isProxy(value) || !record(value)) return
+  const keys = Reflect.ownKeys(value)
+  if (keys.length > limit) return
+  const copy: Record<string, unknown> = Object.create(null)
+  for (const key of keys) {
+    const field = Object.getOwnPropertyDescriptor(value, key)
+    if (typeof key !== 'string' || !field?.enumerable || !Object.hasOwn(field, 'value')) return
+    copy[key] = field.value
+  }
+  return copy
+}
+
+function readPublication(catalog: Catalog, value: unknown): ServerDetails | 400 | 409 {
+  const body = fields(value, 3)
+  if (!body || Object.keys(body).length !== 3 || body.public !== true || !revisionId(body.revision)) return 400
+  if (body.revision !== catalog.revision) return 409
+  const server = fields(body.server, 9)
+  return validDetails(catalog, server) ? server : 400
+}
+
 function reply(res: ServerResponse, status: number, value?: unknown) {
   const body = value === undefined ? '' : JSON.stringify(value)
   res.writeHead(status, {
@@ -27,14 +67,76 @@ function reply(res: ServerResponse, status: number, value?: unknown) {
 /** One local operator, one trusted release. No party service or game code runs here. */
 export async function listenDirectory({ catalog, approve, now = () => performance.now() }: Options) {
   if (catalog.protocolVersion !== protocolVersion || !revisionId(catalog.revision)) throw new Error('Invalid release')
-  const leases = new Map<AbortSignal, { server: ServerListing; expires: number }>()
+  const leases = new Map<AbortSignal, Registration>()
   const requests = budget(20, 100)
   let host: string
   let closing: Promise<void> | undefined
 
-  function prune(time: number) {
+  function prune() {
+    const time = now()
     for (const [scope, lease] of leases) {
-      if (scope.aborted || lease.expires <= time) leases.delete(scope)
+      if (scope.aborted || lease.expires <= time) lease.close()
+    }
+  }
+
+  function register(owner: AbortSignal, details: ServerDetails, controller?: AbortController) {
+    const id = randomBytes(16).toString('hex')
+    const lease: Registration = {
+      server: { ...details, id, name: serverName(id) },
+      expires: now() + refreshWindowMs,
+      operator: !!controller,
+      close() {
+        if (leases.get(owner) !== lease) return
+        // An abort listener may immediately publish a replacement for this owner.
+        leases.delete(owner)
+        clearTimeout(timer)
+        listener[Symbol.dispose]()
+        controller?.abort()
+      }
+    }
+    function expire() {
+      if (leases.get(owner) !== lease) return
+      const left = lease.expires - now()
+      if (left <= 0) lease.close()
+      else timer = setTimeout(expire, Math.ceil(left))
+    }
+    const listener = addAbortListener(owner, lease.close)
+    let timer = setTimeout(expire, refreshWindowMs)
+    leases.set(owner, lease)
+    return lease
+  }
+
+  function replace(lease: Registration, details: ServerDetails) {
+    const { id, name } = lease.server
+    lease.server = { ...details, id, name }
+    lease.expires = now() + refreshWindowMs
+  }
+
+  function open(owner: AbortSignal, publication: Publication): DirectoryLease | undefined {
+    if (closing || !(owner instanceof AbortSignal)) return
+    prune()
+    if (closing || owner.aborted || leases.has(owner) || leases.size >= serverLimit || !requests()) return
+    const details = readPublication(catalog, publication)
+    if (typeof details === 'number') return
+    const controller = new AbortController()
+    const lease = register(owner, details, controller)
+    function active() {
+      if (closing || leases.get(owner) !== lease) return false
+      prune()
+      return !closing && leases.get(owner) === lease
+    }
+    return {
+      id: lease.server.id,
+      signal: controller.signal,
+      current: () => active() ? { ...lease.server } : undefined,
+      renew(next) {
+        if (!active() || !requests()) return false
+        const details = readPublication(catalog, next)
+        if (typeof details === 'number') return false
+        replace(lease, details)
+        return true
+      },
+      close: lease.close
     }
   }
 
@@ -50,7 +152,7 @@ export async function listenDirectory({ catalog, approve, now = () => performanc
       const filter = /^\/servers\?gameId=([a-z][a-z0-9-]{0,47})(?:&modeId=([a-z][a-z0-9-]{0,47}))?$/.exec(url)
       if (!filter || size || headers.authorization !== undefined) return reply(res, 400)
       const [, gameId, modeId] = filter
-      prune(now())
+      prune()
       const servers = []
       for (const { server } of leases.values()) {
         if (matchesFilter(server, { gameId, modeId })) servers.push(server)
@@ -68,15 +170,18 @@ export async function listenDirectory({ catalog, approve, now = () => performanc
     if (!scope || scope.aborted) return reply(res, 403)
     if (method === 'DELETE') {
       if (size) return reply(res, 400)
-      prune(now())
-      if (leases.get(scope)?.server.id !== id) return reply(res, 404)
-      leases.delete(scope)
+      prune()
+      const current = leases.get(scope)
+      if (!current || current.operator || current.server.id !== id) return reply(res, 404)
+      current.close()
       return reply(res, 204)
     }
 
     if (!size || headers['content-type'] !== 'application/json') return reply(res, 415)
     const chunks: Buffer[] = []
     for await (const chunk of req) chunks.push(chunk)
+    // Expiry callbacks can revoke approvals, replace a listing or shut down the directory.
+    prune()
     if (closing || res.destroyed) return
     if (scope.aborted) return reply(res, 403)
     let body: unknown
@@ -85,23 +190,17 @@ export async function listenDirectory({ catalog, approve, now = () => performanc
     } catch {
       return reply(res, 400)
     }
-    if (!record(body) || Object.keys(body).length !== 3 || body.public !== true ||
-        !revisionId(body.revision)) return reply(res, 400)
-    if (body.revision !== catalog.revision) return reply(res, 409)
-    if (!validDetails(catalog, body.server)) return reply(res, 400)
-
-    // Nothing awaits between checking ownership and replacing the complete snapshot.
-    const time = now()
-    prune(time)
+    const details = readPublication(catalog, body)
+    if (typeof details === 'number') return reply(res, details)
     const current = leases.get(scope)
     if (create) {
       if (current) return reply(res, 409)
       if (leases.size >= serverLimit) return reply(res, 429)
-    } else if (current?.server.id !== id) return reply(res, 404)
-    const publicId = current?.server.id ?? randomBytes(16).toString('hex')
-    const server = { ...body.server, id: publicId, name: serverName(publicId) }
-    leases.set(scope, { server, expires: time + refreshWindowMs })
-    reply(res, current ? 200 : 201, server)
+      return reply(res, 201, register(scope, details).server)
+    }
+    if (!current || current.operator || current.server.id !== id) return reply(res, 404)
+    replace(current, details)
+    reply(res, 200, current.server)
   }
 
   const http = createServer({
@@ -116,12 +215,13 @@ export async function listenDirectory({ catalog, approve, now = () => performanc
   host = '127.0.0.1:' + address.port
   return {
     origin: 'http://' + host,
+    open,
     close() {
-      return closing ??= new Promise<void>(resolve => {
-        http.close(() => resolve())
-        http.closeAllConnections()
-        leases.clear()
-      })
+      if (closing) return closing
+      closing = new Promise<void>(resolve => http.close(() => resolve()))
+      http.closeAllConnections()
+      for (const lease of leases.values()) lease.close()
+      return closing
     }
   }
 }
