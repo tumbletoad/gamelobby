@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { on, once } from 'node:events'
-import { appendFile, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { test, type TestContext } from 'node:test'
 import { WebSocket, type ClientOptions } from 'ws'
 import { localCommunity } from '../../scripts/community'
 import { tryCommunity } from '../../scripts/community-terminal'
-import { stage } from '../../scripts/stage'
+import { digest } from '../../scripts/site'
+import { releaseId, stage } from '../../scripts/stage'
 import { claimBuild } from '../../shared/build'
 import type { ServerListing } from '../../shared/directory'
 import { validVisitRoute } from '../../shared/visit'
@@ -97,6 +98,21 @@ test('the trial refuses damaged code before listening and clears a partial copy'
   const output: string[] = []
   assert(!await tryCommunity(root, false, new PassThrough(), line => output.push(line), AbortSignal.timeout(6000)))
   assert(output.some(line => line.includes('npm run build')))
+  assert(!output.join('\n').includes(root))
+  await clean()
+})
+
+test('a different SDK asks the host to rebuild the games too', async t => {
+  const { root, dist, catalog, clean } = await release(t)
+  const path = join(dist, 'release.json')
+  const manifest = JSON.parse(await readFile(path, 'utf8'))
+  manifest.packaging = digest('older packaging inputs')
+  const revision = releaseId(JSON.stringify(manifest))
+  await writeFile(path, JSON.stringify(manifest))
+  await writeFile(join(dist, 'catalog.json'), JSON.stringify({ ...catalog, revision }))
+  const output: string[] = []
+  assert(!await tryCommunity(root, false, new PassThrough(), line => output.push(line), AbortSignal.timeout(6000)))
+  assert(output.some(line => line.includes('npm run setup')))
   assert(!output.join('\n').includes(root))
   await clean()
 })
