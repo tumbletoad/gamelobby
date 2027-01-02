@@ -482,8 +482,9 @@ export class Lobby {
     if (room?.phase !== 'playing' || !room.match || desktop) {
       const next = this.pace?.next
       this.stopBehind()
+      // The room needs a fresh answer even if this player will not download the map.
+      if (room?.phase === 'lobby' && this.pace?.checking) return
       if (along && room.phase === 'lobby' && next && next === queue[0] && profile.ahead && !this.gone.has(next)) {
-        if (this.pace?.checking) return
         this.fetchRound()
       }
       this.pace = undefined
@@ -495,7 +496,10 @@ export class Lobby {
     if (along && pace.checking === undefined && Object.keys(kept).length) this.recheck(pace)
     const eligible = along && !pace.checking && !!next && !!profile.ahead && saving?.state !== 'busy' &&
       !pace.tried.has(wanted) && !this.gone.has(wanted) && !kept[next.gameId]?.maps.includes(next.mapId)
-    if ((this.behind && link !== 'online') || (eligible && ping !== null && ping >= this.bestPing + 60)) pace.strained = true
+    if (!pace.strained && ((this.behind && link !== 'online') || (eligible && ping !== null && ping >= this.bestPing + 60))) {
+      pace.strained = true
+      this.changed()
+    }
     const go = eligible && link === 'online' && ping !== null && !pace.strained
     if (go && this.behind?.choice === wanted && this.behind.rate === profile.ahead) return
     this.stopBehind()
