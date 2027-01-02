@@ -151,7 +151,8 @@ export async function listenCommunity({ catalog, accounts }: Options) {
       if (!approved) {
         // A disconnected submission can expire just after the room accepted the socket.
         if (routes.has(key)) session.abort()
-        else fail(current() ? 'refused' : 'closed')
+        // A held approval can expire before the original sign-in deadline.
+        else fail(!held && current() ? 'refused' : 'closed')
         return
       }
       const token = account
