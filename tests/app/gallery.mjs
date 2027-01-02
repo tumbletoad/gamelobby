@@ -204,7 +204,9 @@ const sizes = { desktop: [1280, 800], minimum: [720, 540], wide: [2560, 1300], f
   // Just too wide for the smallest buttons.
   between: [432, 844],
   // And the first one with the tabs beside the page, where the page is narrower than the window.
-  above: [641, 480] }
+  above: [641, 480],
+  // As low, with the tabs below the page. Only for what follows a round.
+  squat: [520, 480] }
 /** Who won, as the page says it. In the narrowest window that is all there is room for, so a heading about something else would hide it. */
 const winners = { 'visit-playing': 'River wins', 'results-teams': 'Flood wins', 'results-solo': 'You win', 'results-bot': 'Vesper (bot) wins' }
 /** What somebody on an open server never sees, because its host refuses it. */
@@ -229,6 +231,7 @@ try {
     const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme })
     page.on('pageerror', error => faults.push(`${size}: ${error.message}`))
     for (const name of names) {
+      if (size === 'squat' && !/^(party-countdown|party-countdown-out|results-rotated|results-teams)$/.test(name)) continue
       if (['full', 'widest'].includes(size) && !/^(party-(teams|queue|empty|watch-running)|results-teams|server-(own|next)|servers|visit-(asked|away))$/.test(name)) continue
       if (['laptop', 'window'].includes(size) && !/^(results|library|guide|documents|settings|controls|servers|visit)/.test(name) || size === 'least' && !name.startsWith('guide-page') || ['between', 'above'].includes(size) && !/^(visit|party)/.test(name) || size === 'beside' && !/^(library|documents)/.test(name) || size === 'narrow' && !winners[name] && !/^(library|documents|settings|controls|match-controls|servers|visit)/.test(name)) continue
       // Some states have a second view behind a button.

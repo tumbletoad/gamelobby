@@ -2929,7 +2929,8 @@ kbd {
     height: 4.5rem;
   }
 
-  .main.played .stage .art {
+  /* After a round the result needs the room, also when another map comes next. */
+  .main:is(.played, :has(.board .segments)) .stage .art {
     display: none;
   }
 }
