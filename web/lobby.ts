@@ -458,10 +458,10 @@ export class Lobby {
     const tabs = !chosen || before?.gameId === gameId && before?.mapId === mapId ? documents : follow(documents, before, chosen)
     return { guide: ended ? null : guide, documents: ended && chosen && before?.phase === 'loading' ? attend(tabs, chosen) : tabs }
   }
-  /** It goes along with the choice of the party. When play starts, a panel makes room for the game. */
+  /** It goes along with the choice of the party. When play starts, a panel makes room for the game. A panel belongs to one round, so none comes along from another party or server. */
   private turnGuide(before: Room | null, room: Room): Guide | null {
-    const { guide } = this.state, { gameId, mapId, phase, seats } = room
-    if (!guide || !guide.page && phase === 'playing' && before?.phase === 'loading' && seats.includes(this.state.selfId)) return null
+    const { guide, selfId } = this.state, { gameId, mapId, phase, seats } = room
+    if (!guide || !guide.page && (!playsIn(before, selfId) || phase === 'playing' && before.phase === 'loading' && seats.includes(selfId))) return null
     if (!gameId) return guide
     const same = !!before && before.gameId === gameId && before.mapId === mapId && (before.phase !== 'lobby' || phase === 'lobby')
     return same ? guide : { ...guide, gameId, mapId }

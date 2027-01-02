@@ -101,6 +101,36 @@ test('whoever watches keeps the guide beside the round, and whoever waits has it
   assert.deepEqual(reads(), [false, true])
 })
 
+test('a guide beside a round on a server stays there when the player goes home', async t => {
+  for (const calls of [false, true]) {
+    const { lobby, home } = await party(t)
+    // No game has to run for this.
+    lobby.state.paused = 'example'
+    lobby.visit(listing, 'play')
+    await Promise.resolve()
+    const server = Route.all[1]!
+    server.open()
+    const during = (own: Room): Room => ({ ...own, phase: 'loading', match: {
+      id: uuid(), hostId: own.hostId, players: own.players.filter(({ id }) => own.seats.includes(id)), gameId: own.gameId!, mapId: own.mapId!, gameSettings: own.gameSettings, mapSettings: own.mapSettings
+    } })
+    server.state(there, inside)
+    // The server knows this player by the name they came with.
+    server.state(there, during({ ...inside, players: inside.players.map(player => ({ ...player, name: 'Player 1' })) }))
+    lobby.openGuide('example', 'solo')
+    assert.ok(lobby.state.guide, 'the panel is open')
+    // Either the player goes, or a round of the party needs them.
+    if (calls) home.state(me, during(room([me, friend])))
+    else lobby.leave()
+    assert.equal(lobby.state.room?.publicServer, undefined)
+    assert.equal(lobby.state.guide, null, 'no panel comes along')
+    if (!calls) home.state(me, during(room([me, friend])))
+    assert.equal(lobby.state.room?.phase, 'loading')
+    assert.equal(lobby.state.guide, null, 'the next round opens none by itself')
+    lobby.leave()
+    t.mock.timers.reset()
+  }
+})
+
 test('a player visits a server while the party waits, and comes back to it as it is by then', async t => {
   const { lobby, home } = await party(t)
   const seen = () => [lobby.state.room?.players.length, !!lobby.state.room?.publicServer, lobby.state.home?.room.players.length, lobby.state.selfId, lobby.state.link]
