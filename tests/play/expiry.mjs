@@ -3,6 +3,7 @@ import { leaseMs, linkMs } from '../../relay/wire.ts'
 import { fileURL } from '../../shared/package.ts'
 import { matchBudgetMs, shortMatchRules } from './arena.mjs'
 import { button, changeMap, exercise, scoreTable } from './seat.mjs'
+import { enterName } from '../app/steps.ts'
 
 const minute = 60_000
 
@@ -62,7 +63,7 @@ export async function playThroughExpiry({ host, browser, guest, room, internet, 
   assert.equal((await internet(host)).links.length, 0)
   const late = await browser.newPage()
   await late.goto(unused)
-  await late.getByLabel('Your name').fill('Alex')
+  await enterName(late, 'Alex')
   const response = late.waitForResponse(r => new URL(r.url()).pathname === '/admit')
   const [reply] = await Promise.all([response, button(late, 'Join party').click()])
   assert.equal(reply.status(), 410)

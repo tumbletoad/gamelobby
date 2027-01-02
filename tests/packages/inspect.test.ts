@@ -68,6 +68,8 @@ test('the creator report counts the same bytes across a map change without runni
   await writeFile(join(relay, 'wall.txt'), shared)
   await copyFile(join(relay, 'wall.txt'), join(double, 'backdrop.txt'))
   await copyFile(join(dist, 'core/media/fixture.bin'), join(double, 'copy.bin'))
+  // The browser keeps one of these, and the limit counts both.
+  await copyFile(join(dist, 'core/media/fixture.bin'), join(dist, 'core/media/copy.bin'))
   await assert.rejects(check('--sdk'), /Rebuild signal/)
   await finish(dist)
   const report = JSON.parse((await check('--sdk', '--from', 'relay', '--json')).stdout)
@@ -80,7 +82,7 @@ test('the creator report counts the same bytes across a map change without runni
   assert.equal(second.mapBytes, mapOnly + shared.length + 'signal core'.length)
   assert.equal(second.additionalBytes, mapOnly)
   const script = await readFile(join(dist, 'core.js'))
-  assert.equal(report.coreBytes, script.length + 'signal core'.length + (await readFile(join(dist, 'index.html'))).length)
+  assert.equal(report.coreBytes, script.length + 2 * 'signal core'.length + (await readFile(join(dist, 'index.html'))).length)
   assert.equal(second.firstBytes, gzipSync(script).length + 'signal core'.length + gzipSync(shared).length + mapOnly)
   assert.equal(report.packageLimit, 100_000_000)
   await assert.rejects(check('--from', 'unknown'), /Unknown starting map/)

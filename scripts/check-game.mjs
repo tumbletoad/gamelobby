@@ -24,12 +24,14 @@ async function measure(out, game, from) {
     const keys = group => group.map(f => fileURL(f.digest))
     files.set(map.id, {
       core: keys(entry.core), map: keys(entry.map),
+      // The whole package, because that is what the limit is about.
+      mapBytes: entry.map.reduce((sum, { bytes }) => sum + bytes, 0),
       documentBytes: index.stored + routes[url].stored
     })
   }
   const cached = new Set(files.get(game.maps[0].id).core)
   if (from) for (const path of files.get(from).map) cached.add(path)
-  return game.maps.map(({ id, bytes }) => {
+  return game.maps.map(({ id }) => {
     const entry = files.get(id)
     let firstBytes = 0, additionalBytes = 0
     for (const path of new Set([...entry.core, ...entry.map])) {
@@ -37,7 +39,7 @@ async function measure(out, game, from) {
       firstBytes += transfer
       if (!cached.has(path)) additionalBytes += transfer
     }
-    return { id, mapBytes: bytes, firstBytes, additionalBytes, documentBytes: entry.documentBytes }
+    return { id, mapBytes: entry.mapBytes, firstBytes, additionalBytes, documentBytes: entry.documentBytes }
   })
 }
 
@@ -90,7 +92,7 @@ async function check() {
   const out = await mkdtemp(join(await realpath(tmpdir()), 'gamelobby-check-game-'))
   try {
     const site = new Site(out)
-    const { game } = await packageGame(site, root, id, values.sdk)
+    const { game, packageBytes } = await packageGame(site, root, id, values.sdk)
     await site.finish()
     const { from } = values
     if (from !== undefined && !game.maps.some(m => m.id === from)) {
@@ -98,11 +100,11 @@ async function check() {
     }
     const maps = await measure(out, game, from)
     if (values.json) return console.log(JSON.stringify({
-      protocolVersion, id, version: game.version, coreBytes: game.coreBytes, packageLimit, from: from ?? null, maps, warnings
+      protocolVersion, id, version: game.version, coreBytes: packageBytes, packageLimit, from: from ?? null, maps, warnings
     }))
     const bytes = n => n.toLocaleString('en-US') + ' B'
     console.log(title(game))
-    console.log('Core', bytes(game.coreBytes), '· limit per package', bytes(packageLimit), 'before compression')
+    console.log('Core', bytes(packageBytes), '· limit per package', bytes(packageLimit), 'before compression')
     console.log('First and additional downloads count unique game files with gzip where available.')
     console.log('Additional assumes a cached core' + (from ? ' and ' + from : '') + '. Document and index are separate.')
     for (const map of maps) {

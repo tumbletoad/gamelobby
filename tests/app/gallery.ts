@@ -3,6 +3,7 @@ import type { Lobby } from '../../web/lobby'
 import { fitSettings } from '../../web/profile'
 import { App } from '../../web/ui/app'
 import '../../web/ui/styles.css'
+import '../../web/ui/library.css'
 import { states } from './fixtures'
 
 const query = new URLSearchParams(location.search)
@@ -17,5 +18,5 @@ const lobby = new Proxy({}, {
     : (...args: unknown[]) => { calls.push([name, ...args]) }
 }) as Lobby
 // A browser in a party can fetch the next game ahead. The desktop app has them all.
-Object.assign(window, { calls, fetches: !state.desktop && state.page === 'party' && state.room?.phase === 'lobby' })
+Object.assign(window, { calls, names: Object.keys(states), fetches: !state.desktop && state.page === 'party' && state.room?.phase === 'lobby' })
 render(h(App, { lobby, state }), document.getElementById('app')!)

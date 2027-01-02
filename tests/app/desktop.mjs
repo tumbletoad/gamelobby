@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path'
 import { stage as stageLobby } from '../../scripts/stage.ts'
 import { stage as stageApp } from '../../desktop/scripts/build.mjs'
 import { makeFixture } from '../packages/fixture.ts'
+import { createParty, enterName, pasteInvitation } from './steps.ts'
 
 const given = process.argv.find(arg => arg.startsWith('--dist='))?.slice(7)
 const { createRequire } = await import('node:module')
@@ -38,8 +39,8 @@ try {
   await Promise.all([heading(host, 'Games').waitFor(), heading(guest, 'Games').waitFor()])
   await shot(host, 'games')
 
-  await host.getByLabel('Your name').fill('Morgan')
-  await button(host, 'Create party').first().click()
+  await enterName(host, 'Morgan')
+  await createParty(host)
   await heading(host, 'Your party').waitFor()
   assert.equal(await host.getByLabel('Invite link').count(), 0, 'no link before sharing')
   await shot(host, 'party-private')
@@ -48,11 +49,11 @@ try {
   const link = await host.getByLabel('Invite link').inputValue()
   assert.match(link, /^http:\/\/127\.0\.0\.1:\d+\/#join=[A-Z0-9]{8}$/)
 
-  await guest.getByLabel('Your name').fill('River')
-  await guest.getByLabel('Join a friend').fill(link.slice(-8))
+  await enterName(guest, 'River')
+  await pasteInvitation(guest, link.slice(-8))
   await button(guest, 'Join').click()
   await guest.getByRole('alert').filter({ hasText: 'Paste the whole link' }).waitFor()
-  await guest.getByLabel('Join a friend').fill(link)
+  await pasteInvitation(guest, link)
   await button(guest, 'Join').click()
   await heading(guest, "Morgan's party").waitFor()
   await host.locator('.board .name', { hasText: 'River' }).waitFor()

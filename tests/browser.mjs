@@ -9,6 +9,7 @@ import { arena, mapsForParty, matchBudgetMs, shortMatchRules } from './play/aren
 import { visit, button, label, exercise, rebind, scoreTable, waitForGo, checkMovement, changeMap } from './play/seat.mjs'
 import { observeDownload, uploadLimit } from './play/upload.ts'
 import { fileURL } from '../shared/package.ts'
+import { createParty } from './app/steps.ts'
 
 const { values } = parseArgs({ options: {
   tour: { type: 'boolean' }, full: { type: 'boolean' }, four: { type: 'boolean' }, delay: { type: 'boolean' },
@@ -44,7 +45,7 @@ let guestBytes = 0
 
 // Exercise the real packaged game as well as the small gallery fixtures.
 async function cover(page, item) {
-  const img = page.locator('img.art[src="' + item.image + '"]').first()
+  const img = page.locator('img[src="' + item.image + '"]').first()
   await img.waitFor()
   const { active, total } = await img.evaluate(async image => {
     await image.decode()
@@ -133,9 +134,10 @@ try {
   const leader = await visit(browser, start, 'Morgan', { driver, captures, viewport })
   party.push(leader)
   const { page } = leader
+  await page.locator('.rail .games').click()
   if (captures) await cover(page, game)
   await leader.picture('games')
-  await page.locator('.game', { hasText: 'Arena' }).getByRole('button', { name: 'Create party' }).click()
+  await createParty(page, 'Arena')
   const link = await label(page, 'Invite link').inputValue()
   assert.match(link, /#join=[A-Z2-9]{8}$/)
   if (leader.room().mapId !== maps[0].id) await choose(page, maps[0].name)

@@ -45,6 +45,18 @@ Start with [the manifest schema](../sdk/game.schema.json) and [the TypeScript ty
 
 Tell players what they need before the first download. Set the game's optional `inputs` to a list of complete ways to play. For example, `["keyboard-mouse", "gamepad"]` means players can use a keyboard and mouse together or a gamepad alone. Use `keyboard` for keys alone, `pointer` for a mouse or trackpad alone and `touch` for a touchscreen. List only options that work on every map. Omit the field when the requirements are unknown. GameLobby uses it for advice. It cannot reliably detect every connected device.
 
+Players look for a game by more than its name. These optional fields fill the library and its filters. A field you leave out shows nothing.
+
+| Field | Where | Meaning |
+| --- | --- | --- |
+| `tags` | Game | Up to eight short words to search for, such as `"Co-op"` or `"Turn-based"` |
+| `platforms` | Game | Where you tested the game: `windows`, `macos`, `linux`, `android`, `ios` |
+| `minutes` | Game, map or mode | How long an ordinary round takes, such as `[5, 10]` |
+| `developer` | Game | Who made it |
+| `released` | Game | The first release, such as `"2026-12-31"` |
+
+GameLobby works out the download sizes, the number of players and the ways to play from the package and the maps.
+
 Each field has an ID, a plain text label and a default. Describe a toggle, a stepped number, a choice with named options or a local key binding. Use a short description when changing the value has a consequence people might miss. Key bindings use physical codes such as `KeyW` and `Mouse0`. Keep Escape free. Put the actions a newcomer needs first. The loading screen shows up to nine bindings. Players can open **Preferences** for the complete list.
 
 For a number, start at `min` and count in positive `step` increments. Both `max` and `default` must fall on a step. With `min: 0.1` and `step: 0.2`, `0.3` is valid and `0.4` is between steps. For very fine ranges, prefer whole units such as milliseconds. Check that adjacent choices stay distinct as JavaScript numbers and pass [`accepts`](../sdk/catalog.ts). Integer `min` and `step` require exact integer values.
@@ -133,7 +145,7 @@ The launcher checks the ID and SDK receipt of **every** named game before it sta
 
 After you test your game, you can make a host for your group without changing the usual library. **Only pack games whose host code you trust.** The host runs that code with your account's permissions. Read the [trust requirements](../SECURITY.md) first.
 
-Build each game with the SDK in this checkout. From GameLobby, name the folders and their expected IDs in the order you want players to see them. Here is a host with Arena alone.
+Build each game with the SDK in this checkout. From GameLobby, name the folders and their expected IDs. The first page shows up to six games in this order. Here is a host with Arena alone.
 
 ```sh
 npm run pack:party -- ../gamelobby-arena --trust-game arena
@@ -186,7 +198,7 @@ Include exactly one `<!--gamelobby-->` inside the body of `index.html`. The load
 
 Keep files well below these ceilings. The time to first play includes verification, decoding and GPU preparation. Shared assets should earn their place in every first launch. Choose filenames with letters, digits, dots, underscores or hyphens, beginning with a letter or digit. Keep previews useful at thumbnail size. A guest may see them before selecting anything.
 
-Group files that change together. For example, put the sounds for a new weapon in a file of their own if the rest of the sound library rarely changes. The lobby can reuse each unchanged file. If a download breaks, it retries that file once. It can [resume from the last received byte](https://www.rfc-editor.org/rfc/rfc9110#section-14) when the host serves the original bytes. A file served with gzip starts again. The lobby checks the length and digest of the complete file before storing it or passing it to the game.
+Group files that change together. For example, put the sounds for a new weapon in a file of their own if the rest of the sound library rarely changes. The lobby can reuse each unchanged file. It counts a file that several packages use once. If a download breaks, it retries that file once. It can [resume from the last received byte](https://www.rfc-editor.org/rfc/rfc9110#section-14) when the host serves the original bytes. A file served with gzip starts again. The lobby checks the length and digest of the complete file before storing it or passing it to the game.
 
 To change the default library itself, add a reviewed game's ID and source directory to [the build script](../scripts/build.mjs). Only the operator can register a game. Stop the regular host before replacing its build. For a playtest, [pack a separate party](#pack-a-party-for-friends).
 

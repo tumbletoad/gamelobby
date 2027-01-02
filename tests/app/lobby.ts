@@ -16,6 +16,8 @@ import { definition, makeFixture } from '../packages/fixture'
 import { checkWebKitPointer } from '../play/pointer.ts'
 import { teamBar, watchInventory } from './mode-inventory'
 import { engine, launch } from './browser.mjs'
+import { invented } from './shelf.ts'
+import { createParty, enterName, openGame, pasteInvitation } from './steps.ts'
 
 await mkdir('.audit', { recursive: true })
 const out = await mkdtemp('.audit/app-check-')
@@ -181,7 +183,7 @@ async function serve(processors = 4, edition = 'dist') {
   const open = (name = '', url = base) => visit(name, url)
   async function create(name: string, gameName = 'Signal') {
     const page = await open(name)
-    await page.locator('.game', { hasText: gameName }).getByRole('button', { name: 'Create party' }).click()
+    await createParty(page, gameName)
     await heading(page, 'Your party').waitFor()
     return page
   }
@@ -189,7 +191,7 @@ async function serve(processors = 4, edition = 'dist') {
 }
 type Host = Awaited<ReturnType<typeof serve>>
 
-const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name, exact: true })
+const button = (page: Page | Locator, name: string | RegExp) => page.getByRole('button', { name, exact: true })
 const heading = (page: Page, name: string | RegExp) => page.getByRole('heading', { name, exact: true })
 const game = (page: Page) => page.frameLocator('iframe')
 
@@ -230,7 +232,7 @@ async function visit(name: string, url: string) {
   page.on('pageerror', error => { failed = true; console.error('FAIL ', name, error.message) })
   await page.goto(url)
   await page.locator('h1').waitFor()
-  if (name) await page.getByLabel('Your name').fill(name)
+  if (name) await enterName(page, name)
   return page
 }
 /** What an input method does to a field, up to a step or up to its end. */
@@ -349,8 +351,8 @@ async function joinOtherBuild(base: string, friend: Host) {
   await app.goto(base)
   const field = app.getByLabel('Join a friend'), offer = button(app, 'Open in browser'), notice = app.getByRole('alert')
   const opened = () => app.evaluate('opened')
-  const join = async (link: string) => { await field.fill(link); await button(app, 'Join').click() }
-  await app.getByLabel('Your name').fill('Noor')
+  const join = async (link: string) => { await pasteInvitation(app, link); await button(app, 'Join').click() }
+  await enterName(app, 'Noor')
   await join(theirs)
   await notice.filter({ hasText: `Your friend has a different GameLobby build or game library. You can join this party in your browser, at ${at}.` }).waitFor()
   assert.deepEqual(await opened(), [], 'nothing opens by itself')
@@ -377,7 +379,7 @@ async function joinOtherBuild(base: string, friend: Host) {
     await field.press('x')
     await app.locator('form button:enabled').waitFor()
     await release()
-    assert.deepEqual([await notice.count(), await app.locator('h1').innerText()], [0, 'Games'])
+    assert.deepEqual([await notice.count(), await app.locator('h1').innerText()], [0, 'Party'])
     // Whoever goes to another page hears nothing about it there, nor back on this one.
     await hold()
     await join(link)
@@ -385,8 +387,8 @@ async function joinOtherBuild(base: string, friend: Host) {
     await button(app, 'Settings').click()
     await release()
     assert.deepEqual([await notice.count(), await app.locator('h1').innerText()], [0, 'Settings'])
-    await button(app, 'Games').click()
-    assert.deepEqual([await notice.count(), await app.locator('h1').innerText()], [0, 'Games'])
+    await button(app, 'Party').click()
+    assert.deepEqual([await notice.count(), await app.locator('h1').innerText()], [0, 'Party'])
   }
   await app.evaluate('same = false')
   // Turning the offer down ends it, and so does another page.
@@ -397,7 +399,7 @@ async function joinOtherBuild(base: string, friend: Host) {
     await offer.waitFor({ state: 'detached' })
     assert.equal(await app.evaluate('gamelobby.openInvite()'), false)
   }
-  await button(app, 'Games').click()
+  await button(app, 'Party').click()
 
   // No browser comes. The link is selected, ready to copy.
   await app.evaluate('fails = true')
@@ -503,7 +505,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       const host = await open('Morgan')
       const owner = watchInventory(host, catalog)
       links.push(owner)
-      await host.locator('.game', { hasText: 'Dash' }).getByRole('button', { name: 'Create party' }).click()
+      await createParty(host, 'Dash')
       await host.locator('#party-mode').selectOption('pairs')
       await host.locator('.stage .facts').getByText('Team taps', { exact: true }).waitFor()
       const guest = await open('River', await host.getByLabel('Invite link').inputValue())
@@ -971,7 +973,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
           await top.waitFor()
           const story = await rest('h1')
           assert.deepEqual(await moved(), still, `${what} starts at its top, ${story}`)
-          assert.ok(await inView(top), `${what} shows its title, ${story}`)
+          // A narrow library spends its first line on the tabs, and keeps the title for a screen reader.
+          assert.ok(await inView(tab === 'games' ? button(host, 'Home') : top), `${what} shows its title, ${story}`)
         }
         // From the first tab to Launch and back, every stop in its order. Nothing is skipped, holds the keyboard or loses it to the body on the way.
         await host.locator('.stage .ahead button').waitFor()
@@ -1483,25 +1486,25 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     }
   },
 
-  /** A guest chooses nothing on the page with the games, and still reads all of it with the keyboard alone. */
+  /** A guest chooses no game, and still reads the whole library with the keyboard alone. */
   async browse() {
     const { create, close } = await serve(4, 'other')
     try {
       const host = await create('Morgan'), guest = await invite(host, 'River')
       // Too low for the page, and high enough to keep the launch bar and the tabs in their own place.
       await guest.setViewportSize({ width: 700, height: 360 })
-      const maps = guest.getByRole('region', { name: 'Maps', exact: true }), last = maps.locator('.map').last(), title = heading(guest, 'Games')
+      const page = guest.locator('.library'), last = page.locator('.game, .map').last(), tabs = page.locator('.tabs')
       const { back } = keyboard(guest)
       await back('Games')
       await guest.keyboard.press('Enter')
-      await title.waitFor()
+      await tabs.waitFor()
       assert.equal(await inView(last), false, 'the page has to scroll')
       // Tab alone. In Safari that passes over buttons, and has to stop here.
-      for (let i = 0; i < 8 && !await maps.evaluate(node => node === document.activeElement); i++) await guest.keyboard.press('Tab')
-      assert.ok(await maps.evaluate(node => node === document.activeElement), 'Tab reaches the maps')
-      // The stop itself can already bring out the last map, in Safari only after the key. So the way down counts from the title.
+      for (let i = 0; i < 8 && !await page.locator(':focus:not(h1)').count(); i++) await guest.keyboard.press('Tab')
+      assert.equal(await page.locator(':focus:not(h1)').count(), 1, 'Tab reaches the library')
+      // The stop itself can already bring out the last map, in Safari only after the key. So the way down counts from the tabs.
       await guest.waitForTimeout(400)
-      for (const [key, part, what] of [['PageUp', title, 'the title'], ['PageDown', last, 'the last map'], ['PageUp', title, 'the title']] as const) {
+      for (const [key, part, what] of [['PageUp', tabs, 'the tabs'], ['PageDown', last, 'the last map'], ['PageUp', tabs, 'the tabs']] as const) {
         for (let i = 0; i < 8 && !await inView(part); i++) {
           await guest.keyboard.press(key)
           // Some browsers glide to where a key takes them.
@@ -1509,10 +1512,6 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         }
         assert.ok(await inView(part), `${key} shows ${what}`)
       }
-
-      // Whoever can choose has the maps themselves to go to.
-      await host.locator('.rail .games').click()
-      assert.equal(await host.getByRole('region', { name: 'Maps', exact: true }).getAttribute('tabindex'), null)
     } finally {
       await close()
     }
@@ -1797,8 +1796,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       server.onMessage(message => void setTimeout(() => socket.send(message), delay))
     })
     await page.goto(base)
-    await page.getByLabel('Your name').fill('Imke')
-    await page.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+    await enterName(page, 'Imke')
+    await createParty(page, 'Signal')
     await heading(page, 'Your party').waitFor()
     delay = 400
     const target = page.getByRole('spinbutton', { name: 'Target' })
@@ -1840,7 +1839,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     assert.equal(await other.locator('.board .name').count(), 1, 'not now means not now')
 
     // An invitation that fails stays in view, also when it replaced a party.
-    await page.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+    await createParty(page, 'Signal')
     await heading(page, 'Your party').waitFor()
     await page.evaluate(() => { location.hash = '#join=AAAABBBB' })
     await button(page, 'Join party').click()
@@ -1873,7 +1872,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(page, 'Download Orbit').click()
     await button(page, 'Cancel the Orbit download').waitFor()
     await button(page, 'Games').click()
-    await page.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+    await createParty(page, 'Signal')
     await button(page, 'Launch').click()
     await page.locator('.loading').waitFor()
     await button(page, 'Preferences').press('Enter')
@@ -2186,11 +2185,11 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     page.setDefaultTimeout(8000)
     page.on('pageerror', error => { failed = true; console.error('FAIL  networks', error.message) })
     await page.goto(base)
-    await page.getByLabel('Your name').fill('Noor')
-    // The app holds the games, so no size suggests a download.
-    assert.equal(await page.locator('.game').getByText('Included in the app').count(), 2)
-    assert.equal(await page.getByText(/\d MB/).count(), 0)
-    await page.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+    await enterName(page, 'Noor')
+    // The app holds the games, so there is nothing to download or to keep.
+    await (await openGame(page, 'Signal')).getByText(/^Included, /).waitFor()
+    assert.equal(await page.getByRole('button', { name: /^(Cached|Download)/ }).count(), 0)
+    await createParty(page, 'Signal')
     await heading(page, 'Your party').waitFor()
     await button(page, 'Change game or map').click()
     await page.getByRole('region', { name: 'Map details' }).getByText('1 to 8 players').waitFor()
@@ -2282,14 +2281,14 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await leads(cable.address)
     await button(page, 'Leave').click()
     await button(page, 'Leave the party?').click()
-    await page.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+    await createParty(page, 'Signal')
     await leads(home.address)
     assert.equal(await list.inputValue(), home.subnet)
     // In a friend's party the link is theirs, whatever this computer shares.
     const friend = await create('Morgan')
     await button(page, 'Leave').click()
     await button(page, 'Leave the party?').click()
-    await page.getByLabel('Join a friend').fill('http://192.168.7.7:4200/' + await friend.evaluate(() => location.hash))
+    await pasteInvitation(page, 'http://192.168.7.7:4200/' + await friend.evaluate(() => location.hash))
     await button(page, 'Join').click()
     await heading(page, "Morgan's party").waitFor()
     await leads('192.168.7.7')
@@ -2353,11 +2352,11 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     app.setDefaultTimeout(8000)
     app.on('pageerror', error => { failed = true; console.error('FAIL  late', error.message) })
     await app.goto(base)
-    await app.getByLabel('Your name').fill('Noor')
+    await enterName(app, 'Noor')
     // Another name for the same address, so the app treats it as a friend's computer.
     const elsewhere = link.replace('127.0.0.1', 'localhost')
     assert.notEqual(elsewhere, link)
-    await app.getByLabel('Join a friend').fill(elsewhere)
+    await pasteInvitation(app, elsewhere)
     await button(app, 'Join').click()
     await app.getByRole('status').filter({ hasText: runs }).waitFor()
 
@@ -2372,13 +2371,13 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await zoe.waitForTimeout(4500)
     assert.equal(await zoe.evaluate(() => (window as unknown as { changes: number }).changes), 0, 'nothing flickers or repeats itself')
     // Another name needs another press on Join. Another page does not end the wait.
-    await zoe.getByLabel('Your name').fill('Zoët')
+    await enterName(zoe, 'Zoët')
     await button(zoe, 'Join party').waitFor()
     assert.equal(await zoe.getByText(runs).count(), 0)
     await zoe.waitForTimeout(2500)
     await zoe.locator('.status').getByText('Not in a party').waitFor()
     const full = 'Zoë van de Overkant West'
-    await zoe.getByLabel('Your name').fill(full)
+    await enterName(zoe, full)
     await zoe.getByLabel('Your name').press('Enter')
     await zoe.getByRole('status').filter({ hasText: runs }).waitFor()
     // A letter that no longer fits changes no name.
@@ -2391,7 +2390,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await zoe.getByRole('status').filter({ hasText: runs }).waitFor()
     await button(app, 'History').click()
     await heading(app, 'History').waitFor()
-    await app.locator('.rail .games').click()
+    await app.locator('.rail .party').click()
     await app.getByRole('status').filter({ hasText: runs }).waitFor()
     assert.equal(await app.getByLabel('Join a friend').inputValue(), elsewhere, 'the link is still there')
     await button(app, 'History').click()
@@ -2418,7 +2417,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(app, 'Leave the party?').click()
     await row('Noor').waitFor({ state: 'detached' })
     await launch()
-    await app.getByLabel('Join a friend').fill(elsewhere)
+    await pasteInvitation(app, elsewhere)
     await button(app, 'Join').click()
     const left = () => app.evaluate(() => (window as unknown as { left: { count: number } }).left.count)
     /** Gives the number of checks so far, also one that is held. */
@@ -2443,9 +2442,9 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(app, 'Join').click()
     await app.getByRole('status').filter({ hasText: runs }).waitFor()
     await button(app, 'Settings').click()
-    await app.getByLabel('Your name').fill('Noortje')
+    await enterName(app, 'Noortje')
     await app.locator('.status').getByText('Not in a party').waitFor()
-    await app.locator('.rail .games').click()
+    await app.locator('.rail .party').click()
 
     // Others take the last places while this friend waits. The press on Join is used up then.
     await button(app, 'Join').click()
@@ -2528,27 +2527,27 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       const games = () => host.locator('.rail .games').click()
       const on = (name: string) => Promise.all([host, ...guests].map(page => page.locator('.stage h2', { hasText: name }).waitFor()))
       const maps = async (page = host) => {
-        await page.locator('.rail .games').click()
-        await page.locator('.game', { hasText: 'Trio' }).getByRole('button', { name: 'See maps' }).click()
-        await heading(page, 'Maps in Trio').waitFor()
+        await openGame(page, 'Trio')
+        await page.getByRole('list', { name: 'Maps in Trio' }).waitFor()
       }
+      const choose = async (name: string) => { await openGame(host, name); await card(name).getByRole('button', { name: /^(Choose game|Back to your party)$/ }).click() }
       const map = (name: string) => host.locator('.map', { hasText: name })
 
       await games()
-      await card('Trio').getByText('2 to 4 players').waitFor()
-      await card('Trio').getByRole('button', { name: 'Choose game' }).click()
+      await card('Trio').getByText('2 to 4 players', { exact: true }).waitFor()
+      await choose('Trio')
       await on('Circle')
-      // The list of maps belongs to the game the party plays.
+      // The game that was open is open again.
       await games()
-      await heading(host, 'Maps in Trio').waitFor()
-      await host.locator('.rail .party').click()
+      await card('Trio').getByRole('button', { name: 'Back to your party' }).click()
       assert.equal(await button(host, 'Launch').isEnabled(), true)
 
       // The pair is still there to choose. Its button says what is wrong, also to a screen reader.
       await maps()
-      await host.getByRole('button', { name: 'Choose Pair, Individual, 2 players. Too small for your party', exact: true }).waitFor()
+      assert.equal(await button(map('Pair'), 'Choose Pair').evaluate(node => document.getElementById(node.getAttribute('aria-describedby')!)?.textContent),
+        '2 players, Individual Too small for your party')
       assert.deepEqual(await host.locator('.map .mistake').allTextContents(), ['Too small for your party'])
-      await map('Pair').click()
+      await button(map('Pair'), 'Choose Pair').click()
       await on('Pair')
       await host.getByText('Pair holds up to 2 players.').waitFor()
       assert.equal(await button(host, 'Launch').isDisabled(), true)
@@ -2557,29 +2556,25 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await guests[0]!.locator('.map', { hasText: 'Pair' }).waitFor()
       assert.equal(await guests[0]!.locator('.map .mistake').count(), 0)
       await guests[0]!.locator('.rail .party').click()
-      await games()
-      await card('Trio').getByRole('button', { name: 'Choose game' }).click()
+      await choose('Trio')
       await on('Circle')
 
       // A map for four, chosen ahead of a fourth friend, stays with its settings.
       await maps()
-      await map('Square').click()
+      await button(map('Square'), 'Choose Square').click()
       await on('Square')
       await host.getByText('Needs 1 more player.').waitFor()
       const target = host.getByRole('spinbutton', { name: 'Target' })
       await target.fill('5')
       await target.press('Enter')
       await guests[0]!.locator('.setting', { hasText: 'Target' }).getByText('5', { exact: true }).waitFor()
-      await games()
-      await card('Trio').getByRole('button', { name: 'Choose game' }).click()
+      await choose('Trio')
       await on('Square')
       assert.equal(await target.inputValue(), '5')
 
-      await games()
-      await card('Signal').getByRole('button', { name: 'Choose game' }).click()
+      await choose('Signal')
       await on('Relay')
-      await games()
-      await card('Trio').getByRole('button', { name: 'Choose game' }).click()
+      await choose('Trio')
       await on('Circle')
       await button(host, 'Launch').click()
       await Promise.all([host, ...guests].map(playing))
@@ -2615,8 +2610,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       page.setDefaultTimeout(8000)
       page.on('pageerror', error => { failed = true; console.error('FAIL  internet', error.message) })
       await page.goto(base + query)
-      await page.getByLabel('Your name').fill('Noor')
-      await page.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+      await enterName(page, 'Noor')
+      await createParty(page, 'Signal')
       await heading(page, 'Your party').waitFor()
       return page
     }
@@ -2665,9 +2660,9 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     // A desktop app that joined somebody's party has nothing to open.
     const friend = await context.newPage()
     await friend.goto(base)
-    await friend.getByLabel('Your name').fill('Puk')
+    await enterName(friend, 'Puk')
     // The app asks its shell only about another address than its own.
-    await friend.getByLabel('Join a friend').fill((await page.evaluate(() => location.href)).replace('127.0.0.1', 'localhost'))
+    await pasteInvitation(friend, (await page.evaluate(() => location.href)).replace('127.0.0.1', 'localhost'))
     await button(friend, 'Join').click()
     await heading(friend, "Noor's party").waitFor()
     assert.equal(await friend.getByText('Invite over the internet').count(), 0, 'only the one who made the party')
@@ -2816,7 +2811,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     const join = button(page, 'Join party')
     await join.click()
     await page.getByText('Choose a name first.').waitFor()
-    await page.getByLabel('Your name').fill('Lot')
+    await enterName(page, 'Lot')
     await join.click()
     await page.getByRole('alert').filter({ hasText: 'busy right now' }).waitFor()
 
@@ -3034,7 +3029,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     // The same link pasted into a lobby says what to do with it.
     await button(host, 'Leave').click()
     await button(host, 'Leave the party?').click()
-    await host.getByLabel('Join a friend').fill(relay + '/#guest=' + secret('c'))
+    await pasteInvitation(host, relay + '/#guest=' + secret('c'))
     await button(host, 'Join').click()
     await host.getByRole('alert').filter({ hasText: 'Open this link in your browser' }).waitFor()
   },
@@ -3045,11 +3040,11 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     const [one, two] = [await context.newPage(), await context.newPage()]
     for (const [page, name] of [[one, 'Fenna'], [two, 'Guus']] as const) {
       await page.goto(base)
-      await page.getByLabel('Your name').fill(name)
+      await enterName(page, name)
     }
     const round = async () => {
       if (!await button(two, 'Rematch').count()) {
-        await two.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+        await createParty(two, 'Signal')
         await button(two, 'Launch').click()
       } else await button(two, 'Rematch').click()
       await playing(two)
@@ -3077,7 +3072,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(two, 'Clear history').click()
     await button(two, 'Clear all?').click()
     await one.locator('.rounds li').waitFor({ state: 'detached' })
-    await button(one, 'Games').click()
+    await button(one, 'Party').click()
     assert.equal(await one.getByLabel('Your name').inputValue(), 'Fenna', 'each window keeps its own name')
   },
 
@@ -3134,16 +3129,16 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await button(page, 'Rematch').waitFor()
     }
     await page.goto(base)
-    await page.getByLabel('Your name').fill('Noor')
+    await enterName(page, 'Noor')
     assert.equal(await page.getByRole('alert').count(), 0, 'a new player gets no message')
     assert.equal(await page.evaluate(() => Object.keys(localStorage).length), 0, 'nothing goes to the address of the page')
-    await page.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+    await createParty(page, 'Signal')
     await round()
     await offer.waitFor()
     // It belongs to that result, not to the next party's.
     await button(page, 'Leave').click()
     await button(page, 'Leave the party?').click()
-    await page.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+    await createParty(page, 'Signal')
     assert.equal(await offer.count(), 0)
     await round()
     assert.equal(await offer.count(), 0, 'it is said once')
@@ -3204,6 +3199,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await app({ entries: {}, history: false, older: true })
     await page.reload()
     await off.waitFor()
+    await button(page, 'Party').click()
     assert.equal(await page.getByLabel('Your name').inputValue(), 'Old name')
     assert.equal(await page.evaluate(() => Object.keys(localStorage).length), 0)
     await button(page, 'History').click()
@@ -3236,7 +3232,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       })
     })
     await guest.goto(await host.getByLabel('Invite link').inputValue())
-    await guest.getByLabel('Your name').fill('Jet')
+    await enterName(guest, 'Jet')
     await button(guest, 'Join party').click()
     await heading(guest, "Pim's party").waitFor()
     await button(host, 'Launch').click()
@@ -3257,12 +3253,12 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await cut.evaluate(() => { location.hash = '#join=ABCDEFGH' })
     await heading(cut, 'You are invited').waitFor()
     await cut.evaluate(() => { location.hash = '#join=ABC' })
-    await heading(cut, 'Games').waitFor()
+    await heading(cut, 'Party').waitFor()
     await cut.getByRole('alert').filter({ hasText: 'This invitation is incomplete.' }).waitFor()
     await cut.evaluate(() => { location.hash = '#join=ABCDEFGH' })
     // The page before this one asks for a name too.
     await heading(cut, 'You are invited').waitFor()
-    await cut.getByLabel('Your name').fill('Fee')
+    await enterName(cut, 'Fee')
     await button(cut, 'Join party').click()
     await cut.getByRole('alert').filter({ hasText: 'This party is no longer there.' }).waitFor()
 
@@ -3282,7 +3278,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await phone.goto(link)
     const caution = phone.getByText('Signal needs a keyboard and mouse. This device may not have one.')
     await caution.waitFor()
-    await phone.getByLabel('Your name').fill('Teun')
+    await enterName(phone, 'Teun')
     await button(phone, 'Join party').click()
     await heading(phone, "Ada's party").waitFor()
     await caution.waitFor()
@@ -3391,6 +3387,260 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     assert.equal(asked.length, 3, 'nothing asks between rounds')
   },
 
+  /** Finds a game among many, keeps it close, and brings it here ahead of the party. Invented games stand beside the two that play. */
+  async library({ base }) {
+    const context = await newContext({ viewport: { width: 1280, height: 800 } })
+    const page = await context.newPage()
+    page.setDefaultTimeout(8000)
+    page.on('pageerror', error => { failed = true; console.error('FAIL  library', error.message) })
+    await context.route('**/catalog.json', async route => {
+      const catalog = await (await route.fetch()).json()
+      await route.fulfill({ json: { ...catalog, games: [...catalog.games, ...invented] } })
+    })
+    await page.goto(base)
+    await heading(page, 'Games').waitFor()
+    const tab = (name: string) => page.getByRole('navigation', { name: 'Games' }).getByRole('button', { name: new RegExp(`^${name}`) })
+    const shown = () => page.locator('.game h3').allTextContents()
+    const status = (text: string | RegExp) => page.locator('.bar [role=status]').filter({ hasText: text }).waitFor()
+    const search = page.getByLabel('Search games')
+
+    // Words on the first tab lead to the list, and the slash key to the words.
+    await page.keyboard.press('/')
+    await page.keyboard.type('cairn')
+    assert.equal(await tab('Explore').getAttribute('aria-current'), 'true')
+    await status('1 of 74 games')
+    assert.deepEqual(await shown(), ['Cairn'])
+    await button(page, 'Remove “cairn”').click()
+    await status('74 games')
+
+    // Filters add up, say how many games each leaves, and stay while the player looks elsewhere.
+    const filters = page.getByRole('complementary', { name: 'Filters' })
+    await page.locator('.game').last().scrollIntoViewIfNeeded()
+    const { y } = (await filters.boundingBox())!
+    assert.ok(y >= 0 && y < 100, 'the filters stay beside the end of the list')
+    const puzzle = filters.locator('.check', { hasText: 'Puzzle' })
+    const count = Number(await puzzle.locator('small').textContent())
+    await puzzle.getByRole('checkbox').check()
+    await status(`${count} of 74 games`)
+    await filters.getByRole('radio', { name: '4 players', exact: true }).check()
+    const both = (await shown()).length
+    assert.ok(both > 0 && both <= count)
+    await button(page, 'History').click()
+    await button(page, 'Games').click()
+    assert.equal((await shown()).length, both)
+    await search.fill('zzz')
+    await heading(page, 'No game fits all of this').waitFor()
+    await page.getByRole('button', { name: /^Without “zzz”/ }).click()
+    assert.equal((await shown()).length, both)
+    await button(page, 'Clear filters').click()
+    await status('74 games')
+    const sizes = page.getByRole('group', { name: 'Sort by' }).getByRole('button', { name: 'Download' })
+    await sizes.click()
+    const first = (await shown())[0]
+    await sizes.click()
+    assert.notEqual((await shown())[0], first, 'a second press turns the order around')
+
+    // A favorite is there after a restart of the page.
+    await page.getByRole('button', { name: 'Favorite Kiln', exact: true }).click()
+    await tab('Favorites').getByText('1', { exact: true }).waitFor()
+    await page.reload()
+    await tab('Favorites').click()
+    await page.locator('.game h3').waitFor()
+    assert.deepEqual(await shown(), ['Kiln'])
+    // The last one leaves under the keyboard, which goes on with what is there instead.
+    await page.getByRole('button', { name: 'Favorite Kiln', exact: true }).press('Enter')
+    await heading(page, 'No favorites yet').waitFor()
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Explore games')
+
+    // On the first page nothing moves while the player looks at it. It is sorted again for the next visit.
+    const shelf = (name: string) => page.getByRole('region', { name, exact: true })
+    await tab('Home').click()
+    const fresh = shelf('New').locator('.tile').first(), title2 = (await fresh.locator('h3').textContent())!
+    await fresh.locator('h3 button').click()
+    await fresh.locator('.star').press('Enter')
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), `Favorite ${title2}`)
+    await shelf('New').getByRole('button', { name: 'Create party', exact: true }).first().waitFor()
+    assert.equal(await shelf('Favorites').count(), 0)
+    await tab('Explore').click()
+    await tab('Home').click()
+    await shelf('Favorites').getByText(title2, { exact: true }).waitFor()
+    assert.equal(await shelf('New').getByText(title2, { exact: true }).count(), 0, 'no game stands there twice')
+
+    // One map ahead, then the rest. What is here shows up under Cached, and can go again.
+    await tab('Cached').click()
+    await heading(page, 'Nothing on this device yet').waitFor()
+    const held = (name: string) => page.getByRole('list', { name: 'Maps in Signal' }).locator('.map', { hasText: name }).locator('.size.here')
+    await tab('Explore').click()
+    const title = page.locator('.game', { hasText: 'Signal' }).first().locator('h3 button')
+    await title.click()
+    await button(page, 'Download Relay').press('Enter')
+    await held('Relay').waitFor()
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Create a party on Relay', 'the keyboard stays with the map')
+    assert.equal(await held('Double').count(), 0)
+    await page.getByRole('button', { name: /^Download the rest/ }).click()
+    await held('Double').waitFor()
+    assert.equal(await page.getByRole('button', { name: /^Download the rest/ }).count(), 0, 'nothing is left to download')
+    await tab('Cached').click()
+    await title.click()
+    assert.deepEqual(await shown(), ['Signal'])
+    assert.match(await page.getByRole('region', { name: 'Storage' }).innerText(), /\d.* on this device/)
+    assert.match(await page.locator('.game', { hasText: 'Signal' }).locator('.line .size').textContent() ?? '', /^Ready to play, /, 'the check mark has words')
+    // What is here shows without a word from the host.
+    await page.route('**/cores.json', () => {})
+    await button(page, 'Remove Double').click()
+    await button(page, 'Remove?').click()
+    await held('Double').waitFor({ state: 'detached' })
+    await page.reload()
+    await tab('Cached').click()
+    await page.locator('.tabs button', { hasText: /^Cached1$/ }).waitFor()
+    await title.click()
+    await page.unroute('**/cores.json')
+    await held('Relay').waitFor()
+    // The game is ready on the map it starts on. Somebody who wants the other map still has to download it.
+    const size = page.locator('.game', { hasText: 'Signal' }).locator('.line .size')
+    assert.equal(await size.getAttribute('title'), 'Ready to play')
+    await search.fill('double')
+    await page.getByText('Starts on Double.').waitFor()
+    assert.deepEqual(await page.locator('.map', { hasText: 'Outside your filters' }).locator('b').allTextContents(), ['Relay'])
+    assert.equal(await size.getAttribute('title'), 'Partly on this device')
+    await search.fill('')
+
+    // Removing a game in one window ends a download of its maps in another.
+    const other = await context.newPage()
+    await other.goto(base)
+    await other.getByRole('navigation', { name: 'Games' }).getByRole('button', { name: /^Explore/ }).click()
+    await openGame(other, 'Signal')
+    await other.route('**/files/**', () => {}) // The answer never comes.
+    await button(other, 'Download Double').click()
+    await button(other, 'Cancel the Double download').waitFor()
+    // Another map that goes there says nothing about this one.
+    // A page from an older version says less.
+    await page.evaluate(() => { for (const word of ['signal/relay', null]) new BroadcastChannel('gamelobby.files').postMessage(word) })
+    await other.waitForTimeout(300)
+    assert.equal(await button(other, 'Cancel the Double download').count(), 1)
+    await page.evaluate(() => new BroadcastChannel('gamelobby.files').postMessage('signal/double'))
+    await button(other, 'Download Double').waitFor()
+    await other.getByRole('button', { name: /^Download the rest/ }).click()
+    await button(other, 'Cancel the Signal download').waitFor()
+    // Relay is here already, so this download does not bring it back.
+    await page.evaluate(() => new BroadcastChannel('gamelobby.files').postMessage('signal/relay'))
+    await other.waitForTimeout(300)
+    assert.equal(await button(other, 'Cancel the Signal download').count(), 1)
+    // Files that stay are no reason to stop it either.
+    await page.evaluate(() => {
+      const files = IDBObjectStore.prototype as IDBObjectStore & { kept?: PropertyDescriptorMap }
+      files.kept = Object.getOwnPropertyDescriptors(files)
+      files.delete = files.clear = function (this: IDBObjectStore) { try { this.transaction.abort() } catch { /* Once is enough. */ } return this.count.bind(this) as never }
+    })
+    for (const [name, ask, refusal] of [['Remove Signal', 'Remove?', 'could not be removed'], ['Clear game files', 'Clear all?', 'could not be cleared']] as const) {
+      await button(page, name).click()
+      await button(page, ask).click()
+      await page.getByRole('alert').filter({ hasText: refusal }).waitFor()
+    }
+    await other.waitForTimeout(300)
+    assert.equal(await button(other, 'Cancel the Signal download').count(), 1)
+    await page.evaluate(() => {
+      const files = IDBObjectStore.prototype as IDBObjectStore & { kept?: PropertyDescriptorMap }
+      Object.defineProperties(files, { delete: files.kept!.delete!, clear: files.kept!.clear! })
+    })
+    await button(page, 'Remove Signal').click()
+    await button(page, 'Remove?').click()
+    await button(other, 'Cancel the Signal download').waitFor({ state: 'detached' })
+    await heading(page, 'Nothing on this device yet').waitFor()
+
+    // Both windows show the same favorites.
+    const liked = (window: Page) => window.getByRole('button', { name: 'Favorite Signal', exact: true }).first()
+    await liked(other).click()
+    await tab('Favorites').click()
+    await page.locator('.game', { hasText: 'Signal' }).waitFor()
+    await liked(page).click()
+    await other.waitForFunction(() => document.querySelector('[aria-label="Favorite Signal"]')?.getAttribute('aria-pressed') === 'false')
+    await other.close()
+
+    // Settings fetches the game alone, and the library a map or everything. Only the place that asked offers to try again.
+    await tab('Explore').click()
+    await title.click()
+    await page.route('**/files/**', route => route.abort())
+    const again = () => button(page, 'Try again: Signal')
+    await button(page, 'Settings').click()
+    await button(page, 'Download Signal').click()
+    await again().waitFor()
+    await button(page, 'Games').click()
+    await page.getByRole('button', { name: /^Download all/ }).click()
+    await again().waitFor()
+    await button(page, 'Settings').click()
+    await button(page, 'Download Signal').waitFor()
+    assert.equal(await again().count(), 0)
+    await button(page, 'Games').click()
+    await button(page, 'Download Double').click()
+    await page.locator('.map', { hasText: 'Double' }).getByRole('alert').filter({ hasText: 'The download did not finish.' }).waitFor()
+    await page.getByRole('button', { name: /^Download all/ }).waitFor()
+    // Files that are not what this page expects only come right with a new page.
+    await page.unroute('**/files/**')
+    await page.route('**/files/**', async route => {
+      const response = await route.fetch(), body = await response.body()
+      body[0]! ^= 1
+      await route.fulfill({ status: response.status(), contentType: 'application/octet-stream', body })
+    })
+    await button(page, 'Download Double').click()
+    await page.locator('.map', { hasText: 'Double' }).getByText('The host has other files now. Reload GameLobby and try again.').waitFor()
+    // A map that failed here is no business of a party on another map.
+    await page.unroute('**/files/**')
+    await button(page, 'Create a party on Relay').click()
+    await page.getByRole('dialog').getByLabel('Your name').fill('Noor')
+    await button(page.getByRole('dialog'), 'Create party').click()
+    await heading(page, 'Your party').waitFor()
+    await button(page, /^Download now/).waitFor()
+    assert.equal(await page.getByText('The download did not finish.').count(), 0)
+    await button(page, 'Leave').click()
+    await button(page, 'Leave the party?').click()
+
+    // A game starts on the map somebody looked for.
+    await button(page, 'Games').click()
+    await page.getByRole('searchbox', { name: 'Search games' }).fill('double')
+    await page.getByText('Starts on Double.', { exact: true }).waitFor()
+    await page.locator('.opened').getByRole('button', { name: 'Create party', exact: true }).first().click()
+    await page.locator('.stage').getByText('Double', { exact: true }).waitFor()
+    await button(page, 'Leave').click()
+    await button(page, 'Leave the party?').click()
+
+    // A few games stand on the first tab as they are. Filters from another tab say nothing there.
+    await context.unroute('**/catalog.json')
+    await context.route('**/catalog.json', async route => {
+      const catalog = await (await route.fetch()).json()
+      await route.fulfill({ json: { ...catalog, games: [...catalog.games, ...invented.slice(0, 3)] } })
+    })
+    await page.reload()
+    await tab('Explore').click()
+    await filters.getByRole('radio', { name: '16 players', exact: true }).check()
+    await page.locator('.chips').waitFor()
+    await tab('Home').click()
+    await page.waitForFunction(() => document.querySelectorAll('.game').length === 5)
+    assert.equal(await page.locator('.chips').count(), 0)
+
+    // The only game of a host starts open, and can close.
+    await context.unroute('**/catalog.json')
+    await context.route('**/catalog.json', async route => {
+      const catalog = await (await route.fetch()).json()
+      await route.fulfill({ json: { ...catalog, games: catalog.games.slice(0, 1) } })
+    })
+    await page.reload()
+    await page.locator('.game .maps').waitFor()
+    await page.locator('.game h3 button').click()
+    await page.locator('.game .maps').waitFor({ state: 'detached' })
+
+    // A browser that keeps nothing says so before and after a download.
+    const passing = page.getByText('This browser may keep downloads only until you close this window.')
+    await page.waitForFunction(async () => (await indexedDB.databases()).length > 0)
+    assert.equal(await passing.count(), 0)
+    await page.addInitScript(() => { IDBFactory.prototype.open = () => { throw new DOMException('Blocked', 'SecurityError') } })
+    await page.reload()
+    await passing.waitFor()
+    await button(page, 'Download Double').click()
+    await page.locator('.map .size.here').waitFor()
+    assert.equal(await passing.count(), 1)
+  },
+
   async refusals({ open, create }) {
     const page = await open()
     // The host updates between the page and its list of games.
@@ -3403,14 +3653,23 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await page.unroute('**/catalog.json')
     await button(page, 'Try again').click()
     await heading(page, 'Games').waitFor()
-    await button(page, 'Create party').first().click()
-    await page.getByText('Choose a name first.').waitFor()
-    assert.equal(await page.evaluate(() => document.activeElement?.id), 'player-name')
+    // A party needs a name, wherever it begins.
+    const nameless = async (field: string) => {
+      await page.getByText('Choose a name first.').waitFor()
+      assert.equal(await page.evaluate(() => document.activeElement?.id), field)
+    }
+    await createParty(page, 'Signal')
+    await button(page.getByRole('dialog'), 'Create party').click()
+    await nameless('question-name')
+    await button(page, 'Cancel').click()
+    await button(page, 'Party').click()
+    await button(page, 'Create party').click()
+    await nameless('player-name')
     await page.keyboard.type('Noor')
-    await page.getByLabel('Join a friend').fill('nonsense')
+    await pasteInvitation(page, 'nonsense')
     await button(page, 'Join').click()
     await page.getByRole('alert').filter({ hasText: 'not an invitation' }).waitFor()
-    await page.getByLabel('Join a friend').fill('aaaa bbbb')
+    await pasteInvitation(page, 'aaaa bbbb')
     await button(page, 'Join').click()
     await page.getByRole('alert').filter({ hasText: /room|party|invitation/i }).waitFor()
 
@@ -3433,7 +3692,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     assert.ok(await own.evaluate((field: HTMLElement) => field === document.activeElement), 'an input method keeps its Enter')
     await own.press('Enter')
     await page.reload()
-    await page.locator('h1').waitFor()
+    await button(page, 'Party').click()
     const first = page.getByLabel('Your name')
     assert.equal(await first.inputValue(), dice)
     // Safari on a Mac selects the name with the focus, and End does not move the cursor there.
@@ -3476,7 +3735,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await page.keyboard.insertText('🎲')
     assert.equal(await first.inputValue(), 'Ada🎲')
     await first.fill(dice)
-    await button(page, 'Create party').first().click()
+    await button(page, 'Create party').click()
     await heading(page, 'Your party').waitFor()
     assert.equal(await page.locator('.board .name').first().innerText(), dice)
 
@@ -3532,7 +3791,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       })
     })
     await page.goto(await host.getByLabel('Invite link').inputValue())
-    await page.getByLabel('Your name').fill('Dirk')
+    await enterName(page, 'Dirk')
     await button(page, 'Join party').click()
     await heading(page, "Bram's party").waitFor()
     await host.locator('.board').getByRole('radio', { name: 'Players' }).check()
@@ -3597,8 +3856,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     })
     await host.goto(base)
     assert.equal(await host.evaluate(() => { try { return typeof sessionStorage } catch { return 'denied' } }), 'denied')
-    await host.getByLabel('Your name').fill('Pim')
-    await host.locator('.game', { hasText: 'Signal' }).getByRole('button', { name: 'Create party' }).click()
+    await enterName(host, 'Pim')
+    await createParty(host, 'Signal')
     await heading(host, 'Your party').waitFor()
     const context = await newContext()
     let fails = false
@@ -3639,7 +3898,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       })
     })
     const enter = async () => {
-      await guest.getByLabel('Your name').fill('Zoë')
+      await enterName(guest, 'Zoë')
       await button(guest, 'Join party').click()
       await heading(guest, "Pim's party").waitFor()
     }
@@ -3687,13 +3946,13 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     // It belongs to this tab. The same link pasted into another one starts without it.
     const other = await context.newPage()
     await other.goto(guest.url())
-    await other.getByLabel('Your name').fill('Ada')
+    await enterName(other, 'Ada')
     await button(other, 'Join party').click()
     await heading(other, "Pim's party").waitFor()
     assert.equal(await other.getByText('Games are paused').count(), 0)
     // A tab that the paused one opens inherits the question. Answering it there leaves this one alone.
     const [copy] = await Promise.all([context.waitForEvent('page'), guest.evaluate(() => { window.open(location.href) })])
-    await copy.getByLabel('Your name').fill('Kim')
+    await enterName(copy, 'Kim')
     await button(copy, 'Join party').click()
     await button(copy, 'Allow games').click()
     await copy.getByText('Games are paused').waitFor({ state: 'detached' })
@@ -3776,7 +4035,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       socket.connectToServer()
     })
     await guest.goto(await host.getByLabel('Invite link').inputValue())
-    await guest.getByLabel('Your name').fill('Zoë')
+    await enterName(guest, 'Zoë')
     await button(guest, 'Join party').click()
     await heading(guest, "Wim's party").waitFor()
     blocked = true
@@ -3784,7 +4043,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await guest.getByText('Connection lost. Trying again', { exact: true }).waitFor()
     await guest.getByText('Your place is kept for a moment.').waitFor()
     await guest.locator('.rail .games').click()
-    assert.equal(await guest.locator('.map:enabled, .game .primary:enabled').count(), 0, 'nothing can be chosen offline')
+    await openGame(guest, 'Signal')
+    assert.equal(await guest.locator('.game .button:not(.star, .ahead *):enabled').count(), 0, 'nothing can be chosen offline')
     await guest.locator('.rail .party').click()
     await host.locator('.board li', { hasText: 'Zoë' }).getByText('Reconnecting').waitFor()
     assert.equal(await button(host, 'Launch').isDisabled(), true)
@@ -3855,7 +4115,12 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
   /** Friends join, look around, finish a round, play again and leave. Nobody has a mouse. */
   async handsfree({ base, open }) {
     const host = keyboard(await open()), page = host.page
-    await page.locator('#player-name:focus').waitFor()
+    const toParty = async ({ page, press, back, reach }: typeof host) => {
+      await back('Party')
+      await press('Enter')
+      await reach('player-name')
+    }
+    await toParty(host)
     await page.keyboard.type('Bo')
     await host.reach('Create party')
     await host.press('Enter')
@@ -3867,7 +4132,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await zoe.page.locator('#player-name:focus').waitFor()
     await zoe.page.keyboard.type('Zoë')
     await zoe.press('Enter')
-    await kai.page.locator('#player-name:focus').waitFor()
+    await toParty(kai)
     await kai.page.keyboard.type('Kai')
     await kai.reach('Invitation link')
     await kai.page.keyboard.insertText(link)
@@ -3929,9 +4194,12 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
   /** From a cold start to a running match without a mouse. */
   async keyboard({ open }) {
     const page = await open(), { press, reach } = keyboard(page)
-    await page.locator('#player-name:focus').waitFor()
-    await page.keyboard.type('Bo')
+    await reach('Signal')
+    await press('Enter')
     await reach('Create party')
+    await press('Enter')
+    await page.locator('#question-name:focus').waitFor()
+    await page.keyboard.type('Bo')
     await press('Enter')
     await heading(page, 'Your party').waitFor()
     await reach('Change game or map')

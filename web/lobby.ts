@@ -4,12 +4,14 @@ import type { DesktopBridge, Internet, Sharing } from '../desktop/bridge'
 import { fetchCatalog } from './catalog'
 import { connectRoom } from './network'
 import { redeem } from './network/internet'
-import { clearPackageCache, saveCore } from './packages'
+import { VerificationError, clearPackageCache, packageInventory, removePackage, saveCore } from './packages'
+import { inventory, packageInventory as heldPackages } from './storage'
 import { mountGame, type LoadFailure } from './frame'
-import { fitSettings, loadProfile, saveProfile, type Profile } from './profile'
+import { fitSettings, loadProfile, profileKey, saveProfile, type Profile } from './profile'
 import { addRound, clearRounds, isHistory, keepHistory, keepsHistory, loadRounds, roundOf, type Round } from './rounds'
 import { takeOlder } from './older'
 import { app, store, toldKey } from './store'
+import { firstView, type Kept, type View } from './library'
 import { codeIn, findGame, findMap, guestLink, loadAdvice, passLink, readInvitation } from './rules'
 
 export type Page = 'games' | 'party' | 'history' | 'settings'
@@ -17,6 +19,8 @@ export type Page = 'games' | 'party' | 'history' | 'settings'
 export interface State {
   catalog: Catalog
   page: Page
+  /** Where the player is in the library, and what they look for there. */
+  view: View
   profile: Profile
   /** Finished rounds on this device, newest first. */
   rounds: Round[]
@@ -45,9 +49,14 @@ export interface State {
   /** What the game measured of its own preparation, 0 to 1. Null until it reports anything. */
   preparation: number | null
   /** A game the player asked to download ahead, or the one that did not finish. */
-  saving: { gameId: string; mapId?: string; party: boolean; progress: number; state: 'busy' | 'failed' } | null
+  saving: { gameId: string; mapId?: string; all?: string[]; party: boolean; progress: number; state: 'busy' | 'failed'; outdated?: boolean; /** Everything arrived, and this browser had no room to keep it all. */ full?: boolean } | null
   /** Games this browser holds completely, as far as it last could tell. */
   cores: string[]
+  /** What this browser holds per game, complete or not, and all of it together. Files that games share count once in the total. */
+  kept: Record<string, Kept>
+  keptBytes: number | null
+  /** This browser holds files in memory only, or it could not hold any other way. */
+  fleeting: boolean
   /** The game and map known to be complete on this device, as `choice` writes them. */
   ready: string
   /** Goes up whenever the stored game files change, in this window or another. */
@@ -170,8 +179,8 @@ export class Lobby {
     if (guest && location.hash || broken) history.replaceState(null, '', location.pathname)
     const older = takeOlder()
     this.state = {
-      catalog, page: 'games', profile: loadProfile(), rounds: loadRounds(), recording: keepsHistory(), cleared: false, unsaved: false, link: 'offline', room: null, selfId: '', invited, waiting: false, pasted: '',
-      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : app?.trouble ? unreadable : older ? historyOff : '', offer: '', progress: 0, preparation: null, saving: null, cores: [], ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', internet: null, created: false, guest, elsewhere: ''
+      catalog, page: invited || guest ? 'party' : 'games', view: firstView, profile: loadProfile(), rounds: loadRounds(), recording: keepsHistory(), cleared: false, unsaved: false, link: 'offline', room: null, selfId: '', invited, waiting: false, pasted: '',
+      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : app?.trouble ? unreadable : older ? historyOff : '', offer: '', progress: 0, preparation: null, saving: null, cores: [], kept: {}, keptBytes: null, fleeting: false, ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', internet: null, created: false, guest, elsewhere: ''
     }
     window.addEventListener('hashchange', () => {
       const { room } = this.state
@@ -183,7 +192,7 @@ export class Lobby {
         // Whatever was open before it is not what this link meant.
         if (room) history.replaceState(null, '', own)
         else this.leave()
-        return this.set({ problem: cutOff, guest: guest && { ...guest, used: true } })
+        return this.set({ page: 'party', problem: cutOff, guest: guest && { ...guest, used: true } })
       }
       if (guest) {
         // The operator may have moved to another build since this page opened. Start with the page that is there now.
@@ -198,15 +207,21 @@ export class Lobby {
       if (!code || code === this.state.room?.code) return
       this.leave()
       history.replaceState(null, '', `#join=${code}`)
-      this.set({ invited: code })
+      this.set({ invited: code, page: 'party' })
     })
     // A browser may keep this page for Back. It comes back at rest.
     window.addEventListener('pagehide', () => this.withdraw())
-    // Another window of this browser. Its name and choices stay its own, but the history is one and the same.
+    // Another window of this browser. Its name and choices stay its own, but the history and the favorites are one and the same.
     window.addEventListener('storage', ({ key }) => {
       if (isHistory(key)) this.set({ rounds: loadRounds(), recording: !this.optedOut && keepsHistory() })
+      if (key === profileKey) this.set({ profile: { ...this.state.profile, favorites: loadProfile().favorites } })
     })
-    this.windows.onmessage = () => this.set({ files: this.state.files + 1 })
+    this.windows.onmessage = ({ data }) => {
+      // Somebody wants the space of a game or a map back in another window. A download of the same would fill it again. A page from before this only says that something changed.
+      const removed = typeof data === 'string' ? data : '', { saving } = this.state, [gameId, mapId] = removed.split('/')
+      if (saving?.state === 'busy' && (removed === '*' || gameId === saving.gameId && (!mapId || mapId === saving.mapId || saving.all?.includes(mapId)))) this.cancelSaving()
+      this.set({ files: this.state.files + 1 })
+    }
     if (desktop) {
       desktop.onSharing(sharing => this.setSharingState(sharing))
       void desktop.sharing().then(sharing => this.setSharingState(sharing))
@@ -225,6 +240,12 @@ export class Lobby {
     this.moveOn()
     this.set({ page, problem: '', cleared: false })
   }
+  readonly browse = (view: Partial<View>) => this.set({ view: { ...this.state.view, ...view } })
+  readonly favor = (gameId: string, on: boolean) => this.change(profile => {
+    const others = profile.favorites.filter(id => id !== gameId)
+    return { ...profile, favorites: on ? [...others, gameId] : others }
+  })
+
   readonly dismiss = () => {
     this.moveOn()
     this.set({ problem: '' })
@@ -276,19 +297,36 @@ export class Lobby {
 
   /** Goes on while the player looks elsewhere. The launch of another game ends it, because that needs the connection more. */
   /** One for the party ends when the player leaves it, or it goes on with another game. A new download ends an earlier one. */
-  readonly saveGame = async (gameId: string, mapId?: string, party = !!mapId) => {
+  readonly saveGame = (gameId: string, mapId?: string, party = !!mapId) => this.save({ gameId, mapId, party }, [mapId])
+  /** The game with every map that is not here yet, one after the other. */
+  readonly saveAll = (gameId: string) => {
+    const maps = findGame(this.state.catalog, gameId)?.maps.map(map => map.id).filter(id => !this.state.kept[gameId]?.maps.includes(id)) ?? []
+    return this.save({ gameId, all: maps, party: false }, maps)
+  }
+  private async save(wanted: Pick<NonNullable<State['saving']>, 'gameId' | 'mapId' | 'all' | 'party'>, maps: (string | undefined)[]) {
+    const { gameId } = wanted
     const download = this.download = new AbortController()
     const show = (saving: State['saving']) => { if (this.download === download) this.set({ saving }) }
-    show({ gameId, mapId, party, progress: 0, state: 'busy' })
+    show({ ...wanted, progress: 0, state: 'busy' })
     try {
-      await saveCore(gameId, download.signal, progress => show({ gameId, mapId, party, progress, state: 'busy' }), mapId)
-      show(null)
-      // Known from here on, whatever becomes of the next look at the files.
-      this.filesChanged([...this.state.cores, gameId], mapId && choice(gameId, mapId))
+      for (const [done, mapId] of maps.entries()) {
+        await saveCore(gameId, download.signal, progress => show({ ...wanted, progress: (done + progress) / maps.length, state: 'busy' }), mapId)
+        if (done === maps.length - 1) show(wanted.all && await this.lost(gameId) ? { ...wanted, progress: 0, state: 'failed', full: true } : null)
+        // Known from here on, whatever becomes of the next look at the files.
+        this.filesChanged([...this.state.cores, gameId], mapId && choice(gameId, mapId))
+      }
     } catch (error) {
-      show((error as Error).name === 'AbortError' ? null : { gameId, mapId, party, progress: 0, state: 'failed' })
+      show((error as Error).name === 'AbortError' ? null : { ...wanted, progress: 0, state: 'failed', outdated: error instanceof VerificationError })
       this.filesChanged()
     }
+  }
+  /** Without storage of its own a browser keeps files in memory, where a late map can push out an early one. */
+  private async lost(gameId: string): Promise<boolean> {
+    const kept = await packageInventory().catch(() => null)
+    return !!kept && !this.complete(gameId, kept) && !(await inventory()).persistent
+  }
+  private complete(gameId: string, kept: State['kept']): boolean {
+    return !!findGame(this.state.catalog, gameId)?.maps.every(({ id }) => kept[gameId]?.maps.includes(id))
   }
   readonly cancelSaving = () => this.download?.abort()
 
@@ -311,7 +349,7 @@ export class Lobby {
     if (remaining === 0) ready = chosen
     else if ((remaining && ready === chosen) || (cores && !cores.includes(ready.split('/')[0]!))) ready = ''
     // Another window may have finished what failed here.
-    if (saving?.state === 'failed' && (saving.mapId ? ready === choice(saving.gameId, saving.mapId) : cores?.includes(saving.gameId))) saving = null
+    if (saving?.state === 'failed' && !saving.all && (saving.mapId ? ready === choice(saving.gameId, saving.mapId) : cores?.includes(saving.gameId))) saving = null
     this.set({ cores: cores ?? this.state.cores, ready, saving })
   }
 
@@ -321,13 +359,47 @@ export class Lobby {
       await clearPackageCache()
       left = []
     } finally {
-      this.filesChanged(left, left && '')
+      this.filesChanged(left, left && '', left && '*')
     }
   }
 
-  private filesChanged(cores = this.state.cores, ready = this.state.ready) {
+  /** Files that another game or map needs stay. */
+  readonly removeFiles = async (gameId: string, mapId?: string) => {
+    try {
+      await removePackage(gameId, mapId)
+    } catch {
+      // Some of them may be gone. The windows look again, and no download stops for it.
+      this.filesChanged()
+      return this.set({ problem: 'The files could not be removed. Close other GameLobby windows and try again, or clear all game files.' })
+    }
+    const { cores, ready } = this.state
+    this.filesChanged(mapId ? cores : cores.filter(id => id !== gameId), ready.startsWith(gameId + '/') ? '' : ready, mapId ? choice(gameId, mapId) : gameId)
+  }
+
+  private stock = 0
+  /** Looks at what this browser holds now. Without an answer, what was known stays. */
+  readonly takeStock = async () => {
+    const turn = ++this.stock
+    try {
+      await this.look(turn)
+      // This also clears away what an older version left, and for that it can wait on the host.
+      await packageInventory()
+      await this.look(turn)
+    } catch { /* The next look can do better. */ }
+  }
+  /** Asks only this browser, so no slow connection keeps an old answer on the page. */
+  private async look(turn: number) {
+    const kept = await heldPackages(), { bytes, persistent } = await inventory()
+    if (turn !== this.stock) return
+    // Another window may have finished what failed here.
+    const { saving } = this.state
+    const done = saving?.state === 'failed' && (saving.mapId ? kept[saving.gameId]?.maps.includes(saving.mapId) : saving.all && this.complete(saving.gameId, kept))
+    this.set({ kept, keptBytes: bytes, fleeting: !persistent, ...done && { saving: null } })
+  }
+
+  private filesChanged(cores = this.state.cores, ready = this.state.ready, removed = '') {
     this.set({ cores, ready, files: this.state.files + 1 })
-    this.windows.postMessage(null)
+    this.windows.postMessage(removed)
   }
 
   readonly clearRounds = async () => {
@@ -408,11 +480,12 @@ export class Lobby {
 
   readonly localSettings = (gameId: string) => this.stored(gameId, 'local')
 
-  readonly create = (gameId: string, mapId: string) => {
+  /** Without a game the host starts with its first one. */
+  readonly create = (gameId?: string, mapId?: string) => {
     const name = this.state.profile.name.trim()
     this.entry = undefined
     this.hostOrigin = location.origin
-    this.connect({ type: 'create', name, gameId, mapId, settings: this.stored(gameId, 'player') })
+    this.connect({ type: 'create', name, ...gameId && { gameId, mapId, settings: this.stored(gameId, 'player') } })
   }
 
   readonly join = async (text: string) => {
@@ -444,8 +517,8 @@ export class Lobby {
       const host = await desktop.resolveInvite(text).catch(() => ({ ok: false, reason: 'invalid' } as const))
       if (attempt !== this.attempt) return
       this.checking = -1
-      // The offer to open a browser is on the first page.
-      if (!host.ok) return this.refuse({ page: 'games', elsewhere: host.reason === 'version' ? link.host : '', problem: {
+      // The offer to open a browser is beside the invitation.
+      if (!host.ok) return this.refuse({ page: 'party', elsewhere: host.reason === 'version' ? link.host : '', problem: {
         invalid: 'That link does not lead to a party.',
         unreachable: `No answer from ${link.host}. Check that you are on the same network and that your friend is still sharing.`,
         version: otherBuild(link.host)
@@ -731,7 +804,7 @@ export class Lobby {
     // Keep a failed invitation in view so the player can try it again.
     const code = problem ? codeIn(location.hash) : ''
     if (!code) history.replaceState(null, '', location.pathname)
-    this.set({ link: 'offline', room: null, held: false, selfId: '', invited: code, waiting: false, page: 'games', network: '', problem })
+    this.set({ link: 'offline', room: null, held: false, selfId: '', invited: code, waiting: false, page: problem ? 'party' : 'games', network: '', problem })
   }
 
   private setSharingState(sharing: Sharing) {

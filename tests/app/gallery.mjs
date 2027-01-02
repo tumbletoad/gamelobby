@@ -53,8 +53,8 @@ function measure() {
     scroller.scrollTop = from
   }
   const lost = [...scope.querySelectorAll('button, input:not([aria-hidden]), select, h1, h2, h3, progress, li, .unit:not(:empty), .tally b')].filter(node => {
-    // The match bar drops its title when teams or a question need the room.
-    if (!node.checkVisibility({ visibilityProperty: true }) || node.matches('.matchbar h1')) return false
+    // The match bar drops its title when teams or a question need the room. An open game can be taller than the window, and its parts are checked.
+    if (!node.checkVisibility({ visibilityProperty: true }) || node.matches('.matchbar h1, .game.open')) return false
     node.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     const box = node.getBoundingClientRect()
     return box.top < -1 || box.left < -1 || box.right > innerWidth + 1 || box.bottom > innerHeight + 1 || !shown(node)
@@ -67,6 +67,20 @@ function measure() {
   }
   for (const text of scope.querySelectorAll('p')) {
     if (text.checkVisibility() && text.scrollWidth > text.clientWidth + 1) lost.push('the end of ' + text.textContent)
+  }
+  // A row of the library keeps the name of its game and the facts about its maps.
+  for (const text of scope.querySelectorAll('.title h3 button, .map > div')) {
+    const { width } = text.getBoundingClientRect()
+    if (text.checkVisibility() && width < Math.min(text.matches('div') ? 110 : 120, text.scrollWidth - 1)) lost.push('enough of ' + text.textContent)
+  }
+  for (const row of scope.querySelectorAll('.map, .line')) {
+    const boxes = [...row.children].filter(node => node.checkVisibility()).map(node => node.getBoundingClientRect()).filter(box => box.width > 1)
+    if (boxes.some((a, i) => boxes.some((b, j) => i < j && a.right > b.left + 1 && b.right > a.left + 1 && a.bottom > b.top + 3 && b.bottom > a.top + 3))) lost.push('a clear row for ' + row.textContent)
+  }
+  for (const size of scope.querySelectorAll('.map .size > span:not(.sr)')) {
+    const text = document.createRange()
+    text.selectNodeContents(size)
+    if (size.checkVisibility() && text.getBoundingClientRect().right > size.parentElement.getBoundingClientRect().right + 1) lost.push('the size ' + size.textContent)
   }
   // A name keeps enough letters to tell people apart, and a bot is always marked as one.
   for (const name of scope.querySelectorAll('.tally .name, .scores tbody:has(.self) tr:not(.team) th span')) {
@@ -92,7 +106,7 @@ function measure() {
     }
   }
   // Cards beside each other keep every line of one kind level.
-  const cards = [...scope.querySelectorAll('.game')].map(card => [card.offsetTop, [...card.querySelectorAll('.tag, h2, h2 + p, .facts, .row')].map(line => Math.round(line.getBoundingClientRect().top))])
+  const cards = [...scope.querySelectorAll('.tile')].map(card => [card.offsetTop, [...card.querySelectorAll('h3, p, .star')].map(line => Math.round(line.getBoundingClientRect().top))])
   if (cards.some(([top, lines]) => cards.some(([other, others]) => top === other && String(lines) !== String(others)))) lost.push('the cards level')
   // The tabs look alike and stand in one line. Only Settings may keep its distance.
   const tabs = [...scope.querySelectorAll('.rail button')].map(tab => [tab, ...[tab, tab.querySelector('.icon'), tab.querySelector('span')].map(part => part.getBoundingClientRect())])
@@ -130,21 +144,27 @@ function measure() {
 const sizes = { desktop: [1280, 800], minimum: [720, 540], wide: [2560, 1300], phone: [390, 844],
   // 1280 by 720 at 200% zoom
   zoomed: [640, 360],
-  // Two columns with little room, only for tables.
-  laptop: [960, 640], window: [1080, 690] }
+  // Two columns with little room, only for tables and the library.
+  laptop: [960, 640], window: [1080, 690], beside: [1124, 800], narrow: [320, 640] }
 const browser = await launch()
 const faults = []
 try {
-  const names = only ?? ['modes-default', 'modes-chosen', 'modes-guest', 'modes-fallback', 'modes-shuffle', 'modes-loading', 'modes-result', 'games', 'games-desktop', 'games-other-build', 'games-sizes', 'history', 'history-empty', 'history-desktop', 'shelf', 'party-shelf', 'newcomer', 'invited', 'invited-waiting', 'games-waiting', 'guest-waiting', 'settings', 'settings-saving', 'settings-failed', 'party-alone', 'party-networks', 'party-teams', 'guest-link', 'guest-used', 'guest-party', 'internet-off', 'internet-on', 'internet-ending', 'party-uneven', 'party-uneven-guest', 'party-uneven-problem', 'party-uneven-filled', 'party-full', 'party-guest', 'party-few-seats', 'party-one-bot', 'party-no-bots', 'party-saving', 'party-saving-other', 'party-saving-game', 'party-saving-failed', 'party-problem', 'guest-lost', 'games-lost', 'match-four', 'match-names', 'match-bots', 'match-duel', 'party-words', 'results-bot', 'results-names', 'match-practice', 'match-interrupted', 'match-graphics', 'party-graphics', 'party-graphics-host', 'loading-paused', 'results-long-label', 'results-long-word', 'results-practice',
-    'party-solo', 'party-unable', 'party-lost', 'results-teams', 'results-rotated', 'results-solo', 'loading', 'loading-desktop', 'loading-preparing', 'loading-unmeasured', 'loading-last', 'waiting', 'match', 'match-solo', 'match-unsaved', 'match-internet']
+  const names = only ?? await everyState()
   const runs = Object.entries(sizes).flatMap(([size, box]) => ['light', 'dark'].map(theme => [size, box, theme]))
   // Three pages at a time keep the memory of a whole run modest.
   await Promise.all(Array.from({ length: 3 }, async () => { for (let run; run = runs.shift();) await look(run) }))
+  async function everyState() {
+    const page = await browser.newPage()
+    await page.goto(base)
+    const names = await page.evaluate(() => window.names)
+    await page.close()
+    return names
+  }
   async function look([size, [width, height], theme]) {
     const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme })
     page.on('pageerror', error => faults.push(`${size}: ${error.message}`))
     for (const name of names) {
-      if (['laptop', 'window'].includes(size) && !name.startsWith('results')) continue
+      if (['laptop', 'window'].includes(size) && !/^(results|library)/.test(name) || ['beside', 'narrow'].includes(size) && !name.startsWith('library')) continue
       // Some states have a second view behind a button.
       const second = { 'modes-default': 'Change map', 'modes-fallback': 'Change map', 'party-teams': 'Change map', 'party-alone': 'Change map', 'party-shelf': 'Change game or map', 'match-names': 'Leave', 'match-four': 'Leave', 'match-bots': 'End match', 'match-duel': 'End match', 'match-unsaved': 'Preferences', 'match-internet': 'Preferences' }[name]
       for (const press of second ? ['', second] : ['']) {
@@ -165,6 +185,8 @@ try {
         if (wide > 0) faults.push(`${label}: scrolls sideways by ${wide}px`)
         for (const name of lost) faults.push(`${label}: cannot reach ${name}`)
         if (name === 'internet-ending' && !await page.locator('.launch .ending').count()) faults.push(`${label}: never says that sharing ends`)
+        if (name === 'library-saving-failed' && !await page.getByRole('button', { name: /^Try again/ }).count()) faults.push(`${label}: offers no second try`)
+        if (/^library.*-open$/.test(name) && !await page.locator('.opened').count()) faults.push(`${label}: nothing is open`)
         if (name === 'loading-paused') {
           const [bars, start] = [await page.locator('progress').count(), await page.getByRole('button', { name: 'Start game', exact: true }).isEnabled()]
           if (bars || !start) faults.push(`${label}: does not simply ask`)

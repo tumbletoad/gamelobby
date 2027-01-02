@@ -16,15 +16,16 @@ type ButtonProps = {
   id?: string
   disabled?: boolean
   expanded?: boolean
+  describedBy?: string
   class?: string
   onClick?: (event: MouseEvent) => void
 }
 
 /** Without onClick it submits its form. `label` names a button that shows only an icon. */
-export function Button({ children, icon, kind = 'plain', label, hint, id, disabled, expanded, class: extra = '', onClick }: ButtonProps) {
+export function Button({ children, icon, kind = 'plain', label, hint, id, disabled, expanded, describedBy, class: extra = '', onClick }: ButtonProps) {
   return (
     <button id={id} type={onClick ? 'button' : 'submit'} class={`button ${kind} ${extra}`} disabled={disabled}
-      aria-label={label} title={hint ?? label} aria-expanded={expanded} onClick={onClick}
+      aria-label={label} title={hint ?? label} aria-expanded={expanded} aria-describedby={describedBy} onClick={onClick}
       // A key held since another button had the focus is no press on this one.
       onKeyDown={event => { if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault() }}>
       {icon && <Icon name={icon} />}{children && <span>{children}</span>}

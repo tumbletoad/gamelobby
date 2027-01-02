@@ -8,6 +8,8 @@ export interface Profile {
   name: string
   theme: Theme
   fullscreen: boolean
+  /** Game IDs, the newest last. */
+  favorites: string[]
   games: Record<string, { player?: Settings; local?: Settings }>
 }
 
@@ -22,16 +24,17 @@ export function fitName(text: string, cursor = text.length): [string, string] {
   return [before.slice(0, nameLimit - after.length).join(''), after.join('')]
 }
 
-const blank: Profile = { name: '', theme: 'system', fullscreen: true, games: {} }
+const blank: Profile = { name: '', theme: 'system', fullscreen: true, favorites: [], games: {} }
 
 // Storage can be blocked or hold an older shape. The profile is a convenience, so start fresh.
 export function loadProfile(from: Store = store): Profile {
   try {
-    const { name, theme, fullscreen, games } = JSON.parse(from.get(profileKey) ?? '{}')
+    const { name, theme, fullscreen, favorites, games } = JSON.parse(from.get(profileKey) ?? '{}')
     return {
       name: typeof name === 'string' ? fitName(name)[0] : '',
       theme: theme === 'light' || theme === 'dark' ? theme : 'system',
       fullscreen: fullscreen !== false,
+      favorites: Array.isArray(favorites) ? [...new Set(favorites.filter(id => typeof id === 'string'))] : [],
       games: games && typeof games === 'object' ? games : {}
     }
   } catch {

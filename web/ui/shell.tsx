@@ -31,7 +31,7 @@ export function Shell({ lobby, state, children }: { lobby: Lobby; state: State; 
     <div class="shell">
       <header class="titlebar"><Mark /><span>GameLobby</span></header>
       <nav class="rail" aria-label="Main">
-        {pages.map(item => (item.page !== 'party' || room) && (
+        {pages.map(item => (!state.guest || room || item.page !== 'games') && (
           <button key={item.page} type="button" class={item.page} aria-current={page === item.page ? 'page' : undefined}
             onClick={() => lobby.show(item.page)}>
             <Icon name={item.icon} /><span>{item.label}</span>

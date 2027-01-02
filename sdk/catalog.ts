@@ -21,6 +21,8 @@ export interface Stat {
   format?: 'percent'
 }
 export type InputMethod = 'keyboard-mouse' | 'keyboard' | 'pointer' | 'gamepad' | 'touch'
+/** Where a game was tested. Everything runs in a browser or the desktop app. */
+export type Platform = 'windows' | 'macos' | 'linux' | 'android' | 'ios'
 
 export interface ModeDefinition {
   id: string
@@ -38,6 +40,8 @@ export interface ModeDefinition {
   teamBalance?: { target: 'equal'; fill?: string }
   /** Extra result columns for this ruleset. */
   stats?: Stat[]
+  /** How long an ordinary round takes, from and to. */
+  minutes?: [number, number]
   settings: Setting[]
 }
 
@@ -59,6 +63,14 @@ export interface GameDefinition {
   version: string
   description: string
   genre: string
+  /** A few words players search for, such as "Co-op" or "Turn-based". */
+  tags?: string[]
+  platforms?: Platform[]
+  /** How long an ordinary round takes, from and to. Without it the library reads the maps. */
+  minutes?: [number, number]
+  developer?: string
+  /** The first release, as 2026-12-31. */
+  released?: string
   /** Each option is sufficient for a full round. Omit when unspecified. */
   inputs?: InputMethod[]
   /** Top-level asset directories that can load while the game prepares the other files. */
@@ -76,6 +88,9 @@ export interface GameDefinition {
 /** The lobby resolves image names and counts bytes when packaging a reviewed build. */
 export interface Game extends GameDefinition {
   coreBytes: number
+  /** What the maps count more than once together, because they use the same files. Absent when they share none. */
+  sharedBytes?: number
+  /** The bytes of a map leave out the files it takes from the core. */
   maps: (MapDefinition & { bytes: number })[]
 }
 

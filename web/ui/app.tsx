@@ -6,12 +6,14 @@ import { MatchBar } from './match'
 import { Party } from './party'
 import { Preferences } from './preferences'
 import { Shell } from './shell'
+import { Invited, Start } from './start'
 
 export function App({ lobby, state }: { lobby: Lobby; state: State }) {
   const { room, page, profile, guest, waiting, invited, rounds } = state
   const inMatch = !!room?.match && room.phase !== 'lobby'
-  // For a friend with a one-use link the same page has two faces.
-  const shown = inMatch ? 'match' : guest && !room && page === 'games' ? `guest ${guest.used}` : page
+  const inviting = !room && (!!guest || page === 'party' && !!invited)
+  // Without a party its page has other faces: a start, an invitation and a link that was used.
+  const shown = inMatch ? 'match' : page !== 'party' || room ? page : guest ? `guest ${guest.used}` : inviting ? 'invited' : 'start'
 
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = profile.theme
@@ -39,7 +41,8 @@ export function App({ lobby, state }: { lobby: Lobby; state: State }) {
     <Shell lobby={lobby} state={state}>
       {page === 'settings' ? <Preferences lobby={lobby} state={state} />
         : page === 'history' ? <History lobby={lobby} state={state} />
-        : page === 'party' && room ? <Party lobby={lobby} state={state} room={room} />
+        : inviting ? <Invited lobby={lobby} state={state} />
+        : page === 'party' ? room ? <Party lobby={lobby} state={state} room={room} /> : <Start lobby={lobby} state={state} />
         : <Games lobby={lobby} state={state} />}
     </Shell>
   )

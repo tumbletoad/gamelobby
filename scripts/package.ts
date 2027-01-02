@@ -124,7 +124,9 @@ export async function packageGame(site: Site, root: string, expectedId: string, 
   const core = await pack(site, join(dir, 'core'), loadLast, template.length)
   const files: PackageGroups = { '': groupFiles(core.files) }
   const scripts: Record<string, string> = { 'core.js': core.files[0].digest }
-  const game: Game = { ...source, image: await artwork(source.image), coreBytes: core.bytes, maps: [] }
+  const count = (files: PackageGroups[string]) => files.reduce((sum, [, bytes]) => sum + bytes, 0)
+  const inCore = new Set(files[''].map(([hash]) => hash)), added: PackageGroups[string] = []
+  const game: Game = { ...source, image: await artwork(source.image), coreBytes: template.length + count(files['']), maps: [] }
   const revision = [digest(template), digest(bootstrap), digest(JSON.stringify(core.files))]
   for (const map of source.maps) {
     const active = await pack(site, join(dir, 'maps', map.id), loadLast)
@@ -133,9 +135,13 @@ export async function packageGame(site: Site, root: string, expectedId: string, 
     const route = playURL(game.id, map.id)
     await site.write(route, 'text/html', shell, [digest(bootstrap), core.files[0].digest, active.files[0].digest])
     await site.write(route + 'package.json', 'application/json', JSON.stringify({ core: core.files, map: active.files }))
-    game.maps.push({ ...map, image: await artwork(map.image), bytes: active.bytes })
+    const own = files[map.id].filter(([hash]) => !inCore.has(hash))
+    added.push(...own)
+    game.maps.push({ ...map, image: await artwork(map.image), bytes: count(own) })
     revision.push(digest(JSON.stringify(active.files)))
   }
+  const sharedBytes = count(added) - count([...new Map(added)])
+  if (sharedBytes) game.sharedBytes = sharedBytes
   for (const [i, folder] of (source.loadLast ?? []).entries()) {
     if (!loadLast.get(folder)) {
       throw new ManifestError('/loadLast/' + i, 'names a folder with no files in the core or maps: ' + folder)
@@ -147,5 +153,5 @@ export async function packageGame(site: Site, root: string, expectedId: string, 
   scripts['authority.mjs'] = digest(authority)
   await verifyReceipt(dir, source, sdk || !!source.loadLast, scripts)
   revision.push(scripts['authority.mjs'])
-  return { game, authority, core: core.files, files, revision: digest(JSON.stringify([game, revision])) }
+  return { game, authority, packageBytes: core.bytes, core: core.files, files, revision: digest(JSON.stringify([game, revision])) }
 }
