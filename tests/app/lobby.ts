@@ -796,8 +796,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     // Nobody touches anything now.
     await Promise.all([host, guest].map(playing))
     // This map had room as well. A friend who sat out can still settle for the next round.
-    await button(third, 'Join next round').click()
-    await third.getByText('A round is running. You are in the next one.').waitFor()
+    await button(third, 'Wait for a place').click()
+    await third.getByText('A round is running. You join the next one if it has room.').waitFor()
     for (let taps = 0; taps < 3; taps++) await game(guest).getByText('Tap').click()
     await Promise.all([host, guest, third].map(playing))
   },
@@ -3622,7 +3622,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       const host = await create('Pim', 'Trio'), guest = await invite(host, 'Zoë'), third = await invite(host, 'Kai'), { press, place, reach } = keyboard(third)
       const members = host.locator('.members li', { hasText: 'Kai' }), says = (text: string) => third.locator('.launch').getByText(text, { exact: true }).waitFor()
       const play = async () => {
-        await button(host, 'Launch').click()
+        await button(host, /^(Launch|Rematch)$/).click()
         await Promise.all([host, guest].map(playing))
       }
       async function win() {

@@ -135,5 +135,5 @@ export function PlaceAction({ lobby, room, map, selfId, online }: { lobby: Lobby
   const act = (kind: 'plain' | 'primary', seated: boolean, words: string) => <Button id="place" kind={kind} disabled={!online} onClick={() => lobby.send({ type: 'seat', seated })}>{words}</Button>
   if (room.phase === 'lobby' && free) return act(room.hostId === selfId ? 'plain' : 'primary', true, 'Join round')
   if (room.spectators.includes(selfId)) return null
-  return out ? act('plain', true, free ? 'Join next round' : 'Wait for a place') : act('plain', false, 'Sit out')
+  return out ? act('plain', true, 'Wait for a place') : act('plain', false, 'Sit out')
 }

@@ -50,7 +50,8 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
   const online = link === 'online', open = online && resting
   const seated = room.seats.includes(selfId), watching = room.spectators.includes(selfId), full = room.seats.length >= map.maxPlayers
   const out = !seated && !watching && room.sittingOut.includes(selfId), later = out ? 'You are sitting out.' : full ? 'You join when a map has room.' : ''
-  const next = seated || !watching && !out && !full ? 'You are in the next one.' : later || 'You can join the next one.'
+  // The next map can be smaller, and others can wait for the same place.
+  const next = seated ? 'You are in the next one.' : later || (watching ? 'You can join the next one.' : 'You join the next one if it has room.')
   const blocker = !online ? lost : !resting ? room.phase === 'loading' ? 'The round is loading.' : `A round is running. ${next}` : launchBlocker(room, map)
   const { bots, alone } = company(room, game, map)
   const coming = room.advanceAt !== undefined
