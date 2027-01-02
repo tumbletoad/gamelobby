@@ -81,6 +81,23 @@ async function interrupt(t: TestContext, shift = 0) {
   return { page, link, routes, status, online, advance }
 }
 
+test('only the badge for the selected files leaves the device, and a mode change guards readiness', async t => {
+  const { link, advance, first } = await connected(t)
+  t.after(() => link.close())
+  const report = { type: 'download', gameId: 'example', mapId: 'solo' } as const
+  for (const status of [{ percent: 5.2 }, { percent: 0, other: 'not public' }]) link.send({ ...report, status })
+  const local = { ...report, status: { percent: 6 }, privateFiles: ['not public'] }
+  link.send(local)
+  const chosen = { ...room, modePreference: 'dash', modeId: 'dash', queue: [{ ...room.queue[0], modeId: 'dash' }] }
+  first.receive({ type: 'state', selfId, room: chosen })
+  link.send({ type: 'ready-up', ready: true })
+  advance(500)
+  assert.deepEqual(first.sent, [
+    { ...report, status: { percent: 6 } },
+    { type: 'ready-up', ready: true, expected: room.queue[0].id + '/dash' }
+  ])
+})
+
 test('download reports have a trailing value and never cross a map change or reconnect', async t => {
   const { link, advance, first } = await connected(t)
   t.after(() => link.close())

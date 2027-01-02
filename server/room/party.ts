@@ -71,6 +71,7 @@ export class Party {
   private loadingTimer?: NodeJS.Timeout
   private loadingDeadline?: NodeJS.Timeout
   private loadingNotice?: NodeJS.Timeout
+  private downloadNotice?: NodeJS.Timeout
   private advanceTimer?: NodeJS.Timeout
   private readonly deferred = new WeakMap<QueueEntry, { game: Settings; map: Settings; modeId?: string }>()
   private readonly playedGames = new Map<Game, Settings>()
@@ -109,6 +110,8 @@ export class Party {
   private broadcast() {
     clearTimeout(this.pending)
     this.pending = undefined
+    clearTimeout(this.downloadNotice)
+    this.downloadNotice = undefined
     // This state already carries any queued loading updates.
     this.cancelLoadingNotice()
     // A reconnect, departure or any other structural change gets a new reference.
@@ -372,6 +375,7 @@ export class Party {
 
   dispose() {
     clearTimeout(this.pending)
+    clearTimeout(this.downloadNotice)
     this.cancelAdvance()
     this.stopMatch()
     for (const member of this.members.values()) clearTimeout(member.expiry)
@@ -611,6 +615,12 @@ export class Party {
         const before = room.downloads[id], next = command.status
         if (before === next || typeof before === 'object' && typeof next === 'object' && before.percent === next.percent) return
         room.downloads[id] = next
+        if (typeof next === 'object') {
+          // A whole lobby can download together. Let a role change or
+          // completion publish the latest percentages sooner if needed.
+          this.downloadNotice ??= setTimeout(() => this.broadcast(), 1000)
+          return
+        }
       }
       // One display update for the party, even if everyone downloads at once.
       this.pending ??= setTimeout(() => this.broadcast(), Math.max(100, Math.ceil(this.nextUpdate - performance.now())))

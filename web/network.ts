@@ -2,7 +2,7 @@ import type { Catalog } from '../sdk/catalog'
 import { sharingExpired, sharingStopped } from '../relay/wire'
 import {
   advancesLoading, allowance, controlLimit, inputLimit, inputRate, loadingReport, matchHeader, packet, readPacket,
-  reconnectWindow, revisionChanged, selectionKey, snapshotLimit, type Command, type Event, type Room
+  reconnectWindow, revisionChanged, selectionKey, snapshotLimit, validDownload, type Command, type Event, type Room
 } from '../shared/protocol'
 import { noticeReader } from './network/validate'
 import { guestRoute, type Admission } from './network/internet'
@@ -25,7 +25,7 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
   let closed = false
   let token: string | undefined
   let identity: { selfId: string; code: string } | undefined
-  let lobby: Pick<Room, 'gameId' | 'mapId' | 'modeId' | 'teamPolicy' | 'seats' | 'queue' | 'note'> | undefined
+  let lobby: Pick<Room, 'gameId' | 'mapId' | 'modeId' | 'modePreference' | 'teamPolicy' | 'seats' | 'queue' | 'note'> | undefined
   let active: { id: string; header: Uint8Array } | undefined
   let roundId: string | undefined
   let pending: Extract<Command, { type: 'progress' | 'preparing' | 'ready' | 'failed' }> | undefined
@@ -100,19 +100,26 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
           !(payload instanceof Uint8Array) || payload.length < 1 || payload.length > inputLimit ||
           socket.bufferedAmount > 16 * 1024 || !allowInput()) return
       socket.send(packet(active.header, payload))
+    } else if (command.type === 'download') {
+      // The inventory is private. Send only this map's availability.
+      const { gameId, mapId, status } = command
+      if (!lobby?.gameId || lobby.gameId !== gameId || lobby.mapId !== mapId || !validDownload(status)) return
+      latestDownload = JSON.stringify({ type: 'download', gameId, mapId,
+        status: typeof status === 'string' ? status : { percent: status.percent } })
+      if (!downloadTimer) sendDownload()
     } else {
       if (command.type === 'return') command = { ...command, roundId: command.roundId ?? roundId }
-      if (lobby && (command.type === 'select' || command.type === 'ready-up' || command.type === 'setting' || command.type === 'team' ||
+      if (command.type === 'ready-up') {
+        if (!lobby?.gameId || typeof command.ready !== 'boolean') return
+        command = { type: 'ready-up', ready: command.ready, expected: command.expected ?? selectionKey(lobby, command) }
+      }
+      if (lobby && (command.type === 'select' || command.type === 'setting' || command.type === 'team' ||
           command.type === 'seat' || command.type === 'launch')) {
         command = { ...command, expected: command.expected ?? selectionKey(lobby, command) }
       }
       const text = JSON.stringify(command)
-      if (utf8.encode(text).length > controlLimit) return handlers.onEvent({ type: 'error', code: 'other', message: 'The request is too large.' })
-      if (command.type === 'download') {
-        if (lobby?.gameId !== command.gameId || lobby.mapId !== command.mapId) return
-        latestDownload = text
-        if (!downloadTimer) sendDownload()
-      } else socket.send(text)
+      if (utf8.encode(text).length <= controlLimit) socket.send(text)
+      else handlers.onEvent({ type: 'error', code: 'other', message: 'The request is too large.' })
     }
   }
 
@@ -169,10 +176,10 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
     }
     identity ??= { selfId, code: room.code }
     phase = room.phase
-    const { gameId, mapId, modeId, teamPolicy, seats, queue, note } = room
+    const { gameId, mapId, modeId, modePreference, teamPolicy, seats, queue, note } = room
     if (phase !== 'lobby' || lobby?.gameId !== gameId || lobby?.mapId !== mapId) forgetDownload()
     lobby = phase === 'lobby' ? {
-      gameId, mapId, modeId, teamPolicy, seats: seats.slice(), queue: queue.length ? [{ ...queue[0] }] : [], note
+      gameId, mapId, modeId, modePreference, teamPolicy, seats: seats.slice(), queue: queue.length ? [{ ...queue[0] }] : [], note
     } : undefined
     roundId = room.match?.id ?? room.result?.match.id
     const match = seats.includes(selfId) ? room.match : null

@@ -232,10 +232,11 @@ export function selectionRules(catalog: Catalog, value: { gameId?: unknown; mapI
 }
 
 /** Only guard choices that depend on the rules the player saw. Catalog IDs cannot contain a slash. */
-export function selectionKey(room: Pick<Room, 'gameId' | 'mapId' | 'modeId' | 'teamPolicy' | 'seats' | 'queue' | 'note'>,
+export function selectionKey(room: Pick<Room, 'gameId' | 'mapId' | 'modeId' | 'modePreference' | 'teamPolicy' | 'seats' | 'queue' | 'note'>,
                              command: Extract<Command, { type: 'select' | 'setting' | 'team' | 'seat' | 'launch' | 'ready-up' }>): string {
   const entry = room.queue[0]?.id ?? ''
-  if (command.type === 'select' || command.type === 'ready-up') return entry
+  if (command.type === 'select') return entry
+  if (command.type === 'ready-up') return room.modePreference ? entry + '/' + room.modePreference : entry
   const map = [room.gameId, room.mapId, room.modeId].join('/')
   if (command.type === 'setting') {
     if (command.scope === 'player') return room.gameId ?? ''
