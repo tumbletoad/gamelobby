@@ -27,10 +27,12 @@ export interface DirectoryLease {
   close(): void
 }
 
+type OperatorState = 'reserved' | 'published'
+
 interface Registration {
   server: ServerListing
   expires: number
-  operator: boolean
+  operator?: OperatorState
   close(): void
 }
 
@@ -79,19 +81,20 @@ export async function listenDirectory({ catalog, approve, now = () => performanc
     }
   }
 
-  function register(owner: AbortSignal, details: ServerDetails, controller?: AbortController) {
+  function register(owner: AbortSignal, details: ServerDetails,
+    operator?: { state: OperatorState; controller: AbortController }) {
     const id = randomBytes(16).toString('hex')
     const lease: Registration = {
       server: { ...details, id, name: serverName(id) },
       expires: now() + refreshWindowMs,
-      operator: !!controller,
+      operator: operator?.state,
       close() {
         if (leases.get(owner) !== lease) return
         // An abort listener may immediately publish a replacement for this owner.
         leases.delete(owner)
         clearTimeout(timer)
         listener[Symbol.dispose]()
-        controller?.abort()
+        operator?.controller.abort()
       }
     }
     function expire() {
@@ -112,14 +115,14 @@ export async function listenDirectory({ catalog, approve, now = () => performanc
     lease.expires = now() + refreshWindowMs
   }
 
-  function open(owner: AbortSignal, publication: Publication): DirectoryLease | undefined {
+  function operatorLease(owner: AbortSignal, publication: Publication, state: OperatorState): DirectoryLease | undefined {
     if (closing || !(owner instanceof AbortSignal)) return
     prune()
     if (closing || owner.aborted || leases.has(owner) || leases.size >= serverLimit || !requests()) return
     const details = readPublication(catalog, publication)
     if (typeof details === 'number') return
     const controller = new AbortController()
-    const lease = register(owner, details, controller)
+    const lease = register(owner, details, { state, controller })
     function active() {
       if (closing || leases.get(owner) !== lease) return false
       prune()
@@ -128,12 +131,13 @@ export async function listenDirectory({ catalog, approve, now = () => performanc
     return {
       id: lease.server.id,
       signal: controller.signal,
-      current: () => active() ? { ...lease.server } : undefined,
+      current: () => active() && lease.operator === 'published' ? { ...lease.server } : undefined,
       renew(next) {
         if (!active() || !requests()) return false
         const details = readPublication(catalog, next)
         if (typeof details === 'number') return false
         replace(lease, details)
+        lease.operator = 'published'
         return true
       },
       close: lease.close
@@ -154,8 +158,8 @@ export async function listenDirectory({ catalog, approve, now = () => performanc
       const [, gameId, modeId] = filter
       prune()
       const servers = []
-      for (const { server } of leases.values()) {
-        if (matchesFilter(server, { gameId, modeId })) servers.push(server)
+      for (const { server, operator } of leases.values()) {
+        if (operator !== 'reserved' && matchesFilter(server, { gameId, modeId })) servers.push(server)
       }
       return reply(res, 200, { revision: catalog.revision, servers })
     }
@@ -215,7 +219,8 @@ export async function listenDirectory({ catalog, approve, now = () => performanc
   host = '127.0.0.1:' + address.port
   return {
     origin: 'http://' + host,
-    open,
+    open: (owner: AbortSignal, publication: Publication) => operatorLease(owner, publication, 'published'),
+    reserve: (owner: AbortSignal, publication: Publication) => operatorLease(owner, publication, 'reserved'),
     close() {
       if (closing) return closing
       closing = new Promise<void>(resolve => http.close(() => resolve()))
