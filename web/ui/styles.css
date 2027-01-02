@@ -2457,6 +2457,15 @@ kbd {
 
 /* Just before the page gets smaller the launch bar already takes as much. */
 @container app (max-height: 32rem) {
+  .page:has(.board .segments) {
+    padding-top: 0.5rem;
+  }
+
+  /* Also with a notice above the launch bar. */
+  .page:has(.board .segments) .main {
+    gap: 0.5rem;
+  }
+
   /* After a round the title gives its room to the result. The rail and the launch bar tell where this is, and a screen reader still hears it. */
   .page:has(.board .segments) > h1 {
     position: absolute;
