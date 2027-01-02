@@ -22,6 +22,7 @@ function trackDeadlines(delays) {
     return id
   }
   window.clearTimeout = id => { pending.delete(id); clear(id) }
+  window.framePending = () => [...pending.values()].some(item => item.restarted)
   window.deadlines = () => [...pending.values()].map(item => item.delay).sort((a, b) => a - b)
   window.timer = ms => [...pending].find(([, event]) => event.delay === ms)?.[0]
   window.expireLoad = ms => {
@@ -29,6 +30,13 @@ function trackDeadlines(delays) {
     if (matches.length !== 1) throw Error('Expected one frame deadline')
     matches[0].fn()
   }
+}
+
+// The frame must stop immediately. Returning to the party can start new
+// requests for the inventory. Give those headers time to arrive as well.
+async function checkStopped(guest) {
+  assert.equal(await guest.evaluate(() => window.framePending()), false)
+  await guest.waitForFunction(() => window.deadlines().length === 0)
 }
 
 // The scene can start making progress while a lower priority asset is on its way.
@@ -163,7 +171,7 @@ export async function preparation(browser, base) {
           assert.deepEqual(ready, [])
           assert.deepEqual(reports, [])
         }
-        assert.deepEqual(await guest.evaluate(() => window.deadlines()), [])
+        await checkStopped(guest)
         assert.equal(failures.length, outcome === 'finish' || outcome === 'cancel' ? 0 : 1)
         // Never put local diagnostics or filenames on the room connection.
         for (const command of failures) assert.deepEqual(Object.keys(command).sort(), ['matchId', 'type'])
