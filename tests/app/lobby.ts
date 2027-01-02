@@ -155,6 +155,13 @@ async function prepare() {
     { id: 'pace', label: 'Pace', kind: 'choice', default: 'slow', options: [{ value: 'slow', label: 'Slow', description: 'One tap a second.' }, { value: 'free', label: 'Free' }] }] }] })
   const echo = Object.assign(definition('echo'), { name: 'Echo', guide: [{ title: 'Listen', text: 'Tap when it sounds.' },
     { title: 'Sounds', entries: Array.from({ length: 32 }, (_, i) => ({ name: `Sound ${i + 1}`, text: 'Comes from behind you, a little later than the one before it.' })) }] })
+  // A map with more to read than fits, in two parts.
+  echo.maps[1]!.guide = ['Caves', 'Cliffs'].map(title => ({ title, entries: Array.from({ length: 12 }, (_, i) => ({ name: `${title} ${i + 1}`, text: 'Every sound comes back here, and the second one counts too.' })) }))
+  // Its modes share a choice. The calm one leaves out the first of two options with the same name.
+  const depths = Array.from({ length: 14 }, (_, i) => ({ value: `d${i}`, label: i < 2 ? 'Shallow' : `Depth ${i}`, description: `You hear it ${i} seconds later.` }))
+  const depth = (options: typeof depths) => ({ id: 'depth', label: 'Depth', kind: 'choice' as const, default: 'd3', options })
+  echo.maps[1]!.settings.push(depth(depths))
+  Object.assign(echo.maps[1]!, { modeName: 'Loud', modes: [{ id: 'quiet', name: 'Quiet', description: 'Nobody shouts.', format: 'Individual', teams: [], settings: [...relay.settings, depth(depths.slice(1))] }] })
   await stage(join(out, 'guides'), [await makeFixture(join(out, 'games/guided'), guided), games[1]!, await makeFixture(join(out, 'games/echo'), echo)])
   // More actions than a panel opens with.
   const many = definition('signal')
@@ -4947,6 +4954,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     const ada = await create('Ada'), zoe = await invite(ada, 'Zoë')
     const panel = zoe.getByRole('complementary', { name: 'Guide' }), { press, reach, place } = keyboard(zoe)
     let arrive = () => {}, gate = Promise.resolve()
+    // The guide comes after everything else, so the way out of it is back.
+    const backwards = tabKey.replace('Tab', 'Shift+Tab')
     await zoe.route('**/play/**', async route => { await gate; await route.continue() })
     /** Loading lasts until the player has done what they do meanwhile. */
     async function begin(meanwhile = async () => {}) {
@@ -4980,16 +4989,23 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await read()
       await begin()
       await hears('with a guide that was open in the party')
+      await read()
+      await begin(async () => {
+        assert.equal(await zoe.evaluate(() => !!document.activeElement?.closest('.guide-panel')), true, `who reads the guide goes on in ${at} window`)
+        await press('Escape')
+        await panel.waitFor({ state: 'detached' })
+      })
+      await hears('after Escape closed the guide')
       await begin(async () => { await reach('Guide'); await press('Enter'); await panel.waitFor() })
       await hears('with a guide that was opened during loading')
 
       // A question or Preferences that the player opened meanwhile keeps the keyboard.
       await read()
-      await begin(async () => { await reach('Leave'); await press('Enter') })
+      await begin(async () => { await reach('Leave', backwards); await press('Enter') })
       assert.equal(await place(), 'Leave the party?', `the question keeps the keyboard in ${at} window`)
       await end()
       await read()
-      await begin(async () => { await reach('Preferences'); await press('Enter'); await zoe.locator('.sheet').waitFor() })
+      await begin(async () => { await reach('Preferences', backwards); await press('Enter'); await zoe.locator('.sheet').waitFor() })
       assert.equal(await zoe.evaluate(() => !!document.activeElement?.closest('.sheet')), true, `Preferences keep the keyboard in ${at} window`)
       await press('Escape')
       await hears('after Preferences')
@@ -5038,7 +5054,45 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     const further = await detach()
     await further.waitForFunction(() => document.querySelector('.reading')?.scrollTop)
     assert.equal(await further.evaluate(top), 'Sound 12')
-    await further.close()
+    // The keys go on there, without a click or a Tab.
+    const from = await further.evaluate(() => document.querySelector('.reading')!.scrollTop)
+    await further.keyboard.press('PageDown')
+    await further.waitForFunction(from => document.querySelector('.reading')!.scrollTop > from, from)
+    // The window is gone before the key is up again.
+    await Promise.all([further.waitForEvent('close'), further.keyboard.press('Escape').catch(() => {})])
+    // In a low window the way to that button leads past nothing that scrolls.
+    await zoe.setViewportSize({ width: 720, height: 340 })
+    await button(zoe, 'Guide').click()
+    await panel.getByRole('heading', { name: 'Sound 12', exact: true }).evaluate(name => name.closest('li')!.scrollIntoView())
+    await panel.locator('.reading').focus()
+    await reach('Open in a window', backwards)
+    const [low] = await Promise.all([zoe.waitForEvent('popup'), press('Enter')])
+    await low.waitForFunction(() => document.querySelector('.reading')?.scrollTop)
+    assert.equal(await low.evaluate(top), 'Sound 12')
+    await low.close()
+    // A browser that blocks the window leaves the reader where they are, with something to read below its notice.
+    await zoe.setViewportSize({ width: 1280, height: 800 })
+    await button(zoe, 'Guide').click()
+    await panel.getByRole('heading', { name: 'Sound 12', exact: true }).evaluate(name => name.closest('li')!.scrollIntoView())
+    await zoe.evaluate(() => { const { open } = window; window.open = () => { window.open = open; return null } })
+    await button(panel, 'Open in a window').click()
+    await panel.getByText('Your browser blocked the window.').waitFor()
+    assert.equal(await zoe.evaluate(top), 'Sound 12', 'the notice takes room above the guide')
+    await zoe.setViewportSize({ width: 320, height: 200 })
+    await panel.locator('.reading').evaluate(reading => reading.scrollIntoView({ block: 'end' }))
+    const visible = await panel.locator('.reading').evaluate(reading => Math.min(innerHeight, reading.getBoundingClientRect().bottom) - Math.max(reading.closest('.guide')!.getBoundingClientRect().top, reading.getBoundingClientRect().top))
+    assert.ok(visible > 100, `${visible} pixels of the guide are in view`)
+    await button(panel, 'Close guide').click()
+    await zoe.setViewportSize({ width: 1280, height: 800 })
+    // Also in a later part of a map, which has parts of its own.
+    await button(zoe, 'Guide').click()
+    const cliffs = () => { const { top } = document.querySelector('.reading')!.getBoundingClientRect(); return [...document.querySelectorAll('.this-map h3')].filter(name => name.getBoundingClientRect().top <= top + 1).at(-1)?.textContent }
+    await panel.locator('.this-map > section', { hasText: 'Cliffs 1' }).evaluate(part => part.scrollIntoView())
+    assert.equal(await zoe.evaluate(cliffs), 'Cliffs')
+    const mapped = await detach()
+    await mapped.waitForFunction(() => document.querySelector('.reading')?.scrollTop)
+    assert.equal(await mapped.evaluate(cliffs), 'Cliffs')
+    await mapped.close()
     // From the top it starts at the top.
     await button(zoe, 'Guide').click()
     const whole = await detach()
@@ -5074,6 +5128,132 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(ada, 'Stop').click()
     await button(ada, 'Guide').click()
     await over.waitFor()
+  },
+
+  /** The host picks something else while this player reads. What they read stays where it is, and when it is gone the keyboard is still in the guide. */
+  async guideFollows() {
+    const { create } = await serve(4, 'guides')
+    const ada = await create('Ada'), zoe = await invite(ada, 'Zoë')
+    const panel = zoe.getByRole('complementary', { name: 'Guide' }), { press, place } = keyboard(zoe)
+    const signal = 0, echo = 2
+    const part = (name: string) => panel.getByRole('heading', { name, exact: true })
+    const read = async () => { await button(zoe, 'Guide').click(); await panel.waitFor() }
+    /** How far below the edge of the panel something begins. */
+    const below = (name: string) => part(name).evaluate(node => Math.round(node.getBoundingClientRect().top - node.closest('.guide-panel')!.getBoundingClientRect().top))
+    async function goTo(name: string) {
+      await button(panel, name).click()
+      assert.equal(await place(), name)
+    }
+    /** The keyboard did not fall out of the guide, so Escape closes it. */
+    async function escapes(after: string) {
+      assert.equal(await zoe.evaluate(() => document.activeElement?.closest('.guide-panel') ? 'guide' : document.activeElement?.tagName), 'guide', after)
+      await press('Escape')
+      await panel.waitFor({ state: 'detached' })
+    }
+    let arrive = () => {}, gate = Promise.resolve()
+    await zoe.route('**/play/**', async route => { await gate; await route.continue() })
+    for (const [at, width, height] of [['a narrow', 720, 540], ['a wide', 1280, 800], ['a low', 720, 340]] as const) {
+      await zoe.setViewportSize({ width, height })
+      gate = new Promise(done => { arrive = done })
+      await chooseMap(ada, 'Double', signal)
+      await read()
+
+      // The map goes and comes back above a part that the whole game shares.
+      await goTo('Moves')
+      await chooseMap(ada, 'Relay', signal)
+      await part('Double').waitFor({ state: 'detached' })
+      assert.equal(await place(), 'Moves', `the map went away in ${at} window`)
+      await chooseMap(ada, 'Double', signal)
+      await part('Double').waitFor()
+      assert.equal(await place(), 'Moves', `the map came back in ${at} window`)
+
+      // The part itself goes, and then the whole game.
+      await goTo('Double')
+      await chooseMap(ada, 'Relay', signal)
+      await part('Double').waitFor({ state: 'detached' })
+      await escapes(`after its map went away in ${at} window`)
+      await read()
+      await part('Moves').click()
+      await chooseMap(ada, 'Double', echo)
+      await part('Sounds').waitFor()
+      assert.equal(await zoe.evaluate(() => [...document.querySelectorAll('.guide-panel .guide, .guide-panel .reading')].some(node => node.scrollTop)), false, `another game starts at the top in ${at} window`)
+      await escapes(`after another game in ${at} window`)
+
+      // The eye stays where it was as well, whatever happens above it.
+      await read()
+      await goTo('Sounds')
+      await part('Sound 12').evaluate(name => name.closest('li')!.scrollIntoView())
+      const before = await below('Sound 12')
+      const stays = async (after: string) => assert.ok(Math.abs(await below('Sound 12') - before) <= 1, `${after} in ${at} window moves the page from ${before} to ${await below('Sound 12')}`)
+      await chooseMap(ada, 'Relay', echo)
+      await part('Double').waitFor({ state: 'detached' })
+      await stays('a shorter guide')
+      await chooseMap(ada, 'Double', echo)
+      await part('Double').waitFor()
+      await stays('a longer guide')
+      assert.equal(await place(), 'Sounds')
+      // A launch draws another page beside the guide.
+      await button(ada, 'Launch').click()
+      await zoe.locator('.matchbar').waitFor()
+      await stays('a launch')
+      assert.equal(await place(), 'Sounds', `a launch in ${at} window`)
+      arrive()
+      await Promise.all([playing(ada), playing(zoe)])
+      await button(ada, 'End match').click()
+      await button(ada, 'End for everyone?').click()
+      await Promise.all([heading(ada, 'Your party').waitFor(), heading(zoe, "Ada's party").waitFor()])
+      await read()
+      // A mode takes the parts of the map with it, but not what both modes have.
+      await part('Depth 9').evaluate(name => name.closest('li')!.scrollIntoView())
+      const at9 = await below('Depth 9')
+      const mode = ada.locator('#party-mode')
+      if (!await mode.isVisible()) await button(ada, 'Change mode').click()
+      await mode.selectOption({ label: 'Quiet' })
+      await part('Cliffs').waitFor({ state: 'detached' })
+      assert.ok(Math.abs(await below('Depth 9') - at9) <= 1, `another mode in ${at} window moves the page from ${at9} to ${await below('Depth 9')}`)
+      await mode.selectOption({ label: 'Map default' })
+      await part('Cliffs').waitFor()
+      // The option they read is gone, and another one has its name.
+      await part('Shallow').first().evaluate(name => name.closest('li')!.scrollIntoView())
+      await mode.selectOption({ label: 'Quiet' })
+      await part('Cliffs').waitFor({ state: 'detached' })
+      await zoe.waitForFunction(() => [...document.querySelectorAll('.guide-panel .guide, .guide-panel .reading')].every(node => !node.scrollTop))
+      await mode.selectOption({ label: 'Map default' })
+      await part('Cliffs').waitFor()
+      // A map that is gone leaves nothing to go on reading, so the guide starts again.
+      await part('Cliffs 6').evaluate(name => name.closest('li')!.scrollIntoView())
+      await chooseMap(ada, 'Relay', echo)
+      await part('Double').waitFor({ state: 'detached' })
+      assert.ok(await below('Listen') < height && await below('Listen') > 0, `the guide starts again in ${at} window`)
+      await escapes(`at the end in ${at} window`)
+
+      // What the keyboard is on stays too, also when nothing has scrolled yet.
+      if (at === 'a narrow') {
+        await read()
+        await part('Sounds').click()
+        assert.equal(await zoe.evaluate(() => document.querySelector('.guide-panel .reading')!.scrollTop), 0)
+        const first = await below('Sounds')
+        await chooseMap(ada, 'Double', echo)
+        await part('Double').waitFor()
+        assert.ok(Math.abs(await below('Sounds') - first) <= 1, `the heading goes from ${first} to ${await below('Sounds')}`)
+        assert.equal(await place(), 'Sounds')
+        await press('Escape')
+      }
+
+      // From the library the guide goes along with the party, and the reader goes on.
+      await chooseMap(ada, 'Relay', signal)
+      await button(await openGame(zoe, 'Echo'), 'Guide').click()
+      await goTo('Sounds')
+      await part('Sound 12').evaluate(name => name.closest('li')!.scrollIntoView())
+      const inLibrary = await below('Sound 12')
+      await chooseMap(ada, 'Double', echo)
+      await panel.getByText('On this map').waitFor()
+      assert.ok(Math.abs(await below('Sound 12') - inLibrary) <= 1, `the choice of the party moves the page from ${inLibrary} to ${await below('Sound 12')} in ${at} window`)
+      assert.equal(await place(), 'Sounds')
+      await press('Escape')
+      await panel.waitFor({ state: 'detached' })
+      await zoe.locator('.rail .party').click()
+    }
   },
 
   async keys({ open }) {

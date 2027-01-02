@@ -17,6 +17,8 @@
   display: flex;
   flex-direction: column;
   height: 100dvh;
+  /* Only when the notice and a long name leave too little for the text. */
+  overflow: auto;
   background: var(--surface);
 }
 
@@ -52,8 +54,8 @@
 
 .reading {
   position: relative;
-  flex: 1;
-  min-height: 0;
+  flex: 1 0 0;
+  min-height: 120px;
   overflow: auto;
   padding: 16px 20px 32px;
 }
@@ -317,12 +319,9 @@
 
 /* A long name would leave nothing to read below it. */
 @media (max-height: 360px) {
-  .guide {
-    overflow: auto;
-  }
-
-  .reading {
-    flex: none;
-    overflow: visible;
+  .guide h1 {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }

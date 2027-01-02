@@ -25,7 +25,8 @@ export function App({ lobby, state }: { lobby: Lobby; state: State }) {
   }, [inMatch, room?.players.length])
   // A new page starts at its heading, for the eye and for a screen reader.
   useLayoutEffect(() => {
-    if (!document.activeElement?.closest('.rail')) {
+    // Whoever reads the guide goes on reading, and Escape still closes it.
+    if (!document.activeElement?.closest('.rail, .guide-panel')) {
       const start = document.querySelector<HTMLElement>('[data-start]') ?? document.querySelector('h1')
       start?.focus({ preventScroll: true })
     }
