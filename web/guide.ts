@@ -16,10 +16,16 @@ export interface Guide {
 
 export const hasGuide = (game: Game, map?: GameMap) => !!game.guide?.length || (map ? [map] : game.maps).some(map => map.guide?.length)
 
+/** A section that comes from a setting has its ID, and its entries have the value of their option. Labels can be the same. */
+export interface Section extends GuideSection {
+  id?: string
+  entries?: (NonNullable<GuideSection['entries']>[number] & { id?: string })[]
+}
+
 /** What the options of a choice do, where the game says so. */
-export const choicesAsSections = (fields: Setting[]): GuideSection[] => fields.flatMap(field => {
-  const entries = field.kind === 'choice' ? field.options.flatMap(({ label: name, description: text }) => text ? [{ name, text }] : []) : []
-  return entries.length ? [{ title: field.label, entries }] : []
+export const choicesAsSections = (fields: Setting[]): Section[] => fields.flatMap(field => {
+  const entries = field.kind === 'choice' ? field.options.flatMap(({ value: id, label: name, description: text }) => text ? [{ id, name, text }] : []) : []
+  return entries.length ? [{ id: field.id, title: field.label, entries }] : []
 })
 
 /** What counts on the chosen map, in the mode the party has there, or on every map in its standard mode.
@@ -30,7 +36,7 @@ export function mapParts(game: Game, chosen: GameMap | undefined, room: Room | n
   return (chosen ? [chosen] : game.maps).flatMap(map => {
     const rules = resolveMode(map, modeId)
     if (!rules) return []
-    const sections = [...modeId === undefined && map.guide || [], ...choicesAsSections(rules.settings)]
+    const sections: Section[] = [...modeId === undefined && map.guide || [], ...choicesAsSections(rules.settings)]
     // The party also reads what its mode is about. The library leaves out a map with nothing of its own to tell.
     return sections.length || chosen && map.modes ? [{ id: map.id, name: map.name, ...map.modes && { mode: modeName(map, modeId), description: rules.description }, sections }] : []
   })

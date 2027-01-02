@@ -157,6 +157,11 @@ async function prepare() {
     { title: 'Sounds', entries: Array.from({ length: 32 }, (_, i) => ({ name: `Sound ${i + 1}`, text: 'Comes from behind you, a little later than the one before it.' })) }] })
   // A map with more to read than fits, in two parts.
   echo.maps[1]!.guide = ['Caves', 'Cliffs'].map(title => ({ title, entries: Array.from({ length: 12 }, (_, i) => ({ name: `${title} ${i + 1}`, text: 'Every sound comes back here, and the second one counts too.' })) }))
+  // Its modes share a choice. The calm one leaves out the first of two options with the same name.
+  const depths = Array.from({ length: 14 }, (_, i) => ({ value: `d${i}`, label: i < 2 ? 'Shallow' : `Depth ${i}`, description: `You hear it ${i} seconds later.` }))
+  const depth = (options: typeof depths) => ({ id: 'depth', label: 'Depth', kind: 'choice' as const, default: 'd3', options })
+  echo.maps[1]!.settings.push(depth(depths))
+  Object.assign(echo.maps[1]!, { modeName: 'Loud', modes: [{ id: 'quiet', name: 'Quiet', description: 'Nobody shouts.', format: 'Individual', teams: [], settings: [...relay.settings, depth(depths.slice(1))] }] })
   await stage(join(out, 'guides'), [await makeFixture(join(out, 'games/guided'), guided), games[1]!, await makeFixture(join(out, 'games/echo'), echo)])
   // More actions than a panel opens with.
   const many = definition('signal')
@@ -4929,6 +4934,23 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await button(ada, 'End for everyone?').click()
       await Promise.all([heading(ada, 'Your party').waitFor(), heading(zoe, "Ada's party").waitFor()])
       await read()
+      // A mode takes the parts of the map with it, but not what both modes have.
+      await part('Depth 9').evaluate(name => name.closest('li')!.scrollIntoView())
+      const at9 = await below('Depth 9')
+      const mode = ada.locator('#party-mode')
+      if (!await mode.isVisible()) await button(ada, 'Change mode').click()
+      await mode.selectOption({ label: 'Quiet' })
+      await part('Cliffs').waitFor({ state: 'detached' })
+      assert.ok(Math.abs(await below('Depth 9') - at9) <= 1, `another mode in ${at} window moves the page from ${at9} to ${await below('Depth 9')}`)
+      await mode.selectOption({ label: 'Map default' })
+      await part('Cliffs').waitFor()
+      // The option they read is gone, and another one has its name.
+      await part('Shallow').first().evaluate(name => name.closest('li')!.scrollIntoView())
+      await mode.selectOption({ label: 'Quiet' })
+      await part('Cliffs').waitFor({ state: 'detached' })
+      await zoe.waitForFunction(() => [...document.querySelectorAll('.guide-panel .guide, .guide-panel .reading')].every(node => !node.scrollTop))
+      await mode.selectOption({ label: 'Map default' })
+      await part('Cliffs').waitFor()
       // A map that is gone leaves nothing to go on reading, so the guide starts again.
       await part('Cliffs 6').evaluate(name => name.closest('li')!.scrollIntoView())
       await chooseMap(ada, 'Relay', echo)

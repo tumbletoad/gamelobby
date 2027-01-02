@@ -1,7 +1,7 @@
 import { render, type ComponentChildren } from 'preact'
 import { useLayoutEffect, useRef } from 'preact/hooks'
-import type { Game, GuideSection, Settings } from '../../sdk/index'
-import { choicesAsSections, hasGuide, mapParts, type Guide } from '../guide'
+import type { Game, Settings } from '../../sdk/index'
+import { choicesAsSections, hasGuide, mapParts, type Guide, type Section as Written } from '../guide'
 import type { Lobby, State } from '../lobby'
 import { findGame, type GameMap } from '../rules'
 import { Button, Notice } from './controls'
@@ -93,7 +93,7 @@ export function GuidePage({ lobby, state, guide, children }: { lobby: Lobby; sta
       <p class="tag">{mode ? `${chosen ? 'On this map' : 'This map'} in ${mode}` : chosen ? 'On this map' : 'Map'}</p>
       <h2 tabIndex={-1}>{name}</h2>
       {description && <p>{description}</p>}
-      {sections.map((section, index) => <Section key={`${index}/${section.title}`} section={section} level={3} game={game} values={values} />)}
+      {sections.map((section, index) => <Section key={section.id ? `choice/${section.id}` : `${index}/${section.title}`} section={section} level={3} game={game} values={values} />)}
     </section>
   ) }))
   // How to win this round comes first. Someone who only looks around reads about the game first.
@@ -126,7 +126,7 @@ export function GuidePage({ lobby, state, guide, children }: { lobby: Lobby; sta
   )
 }
 
-function Section({ section: { title, text, entries = [] }, level, game, values }: { section: GuideSection; level: 2 | 3; game: Game; values: Settings }) {
+function Section({ section: { title, text, entries = [] }, level, game, values }: { section: Written; level: 2 | 3; game: Game; values: Settings }) {
   const Title = `h${level}` as 'h2', Name = `h${level + 1}` as 'h3'
   const fields = game.localSettings
   return (
@@ -135,8 +135,8 @@ function Section({ section: { title, text, entries = [] }, level, game, values }
       {text && <p>{text}</p>}
       {entries.length > 0 && (
         <ul class={entries.some(({ image }) => image) ? 'entries pictured' : 'entries'}>
-          {entries.map(({ name, text, image, uses = [] }) => (
-            <li key={name}>
+          {entries.map(({ id, name, text, image, uses = [] }) => (
+            <li key={id === undefined ? name : `option/${id}`}>
               {image && <img src={image} alt="" />}
               <Name>{name}</Name>
               <div>
