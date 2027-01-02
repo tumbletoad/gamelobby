@@ -6,6 +6,12 @@ import { company, teamsAreDrawn, type GameMap } from '../rules'
 import { Button, clickOnce, follow } from './controls'
 import { Avatar, BotMark } from './members'
 
+/** An open server offers the places that every map of its rotation has. */
+export const seatsOn = ({ publicServer }: SelectedRoom, map: GameMap) => publicServer?.places ?? map.maxPlayers
+
+/** Whether somebody came to an open server only to watch. Its host gives them no place. */
+export const onlyWatches = ({ publicServer }: SelectedRoom, id: string) => !!publicServer?.watchOnly.includes(id)
+
 type Shared = { lobby: Lobby; room: SelectedRoom; map: GameMap; selfId: string; open: boolean }
 
 /** How many rows each team shows. Open places go to the smallest team first and never exceed the map. */
@@ -26,9 +32,9 @@ export function Places({ game, ...shared }: Shared & { game: Game }) {
   const watching = room.players.filter(player => room.spectators.includes(player.id))
   const aside = room.players.filter(player => !room.seats.includes(player.id) && !watching.includes(player)), sitting = (player: Player) => room.sittingOut.includes(player.id)
   const { sides } = company(room, game, map)
-  const free = map.maxPlayers - players.length
+  const most = seatsOn(room, map), free = most - players.length
   // Open places keep their rows, so a friend who joins never moves a control. Large maps show eight, and one more for every team.
-  const length = Math.min(map.maxPlayers, Math.max(8, players.length + Math.max(1, teams.length)))
+  const length = Math.min(most, Math.max(8, players.length + Math.max(1, teams.length)))
   const box = useRef<HTMLDivElement>(null)
   useFocusFollows(box, selfId)
 
@@ -36,11 +42,11 @@ export function Places({ game, ...shared }: Shared & { game: Game }) {
   const join = (team?: Team) => team && own ? lobby.send({ type: 'team', team: team.id }) : lobby.send({ type: 'seat', seated: true, ...team && { team: team.id } })
   /** The rows of one side. Without teams everyone is on the same one. */
   const list = (seated: Player[], length: number, bots: number, team?: Team) => {
-    const joins = open && (own ? !!team && own.team !== team.id : free > 0)
+    const joins = open && !onlyWatches(room, selfId) && (own ? !!team && own.team !== team.id : free > 0)
     const label = team ? `Join ${team.name}` : 'Take a place'
     return (
       <ul>
-        {seated.map(player => <Place key={player.id} {...shared} player={player} />)}
+        {seated.map(player => <Place key={player.id} {...shared} player={player} shown={!!room.publicServer && !!game.spectators} />)}
         {Array.from({ length: length - seated.length }, (_, index) => {
           const bot = index < bots
           const words = <>{bot ? <BotMark /> : <span class="avatar open" aria-hidden="true" />}<span>{bot ? 'Bot' : 'Open'}</span></>
@@ -74,7 +80,8 @@ export function Places({ game, ...shared }: Shared & { game: Game }) {
           </div>
         )) : list(players, length, Math.max(0, sides.reduce((sum, size) => sum + size, 0) - players.length))}
       </div>
-      {([['Watching', watching], ['Waiting for a place', aside.filter(player => !sitting(player))], ['Sitting out', aside.filter(sitting)]] as const).map(([name, players]) => players.length > 0 && (
+      {([['Watching', watching], ['Waiting for a place', aside.filter(player => !sitting(player))], ['Here to watch', aside.filter(({ id }) => onlyWatches(room, id))],
+        [room.publicServer ? 'Not playing' : 'Sitting out', aside.filter(player => sitting(player) && !onlyWatches(room, player.id))]] as const).map(([name, players]) => players.length > 0 && (
         <div key={name} class="apart">
           <h3>{name}</h3>
           <ul>{players.map(player => <Place key={player.id} {...shared} player={player} out shown={!!game.spectators} />)}</ul>
@@ -99,7 +106,7 @@ function useFocusFollows(box: { current: HTMLDivElement | null }, selfId: string
 
 function Place({ player, out, shown, lobby, room, map, selfId, open }: Shared & { player: Player; out?: boolean; /** Somebody can watch this game. */ shown?: boolean }) {
   const self = player.id === selfId, watching = room.spectators.includes(player.id), teams = sidesOf(room, map)
-  const full = out && room.seats.length >= map.maxPlayers
+  const full = out && room.seats.length >= seatsOn(room, map), visits = onlyWatches(room, player.id)
   // A press counts for the game and the map it began on, and the second click of a double click for nothing.
   const entry = room.queue[0]?.id
   function move(to: string) {
@@ -110,14 +117,14 @@ function Place({ player, out, shown, lobby, room, map, selfId, open }: Shared & 
     <li class={self ? 'self' : ''} data-player={player.id}>
       <Avatar id={player.id} name={player.name} tone={!out && room.readyUp.includes(player.id) ? 'ready' : undefined} />
       <span class="name" title={player.name}>{player.name}</span>{self && <span class="tags">you</span>}
-      {open && self && !out && <Button key="out" kind="quiet" onClick={clickOnce(() => lobby.send({ type: 'seat', seated: false }))}>Sit out</Button>}
+      {open && self && !out && !room.publicServer && <Button key="out" kind="quiet" onClick={clickOnce(() => lobby.send({ type: 'seat', seated: false }))}>Sit out</Button>}
       {open && self && shown && <Button key={`${watching} ${entry}`} kind="quiet" id="watch" onClick={clickOnce(() => lobby.send({ type: 'spectate', spectating: !watching, expected: entry }))}>{watching ? 'Stop watching' : 'Watch'}</Button>}
-      {open && !self && !full && !watching && room.hostId === selfId && (
+      {open && !self && !full && !watching && !visits && room.hostId === selfId && (out || !room.publicServer || teams.length > 0) && (
         <label class="move" title={`Move ${player.name}`}>
           <span aria-hidden="true">Move</span>
           <select aria-label={`Move ${player.name}`} value={out ? '' : player.team && teams.length ? 'team:' + player.team : 'in'} onChange={event => move(event.currentTarget.value)}>
             {teams.length ? teams.map(({ id, name }) => <option key={id} value={'team:' + id}>{name}</option>) : <option value="in">In this round</option>}
-            <option value="">Not in this round</option>
+            {(out || !room.publicServer) && <option value="">Not in this round</option>}
           </select>
         </label>
       )}
@@ -127,17 +134,22 @@ function Place({ player, out, shown, lobby, room, map, selfId, open }: Shared & 
 
 /** What somebody without a place can do about it. It stands beside Launch, so it is in view next to a result too. */
 export function PlaceAction({ lobby, room, map, selfId, online }: { lobby: Lobby; room: SelectedRoom; map: GameMap; selfId: string; online: boolean }) {
-  const seated = room.seats.includes(selfId), out = room.sittingOut.includes(selfId), free = room.seats.length < map.maxPlayers
+  const seated = room.seats.includes(selfId), out = room.sittingOut.includes(selfId), free = room.seats.length < seatsOn(room, map)
   const here = !!document.activeElement?.matches('#place')
   // A place takes the button along. The keyboard goes to what comes next.
   useLayoutEffect(() => {
     if (here && document.activeElement === document.body) follow(document.querySelector<HTMLElement>('#place:not(:disabled), #ready:not(:disabled), .launch .primary:not(:disabled)') ?? document.querySelector('h1'))
   })
-  if (seated) return null
+  if (seated || onlyWatches(room, selfId)) return null
   // Each of these has a button of its own for each map, so a press that began on one never counts for the next.
   const expected = selectionKey(room, { type: 'seat', seated: !seated })
   const act = (kind: 'plain' | 'primary', seated: boolean, words: string, wait?: true) => <Button key={`${words} ${expected}`} id="place" kind={kind} disabled={!online} onClick={clickOnce(() => lobby.send({ type: 'seat', seated, wait, expected }))}>{words}</Button>
   if (room.phase === 'lobby' && free) return act(room.hostId === selfId ? 'plain' : 'primary', true, 'Join round')
   if (room.spectators.includes(selfId)) return null
+  if (room.publicServer) {
+    const { places, waiting } = room.publicServer
+    return out && room.phase !== 'lobby' && room.seats.length + waiting.length < places
+      ? act('primary', true, 'Join next round', true) : null
+  }
   return out ? act('plain', true, 'Wait for a place', true) : act('plain', false, 'Sit out')
 }

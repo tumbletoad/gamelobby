@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Game } from '../../sdk/index'
-import { choice, type Lobby, type State } from '../lobby'
+import { choice, upcoming, type Lobby, type State } from '../lobby'
 import { downloadRange } from '../library'
 import { packageStorage } from '../packages'
 import { aheadRates } from '../profile'
@@ -35,8 +35,8 @@ function useStored(lobby: Lobby, files: number, gameId = '', mapId = '') {
 }
 
 /** The same limit in Settings and beside the game that uses the connection. */
-export function NextDownload({ lobby, state: { catalog, profile, ahead, room, kept } }: { lobby: Lobby; state: State }) {
-  const next = room?.phase === 'playing' && room.queue[1]
+export function NextDownload({ lobby, state: { catalog, profile, ahead, room, kept, selfId } }: { lobby: Lobby; state: State }) {
+  const next = room?.phase === 'playing' && upcoming(room, selfId)
   const map = next && findMap(catalog, next)
   let about = profile.ahead ? 'If ping rises sharply, the download pauses until the round ends.'
     : 'The next map waits for you to download it or for its round to start.'

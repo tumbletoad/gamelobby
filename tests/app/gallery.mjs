@@ -158,6 +158,10 @@ const sizes = { desktop: [1280, 800], minimum: [720, 540], wide: [2560, 1300], p
   laptop: [960, 640], window: [1080, 690], beside: [1124, 800], narrow: [320, 640],
   // The smallest window of the guide at 200% zoom.
   least: [180, 200] }
+/** What somebody on an open server never sees, because its host refuses it. */
+const refused = 'Create party, Play next, Add to queue, Change map, Change game or map, Change mode, Skip, Invite, Ready, Sit out, Wait for a place'.split(', ')
+/** Presses that an open server takes in its own way, and the last thing the lobby hears. */
+const presses = { 'server-seated': [['Watch'], { type: 'spectate', spectating: true, expected: 'q0' }], 'library-visiting': [['Stop'], { type: 'return' }], 'server-playing-players': [['Block River', 'Block River?'], { type: 'remove', playerId: 'p1' }] }
 const browser = await launch()
 const faults = []
 try {
@@ -178,7 +182,7 @@ try {
     for (const name of names) {
       if (['laptop', 'window'].includes(size) && !/^(results|library|guide)/.test(name) || size === 'least' && !name.startsWith('guide-page') || size === 'beside' && !name.startsWith('library') || size === 'narrow' && !/^(library|controls|match-controls)/.test(name)) continue
       // Some states have a second view behind a button.
-      const second = { 'modes-default': 'Change map', 'modes-fallback': 'Change map', 'party-teams': 'Change map', 'party-alone': 'Change map', 'party-shelf': 'Change game or map', 'match-names': 'Leave', 'match-four': 'Leave', 'match-bots': 'End match', 'match-duel': 'End match', 'match-unsaved': 'Preferences', 'match-controls': 'Preferences', 'match-internet': 'Preferences' }[name]
+      const second = { 'modes-default': 'Change map', 'modes-fallback': 'Change map', 'party-teams': 'Change map', 'party-alone': 'Change map', 'party-shelf': 'Change game or map', 'match-names': 'Leave', 'match-four': 'Leave', 'match-bots': 'End match', 'match-duel': 'End match', 'match-unsaved': 'Preferences', 'match-controls': 'Preferences', 'match-internet': 'Preferences', 'server-playing': 'Players', 'server-refused': 'Players' }[name]
       for (const press of second ? ['', second] : ['']) {
         const label = `${name}${press ? '-' + press.split(' ')[0].toLowerCase() : ''}-${size}${theme === 'dark' ? '-dark' : ''}`
         await page.goto(`${base}?state=${name}&theme=${theme}`)
@@ -232,6 +236,28 @@ try {
           if (after.some((edge, index) => Math.abs(edge - before[index]) > 1)) faults.push(`${label}: the switch moves from ${before} to ${after}`)
           await page.getByRole('radio', { name: 'Last round' }).check()
         }
+        if (name === 'servers' && !await page.locator('.server.full', { hasText: /, 63 / }).getByText('Full', { exact: true }).count()) faults.push(`${label}: promises a place in a full room`)
+        if (name === 'servers-incompatible' && await page.locator('.server').count()) faults.push(`${label}: shows incompatible servers`)
+        if (name === 'servers-trouble' && !await page.getByText('Showing the previous list.').count()) faults.push(`${label}: presents old places as current`)
+        if (/^server-|-visiting$/.test(name)) {
+          if (name === 'server-watcher-lost' && !await page.getByText('Reconnecting to the server.').count()) faults.push(`${label}: reserves a place for a spectator`)
+          if (name === 'server-watcher' && !await page.getByText('Join again to play.').count()) faults.push(`${label}: visitor cannot tell how to play`)
+          if (name === 'server-reserve') {
+            await page.getByRole('button', { name: 'Join next round' }).click()
+            const [, command] = await page.evaluate(() => window.calls.at(-1))
+            if (command.type !== 'seat' || !command.seated || !command.wait || !command.expected) faults.push(`${label}: does not ask for a place`)
+          }
+          for (const button of refused) if (await page.getByRole('button', { name: button, exact: true }).count()) faults.push(`${label}: offers ${button}`)
+          const said = { 'server-blind': 'Nobody can watch this game.', 'server-refused-players': 'could not block', 'settings-visiting': 'the name you came with' }[name + (press && '-' + press.toLowerCase())]
+          if (said && !await page.getByText(said).count()) faults.push(`${label}: never says ${said}`)
+          if (name === 'server-watcher' && await page.getByRole('button', { name: /^(Join|Take a place|Wait for a place|Sit out)/ }).count()) faults.push(`${label}: offers a place`)
+          if (await page.locator('.sides option[value=""]').count()) faults.push(`${label}: takes a place away`)
+          if (/your party|in party/i.test(await page.locator('body').innerText())) faults.push(`${label}: calls strangers a party`)
+        }
+        const [steps, heard] = presses[name + (press && '-' + press.toLowerCase())] ?? []
+        for (const button of steps ?? []) await page.getByRole('button', { name: button, exact: true }).click()
+        const last = steps && await page.evaluate(() => window.calls.at(-1))
+        if (steps && JSON.stringify(last) !== JSON.stringify(['send', heard])) faults.push(`${label}: sends ${JSON.stringify(last)}`)
         await page.evaluate(axe)
         const { violations } = await page.evaluate(() => globalThis.axe.run({ runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] }))
         for (const { id, nodes } of violations) faults.push(`${label}: ${id}: ${nodes.map(node => node.target.join(' ')).slice(0, 3).join(', ')}`)

@@ -21,7 +21,7 @@ export interface RoomHost {
 }
 
 export interface Scope {
-  slot: GuestSlot
+  slot: Pick<GuestSlot, 'revoke'>
   party: Party
   resume: boolean
   bound(member: Member): void

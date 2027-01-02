@@ -16,7 +16,8 @@ export function standing(room: Room, id: string): Standing {
   if (room.disconnected.includes(id)) return { tone: 'away', text: 'Reconnecting' }
   if (!selectedRoom(room)) return { tone: 'here', text: '' }
   if (room.spectators.includes(id)) return { tone: 'here', text: 'Watching' }
-  if (!room.seats.includes(id)) return { tone: 'out', text: room.sittingOut.includes(id) ? 'Sitting out' : 'No place yet' }
+  if (room.publicServer?.waiting.includes(id)) return { tone: 'here', text: 'Next round' }
+  if (!room.seats.includes(id)) return { tone: 'out', text: room.publicServer ? room.publicServer.watchOnly.includes(id) ? 'Here to watch' : 'Not playing' : room.sittingOut.includes(id) ? 'Sitting out' : 'No place yet' }
   if (room.phase === 'loading') return room.ready.includes(id) ? { tone: 'ready', text: 'Ready' } : { tone: 'busy', text: 'Loading' }
   if (room.phase === 'playing') return { tone: 'busy', text: 'Playing' }
   const ready = room.readyUp.includes(id), words = [ready && 'ready', filesOf(room, id)].filter(Boolean).join(', ')
@@ -39,12 +40,12 @@ export function Avatar({ id, name, tone }: { id: string; name: string; tone?: St
 
 const crewLimit = 6
 
-/** The party on every page, under the tabs. */
+/** The party or the open server on every page, under the tabs. */
 export function Crew({ lobby, room }: { lobby: Lobby; room: Room }) {
   const shown = room.players.length > crewLimit ? room.players.slice(0, crewLimit - 1) : room.players
   const more = room.players.length - shown.length
   return (
-    <button type="button" class="crew" aria-label={`In your party: ${shown.map(({ id, name }) => [name, standing(room, id).text].filter(Boolean).join(' ')).join(', ')}${more > 0 ? ` and ${more} more` : ''}`}
+    <button type="button" class="crew" aria-label={`${room.publicServer ? 'On this server' : 'In your party'}: ${shown.map(({ id, name }) => [name, standing(room, id).text].filter(Boolean).join(' ')).join(', ')}${more > 0 ? ` and ${more} more` : ''}`}
       onClick={() => lobby.show('party')}>
       {shown.map(({ id, name }) => {
         const { tone, text } = standing(room, id)
@@ -57,10 +58,10 @@ export function Crew({ lobby, room }: { lobby: Lobby; room: Room }) {
 
 /** Everyone in the party, whatever they do in the next round. */
 export function Members({ lobby, state: { selfId, link, internet }, room }: { lobby: Lobby; state: State; room: Room }) {
-  const isHost = room.hostId === selfId
+  const isHost = room.hostId === selfId, open = !!room.publicServer, title = open ? 'On this server' : 'Members'
   return (
-    <section class="members" aria-label="Members">
-      <header><h2>Members</h2><span>{room.players.length}</span></header>
+    <section class="members" aria-label={title}>
+      <header><h2>{title}</h2><span>{room.players.length}</span></header>
       {/* A long list scrolls by itself, so the keyboard has to get there. */}
       <ul tabIndex={room.players.length > 9 ? 0 : undefined}>
         {room.players.map(({ id, name }) => {
@@ -71,9 +72,12 @@ export function Members({ lobby, state: { selfId, link, internet }, room }: { lo
               <Avatar id={id} name={name} tone={tone} />
               <span class="who"><span class="name" title={name}>{name}</span>{tags && <span class="tags">{tags}</span>}</span>
               <span class={tone === 'away' ? 'state mistake' : 'state'}>{text || (ping == null ? '' : `${Math.round(ping)} ms`)}</span>
-              {isHost && id !== selfId && link === 'online' && room.phase === 'lobby' && (
-                <Confirm kind="quiet" icon="close" label={`Remove ${name}`} ask={`Remove ${name}?`}
-                  onConfirm={() => lobby.send({ type: 'remove', playerId: id })} />
+              {isHost && id !== selfId && link === 'online' && (open || room.phase === 'lobby') && (
+                <Confirm kind="quiet" icon="close" label={`${open ? 'Block' : 'Remove'} ${name}`} ask={`${open ? 'Block' : 'Remove'} ${name}?`}
+                  onConfirm={() => {
+                    lobby.dismiss()
+                    lobby.send({ type: 'remove', playerId: id })
+                  }} />
               )}
             </li>
           )

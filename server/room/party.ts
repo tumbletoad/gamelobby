@@ -3,7 +3,7 @@ import {
   accepts, defaults, hasMode, type Catalog, type Game, type MapDefinition
 } from '../../sdk/catalog'
 import {
-  advanceDelay, advancesLoading, inputLimit, launchBlocker, loadingIdleMs, loadingLimitMs, loadingReport, matchHeader, packet,
+  advanceDelay, advancesLoading, inputLimit, launchBlocker, loadingIdleMs, loadingLimitMs, loadingReport, matchHeader, needsTeams, packet,
   readPacket, reconnectWindow, scoreRoster, seatedPlayers, selectionKey, selectionRules, validName, validResult, validRoundInfo, validScores, type Control,
   type ErrorEvent, type LiveNotice, type LoadingNotice, type LoadingReport, type Notice, type QueueEntry, type Room, type Scores, type Settings
 } from '../../shared/protocol'
@@ -31,6 +31,8 @@ export interface Member {
   peer?: Peer
   expiry?: NodeJS.Timeout
   beforeLeave?(): void
+  /** Only a public server's own operator can block a further visit. */
+  ban?(): boolean
   forget(): void
 }
 
@@ -50,6 +52,8 @@ export function error(message: string, code: ErrorEvent['code'] = 'other'): Erro
 const playersChanged = 'The countdown stopped because the party changed. The host can start when everyone is ready.'
 const networkOff = 'The round didn’t start automatically because “Open to your network” was off.'
 const friendJoined = 'A friend joined the round. The host can start when everyone is ready.'
+/** What only the round they were about can use. */
+const roundNotes = [playersChanged, friendJoined, networkOff]
 export const badName = error('Choose a name with 1 to 24 visible characters.', 'bad-name')
 
 function sameScores(before: Scores, after: Scores): boolean {
@@ -100,6 +104,7 @@ export class Party {
   // Change the room immediately. Combine large displays for existing players,
   // but give a joining or returning player a complete state on this turn.
   private publishChanges(arriving?: Member) {
+    this.checkRotation()
     this.waiting()
     const delay = this.nextUpdate - performance.now()
     if (delay <= 0) return this.broadcast()
@@ -112,6 +117,7 @@ export class Party {
   }
 
   private broadcast() {
+    this.checkRotation()
     this.waiting()
     clearTimeout(this.pending)
     this.pending = undefined
@@ -181,7 +187,49 @@ export class Party {
     return this.selected?.game.spectators === true
   }
 
+  startServer(id: string, places: number) {
+    // The owner may have changed their private nickname before publishing.
+    for (const item of this.room.queue) item.addedBy = this.room.players[0].name
+    this.room.publicServer = { id, places, waiting: [], watchOnly: [], rotating: false }
+    this.room.autoNext = true
+    // Nobody waits for a place on a server. The owner is alone here and gets theirs now.
+    const [owner] = this.room.players
+    if (!this.room.seats.includes(owner.id) && !this.room.sittingOut.includes(owner.id)) {
+      this.join(owner)
+      this.room.seats.push(owner.id)
+    }
+    this.broadcast()
+  }
+
+  closeServer() {
+    // Drop the entire dedicated room without promoting a visitor or advertising a private invitation.
+    this.dispose()
+    const members = [...this.members.values()]
+    this.members.clear()
+    this.room.players = []
+    for (const member of members) {
+      if (member.id !== this.room.hostId) member.peer?.write(error('The host closed this server.', 'removed'))
+      member.peer?.close(4002)
+      member.peer = undefined
+      member.forget()
+    }
+  }
+
+  admit(group: { member: Member; name: string; spectator: boolean }[]) {
+    // Everyone sees the complete batch in their first update.
+    for (const { member, name, spectator } of group) {
+      if (spectator) this.room.publicServer!.watchOnly.push(member.id)
+      this.insert(member, name, undefined, spectator)
+    }
+    this.broadcast()
+  }
+
   add(member: Member, name: string, saved?: Settings, spectator = false) {
+    this.insert(member, name, saved, spectator)
+    this.publishChanges(member)
+  }
+
+  private insert(member: Member, name: string, saved: Settings | undefined, spectator: boolean) {
     const fields = this.selected?.game.playerSettings ?? []
     const { players, seats } = this.room
     const settings = defaults(fields)
@@ -192,8 +240,10 @@ export class Party {
     if (spectator) {
       this.room.sittingOut.push(member.id)
       this.room.spectators.push(member.id)
+    } else if (this.room.publicServer && this.room.phase !== 'lobby') {
+      this.room.publicServer.waiting.push(member.id)
     } else if (this.selected && seats.length < this.selected.map.maxPlayers) {
-      this.cancelAdvance(friendJoined)
+      if (!this.room.publicServer) this.cancelAdvance(friendJoined)
       const { teams } = this.selected.map
       member.side = teams.length > 1 ? smallestSide(teams, players) : undefined
       team = teams[member.side ?? 0]?.id ?? null
@@ -204,7 +254,6 @@ export class Party {
     players.push(player)
     this.room.ping[member.id] = null
     this.members.set(member.id, member)
-    this.publishChanges(member)
   }
 
   private applyHead() {
@@ -212,7 +261,7 @@ export class Party {
     const head = room.queue[0]
     this.cancelAdvance()
     // That was about the round before this one.
-    if ([playersChanged, friendJoined, networkOff].includes(room.note)) room.note = ''
+    if (roundNotes.includes(room.note)) room.note = ''
     room.readyUp = []
     // Choosing to watch one game does not opt a friend into a different
     // game. Stay out of the roster until they take a place again.
@@ -272,9 +321,10 @@ export class Party {
   }
 
   private arrange(map: MapDefinition) {
-    const { teamPolicy, seats } = this.room
+    const { teamPolicy, seats, publicServer } = this.room
     const { teams } = map
-    this.room.seats = seats.concat(this.waiting()).slice(0, map.maxPlayers)
+    // A server gives its places by reservation, whatever a larger map still holds.
+    this.room.seats = seats.concat(publicServer ? [] : this.waiting()).slice(0, map.maxPlayers)
     for (const p of this.room.players) p.team = null
     const players = seatedPlayers(this.room)
     // Neither individual play nor a single co-op side gives anyone a choice of teammates.
@@ -365,10 +415,16 @@ export class Party {
   }
 
   remove(member: Member) {
-    const { id, peer } = member
     // Close dependent seats before choosing the next party host.
     member.beforeLeave?.()
-    if (!this.members.delete(id)) return
+    if (!this.members.delete(member.id)) return
+    this.depart(member)
+    // An operator can admit or close somebody else from here, so the room has to be whole again.
+    member.forget()
+  }
+
+  private depart(member: Member) {
+    const { id, peer } = member
     clearTimeout(member.expiry)
     member.peer = undefined
     const room = this.room
@@ -378,12 +434,15 @@ export class Party {
     room.seats = room.seats.filter(p => p !== id)
     room.spectators = room.spectators.filter(p => p !== id)
     room.sittingOut = room.sittingOut.filter(p => p !== id)
+    if (room.publicServer) {
+      room.publicServer.waiting = room.publicServer.waiting.filter(p => p !== id)
+      room.publicServer.watchOnly = room.publicServer.watchOnly.filter(p => p !== id)
+    }
     room.players = room.players.filter(p => p.id !== id)
     room.disconnected = room.disconnected.filter(p => p !== id)
     room.ready = room.ready.filter(p => p !== id)
     this.clearStatus(id)
     delete room.ping[id]
-    member.forget()
     if (!room.players.length) return this.dispose()
     if (room.hostId === id) {
       room.autoNext = false
@@ -402,9 +461,9 @@ export class Party {
       this.dispatch?.({ type: 'handoff' })
     }
     if (seated && room.phase === 'loading') {
-      this.reset('A player left during loading. Start again when everyone is here.')
+      this.interrupted('A player left during loading.')
     } else if (seated && room.phase === 'playing') {
-      if (room.seats.length < this.selected!.map.minPlayers) this.reset('Too few players remain to continue.')
+      if (room.seats.length < this.selected!.map.minPlayers) this.interrupted('Too few players remain to continue.')
       else if (peer) this.dispatch?.({ type: 'disconnect', id })
     }
     if (phase !== room.phase) return this.broadcast()
@@ -415,7 +474,7 @@ export class Party {
   dispose() {
     clearTimeout(this.pending)
     clearTimeout(this.downloadNotice)
-    this.cancelAdvance()
+    this.stopAdvance()
     this.stopMatch()
     for (const member of this.members.values()) clearTimeout(member.expiry)
   }
@@ -430,7 +489,13 @@ export class Party {
 
   /** `note` says why, to those who watched the seconds. It also makes an earlier Launch stale, so only the host's own edits go without. */
   private cancelAdvance(note?: string) {
+    // A public roster change only pauses the timer if it breaks quorum.
+    if (this.room.publicServer?.rotating) return
     if (note && this.room.advanceAt !== undefined) this.room.note = note
+    this.stopAdvance()
+  }
+
+  private stopAdvance() {
     clearTimeout(this.advanceTimer)
     this.advanceTimer = undefined
     delete this.room.advanceAt
@@ -442,31 +507,81 @@ export class Party {
 
   private nextRound() {
     const room = this.room
-    // Keep a final choice available for a rematch. Never silently loop.
-    const advance = room.queue.length > 1
-    if (advance) {
-      room.queue.shift()
+    if (room.publicServer) {
+      // The completed entry may already be on its way back as a stale edit.
+      const again = { ...room.queue.shift()!, id: randomUUID() }
+      this.deferred.set(again, { game: { ...room.gameSettings }, map: { ...room.mapSettings }, modeId: room.modeId })
+      room.queue.push(again)
+      room.publicServer.rotating = true
       this.applyHead()
+    } else {
+      // Keep a final choice available for a rematch. Never silently loop.
+      const advance = room.queue.length > 1
+      if (advance) {
+        room.queue.shift()
+        this.applyHead()
+      }
+      // Offering places on the previous map first would put those friends at the back
+      // of the line if the new map had no room for them.
+      this.fill()
+      if (!advance) return
     }
-    // Offering places on the previous map first would put those friends at the back
-    // of the line if the new map had no room for them.
-    this.fill()
-    if (!advance) return
+    this.scheduleAdvance()
+  }
+
+  private checkRotation() {
+    const room = this.room
+    if (!room.publicServer?.rotating) return
+    const { map } = this.selected!
+    if (map.teams.length > 1 && room.seats.length >= map.minPlayers && needsTeams(room, map)) {
+      // Fill only empty sides. A one-map rotation need never call arrange again.
+      const players = seatedPlayers(room)
+      const sides = map.teams.map(team => players.filter(p => p.team === team.id))
+      sides.forEach((side, index) => {
+        if (side.length) return
+        const largest = sides.reduce((a, b) => a.length >= b.length ? a : b)
+        const moved = largest.pop()!
+        moved.team = map.teams[index].id
+        this.members.get(moved.id)!.side = index
+        side.push(moved)
+      })
+    }
+    // A public server can regain quorum when someone joins or reconnects.
+    if (this.advanceTimer && !this.canAdvance()) this.stopAdvance()
+    if (!this.advanceTimer) this.scheduleAdvance()
+  }
+
+  private canAdvance() {
+    const room = this.room
+    if (!room.autoNext || room.phase !== 'lobby' || !this.members.get(room.hostId)?.peer ||
+      !this.selected || launchBlocker(room, this.selected.map)) return false
+    if (this.seatsCanLoad()) return true
+    room.note = networkOff
+    return false
+  }
+
+  private scheduleAdvance() {
+    const room = this.room
     const { hostId, queue: [head] } = room
-    const canStart = () => {
-      if (!room.autoNext || room.phase !== 'lobby' || room.queue[0] !== head || hostId !== room.hostId ||
-        !this.members.get(hostId)?.peer || !this.selected || launchBlocker(room, this.selected.map)) return false
-      if (this.seatsCanLoad()) return true
-      room.note = networkOff
-      return false
-    }
-    if (!canStart()) return
+    if (!this.canAdvance()) return
+    // A server can count down to the same round again.
+    if (roundNotes.includes(room.note)) room.note = ''
     room.advanceAt = Date.now() + advanceDelay
     this.advanceTimer = setTimeout(() => {
-      this.cancelAdvance()
-      if (canStart()) this.launch()
+      this.stopAdvance()
+      if (room.queue[0] === head && room.hostId === hostId && this.canAdvance()) this.launch()
       this.broadcast()
     }, advanceDelay)
+  }
+
+  private interrupted(note: string) {
+    const { publicServer, match, phase } = this.room
+    this.reset(!publicServer && phase === 'loading' ? note + ' Start again when everyone is here.' : note)
+    if (publicServer) {
+      // Unlike a loader failure, losing a seat can resolve without the host changing anything.
+      publicServer.interrupted = match!.id
+      publicServer.rotating = true
+    }
   }
 
   /** Puts somebody who takes a place on a side. */
@@ -486,6 +601,7 @@ export class Party {
   }
 
   private reset(note: string, result: Room['result'] = null) {
+    if (this.room.publicServer) this.room.publicServer.rotating = false
     this.cancelAdvance()
     this.stopMatch()
     const room = this.room, over = room.phase !== 'lobby'
@@ -501,6 +617,15 @@ export class Party {
     room.startedAt = null
     room.result = result
     room.note = note
+    if (room.publicServer) delete room.publicServer.interrupted
+    if (room.publicServer?.waiting.length) {
+      const { players, seats, publicServer } = room
+      for (const id of publicServer.waiting) {
+        this.join(players.find(p => p.id === id)!)
+        seats.push(id)
+      }
+      publicServer.waiting = []
+    }
     if (result) this.nextRound()
     else if (over) this.fill()
   }
@@ -513,10 +638,10 @@ export class Party {
     return this.line.filter(id => this.members.get(id)!.peer)
   }
 
-  /** A place that is open before the launch goes to whoever waits longest. Says whether somebody did. */
+  /** A place that is open before the launch goes to whoever waits longest. Says whether somebody did. An open server gives its places by reservation. */
   private fill() {
     const { room, selected } = this
-    if (!selected || room.phase !== 'lobby') return false
+    if (!selected || room.phase !== 'lobby' || room.publicServer) return false
     const waiting = this.waiting().slice(0, Math.max(0, selected.map.maxPlayers - room.seats.length))
     for (const id of waiting) {
       this.join(room.players.find(player => player.id === id)!)
@@ -683,6 +808,7 @@ export class Party {
           player.team = null
         }
         if (!room.sittingOut.includes(id)) room.sittingOut.push(id)
+        if (room.publicServer) room.publicServer.waiting = room.publicServer.waiting.filter(p => p !== id)
         room.spectators.push(id)
         this.fill()
       } else {
@@ -745,6 +871,10 @@ export class Party {
       this.pending ??= setTimeout(() => this.broadcast(), Math.max(100, Math.ceil(this.nextUpdate - performance.now())))
       return
     }
+    if (room.publicServer && (command.type === 'select' || command.type === 'mode' || command.type === 'auto-next' ||
+        command.type === 'queue-add' || command.type === 'queue-move' || command.type === 'queue-remove')) {
+      return error('The rotation is fixed while the server is public.')
+    }
     if (command.type === 'queue-add' || command.type === 'queue-move' || command.type === 'queue-remove') {
       const previous = room.queue[0]
       const problem = editQueue(this.catalog, room, player, command)
@@ -772,11 +902,11 @@ export class Party {
       (command.type === 'team' || command.type === 'seat') && (command.playerId ?? id) === id ||
       command.type === 'setting' && command.scope === 'player'
     if (!personal && id !== hostId) return error('Only the host can do that.')
-    // The host can remove a viewer immediately without changing the active roster.
-    const outside = command.type === 'remove' && !room.seats.includes(command.playerId)
+    const canRemove = command.type === 'remove' && (room.publicServer || !room.seats.includes(command.playerId))
     // Whoever has no place can settle during a round whether they want the next one.
-    const aside = command.type === 'seat' && command.playerId === undefined && !room.seats.includes(id)
-    if (command.type !== 'return' && !outside && !aside && phase !== 'lobby') return error('Return to the lobby first.', 'in-progress')
+    const aside = command.type === 'seat' && command.playerId === undefined && !room.seats.includes(id) &&
+      (!room.publicServer || command.wait)
+    if (command.type !== 'return' && !canRemove && !aside && phase !== 'lobby') return error('Return to the lobby first.', 'in-progress')
     if ('expected' in command && command.expected !== undefined && command.expected !== selectionKey(room, command)) {
       return error('The selection changed. Check the lobby and try again.')
     }
@@ -822,6 +952,7 @@ export class Party {
         return
       }
       case 'rename': {
+        if (room.publicServer) return error('Choose your public name before joining the server.')
         const name = command.name.trim()
         if (!validName(name)) return badName
         if (player.name === name) return
@@ -839,6 +970,7 @@ export class Party {
         const member = this.members.get(target.id)!
         const seated = room.seats.includes(target.id), out = room.sittingOut.includes(target.id)
         if (command.type === 'seat' && !command.seated) {
+          if (room.publicServer) return error('Nobody sits out on an open server. Leave to give up your place.')
           if (out) return
           // The host can take a place away. Whether somebody without one waits for the next is their own choice.
           if (!seated && id !== target.id) return error('That player has no place in this round.')
@@ -854,12 +986,15 @@ export class Party {
           return
         }
         if (!seated && command.type === 'team') return error(target === player ? 'Take a seat first.' : 'That player is sitting out.')
+        if (room.publicServer?.watchOnly.includes(member.id)) return error('This visit is for watching only. Join again to play.')
         if (id !== target.id && room.spectators.includes(target.id)) return error('Ask the spectator to take a seat first.')
+        if (!seated && room.publicServer && room.seats.length + room.publicServer.waiting.length >= room.publicServer.places) return error('This rotation has no open seats.')
         if (!seated && (phase !== 'lobby' || room.seats.length >= map.maxPlayers)) {
           if (command.type !== 'seat' || !command.wait || !out || room.spectators.includes(id)) {
             return phase === 'lobby' ? error('This map has no open seats.') : error('Return to the lobby first.', 'in-progress')
           }
-          // They take the next place that a larger map brings, like everyone else without one.
+          // A public place is reserved now. Private parties fill places in order when they open.
+          if (room.publicServer) room.publicServer.waiting.push(id)
           room.sittingOut = room.sittingOut.filter(p => p !== id)
           this.publishChanges()
           return
@@ -887,7 +1022,8 @@ export class Party {
       case 'remove': {
         const member = this.members.get(command.playerId)
         if (!member || member.id === id) return error('Choose another player in this room.')
-        member.peer?.write(error('The host removed you from the room.', 'removed'))
+        if (room.publicServer && !member.ban?.()) return error('The server could not block this player.')
+        member.peer?.write(error(room.publicServer ? 'The host blocked you from this server.' : 'The host removed you from the room.', 'removed'))
         member.peer?.close(4002)
         this.remove(member)
         return
@@ -902,9 +1038,14 @@ export class Party {
       }
       case 'return':
         // The game can finish while the host's End match command is in flight.
-        if (command.roundId !== undefined && command.roundId !== (room.match?.id ?? room.result?.match.id)) return
+        if (command.roundId !== undefined &&
+            command.roundId !== (room.match?.id ?? room.result?.match.id ?? room.publicServer?.interrupted)) return
         if (phase === 'lobby') {
-          if (room.advanceAt === undefined) return
+          if (room.advanceAt === undefined && !room.publicServer?.rotating) return
+          if (room.publicServer) {
+            room.publicServer.rotating = false
+            delete room.publicServer.interrupted
+          }
           this.cancelAdvance()
           break
         }

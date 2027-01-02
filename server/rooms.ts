@@ -8,11 +8,14 @@ import {
 import { parseCommand } from './room/commands'
 import { Host, type AuthoritySource } from './room/host'
 import { badName, choice, error, Party, type Member } from './room/party'
-import { desktopMarker, publish, sameMarker, type GuestSlot, type RoomHost, type Scope } from './room/publication'
+import { desktopMarker, publish, sameMarker, type RoomHost, type Scope } from './room/publication'
+import { offerServer, type PublicOffer } from './room/public'
 import { timerSetup } from './room/timer'
 import { allowedOrigin, link } from './room/transport'
 export type { GuestSlot, Publication, RoomHost } from './room/publication'
 
+/** People on this computer, over all rooms. */
+const sessionLimit = 256
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 
 function invitation(rooms: Map<string, Party>): string {
@@ -30,15 +33,20 @@ interface Seat {
   route: number
   previous?: string
   marker?: string
-  slot?: GuestSlot
+  slot?: Scope['slot']
 }
 
 export function attachRooms(server: Server, catalog: Catalog, source: AuthoritySource,
-    extraNames: readonly string[] = []): RoomHost & { setupTimer(data: unknown): boolean; setupSharing(data: unknown): boolean } {
+    extraNames: readonly string[] = []): RoomHost & {
+      setupTimer(data: unknown): boolean
+      setupSharing(data: unknown): boolean
+      publicOffer(code: string, playerId: string, localKey: string): PublicOffer | undefined
+    } {
   const rooms = new Map<string, Party>()
   // Only the desktop has a switchable listener in front of this server.
   let sharedPort: number | null | undefined
   const sessions = new Map<string, Seat>()
+  const routed = new WeakSet<WebSocket>()
   let timer: ReturnType<typeof timerSetup>
   const host = new Host(source, catalog.games, captain => {
     if (!timer) return
@@ -86,6 +94,7 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
   })
 
   function connect(socket: WebSocket, scope?: Scope, marker?: string, networkPort?: number) {
+    routed.add(socket)
     const route = ++nextRoute
     const peer = link(socket)
     if (networkPort !== undefined) peer.canLoad = () => sharedPort === undefined || sharedPort === networkPort
@@ -142,6 +151,20 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
       peer.write({ type: 'session', token: seat.token })
     }
 
+    function install(party: Party, id: string, owner?: string) {
+      const member: Member = {
+        id, peer,
+        forget() {
+          acknowledge(seat!)
+          sessions.delete(seat!.token)
+          if (!party.room.players.length) rooms.delete(party.room.code)
+          scope?.slot.revoke()
+        }
+      }
+      bind({ party, member, token: '', route, slot: scope?.slot, marker: owner })
+      return member
+    }
+
     function receive(command: Control): ErrorEvent | undefined {
       if (command.type === 'leave') {
         if (seat) seat.party.remove(seat.member)
@@ -177,7 +200,7 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
       }
       const name = command.name.trim()
       if (!validName(name)) return badName
-      if (sessions.size >= 256) return error('The host is busy. Try again shortly.')
+      if (sessions.size >= sessionLimit) return error('The host is busy. Try again shortly.')
       const id = randomUUID()
       let party: Party
       if (command.type === 'create') {
@@ -188,7 +211,7 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
         rooms.set(party.room.code, party)
       } else {
         const target = rooms.get(command.code)
-        if (!target) return error('Room not found. Check the invitation code.', 'room-not-found')
+        if (!target || target.room.publicServer) return error('Room not found. Check the invitation code.', 'room-not-found')
         if (command.spectator) {
           if (!target.canSpectate()) {
             // Only a refusal during play lets a waiting friend retry when the round ends.
@@ -199,19 +222,20 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
         if (target.room.players.length >= partyLimit) return error('This room is full.', 'room-full')
         party = target
       }
-      const member: Member = {
-        id, peer,
-        forget() {
-          acknowledge(seat!)
-          sessions.delete(seat!.token)
-          if (!party.room.players.length) rooms.delete(party.room.code)
-          scope?.slot.revoke()
-        }
-      }
-      bind({ party, member, token: '', route, slot: scope?.slot,
-        marker: command.type === 'create' ? marker : undefined })
+      const member = install(party, id, command.type === 'create' ? marker : undefined)
       party.add(member, name, command.settings, command.type === 'join' && command.spectator)
       scope?.bound(member)
+    }
+    return install
+  }
+
+  function ownerOf(code: string, playerId: string, localKey: string) {
+    const party = rooms.get(code)
+    if (closed || !party || party.room.hostId !== playerId) return
+    for (const seat of sessions.values()) {
+      const { member } = seat
+      if (seat.party === party && member.id === playerId && member.peer &&
+          !member.beforeLeave && sameMarker(seat.marker, localKey)) return seat
     }
   }
 
@@ -228,14 +252,18 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
       return true
     },
     publish(code, playerId, localKey, ended) {
-      const party = rooms.get(code)
-      if (closed || !party || party.room.hostId !== playerId) return
-      for (const seat of sessions.values()) {
-        const { member } = seat
-        if (seat.party !== party || member.id !== playerId || !member.peer || member.beforeLeave ||
-            !sameMarker(seat.marker, localKey)) continue
-        return publish(party, member, partyLimit, ended, connect)
-      }
+      const owner = ownerOf(code, playerId, localKey)
+      if (owner) return publish(owner.party, owner.member, partyLimit, ended, connect)
+    },
+    publicOffer(code, playerId, localKey) {
+      const owner = ownerOf(code, playerId, localKey)
+      if (!owner) return
+      return offerServer(catalog, owner.party, owner.member, {
+        eligible: () => ownerOf(code, playerId, localKey) === owner,
+        free: () => closed ? 0 : sessionLimit - sessions.size,
+        fresh: socket => !routed.has(socket),
+        connect
+      })
     }
   }
 }

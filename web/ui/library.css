@@ -1118,3 +1118,152 @@
     min-width: 0;
   }
 }
+
+/* Servers */
+
+.servers .browse {
+  flex-wrap: wrap;
+}
+
+.servers .browse [role='status'] {
+  margin-right: auto;
+  color: var(--dim);
+}
+
+.wishes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  margin: 12px 0;
+}
+
+.wishes label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.wishes .field {
+  width: auto;
+  min-width: 0;
+}
+
+.server {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr) minmax(0, 190px) 190px 130px;
+  align-items: center;
+  column-gap: 16px;
+  min-height: 62px;
+  padding: 6px 16px 6px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+}
+
+.server + .server {
+  margin-top: 6px;
+}
+
+.server img {
+  width: 84px;
+  height: 48px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+
+.server .title p,
+.server .needs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.server .needs span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.server .needs .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.server .places {
+  display: grid;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.server progress {
+  width: 100%;
+  height: 4px;
+}
+
+.server .free {
+  text-align: right;
+}
+
+.server.full .free {
+  color: var(--dim);
+}
+
+.server.full img {
+  opacity: 0.6;
+}
+
+@container list (max-width: 760px) {
+  .server {
+    grid-template-columns: 84px minmax(0, 1fr) 150px;
+    row-gap: 4px;
+  }
+
+  .server img {
+    grid-row: 1 / span 2;
+  }
+
+  .server .needs {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .server .free {
+    grid-column: 3;
+    grid-row: 2;
+  }
+}
+
+@container library (max-width: 520px) {
+  .wishes label:not(.check) {
+    flex: 1 1 40%;
+    display: grid;
+    gap: 4px;
+  }
+
+  .wishes .field {
+    width: 100%;
+  }
+}
+
+@container list (max-width: 420px) {
+  .server {
+    grid-template-columns: minmax(0, 1fr) 130px;
+    padding: 10px 12px;
+  }
+
+  .server img {
+    display: none;
+  }
+
+  .server .needs {
+    grid-column: 1;
+  }
+
+  .server .free {
+    grid-column: 2;
+  }
+}

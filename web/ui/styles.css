@@ -1957,6 +1957,13 @@ progress:indeterminate::-moz-progress-bar {
   margin-top: 12px;
 }
 
+/* The panel is its frame already. */
+.sheet .members {
+  margin-inline: -16px;
+  border: 0;
+  background: none;
+}
+
 .stopped {
   display: grid;
   place-content: center;

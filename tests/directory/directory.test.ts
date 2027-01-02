@@ -14,7 +14,7 @@ const catalog = {
 }
 const filter = { gameId: 'example' }
 const details = {
-  ...filter, mapId: 'solo', version: '1.2.3', players: 2, places: 8, spectators: 3, password: true, accountsOnly: false
+  ...filter, mapId: 'solo', version: '1.2.3', players: 2, places: 8, space: 50, spectators: 3, password: true, accountsOnly: false
 }
 const publication: Publication = { public: true, revision: catalog.revision, server: details }
 
@@ -305,6 +305,7 @@ test('reject private fields, arbitrary strings, invalid counts and unsupported s
     { gameId: 'unknown' }, { mapId: 'race' }, { modeId: 'other' }, { modeId: null },
     { mapId: 'duel', places: 2, modeId: 'pairs' }, { version: '1.2.4' }, { places: 9 },
     { mapId: 'duel', places: 1, players: 1 }, { players: 9 }, { players: -1 }, { players: 2.5 },
+    { space: 64 }, { space: -1 }, { space: undefined }, { space: 60 }, { spectators: 63, space: 0 },
     { spectators: 65 }, { spectators: -1 }, { spectators: '3' }, { accountsOnly: 0 },
     { password: 'private' }, { name: 'ABCDEFGH' }, { id: 'my-host' }, { code: 'ABCDEFGH' },
     { ping: 8 }, { ip: '192.0.2.1' }, { url: 'https://example.invalid' }, { roster: [] },

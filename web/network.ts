@@ -15,13 +15,14 @@ export interface Handlers {
 }
 
 const utf8 = new TextEncoder()
-const lost = 'Connection lost. Open the invitation to join again.'
+const lostParty = 'Connection lost. Open the invitation to join again.'
 
 export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string | { url?: string; admission?: Admission }) {
   const { url, admission } = typeof route === 'string' ? { url: route } : route ?? {}
   const guest = admission !== undefined && url === undefined ? guestRoute(admission, catalog.revision) : undefined
   let socket: WebSocket | undefined
   let paired = false
+  let lost = lostParty
   let closed = false
   let token: string | undefined
   let identity: { selfId: string; code: string } | undefined
@@ -185,13 +186,14 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
       return stop('The host changed your seat. Join the party again.')
     }
     identity ??= { selfId, code: room.code }
+    lost = room.publicServer ? 'The connection to the server was lost.' : lostParty
     phase = room.phase
     const { gameId, mapId, modeId, modePreference, teamPolicy, seats, queue, note } = room
     if (phase !== 'lobby' || lobby?.gameId !== gameId || lobby?.mapId !== mapId) forgetDownload()
     lobby = phase === 'lobby' ? {
       gameId, mapId, modeId, modePreference, teamPolicy, seats: seats.slice(), queue: queue.length ? [{ ...queue[0] }] : [], note
     } : undefined
-    roundId = room.match?.id ?? room.result?.match.id
+    roundId = room.match?.id ?? room.result?.match.id ?? room.publicServer?.interrupted
     const spectator = room.spectators.includes(selfId)
     const match = seats.includes(selfId) || spectator ? room.match : null
     if (active?.id !== match?.id || active && active.spectator !== spectator) {

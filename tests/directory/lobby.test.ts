@@ -16,7 +16,7 @@ const query = '/servers?gameId=example'
 const filter = { gameId: 'example', modeId: 'pairs' }
 const details = {
   ...filter, version: '1', mapId: 'solo',
-  players: 2, places: 8, spectators: 0, password: true, accountsOnly: false
+  players: 2, places: 8, spectators: 0, space: 6, password: true, accountsOnly: false
 }
 const listing = { ...details, id: 'a'.repeat(32), name: 'Server aaaaaa' }
 const snapshot = { revision: catalog.revision, servers: [listing] }

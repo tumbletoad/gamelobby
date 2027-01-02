@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from 'preact/hooks'
 import { focusGame } from '../frame'
+import { serverName } from '../../shared/directory'
 import type { Lobby, State } from '../lobby'
 import { Games } from './games'
 import { covering, GuidePanel, GuideWindow } from './guide'
@@ -7,6 +8,7 @@ import { History } from './history'
 import { MatchBar } from './match'
 import { Party } from './party'
 import { Preferences } from './preferences'
+import { ServerList } from './servers'
 import { Shell } from './shell'
 import { Invited, Start } from './start'
 
@@ -17,13 +19,14 @@ export function App({ lobby, state }: { lobby: Lobby; state: State }) {
   const inviting = !room && (!!guest || page === 'party' && !!invited)
   // Without a party its page has other faces: a start, an invitation and a link that was used.
   const shown = inMatch ? 'match' : page !== 'party' || room ? page : guest ? `guest ${guest.used}` : inviting ? 'invited' : 'start'
+  const company = room && (room.publicServer ? serverName(room.publicServer.id) : `Party of ${room.players.length}`)
 
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = profile.theme
   }, [profile.theme])
   useLayoutEffect(() => {
-    document.title = inMatch ? `${watching ? 'Watching' : 'Playing'} · GameLobby` : room ? `Party of ${room.players.length} · GameLobby` : 'GameLobby'
-  }, [inMatch, watching, room?.players.length])
+    document.title = inMatch ? `${watching ? 'Watching' : 'Playing'} · GameLobby` : company ? `${company} · GameLobby` : 'GameLobby'
+  }, [inMatch, watching, company])
   // A new page starts at its heading, for the eye and for a screen reader.
   useLayoutEffect(() => {
     // Whoever reads the guide goes on reading, and Escape still closes it.
@@ -82,6 +85,7 @@ export function App({ lobby, state }: { lobby: Lobby; state: State }) {
         <Shell lobby={lobby} state={state}>
           {page === 'settings' ? <Preferences lobby={lobby} state={state} />
             : page === 'history' ? <History lobby={lobby} state={state} />
+            : page === 'servers' ? <ServerList lobby={lobby} state={state} />
             : inviting ? <Invited lobby={lobby} state={state} />
             : page === 'party' ? room ? <Party lobby={lobby} state={state} room={room} /> : <Start lobby={lobby} state={state} />
             : <Games lobby={lobby} state={state} />}

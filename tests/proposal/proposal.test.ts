@@ -15,7 +15,7 @@ const leaderId = randomUUID(), a = randomUUID(), b = randomUUID(), outsider = ra
 const id = 'a'.repeat(32)
 const listing = {
   id, name: serverName(id), gameId: 'example', mapId: 'solo', version: '1', players: 2,
-  places: 8, spectators: 3, password: true, accountsOnly: false
+  places: 8, space: 59, spectators: 3, password: true, accountsOnly: false
 }
 const grant = () => ({ private: randomUUID() })
 const never = () => assert.fail('Unexpected call')
