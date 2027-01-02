@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { once } from 'node:events'
+import { getEventListeners, once } from 'node:events'
 import { createServer, request } from 'node:http'
 import { connect } from 'node:net'
 import { test, type TestContext } from 'node:test'
@@ -24,10 +24,10 @@ async function fixture(t: TestContext) {
     const bearer = randomBytes(32).toString('base64url')
     const controller = new AbortController()
     approvals.set(bearer, controller)
-    return { bearer, revoke: () => controller.abort() }
+    return { bearer, signal: controller.signal, revoke: () => controller.abort() }
   }
   let time = 0
-  const { origin, close } = await listenDirectory({
+  const { origin, open, close } = await listenDirectory({
     catalog, approve: bearer => approvals.get(bearer)?.signal, now: () => time
   })
   t.after(close)
@@ -44,8 +44,123 @@ async function fixture(t: TestContext) {
     return response.json()
   }
   const list = (gameId = filter.gameId, modeId?: string) => listServers(origin, catalog, { gameId, modeId })
-  return { origin, close, approve, host, write, publish, list, advance(ms: number) { time += ms } }
+  return { origin, open, close, approve, host, write, publish, list, advance(ms: number) { time += ms } }
 }
+
+test('operator and HTTP hosts share one directory but cannot take over each other’s listings', async t => {
+  const { open, host, approve, publish, write, list } = await fixture(t)
+  const lease = open(host.signal, publication)
+  assert(lease)
+  const row = lease.current()
+  assert.equal(row?.id, lease.id)
+  assert.equal(open(host.signal, publication), undefined)
+  assert.equal((await write('POST', '/servers', publication)).status, 409)
+  const path = '/servers/' + lease.id
+  const update = { ...publication, server: { ...details, modeId: 'pairs', players: 5 } }
+  assert.equal((await write('PUT', path, update)).status, 404)
+  assert.equal((await write('DELETE', path)).status, 404)
+  const client = approve()
+  const httpRow = await publish(client)
+  assert.equal(open(client.signal, publication), undefined)
+  assert.deepEqual(await list(), { ok: true, servers: [row, httpRow] })
+  assert(lease.renew(update))
+  assert.deepEqual(await list('example', 'pairs'), { ok: true, servers: [{ ...row, ...update.server }] })
+  lease.close()
+  assert(lease.signal.aborted)
+  const replacement = await publish()
+  assert(!lease.renew(publication))
+  lease.close()
+  assert.deepEqual(await list(), { ok: true, servers: [httpRow, replacement] })
+})
+
+test('operator input and output are detached and only valid snapshots renew the lease', async t => {
+  const { open, host, list, advance } = await fixture(t)
+  const invalid = [
+    null, { ...publication, public: false }, { ...publication, revision: 'b'.repeat(64) },
+    { ...publication, private: undefined }, { ...publication, [Symbol()]: 'hidden' },
+    ...[{ code: 'private' }, { players: NaN }, { version: '2.0.0' }, { modeId: 'unknown' },
+      { spectators: 65 }, { accountsOnly: 1 }].map(patch => ({ ...publication, server: { ...details, ...patch } })),
+    { ...publication, server: Object.defineProperty({ ...details }, 'secret', { value: 'hidden' }) },
+    { ...publication, get server() { throw new Error('unexpected getter') } }
+  ] as Publication[]
+  for (const body of invalid) assert.equal(open(host.signal, body), undefined)
+  const input = structuredClone(publication)
+  const lease = open(host.signal, input)
+  assert(lease)
+  input.server.players = 6
+  const snapshot = lease.current()
+  assert(snapshot)
+  assert.equal(snapshot.players, details.players)
+  snapshot.players = 7
+  assert.equal(lease.current()?.players, details.players)
+  assert(lease.renew(input))
+  input.server.players = 8
+  advance(refreshWindowMs - 1)
+  for (const body of invalid) assert(!lease.renew(body))
+  assert.deepEqual(await list(), { ok: true, servers: [{ ...snapshot, players: 6 }] })
+  advance(1)
+  assert.equal(lease.current(), undefined)
+  assert(lease.signal.aborted)
+  assert(!lease.renew(publication))
+})
+
+test('idle expiry follows renewals and releases the owner listener without a read or write', async t => {
+  const { open, host, advance } = await fixture(t)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const tick = (ms: number) => { advance(ms); t.mock.timers.tick(ms) }
+  const lease = open(host.signal, publication)
+  assert(lease)
+  tick(refreshWindowMs - 1)
+  assert(lease.renew(publication))
+  tick(1)
+  assert(!lease.signal.aborted)
+  tick(refreshWindowMs - 2)
+  assert(!lease.signal.aborted)
+  tick(1)
+  assert(lease.signal.aborted)
+  assert.equal(getEventListeners(host.signal, 'abort').length, 0)
+})
+
+test('expiry callbacks can replace a listing without giving its old handle control', async t => {
+  const { open, host, advance } = await fixture(t)
+  const lease = open(host.signal, publication)
+  assert(lease)
+  let next: ReturnType<typeof open>
+  lease.signal.addEventListener('abort', () => {
+    next = open(host.signal, publication)
+    lease.close()
+  })
+  advance(refreshWindowMs)
+  assert(!lease.renew(publication))
+  assert(next)
+  assert.notEqual(next.id, lease.id)
+  assert.equal(lease.current(), undefined)
+  assert.equal(next.current()?.id, next.id)
+  host.revoke()
+  assert(next.signal.aborted)
+  assert.equal(getEventListeners(host.signal, 'abort').length, 0)
+  assert.equal(open(host.signal, publication), undefined)
+})
+
+test('shutdown blocks re-entry and releases leases and listeners immediately', async t => {
+  const { open, host, approve, close } = await fixture(t)
+  const lease = open(host.signal, publication)
+  const second = open(approve().signal, publication)
+  assert(lease && second)
+  let reopened: ReturnType<typeof open>
+  lease.signal.addEventListener('abort', () => {
+    reopened = open(host.signal, publication)
+    void close()
+  })
+  const done = close()
+  assert(lease.signal.aborted && second.signal.aborted)
+  assert.equal(reopened, undefined)
+  assert.equal(getEventListeners(host.signal, 'abort').length, 0)
+  await done
+  assert.equal(open(host.signal, publication), undefined)
+  assert.equal(second.current(), undefined)
+  assert(!second.renew(publication))
+})
 
 test('only opt-in listings appear, with no host identity, location, ping or party data', async t => {
   const { origin, list, publish, write, host, approve } = await fixture(t)
@@ -158,7 +273,7 @@ test('reject private fields, arbitrary strings, invalid counts and unsupported s
 })
 
 test('loopback HTTP limits routes, origins, request size and capacity', async t => {
-  const { origin, write, publish, approve, list, advance } = await fixture(t)
+  const { origin, open, write, publish, approve, list, advance } = await fixture(t)
   assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
   for (const path of ['/servers', '/servers?gameId=example&gameId=other', '/servers?gameId=example&code=x',
     '/catalog.json', '/join', '/ws', '/games/example.js']) {
@@ -168,9 +283,12 @@ test('loopback HTTP limits routes, origins, request size and capacity', async t 
     headers: { Origin: 'https://example.invalid' }
   })).status, 403)
   assert.equal((await write('POST', '/servers', 'x'.repeat(1024))).status, 413)
-  const rows = []
-  for (let i = 0; i < serverLimit; i++) rows.push(await publish(approve()))
+  const lease = open(approve().signal, publication)
+  assert(lease)
+  const rows = [lease.current()]
+  for (let i = 1; i < serverLimit; i++) rows.push(await publish(approve()))
   assert.deepEqual(await list(), { ok: true, servers: rows })
+  assert.equal(open(approve().signal, publication), undefined)
   assert.equal((await write('POST', '/servers', publication)).status, 429)
   advance(refreshWindowMs)
   await publish()

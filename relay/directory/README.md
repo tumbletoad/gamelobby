@@ -6,7 +6,7 @@ This service runs separately from the invitation relay. It has no join route, ga
 ## Local API
 
 [`listenDirectory({ catalog, approve })`](service.ts) takes the trusted catalog for one release.
-It listens on an unused HTTP port on `127.0.0.1` and returns `{ origin, close }`.
+It listens on an unused HTTP port on `127.0.0.1` and returns `{ origin, open, close }`.
 Await `close()` to discard the listings and end open connections.
 
 The caller supplies `approve(bearer)`. It returns `undefined` for an unknown credential and the same
@@ -19,6 +19,22 @@ Use only synthetic approvals on this plain HTTP listener. The service does not e
 returns `{ ok: true, servers }` for a successful query, including an empty array for no matches.
 On failure, `{ ok: false, reason }` distinguishes `unreachable`, `incompatible`, `invalid`, `busy`, and `cancelled`.
 The viewer checks the full catalog revision before accepting any rows, even an empty list.
+
+## Trusted operator
+
+After authenticating a host, call `open(owner, publication)` in the directory process.
+Pass the approval's `AbortSignal` as `owner`. Use the same [publication](../../shared/directory.ts) as for HTTP.
+The call returns a `DirectoryLease` synchronously or `undefined` on refusal.
+HTTP and operator listings share the directory, its request budget, and one slot per approval.
+Each can update or withdraw only listings it created.
+
+- `id` identifies this listing for its lifetime.
+- `current()` returns a copy of the public row or `undefined` once the lease ends.
+- `renew(publication)` replaces the row and restarts the 30-second lease. Failure returns `false` and leaves the deadline unchanged.
+- `close()` withdraws this listing. Repeated calls leave later listings alone.
+- `signal` aborts on withdrawal, expiry, owner revocation, or service shutdown, even without requests.
+
+The directory removes the listing before notifying abort listeners. Only a fresh `open` can create another operator listing.
 
 ## HTTP contract
 
