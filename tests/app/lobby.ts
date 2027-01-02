@@ -4643,7 +4643,11 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     const aim = page.getByRole('spinbutton', { name: 'Mouse sensitivity in every shooter' })
     await aim.fill('2.5')
     await aim.press('Enter')
-    await page.getByLabel('Mouse DPI').fill('400')
+    // What somebody types stays, whatever else the page has to show meanwhile.
+    await page.getByLabel('Mouse DPI').pressSequentially('4')
+    await page.evaluate(() => void dispatchEvent(new StorageEvent('storage', { key: 'gamelobby.profile' })))
+    await page.waitForTimeout(100)
+    await page.getByLabel('Mouse DPI').pressSequentially('00')
     await page.getByLabel('Mouse DPI').press('Enter')
     await page.getByText('A full turn takes 41.6 cm.').waitFor()
     await page.reload()

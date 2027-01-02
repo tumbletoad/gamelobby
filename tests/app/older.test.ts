@@ -19,7 +19,7 @@ function computer(t: TestContext) {
   const at = (port: number) => ports.get(port) ?? ports.set(port, new Map()).get(port)!
   return {
     at, folder,
-    start(port: number) {
+    start(port: number, games = [arena]) {
       const saved = createSaved(folder, async () => { for (const entries of ports.values()) entries.clear() })
       const app = appStore({ ...saved, write: (changes, older) => saved.write(changes, older) })
       const entries = at(port)
@@ -27,7 +27,7 @@ function computer(t: TestContext) {
         get: key => entries.get(key) ?? null, keys: () => [...entries.keys()], history: () => !entries.has('gamelobby.history-off'), keepHistory() {},
         change(changes: Changes) { for (const [key, text] of Object.entries(changes)) text === null ? entries.delete(key) : entries.set(key, text) }
       }
-      const notice = takeOlder([arena], app, from)
+      const notice = takeOlder(games, app, from)
       return { app, notice, rounds: newest(stored(app)).map(({ round }) => round.at), profile: loadProfile(app) }
     }
   }
@@ -109,6 +109,17 @@ test('what somebody reset or chose here wins over every older profile that comes
   const names = { sensitivity: null, zoomSensitivity: null, fieldOfView: null, jump: null }
   assert.deepEqual(after(() => ({ [shooter]: names }), false), [1.25, 1, 'Space', 100], 'every shooter')
   assert.deepEqual(after(() => ({ [shooter]: { ...names, jump: 'KeyP', sensitivity: 1.6 } }), false), [1.6, 1, 'KeyP', 100], 'a value for every shooter')
+})
+
+test('choices for Arena wait for an Arena that tells which of them are for every shooter', t => {
+  const pc = computer(t), { app } = pc.start(4200)
+  app.change({ 'gamelobby.profile': changed(app, now => apply(now, { [placeOf('shooter')]: { jump: 'KeyP', sensitivity: null } })) })
+  pc.at(4202).set(...profile({ name: 'Noor', games: { arena: { local: { sensitivity: 2.5, jump: 'KeyK', fov: 110 } } } }))
+  const { controls, ...before } = arena
+  for (const games of [[], [before]]) assert.deepEqual([pc.start(4202, games).profile.name, pc.at(4202).size], ['', 1])
+  opened(pc, 4202)
+  const { sensitivity, jump, fov } = valuesOf(hold(arena, loadProfile(pc.start(4300).app)))
+  assert.deepEqual([sensitivity, jump, fov, pc.at(4202).size], [1.25, 'KeyP', 110, 0])
 })
 
 test('whoever looked new is an old player after all, unless they chose', t => {

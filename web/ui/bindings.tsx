@@ -74,15 +74,17 @@ const resetBase = (label: string, kind: ControlProfile) => `Reset ${label} for $
 
 function Dpi({ lobby, state }: Shown) {
   const dpi = dpiOf(state.profile)
+  const [draft, setDraft] = useState<string | null>(null)
   return (
     <Row id="mouse-dpi" name={{ name: 'Mouse DPI' }} notes={['Optional. Shows how far your mouse moves for a full turn.']}>
       <span class="cell">
-        <input id="mouse-dpi" class="field" inputMode="numeric" autocomplete="off" aria-label="Mouse DPI" aria-describedby="mouse-dpi_about" placeholder="800" value={dpi ?? ''}
+        <input id="mouse-dpi" class="field" inputMode="numeric" autocomplete="off" aria-label="Mouse DPI" aria-describedby="mouse-dpi_about" placeholder="800" value={draft ?? dpi ?? ''}
+          onInput={event => setDraft(event.currentTarget.value)}
           onKeyDown={event => event.key === 'Enter' && event.currentTarget.blur()}
           onBlur={event => {
             const typed = event.currentTarget.value.trim(), next = Math.round(Number(typed))
-            if (typed && !(next >= dpiRange.min && next <= dpiRange.max)) event.currentTarget.value = String(dpi ?? '')
-            else if (next !== (dpi ?? 0)) lobby.setLocal(mousePlace, { dpi: next || null })
+            setDraft(null)
+            if ((!typed || next >= dpiRange.min && next <= dpiRange.max) && next !== (dpi ?? 0)) lobby.setLocal(mousePlace, { dpi: next || null })
           }} /><i />
       </span>
     </Row>

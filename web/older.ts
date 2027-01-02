@@ -30,6 +30,8 @@ export function takeOlder(catalog: Game[], to = app, from: Store = browser): boo
     if (profile !== 'profile' && !rounds.length && !stopped && (profile === 'nothing' || loadProfile(to).games.arena?.aim === 'old')) return false
     // What nobody can read is not overwritten without a word.
     if (found(to) === 'damaged') return false
+    // Without an Arena that says which of its controls are shared, a choice from there could undo one for every shooter.
+    if (loadProfile(from).games.arena?.local && !catalog.some(({ id, controls }) => id === 'arena' && controls)) return false
     const mine = stored(to)
     // An interrupted start left some of these in both places.
     const all = new Map([...rounds, ...mine].map(entry => [entry.key, entry]))
