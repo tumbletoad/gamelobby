@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createAdmission } from '../../relay/admission/service.ts'
 import { createVisits, redeemVisits, type Consent } from '../../relay/admission/visits.ts'
+import { listenDirectory } from '../../relay/directory/service.ts'
+import { catalog as sample } from '../rooms/support.ts'
 import { locked, simulatePasswords } from './passwords.ts'
 
 const open = { accountsOnly: false }
@@ -26,6 +28,36 @@ async function setup(access = open) {
   }
   return { accounts, service, host, gate, connect }
 }
+
+test('withdrawing a listing discards its approvals even when the host and guest stay connected', async t => {
+  const catalog = {
+    ...sample, revision: 'a'.repeat(64), games: sample.games.map(game => ({ ...game, version: '1.2.3' }))
+  }
+  const publication = {
+    public: true as const, revision: catalog.revision,
+    server: { gameId: 'example', mapId: 'solo', version: '1.2.3', players: 2, places: 8,
+      spectators: 3, password: false, accountsOnly: false }
+  }
+  const { reserve, close } = await listenDirectory({ catalog, approve: () => undefined })
+  t.after(close)
+  const service = createVisits(() => undefined)
+  t.after(service.close)
+  const owner = new AbortController()
+  const guest = service.visitor('guest', new AbortController().signal)
+  const lease = reserve(owner.signal, publication)
+  assert.ok(guest && lease)
+  const gate = createAdmission({ listingId: lease.id, signal: lease.signal })
+  assert.ok(await gate.setAccess(open))
+  assert.ok(lease.renew(publication))
+  const consent = await guest.approve(gate)
+  assert.ok(consent)
+  lease.close()
+  assert.equal(owner.signal.aborted, false)
+  assert.equal(guest.current(), true)
+  assert.equal(redeemVisits(gate, [consent]), undefined)
+  assert.equal(await guest.approve(gate), undefined)
+  assert.equal(await gate.setAccess(open), false)
+})
 
 test('consent is opaque, scoped to the exact handle and redeemed in order once as a group', async () => {
   const { gate, connect } = await setup()

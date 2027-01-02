@@ -36,9 +36,8 @@ results are discarded. Transports must independently authenticate connections an
 
 ## Listing handle
 
-- `createAdmission({ listingId, signal, clock? })` takes the directory's 32-character lowercase
-  hex ID and the host approval signal. The optional clock returns monotonic milliseconds.
-  Keep the same handle across lease renewals and map changes.
+- After reserving a listing, pass its lease to `createAdmission({ listingId: lease.id, signal: lease.signal })`.
+  An optional `clock` returns monotonic milliseconds. Keep the handle across lease renewals and map changes.
 - `await gate.setAccess({ accountsOnly, password? })` enables joins on success.
   Omit the password for open access. A password contains 1 to 128 UTF-16 code units of well-formed text.
   Every call immediately revokes outstanding approvals and pending checks. Only the latest call
@@ -52,8 +51,8 @@ results are discarded. Transports must independently authenticate connections an
   A server-specific prefix catches foreign aliases but cannot prove membership. A `true` result
   blocks pending approvals and future sessions until shutdown. Disconnect the member separately.
   At 2,048 bans the handle keeps existing bans and returns `false` for new ones.
-- `gate.close()` or host revocation permanently clears the handle. Close it on withdrawal or
-  lease expiry. A new handle has different aliases and no prior bans.
+- `gate.close()` permanently clears the handle. The lease signal closes it on withdrawal, expiry,
+  revocation or directory shutdown. A new handle has different aliases and no prior bans.
 
 ## Trust and limits
 
