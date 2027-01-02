@@ -36,7 +36,7 @@ export function App({ lobby, state }: { lobby: Lobby; state: State }) {
   useLayoutEffect(() => {
     const at = document.activeElement
     if (!at || at === document.body || at.matches(':disabled')) document.querySelector('h1')?.focus({ preventScroll: true })
-  }, [waiting, !!invited, room?.phase, !!room?.gameId, page === 'history' && !rounds.length])
+  }, [waiting, !!invited, room?.phase, !!room?.gameId, room?.advanceAt === undefined, page === 'history' && !rounds.length])
 
   const reading = !!guide && !guide.page, opener = useRef<Element | null>(null)
   // What the player has to do comes before what they read. Where the guide covers the question it makes way. In a round a player can open it again.

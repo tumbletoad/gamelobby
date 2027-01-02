@@ -25,7 +25,7 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
   let closed = false
   let token: string | undefined
   let identity: { selfId: string; code: string } | undefined
-  let lobby: Pick<Room, 'gameId' | 'mapId' | 'modeId' | 'teamPolicy' | 'seats' | 'queue'> | undefined
+  let lobby: Pick<Room, 'gameId' | 'mapId' | 'modeId' | 'teamPolicy' | 'seats' | 'queue' | 'note'> | undefined
   let active: { id: string; header: Uint8Array } | undefined
   let roundId: string | undefined
   let pending: Extract<Command, { type: 'progress' | 'preparing' | 'ready' | 'failed' }> | undefined
@@ -145,9 +145,9 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
     }
     identity ??= { selfId, code: room.code }
     phase = room.phase
-    const { gameId, mapId, modeId, teamPolicy, seats, queue } = room
+    const { gameId, mapId, modeId, teamPolicy, seats, queue, note } = room
     lobby = phase === 'lobby' ? {
-      gameId, mapId, modeId, teamPolicy, seats: seats.slice(), queue: queue.length ? [{ ...queue[0] }] : []
+      gameId, mapId, modeId, teamPolicy, seats: seats.slice(), queue: queue.length ? [{ ...queue[0] }] : [], note
     } : undefined
     roundId = room.match?.id ?? room.result?.match.id
     const match = seats.includes(selfId) ? room.match : null

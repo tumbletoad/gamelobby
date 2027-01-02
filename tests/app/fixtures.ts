@@ -118,7 +118,7 @@ const scores = { p0: 14, p1: 19, p2: 7, p3: 11 }
 const stats = Object.fromEntries(Object.entries(scores).map(([id, n]) => [id, { kills: n, deaths: 20 - n, damage: n * 137, accuracy: 20 + n, turns: n % 5, held: n * 9 }]))
 
 const alone: State = {
-  catalog, page: 'games', view: firstView, tuning: null, before: {}, link: 'offline', room: null, due: null, selfId: '', invited: '', waiting: false, pasted: '', inviteUrl: '', hosting: false, problem: '', offer: '', progress: 0, preparation: null, raw: {}, saving: null, interrupted: null, paused: '', held: false,
+  catalog, page: 'games', view: firstView, tuning: null, before: {}, link: 'offline', room: null, due: null, counted: '', selfId: '', invited: '', waiting: false, pasted: '', inviteUrl: '', hosting: false, problem: '', offer: '', progress: 0, preparation: null, raw: {}, saving: null, interrupted: null, paused: '', held: false,
   profile: { name: 'Morgan', theme: 'light', fullscreen: true, favorites: [], games: {} }, rounds: [], recording: true, cleared: false, unsaved: false, cores: [], kept: {}, keptBytes: 0, fleeting: false, ready: '', files: 0, desktop: null, sharing: null, network: '', guide: null,
   internet: null, created: false, guest: null, elsewhere: ''
 }
@@ -321,9 +321,11 @@ export const states: Record<string, State> = {
   'party-crowd': inParty(crowd, hosting),
   'party-crowd-guest': inParty(crowd, { selfId: 'p20' }),
   'party-queue': inParty(queued, hosting),
+  'party-queue-long': inParty({ ...queued, autoNext: true, note: 'The countdown stopped because the party changed. The host can start when everyone is ready.', queue: Array.from({ length: 9 }, (_, index) => ({ ...queued.queue[index % 4]!, id: `q${index}` })) }, hosting),
   'party-queue-guest': inParty({ ...queued, autoNext: true }, { selfId: 'p1' }),
   'party-countdown': inParty({ ...queued, autoNext: true, advanceAt: 1, result: { match: matchOf(room(5, 'heliostat')), scores, teamScores: {}, winner: 'p1' } }, { ...hosting, due: Infinity }),
   'library-countdown': { ...browsing({ tab: 'explore' }), ...pick(inParty({ ...queued, autoNext: true, advanceAt: 1 })), due: Infinity },
+  'library-countdown-stopped': { ...browsing({ tab: 'explore' }), ...pick(inParty({ ...queued, autoNext: true, note: 'The countdown stopped because the party changed. The host can start when everyone is ready.', result: { match: matchOf(room(5, 'heliostat')), scores, teamScores: {}, winner: 'p1' } })), counted: matchOf(room(5)).id },
   'party-empty-result': inParty({ ...gathering(4), result: { match: matchOf(room(4, 'heliostat')), scores, teamScores: {}, winner: 'p1' } }, hosting),
   'party-countdown-out': inParty({ ...queued, seats: queued.seats.filter(id => id !== 'p1'), autoNext: true, advanceAt: 1, result: { match: matchOf(room(5, 'heliostat')), scores, teamScores: {}, winner: 'p1' } }, { selfId: 'p1', due: Infinity, problem: 'The selection changed. Check the lobby and try again.' }),
   'library-queue-full': { ...browsing({ tab: 'explore', open: 'arena' }), ...pick(inParty({ ...queued, queue: Array.from({ length: 32 }, (_, index) => ({ ...queued.queue[index % 4]!, id: `q${index}` })) })), selfId: 'p1' },

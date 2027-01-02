@@ -32,6 +32,9 @@ export const pressOnce = {
   onKeyDown: (event: KeyboardEvent) => { if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault() }
 }
 
+/** What a press removes makes room for the next one, and the second click of a double click would land on that. */
+export const clickOnce = (act: () => void) => (event: MouseEvent) => { if (event.detail < 2) act() }
+
 /** Without onClick it submits its form. `label` names a button that shows only an icon. */
 export function Button({ children, icon, kind = 'plain', label, hint, id, disabled, expanded, describedBy, class: extra = '', onClick }: ButtonProps) {
   return (

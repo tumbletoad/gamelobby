@@ -780,11 +780,251 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     assert.deepEqual(await next(third), ['Relay', 'Double'])
     for (let taps = 0; taps < 3; taps++) await game(guest).getByText('Tap').click()
     await counting(host).waitFor()
-    await third.getByText('The next round starts without you.').waitFor()
+    await third.getByText('The next round starts automatically, without you.').waitFor()
     await stage('Relay')
     await agree('Double')
     // Nobody touches anything now.
     await Promise.all([host, guest].map(playing))
+  },
+
+  /** Launch, Skip and Stop belong to one round. The keyboard goes on with what takes their place, and a key that was already down does nothing there. */
+  async queueKeys({ create }) {
+    const host = await create('Morgan')
+    const guest = await invite(host, 'River'), third = await invite(host, 'Kit')
+    const all = [host, guest, third]
+    const stage = (name: string) => Promise.all(all.map(page => page.locator('.stage h2', { hasText: name }).waitFor()))
+    const focus = () => host.evaluate(() => document.activeElement!.getAttribute('aria-label') ?? document.activeElement!.textContent?.slice(0, 60))
+    const seats = (count: number) => host.locator('.board header').getByText(`${count} of `).waitFor()
+    /** Everyone has the same queue, and what the host did by accident would have arrived. */
+    const agree = async (...maps: string[]) => {
+      for (const page of all) await page.waitForFunction(maps => JSON.stringify([...document.querySelectorAll('.queue li b')].map(row => row.textContent)) === maps, JSON.stringify(maps))
+    }
+    const add = async (...names: string[]) => {
+      await openGame(guest, 'Signal')
+      for (const name of names) await button(guest, name).click()
+      await guest.locator('.rail .party').click()
+    }
+    const repeat = async (key: string) => { for (let times = 0; times < 4; times++) await host.keyboard.down(key) }
+
+    // Every friend who sits out or joins makes another round of it.
+    await stage('Relay')
+    for (const key of ['', 'Space', 'Enter']) {
+      for (const [name, count] of [['Sit out', 2], ['Join round', 3]] as const) {
+        // Enter acts when it goes down, so it was already held before the host got here.
+        if (key === 'Enter') await host.getByRole('heading', { name: 'Your party' }).focus()
+        else await button(host, 'Launch').focus()
+        if (key) await host.keyboard.down(key)
+        if (key === 'Enter') await button(host, 'Launch').focus()
+        await button(guest, name).click()
+        await seats(count)
+        assert.equal(await focus(), 'Launch', `${name} with ${key || 'nothing'} held`)
+        if (key) {
+          await repeat(key)
+          await host.keyboard.up(key)
+        }
+      }
+    }
+    await add('Add Double to the queue')
+    await agree('Double')
+    assert.equal(await focus(), 'Launch')
+
+    // One press skips one round, however long it lasts. The next press is for the next round.
+    await add('Add Relay to the queue', 'Add Double to the queue')
+    await agree('Double', 'Relay', 'Double')
+    await button(host, 'Skip Relay').focus()
+    await host.keyboard.down('Enter')
+    await stage('Double')
+    assert.equal(await focus(), 'Skip Double')
+    await repeat('Enter')
+    await host.keyboard.up('Enter')
+    await add('Add Double to the queue')
+    await agree('Relay', 'Double', 'Double')
+    // A friend puts another round in front while Space is down.
+    await host.keyboard.down('Space')
+    await add('Play Relay next')
+    await stage('Relay')
+    assert.equal(await focus(), 'Skip Relay')
+    await repeat('Space')
+    await host.keyboard.up('Space')
+    await agree('Double', 'Relay', 'Double', 'Double')
+    await host.keyboard.press('Space')
+    await stage('Double')
+    await host.keyboard.press('Enter')
+    await stage('Relay')
+    await agree('Double', 'Double')
+
+    // The second click of a double click is not for the round that comes up. A calm second click is.
+    const twice = async (control: Locator, between: () => Promise<unknown>) => {
+      await control.hover()
+      for (const clickCount of [1, 2]) {
+        await host.mouse.down({ clickCount })
+        await host.mouse.up({ clickCount })
+        await between()
+      }
+    }
+    await twice(button(host, 'Skip Relay'), () => stage('Double'))
+    await agree('Double')
+    await add('Add Relay to the queue', 'Add Relay to the queue')
+    await agree('Double', 'Relay', 'Relay')
+    await twice(host.locator('.queue li').nth(1).getByRole('button', { name: 'Remove Relay from the queue' }), () => agree('Double', 'Relay'))
+    await agree('Double', 'Relay')
+    await button(host, 'Skip Double').click()
+    await agree('Relay')
+    await button(host, 'Skip Double').click()
+    await stage('Relay')
+    await agree()
+    // Without another round there is no button to go to.
+    await button(host, 'Remove Relay from the queue').press('Enter')
+    await host.locator('.stage').waitFor({ state: 'detached' })
+    assert.equal(await focus(), 'Your party')
+
+    // Stop turns automatic starts off. The keyboard then rests beside Launch, so pressing again starts nothing.
+    await add('Play Relay next')
+    await add(...Array(3).fill('Add Relay to the queue'))
+    await agree('Relay', 'Relay', 'Relay')
+    const auto = host.getByRole('switch', { name: 'Start the next round automatically' })
+    const round = async () => {
+      await auto.check()
+      await button(host, /^(Launch|Rematch)$/).click()
+      await Promise.all(all.map(playing))
+      for (let taps = 0; taps < 3; taps++) await game(guest).getByText('Tap').click()
+      await host.locator('.launch').getByText('The next round starts automatically. Stop turns this off.').waitFor()
+    }
+    await round()
+    await button(host, 'Stop').focus()
+    await host.keyboard.down('Enter')
+    await button(host, 'Stop').waitFor({ state: 'detached' })
+    assert.match((await focus())!, /^Ready to launch/)
+    await repeat('Enter')
+    await host.keyboard.up('Enter')
+    await host.keyboard.press('Enter')
+    await host.keyboard.press('Space')
+    assert.equal(await auto.isChecked(), false)
+    await add('Add Double to the queue')
+    await agree('Relay', 'Relay', 'Double')
+
+    // On another page the keyboard goes to the top of it.
+    await round()
+    await host.locator('.rail').getByRole('button', { name: 'Games' }).click()
+    await host.locator('.content').getByText('Stop turns this off.').waitFor()
+    await button(host, 'Stop').press('Enter')
+    await button(host, 'Stop').waitFor({ state: 'detached' })
+    assert.equal(await host.evaluate(() => document.activeElement?.localName), 'h1')
+    await host.locator('.rail .party').click()
+
+    // A friend who changes places stops only this countdown, and everyone reads why.
+    await round()
+    await button(host, 'Launch now').focus()
+    await host.keyboard.down('Space')
+    await guest.getByRole('radio', { name: 'Players' }).check()
+    await button(guest, 'Sit out').click()
+    await Promise.all(all.map(page => page.getByText('The countdown stopped because the party changed.').waitFor()))
+    assert.match((await focus())!, /^(Launch|Rematch)$/)
+    await repeat('Space')
+    await host.keyboard.up('Space')
+    assert.equal(await auto.isChecked(), true)
+    await add('Add Relay to the queue')
+    await agree('Double', 'Relay')
+    await host.keyboard.press('Enter')
+    await Promise.all([host, third].map(playing))
+  },
+
+  /** Whoever stops a countdown stops the press on Launch now with it. Everyone who saw the seconds reads why, wherever they look around. */
+  async stopped() {
+    const { create, close } = await serve(4, 'modes')
+    try {
+      const host = await create('Morgan', 'Dash'), guest = await invite(host, 'River'), third = await invite(host, 'Kit')
+      const all = [host, guest, third]
+      const starts = 'The next round starts automatically', why = 'The countdown stopped because the party changed.'
+      const go = (page: Page, name: 'Games' | 'Settings' | 'Party') => page.locator('.rail .' + name.toLowerCase()).click()
+      const told = (page: Page) => page.locator('.content > .unsaved [role=status]')
+      const add = async () => {
+        const rows = host.locator('.queue li'), before = await rows.count()
+        await openGame(guest, 'Dash')
+        await button(guest, 'Add Relay to the queue').click()
+        await rows.nth(before).waitFor()
+      }
+      const round = async () => {
+        await add()
+        await button(host, /^(Launch|Rematch)$/).click()
+        await Promise.all(all.map(playing))
+        await game(guest).getByText('Tap').click({ clickCount: 2 })
+        await host.locator('.launch').getByText(starts).waitFor()
+      }
+      /** Kit goes to the other side, and nobody changes places. */
+      const swap = async () => {
+        await third.getByRole('radio', { name: 'Players' }).check()
+        await button(third, /^Join (Sun|Moon)$/).first().click()
+        await host.locator('.launch').getByText(starts).waitFor({ state: 'detached' })
+      }
+      await host.locator('#party-mode').selectOption('pairs')
+      await add()
+      await host.getByRole('switch', { name: 'Start the next round automatically' }).check()
+
+      // Space was down on Launch now when Kit changed sides.
+      await round()
+      await go(guest, 'Games')
+      await told(guest).getByText(starts).waitFor()
+      await button(host, 'Launch now').focus()
+      await host.keyboard.down('Space')
+      await swap()
+      for (let times = 0; times < 4; times++) await host.keyboard.down('Space')
+      await host.keyboard.up('Space')
+      await host.waitForTimeout(500)
+      assert.equal(await host.locator('iframe').count(), 0, 'a key from before the countdown stopped starts nothing')
+      assert.match((await host.evaluate(() => document.activeElement!.textContent))!, /^(Launch|Rematch)$/)
+
+      // River reads why in the same place. It is the same live text, and the keyboard stays where it was.
+      await round()
+      await go(guest, 'Games')
+      const live = (await told(guest).elementHandle())!, search = guest.getByRole('searchbox')
+      await told(guest).getByText(starts).waitFor()
+      await search.focus()
+      await swap()
+      await told(guest).getByText(why).waitFor()
+      assert.equal(await live.evaluate(node => node.isConnected), true)
+      assert.equal(await guest.locator('.countdown').count(), 0)
+      assert.equal(await search.evaluate(node => node === document.activeElement), true)
+      await go(guest, 'Settings')
+      await told(guest).getByText(why).waitFor()
+      // Morgan read it in the party, and so did River from here on.
+      await host.getByText(why).waitFor()
+      for (const page of [host, guest]) {
+        await go(page, 'Party')
+        await page.getByText(why).waitFor()
+        await go(page, 'Games')
+        assert.equal(await told(page).count(), 0)
+        await go(page, 'Party')
+      }
+
+      // The first press after that counts. A new countdown replaces the reason, and the host who stops it needs none.
+      await round()
+      await go(host, 'Games')
+      await button(host, 'Stop').focus()
+      await swap()
+      await told(host).getByText(why).waitFor()
+      assert.equal(await host.evaluate(() => document.activeElement?.localName), 'h1')
+      await go(host, 'Party')
+      await round()
+      await go(host, 'Games')
+      await told(host).getByText(starts).waitFor()
+      await button(host, 'Stop').click()
+      await told(host).waitFor({ state: 'detached' })
+      await go(host, 'Party')
+      await host.getByRole('switch', { name: 'Start the next round automatically' }).check()
+
+      // A number that was still being typed stops the countdown as the mouse goes down. That press is the host's own, so it launches.
+      await round()
+      await host.getByRole('spinbutton', { name: 'Target' }).fill('3')
+      await button(host, 'Launch now').hover()
+      await host.mouse.down()
+      await host.locator('.launch').getByText(starts).waitFor({ state: 'detached' })
+      await host.mouse.up()
+      await Promise.all(all.map(playing))
+      assert.equal(await game(host).locator('body').getAttribute('data-rules'), '{"goal":3}')
+    } finally {
+      await close()
+    }
   },
 
   /** The first guest lookup must not decide readiness for the next game on a map with the same ID. */
@@ -1201,9 +1441,9 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         if (title && changes.length > 1) console.log(`NOTE  low, ${title} moved by itself: ${story}`)
         return story
       }
-      /** Everything Tab stops at, in the order of the page. What names itself by an id is a setting. */
+      /** Everything Tab stops at, in the order of the page. What names itself by an id is a setting, or Launch. */
       const stops = ['Games', 'Party2', 'History', 'Settings', 'Change game or map', 'Change mode', 'Remove Relay from the queue', 'Download now', 'Sit out', 'Move River', 'Add a game', 'Remove River', 'Invite link', 'Copy link',
-        'Match', 'party-mode', 'party-teams', 'map-goal', 'game-practice', 'game-pace', 'Invite', 'Leave', 'Launch']
+        'Match', 'party-mode', 'party-teams', 'map-goal', 'game-practice', 'game-pace', 'Invite', 'Leave', 'launch']
       const forward = tabKey, backward = tabKey.replace('Tab', 'Shift+Tab')
       /** One press further. Whatever has the keyboard then is in view, and is named. The body has no name. */
       async function step(key: string, width: number, again = false): Promise<string> {
@@ -1276,7 +1516,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         assert.ok(await inView(button(host, 'Launch')), `nothing covers Launch at ${width} x 240`)
         for (const name of stops.slice(0, -1).reverse()) assert.equal(await step(backward, width), name, `${backward} goes back to ${name} at ${width} x 240`)
         // Past either end the keyboard may be at the body once, and then comes in at the other end. Firefox keeps it outside the page.
-        if (engine !== 'firefox') for (const [key, name] of [[backward, 'Launch'], [forward, 'Games']] as const) {
+        if (engine !== 'firefox') for (const [key, name] of [[backward, 'launch'], [forward, 'Games']] as const) {
           assert.equal(await step(key, width) || await step(key, width), name, `${key} past the end comes in at ${name} at ${width} x 240`)
         }
         // A shortcut to a control further down moves only the page.

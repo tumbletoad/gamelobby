@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { advanceDelay, type Room, type SelectedRoom } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
 import { findGame, findMap } from '../rules'
-import { Button, follow, pressOnce, Switch } from './controls'
+import { Button, clickOnce, follow, pressOnce, Switch } from './controls'
 import { Icon } from './icons'
 
 /** The first round of the queue can no longer change place. */
@@ -36,14 +36,14 @@ export function UpNext({ lobby, state: { catalog, selfId }, room, online }: { lo
                   {...pressOnce} onClick={() => to(room.queue[at + 2]?.id ?? null)}><Icon name="down" /></button>
               </>}
               {(isHost || item.addedById === selfId) && <button type="button" data-act="remove" class="star" disabled={!online} aria-label={`Remove ${map.name} from the queue`} title="Remove"
-                {...pressOnce} onClick={() => lobby.send({ type: 'queue-remove', id: item.id })}><Icon name="close" /></button>}
+                {...pressOnce} onClick={clickOnce(() => lobby.send({ type: 'queue-remove', id: item.id }))}><Icon name="close" /></button>}
             </li>
           )
         })}</ol>
       ) : <p class="note">Everyone can add a game. Without one the host can play this again.</p>}
       {isHost && (coming.length > 0 || room.autoNext) && (
         <div class="setting">
-          <div><label for="auto-next">Start the next round automatically</label><p id="auto-next-about">There are ten seconds between two rounds, and you can stop it.</p></div>
+          <div><label for="auto-next">Start the next round automatically</label><p id="auto-next-about">There are ten seconds between two rounds. Stop turns this off.</p></div>
           <Switch id="auto-next" checked={room.autoNext} disabled={!online} describedBy="auto-next-about" onChange={enabled => lobby.send({ type: 'auto-next', enabled })} />
         </div>
       )}
@@ -66,20 +66,23 @@ function useFocusInRow(box: { current: HTMLElement | null }) {
   })
 }
 
-/** On every other page, because the round takes everyone back to the party. */
-export function Coming({ lobby, state: { room, selfId, due } }: { lobby: Lobby; state: State }) {
+/** On every other page, because the round takes everyone back to the party. When somebody stops the countdown, the same words say why. */
+export function Coming({ lobby, state: { selfId, due }, room }: { lobby: Lobby; state: State; room: Room }) {
+  const counting = room.advanceAt !== undefined
   return (
     <div class="unsaved">
       <div class="notice">
-        <Icon name="info" /><p role="status">{room!.seats.includes(selfId) ? starts : startsWithout}</p>
-        {due !== null && <Countdown due={due} />}
-        {room!.hostId === selfId && <Button onClick={() => lobby.send({ type: 'auto-next', enabled: false })}>Stop</Button>}
+        <Icon name="info" /><p role="status">{counting ? startText(room, selfId) : room.note}</p>
+        {counting && due !== null && <Countdown due={due} />}
+        {counting && room.hostId === selfId && <Button onClick={() => lobby.send({ type: 'auto-next', enabled: false })}>Stop</Button>}
       </div>
     </div>
   )
 }
 
-export const starts = 'The next round starts automatically.', startsWithout = 'The next round starts without you.'
+/** Stop is the host's, and does more than end this countdown. */
+export const startText = ({ seats, hostId }: Room, selfId: string) =>
+  `The next round starts automatically${seats.includes(selfId) ? '' : ', without you'}.${hostId === selfId ? ' Stop turns this off.' : ''}`
 
 /** Seconds until the next round. */
 export function Countdown({ due }: { due: number }) {

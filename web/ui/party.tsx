@@ -7,7 +7,7 @@ import { askable, company, contenders, fallback, findGame, findMap, inputCaution
 import { fitsGroup } from '../library'
 import { Confirm } from './confirm'
 import { GameControls } from './bindings'
-import { Button, Facts, Fields, Notice, Segments, selects, Switch } from './controls'
+import { Button, clickOnce, Facts, Fields, follow, Notice, Segments, selects, Switch } from './controls'
 import { PartyDownload } from './downloads'
 import { GuideButton } from './guide'
 import { startMap } from './game'
@@ -17,7 +17,7 @@ import { MapPicker } from './maps'
 import { Members } from './members'
 import { Places } from './places'
 import { Name } from './preferences'
-import { Countdown, starts, startsWithout, UpNext } from './queue'
+import { Countdown, startText, UpNext } from './queue'
 import { Results, sameSetup, verdict } from './results'
 
 export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room: Room }) {
@@ -26,6 +26,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
   const [view, setView] = useState<'result' | 'players'>('result')
   const [tab, setTab] = useState<Tab>('match')
   const { catalog, selfId, link, problem, paused, due } = state
+  useFocusAcrossRounds(room.phase === 'lobby')
   // A friend can take the last game back while the host looks at its maps.
   useEffect(() => { if (!room.gameId) setPicking(0) }, [room.gameId])
   if (!selectedRoom(room)) return <Gathering lobby={lobby} state={state} room={room} />
@@ -56,7 +57,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
   const shuffle = !blocker && room.seats.length > 1 && teamsAreDrawn(room, map) ? ' Teams are shuffled at launch.' : ''
   // Nobody has to wait for a launch that cannot come. Whoever sits out can do nothing about the sides.
   const fits = room.seats.length >= map.minPlayers && room.seats.length <= map.maxPlayers
-  const status = coming && online ? seated ? starts : startsWithout : blocker && (isHost || seated || !open || !fits) ? blocker
+  const status = coming && online ? startText(room, selfId) : blocker && (isHost || seated || !open || !fits) ? blocker
     : (isHost ? !seated ? 'Ready to launch without you.' : alone ? 'Ready to launch alone, without bots.' : 'Ready to launch.' : seated ? `Waiting for ${host?.name} to launch.` : full ? 'You are not in this round. All places are taken.' : 'You are not in this round.') + joining + shuffle
   const missing = fallback(catalog, map, room.modePreference)
   // Who wanted this, when it was somebody else than the host, who usually picks.
@@ -84,7 +85,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
               <div class="row actions">
                 {isHost && <Button icon="swap" disabled={!open || coming} onClick={() => setPicking(turn => turn + 1)}>{catalog.games.length > 1 ? 'Change game or map' : 'Change map'}</Button>}
                 {isHost && askable(catalog).length > 0 && <Button kind="quiet" disabled={!open} onClick={() => { setTab('match'); setTimeout(showMode) }}>Change mode</Button>}
-                {(isHost || addedById === selfId) && <Button key={entry} kind="quiet" label={isHost && waiting ? `Skip ${map.name}` : `Remove ${map.name} from the queue`} disabled={!open || coming} onClick={() => lobby.send({ type: 'queue-remove', id: entry })}>{isHost && waiting ? 'Skip' : 'Remove'}</Button>}
+                {(isHost || addedById === selfId) && <Button key={entry} id="skip" kind="quiet" label={isHost && waiting ? `Skip ${map.name}` : `Remove ${map.name} from the queue`} disabled={!open || coming} onClick={clickOnce(() => lobby.send({ type: 'queue-remove', id: entry }))}>{isHost && waiting ? 'Skip' : 'Remove'}</Button>}
                 <GuideButton lobby={lobby} state={state} game={game} map={map} />
                 {!state.desktop && <PartyDownload lobby={lobby} state={state} game={game} map={map} />}
               </div>
@@ -120,7 +121,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
             </Notice>
           )}
           {problem && <Notice text={problem} onClose={lobby.dismiss} />}
-          {(!problem || coming) && <div class="next">{coming && online && due !== null && <Countdown due={due} />}<p role="status">{status}</p></div>}
+          {(!problem || coming) && <div class="next">{coming && online && due !== null && <Countdown due={due} />}<p id="launch-status" role="status" tabIndex={-1}>{status}</p></div>}
           {/* Beside Launch, so it is in view wherever the page is scrolled. */}
           <p class="missing" role="status">{missing}</p>
           <p class="uneven" role="status">{uneven}</p>
@@ -130,9 +131,9 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
           {!state.guest && <Button kind="quiet" icon="party" class="to-invite" onClick={showInvite}>Invite</Button>}
           <Confirm kind="quiet" icon="leave" ask="Leave the party?" onConfirm={lobby.leave}>Leave</Confirm>
           {isHost && !resting && <Confirm icon="stop" ask="End for everyone?" disabled={!online} onConfirm={() => lobby.send({ type: 'return' })}>End match</Confirm>}
-          {isHost && coming && <Button disabled={!online} onClick={() => lobby.send({ type: 'auto-next', enabled: false })}>Stop</Button>}
+          {isHost && coming && <Button id="stop" disabled={!online} onClick={() => lobby.send({ type: 'auto-next', enabled: false })}>Stop</Button>}
           {isHost && resting && (
-            <Button key={launchKey} kind="primary" icon="play" disabled={!!blocker} onClick={() => lobby.launch(launchKey)}>
+            <Button key={launchKey} id="launch" kind="primary" icon="play" disabled={!!blocker} onClick={() => lobby.launch(launchKey)}>
               {coming ? 'Launch now' : sameSetup(room) ? 'Rematch' : 'Launch'}
             </Button>
           )}
@@ -142,6 +143,18 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
         onPick={({ gameId, mapId, instead }) => lobby.send({ type: 'select', gameId, mapId, expected: instead })} />}
     </>
   )
+}
+
+/** What is there to read when one of these buttons is gone. */
+const beside: Record<string, string> = { launch: '#launch-status', stop: '#launch-status', skip: '.stage h2' }
+
+/** A button for one round leaves with it. The keyboard goes to the same button for the next round, and after Stop to the words, where a second press starts nothing. Once a round starts App begins at the top. */
+function useFocusAcrossRounds(resting: boolean) {
+  const from = document.activeElement, words = from && beside[from.id]
+  useLayoutEffect(() => {
+    if (!resting || !words || from.isConnected && !from.matches(':disabled')) return
+    follow(document.querySelector<HTMLElement>(`#${from.id}:not(:disabled)`) ?? document.querySelector<HTMLElement>(words) ?? document.querySelector('h1'))
+  })
 }
 
 const lost = 'Connection lost. Your place is kept for a moment.'
