@@ -112,6 +112,8 @@ export async function stage(out: string, registrations: { id: string; root: stri
   const bytes = JSON.stringify(catalog)
   await writeFile(join(out, 'catalog.json'), bytes)
   await site.write('/catalog.json', derivedTypes['/catalog.json'], bytes)
+  // Another desktop compares this before it joins. It stays small however much the games say about themselves.
+  await site.write('/revision.json', derivedTypes['/revision.json'], JSON.stringify({ revision }))
   await site.finish()
   return catalog
 }

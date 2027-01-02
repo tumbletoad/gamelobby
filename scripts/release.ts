@@ -96,7 +96,7 @@ async function checkRelease(target: Target, dist: string, log?: Report) {
     const routes: Record<string, Route> = metadata(table)
     const site = await lstat(join(dist, 'site')).catch(() => null)
     if (!site?.isDirectory()) throw rebuild('Expected a local site directory')
-    for (const path of ['/', '/app.js', '/app.css', '/catalog.json', '/cores.json', '/files.json']) {
+    for (const path of ['/', '/app.js', '/app.css', '/catalog.json', '/revision.json', '/cores.json', '/files.json']) {
       if (!Object.hasOwn(routes, path)) throw rebuild('Incomplete release: ' + path)
     }
     if (target.type !== 'verify') await mkdir(join(target.out, 'site'))
@@ -106,7 +106,7 @@ async function checkRelease(target: Target, dist: string, log?: Report) {
           !Number.isSafeInteger(route.bytes) || route.bytes < 0 || route.bytes > packageLimit) {
         throw rebuild('Invalid release route: ' + path)
       }
-      if ((path === '/app.js' || path === '/catalog.json') &&
+      if ((path === '/app.js' || path === '/catalog.json' || path === '/revision.json') &&
           (route.type !== derivedTypes[path] || route.immutable !== false || route.hashes !== undefined)) {
         throw rebuild('Invalid release route: ' + path)
       }
@@ -126,6 +126,7 @@ async function checkRelease(target: Target, dist: string, log?: Report) {
         throw new Error('Different lobby script in release')
       }
       if (path === '/catalog.json' && !bytes.equals(manifest)) throw new Error('Different catalogs in release')
+      if (path === '/revision.json' && bytes.toString() !== JSON.stringify({ revision: catalog.revision })) throw new Error('Different revision in release')
       if (written.has(route.file)) continue
       await put(target, route.file, raw)
       written.add(route.file)

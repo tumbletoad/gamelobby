@@ -179,7 +179,7 @@ test('the relay gets only the registered files from one complete release', async
   await writeFile(join(dist, 'catalog.json'), JSON.stringify(catalog))
   const manifest = join(dist, 'routes.json')
   let change = 0
-  for (const path of ['/app.js', '/catalog.json']) {
+  for (const path of ['/app.js', '/catalog.json', '/revision.json']) {
     const route = routes[path]
     for (const edit of [{ type: 'text/plain' }, { immutable: true }, { hashes: [] }, { gzip: Number(route.gzip) }]) {
       await writeFile(manifest, JSON.stringify({ ...routes, [path]: { ...route, ...edit } }))
@@ -200,6 +200,10 @@ test('the relay gets only the registered files from one complete release', async
   await copyFile(join(other, replacement.file), join(dist, replacement.file))
   await writeFile(manifest, JSON.stringify({ ...routes, '/app.js': replacement }))
   await reject('mixed', /Different lobby script/)
+  const answer: Route = JSON.parse(await readFile(join(other, 'routes.json'), 'utf8'))['/revision.json']
+  await copyFile(join(other, answer.file), join(dist, answer.file))
+  await writeFile(manifest, JSON.stringify({ ...routes, '/revision.json': answer }))
+  await reject('other-revision', /Different revision/)
   await writeFile(manifest, JSON.stringify({ ...routes, '/': { ...routes['/'], file: 'game-0.mjs' } }))
   await reject('private', /Invalid release route/)
   await writeFile(manifest, JSON.stringify(routes))
