@@ -320,6 +320,8 @@ export const states: Record<string, State> = {
   // Many friends and a small map: who does not play still fits.
   'party-crowd': inParty(crowd, hosting),
   'party-crowd-guest': inParty(crowd, { selfId: 'p20' }),
+  'party-ready': inParty({ ...queued, readyUp: ['p1', 'p2', 'p4'], downloads: { p0: 'ready', p1: 'ready', p2: { percent: 47 }, p3: 'missing', p4: 'ready' } }, hosting),
+  'party-ready-guest': inParty({ ...queued, readyUp: ['p1', 'p2'], downloads: { p0: 'ready', p1: { percent: 47 }, p2: 'ready' } }, { selfId: 'p1', saving: { gameId: 'arena', mapId: 'sluice', party: true, progress: 0.47, state: 'busy' } }),
   'party-queue': inParty(queued, hosting),
   'party-queue-long': inParty({ ...queued, autoNext: true, note: 'The countdown stopped because the party changed. The host can start when everyone is ready.', queue: Array.from({ length: 9 }, (_, index) => ({ ...queued.queue[index % 4]!, id: `q${index}` })) }, hosting),
   'party-queue-guest': inParty({ ...queued, autoNext: true }, { selfId: 'p1' }),

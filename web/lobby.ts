@@ -1,5 +1,5 @@
 import type { Catalog, Settings, Value } from '../sdk/index'
-import { advanceDelay, validName, type Command, type Event, type Room } from '../shared/protocol'
+import { advanceDelay, validName, type Command, type DownloadStatus, type Event, type Room } from '../shared/protocol'
 import type { DesktopBridge, Internet, Sharing } from '../desktop/bridge'
 import { fetchCatalog } from './catalog'
 import { openGuidePage, type Guide } from './guide'
@@ -143,6 +143,11 @@ const sameRound = (a: Room, b: Room) => a.queue[0]?.id === b.queue[0]?.id &&
   a.gameId === b.gameId && a.mapId === b.mapId && a.modeId === b.modeId
 
 export const choice = (gameId: string, mapId: string) => gameId + '/' + mapId
+/** Whether what somebody removed, a map, a game or everything, holds this choice. */
+const takes = (removed: string, chosen: string) => !!removed && (removed === '*' || `${chosen}/`.startsWith(`${removed}/`))
+/** Whether a download ends with the files of the next round here. */
+const brings = ({ gameId, mapId, all }: Pick<NonNullable<State['saving']>, 'gameId' | 'mapId' | 'all'>, room: Room) =>
+  gameId === room.gameId && !!room.mapId && (mapId === room.mapId || !!all?.includes(room.mapId))
 
 /** Holds what the interface shows and turns its actions into room commands. */
 export class Lobby {
@@ -239,9 +244,11 @@ export class Lobby {
     })
     this.windows.onmessage = ({ data }) => {
       // Somebody wants the space of a game or a map back in another window. A download of the same would fill it again. A page from before this only says that something changed.
-      const removed = typeof data === 'string' ? data : '', { saving } = this.state, [gameId, mapId] = removed.split('/')
-      if (saving?.state === 'busy' && (removed === '*' || gameId === saving.gameId && (!mapId || mapId === saving.mapId || saving.all?.includes(mapId)))) this.cancelSaving()
+      const removed = typeof data === 'string' ? data : '', { saving } = this.state
+      if (saving?.state === 'busy' && [saving.mapId ?? '', ...saving.all ?? []].some(mapId => takes(removed, choice(saving.gameId, mapId)))) this.cancelSaving()
+      this.letGo(removed)
       this.set({ files: this.state.files + 1 })
+      void this.takeStock()
     }
     if (desktop) {
       desktop.onSharing(sharing => this.setSharingState(sharing))
@@ -378,16 +385,26 @@ export class Lobby {
   private async save(wanted: Pick<NonNullable<State['saving']>, 'gameId' | 'mapId' | 'all' | 'party'>, maps: (string | undefined)[]) {
     const { gameId } = wanted
     const download = this.download = new AbortController()
-    const show = (saving: State['saving']) => { if (this.download === download) this.set({ saving }) }
+    const show = (saving: State['saving']) => {
+      if (this.download !== download) return
+      this.set({ saving })
+      this.report()
+    }
     show({ ...wanted, progress: 0, state: 'busy' })
     try {
       for (const [done, mapId] of maps.entries()) {
         await saveCore(gameId, download.signal, progress => show({ ...wanted, progress: (done + progress) / maps.length, state: 'busy' }), mapId)
-        if (done === maps.length - 1) show(wanted.all && await this.lost(gameId) ? { ...wanted, progress: 0, state: 'failed', full: true } : null)
         // Known from here on, whatever becomes of the next look at the files.
         this.filesChanged([...this.state.cores, gameId], mapId && choice(gameId, mapId))
+        if (done === maps.length - 1) show(wanted.all && await this.lost(gameId) ? { ...wanted, progress: 0, state: 'failed', full: true } : null)
       }
+      if (this.download !== download) return
+      const { room, saving } = this.state, { after } = this
+      this.after = ''
+      // What did not fit here needs a word first.
+      if (!saving && after && after === choice(room?.gameId ?? '', room?.mapId ?? '')) this.fetchRound()
     } catch (error) {
+      if (this.download === download) this.after = ''
       show((error as Error).name === 'AbortError' ? null : { ...wanted, progress: 0, state: 'failed', outdated: error instanceof VerificationError })
       this.filesChanged()
     }
@@ -405,6 +422,7 @@ export class Lobby {
   /** On another map the game itself still comes, since the player asked for it. The new map waits for a new press. */
   private keepSaving(room: Room | null) {
     const { saving, cores } = this.state
+    if (this.after !== choice(room?.gameId ?? '', room?.mapId ?? '')) this.after = ''
     if (!saving?.party) return
     if (room?.gameId === saving.gameId) {
       if (!saving.mapId || saving.mapId === room.mapId) return
@@ -412,6 +430,12 @@ export class Lobby {
     }
     this.cancelSaving()
     this.set({ saving: null })
+  }
+
+  /** Files that somebody takes away do not come back by themselves. */
+  private letGo(removed: string) {
+    if (takes(removed, this.state.ready)) this.set({ ready: '' })
+    if (takes(removed, this.after)) this.after = ''
   }
 
   /** What a look at the stored files found. Without the list of games, what was known stays. A change since then outdates it. */
@@ -423,10 +447,14 @@ export class Lobby {
     // Another window may have finished what failed here.
     if (saving?.state === 'failed' && !saving.all && (saving.mapId ? ready === choice(saving.gameId, saving.mapId) : cores?.includes(saving.gameId))) saving = null
     this.set({ cores: cores ?? this.state.cores, ready, saving })
+    const [gameId, mapId] = chosen.split('/')
+    if (remaining && this.state.kept[gameId!]?.maps.includes(mapId!)) void this.takeStock()
+    else this.report()
   }
 
   readonly clearFiles = async () => {
     let left: [] | undefined
+    this.letGo('*')
     try {
       await clearPackageCache()
       left = []
@@ -437,6 +465,7 @@ export class Lobby {
 
   /** Files that another game or map needs stay. */
   readonly removeFiles = async (gameId: string, mapId?: string) => {
+    this.letGo(mapId ? choice(gameId, mapId) : gameId)
     try {
       await removePackage(gameId, mapId)
     } catch {
@@ -446,6 +475,33 @@ export class Lobby {
     }
     const { cores, ready } = this.state
     this.filesChanged(mapId ? cores : cores.filter(id => id !== gameId), ready.startsWith(gameId + '/') ? '' : ready, mapId ? choice(gameId, mapId) : gameId)
+  }
+
+  /** Tells the party whether this device has the files of the next round. It is said again only when the room holds something else. */
+  private report() {
+    const { link, room, selfId, desktop, saving, kept, keptBytes, ready } = this.state
+    if (link !== 'online' || room?.phase !== 'lobby' || !room.gameId || !room.mapId) return
+    const { gameId, mapId, downloads } = room, told = downloads[selfId]
+    const status: DownloadStatus | null = desktop || ready === choice(gameId, mapId) || kept[gameId]?.maps.includes(mapId) ? 'ready'
+      : saving?.state === 'busy' && brings(saving, room) ? { percent: Math.round(saving.progress * 100) } : keptBytes === null ? null : 'missing'
+    if (status && JSON.stringify(status) !== JSON.stringify(told)) this.send({ type: 'download', gameId, mapId, status })
+  }
+
+  /** Somebody who is ready wants to play, so the files come along. */
+  readonly readyUp = (ready: boolean) => {
+    this.send({ type: 'ready-up', ready })
+    this.after = ''
+    if (ready) this.fetchRound()
+  }
+  /** The round that follows the download from the library that runs now. It holds once, until that one is cancelled or the party picks something else. */
+  private after = ''
+  /** A download from the library goes first. One for the party makes way, unless it brings this map. */
+  private fetchRound() {
+    const { room, desktop, kept, saving } = this.state
+    if (desktop || room?.phase !== 'lobby' || !room.gameId || !room.mapId || kept[room.gameId]?.maps.includes(room.mapId)) return
+    const here = saving?.state === 'busy' && brings(saving, room)
+    if (saving?.state === 'busy' && !saving.party && !here) this.after = choice(room.gameId, room.mapId)
+    else if (!here) void this.saveGame(room.gameId, room.mapId)
   }
 
   private stock = 0
@@ -467,10 +523,12 @@ export class Lobby {
     const { saving } = this.state
     const done = saving?.state === 'failed' && (saving.mapId ? kept[saving.gameId]?.maps.includes(saving.mapId) : saving.all && this.complete(saving.gameId, kept))
     this.set({ kept, keptBytes: bytes, fleeting: !persistent, ...done && { saving: null } })
+    this.report()
   }
 
   private filesChanged(cores = this.state.cores, ready = this.state.ready, removed = '') {
     this.set({ cores, ready, files: this.state.files + 1 })
+    void this.takeStock()
     this.windows.postMessage(removed)
   }
 
@@ -770,6 +828,9 @@ export class Lobby {
         : entered || before.phase !== room.phase ? '' : this.state.problem
     })
     this.keepSaving(room)
+    this.report()
+    // A round brings its files along, and nobody looked before the party.
+    if (!this.state.desktop && !playing && before?.phase !== 'lobby') void this.takeStock()
     this.record(room)
     if (!this.synced && room.phase === 'lobby') this.sync(room)
     this.follow(room, selfId)

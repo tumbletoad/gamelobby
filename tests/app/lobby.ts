@@ -1027,6 +1027,99 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     }
   },
 
+  /** Everybody sees who is ready and who still needs the files, and the host can launch without that. */
+  async ready({ create }) {
+    const host = await create('Morgan')
+    const guest = await invite(host, 'River'), third = await invite(host, 'Kit')
+    const all = [host, guest, third]
+    const member = (page: Page, name: string, text: string | RegExp) => page.locator('.members li', { hasText: name }).locator('.state', { hasText: text }).waitFor()
+    const ring = (page: Page, name: string) => page.locator('.members li', { hasText: name }).locator('.avatar.ready').count()
+    for (const page of all) await member(page, 'Kit', 'Not downloaded')
+    assert.equal(await button(host, 'Ready').count(), 0, 'the host launches instead')
+
+    // Ready brings the files along, and everyone sees how far they are.
+    let letGo!: () => void
+    const gate = new Promise<void>(done => { letGo = done })
+    await guest.route('**/files/**', async route => { await gate; await route.continue().catch(() => {}) })
+    await button(guest, 'Ready').press('Enter')
+    await member(host, 'River', /^Ready, downloading \d+%$/)
+    await guest.getByText('You are ready. Waiting for Morgan to launch.').waitFor()
+    assert.equal(await button(guest, 'Not ready').evaluate(node => node === document.activeElement), true, 'the keyboard stays there')
+    letGo()
+    await Promise.all(all.map(page => member(page, 'River', /^Ready$/)))
+    await guest.unroute('**/files/**')
+    assert.equal(await ring(third, 'River'), 1)
+    await host.getByText('1 of 2 friends is ready.').waitFor()
+    await button(guest, 'Not ready').click()
+    await host.waitForFunction(() => !document.querySelector('.members .avatar.ready'))
+    await button(guest, 'Ready').click()
+    await button(third, 'Ready').click()
+    await host.getByText('Everyone is ready.').waitFor()
+    await Promise.all(all.map(page => member(page, 'Kit', /^Ready$/)))
+
+    // Another map asks again, and what is here already stays known.
+    await openGame(host, 'Signal')
+    await button(host, 'Play Double next').click()
+    await member(host, 'River', 'Not downloaded')
+    assert.equal(await ring(host, 'River') + await ring(host, 'Kit'), 0)
+
+    // Nobody has to be ready. After the round every device has the files.
+    await button(host, 'Launch').click()
+    await Promise.all(all.map(playing))
+    for (let taps = 0; taps < 2; taps++) await game(guest).getByText('Tap').click()
+    await button(host, /^(Launch|Rematch)$/).waitFor()
+    for (const name of ['River', 'Kit']) await host.waitForFunction(name => {
+      const row = [...document.querySelectorAll('.members li')].find(row => row.textContent!.includes(name))
+      return / ms$/.test(row?.querySelector('.state')?.textContent ?? '')
+    }, name)
+    assert.equal(await ring(host, 'River'), 0)
+
+    // Files that go in another window are gone here too, also away from the party.
+    await button(guest, 'History').click()
+    const other = await guest.context().newPage()
+    await other.goto(new URL('/', guest.url()).href)
+    const clear = async () => {
+      await button(other, 'Settings').click()
+      await button(other, 'Clear game files').click()
+      await button(other, 'Clear all?').click()
+      await member(host, 'River', 'Not downloaded')
+    }
+    await clear()
+    await guest.locator('.rail .party').click()
+
+    // Whoever is ready again after the host picked another map gets that one, and not only the game.
+    let open!: () => void
+    let held = new Promise<void>(done => { open = done })
+    await guest.context().route('**/files/**', async route => { await held; await route.continue().catch(() => {}) })
+    await button(guest, 'Ready').click()
+    await member(host, 'River', /^Ready, downloading/)
+    await chooseMap(host, 'Double')
+    await member(host, 'River', 'Not downloaded')
+    await button(guest, 'Ready').click()
+    await member(host, 'River', /^Ready, downloading/)
+    open()
+    await member(host, 'River', /^Ready$/)
+
+    // A download from the library goes first, and what the party plays follows by itself.
+    await clear()
+    await button(guest, 'Not ready').click()
+    held = new Promise<void>(done => { open = done })
+    await button(guest, 'Settings').click()
+    await button(guest, 'Download Orbit').click()
+    await button(guest, 'Cancel the Orbit download').waitFor()
+    await guest.locator('.rail .party').click()
+    await button(guest, 'Ready').click()
+    await member(host, 'River', 'Ready, not downloaded')
+    open()
+    await member(host, 'River', /^Ready$/)
+
+    // Who sits out is not ready anywhere.
+    for (const page of [host, guest]) await page.getByRole('radio', { name: 'Players' }).check()
+    await button(guest, 'Sit out').click()
+    await host.locator('.apart', { hasText: 'River' }).waitFor()
+    assert.equal(await host.locator('.avatar.ready').count(), 0)
+  },
+
   /** The first guest lookup must not decide readiness for the next game on a map with the same ID. */
   async modeInventory() {
     const { open, close } = await serve(4, 'modes')
@@ -2139,6 +2232,10 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await set('0')
     await line(host, 'Ready to launch.')
     await line(guest, 'Waiting for Kit to launch.')
+    await button(host, 'Sit out').click()
+    await line(host, 'Ready to launch without you.')
+    await button(host, 'Join round').click()
+    await line(host, 'Ready to launch.')
     await button(guest, 'Leave').click()
     await button(guest, 'Leave the party?').click()
     await line(host, 'Ready to launch alone, without bots.')

@@ -16,7 +16,7 @@ const count = (n: number, one: string) => `${n} ${n === 1 ? one : one + 's'}`
 const groups = [1, 2, 3, 4, 5, 6, 8, 12, 16], rounds = [5, 10, 20, 45], sizes = [25, 50, 100]
 
 export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
-  const { catalog: { games }, profile, problem, link, room, view, kept, files, desktop } = state
+  const { catalog: { games }, profile, problem, link, room, view, kept, desktop } = state
   const [asking, setAsking] = useState<(() => void) | null>(null)
   const search = useRef<HTMLInputElement>(null)
   const shelf: Shelf = { favorites: profile.favorites, kept, played: lastPlayed(state) }
@@ -58,7 +58,7 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
     // Another window can change the files too.
     addEventListener('focus', lobby.takeStock)
     return () => removeEventListener('focus', lobby.takeStock)
-  }, [files])
+  }, [])
 
   // Whoever types on the first tab wants to find something, and that tab has no list of its own.
   const type = (text: string) => lobby.browse({ text, ...view.tab === 'home' && text.trim() && { tab: 'explore', open: null } })

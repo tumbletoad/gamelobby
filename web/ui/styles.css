@@ -734,6 +734,11 @@ img {
   align-items: start;
 }
 
+/* What only a screen reader gets stays inside, or the page itself can scroll. */
+.board {
+  position: relative;
+}
+
 .board > header > div:first-child {
   display: flex;
   flex: 1;

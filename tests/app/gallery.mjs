@@ -65,7 +65,7 @@ function measure() {
   for (const unit of scope.querySelectorAll('.setting .unit')) {
     if (unit.getBoundingClientRect().height > 24) lost.push(unit.textContent + ' on one line')
   }
-  for (const text of scope.querySelectorAll('p')) {
+  for (const text of scope.querySelectorAll('p:not(.sr)')) {
     if (text.checkVisibility() && text.scrollWidth > text.clientWidth + 1) lost.push('the end of ' + text.textContent)
   }
   for (const download of scope.querySelectorAll('.stage .ahead')) {
