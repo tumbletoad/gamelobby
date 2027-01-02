@@ -239,6 +239,15 @@ try {
         if (name === 'servers' && !await page.locator('.server.full', { hasText: /, 63 / }).getByText('Full', { exact: true }).count()) faults.push(`${label}: promises a place in a full room`)
         if (name === 'servers-incompatible' && await page.locator('.server').count()) faults.push(`${label}: shows incompatible servers`)
         if (name === 'servers-trouble' && !await page.getByText('Showing the previous list.').count()) faults.push(`${label}: presents old places as current`)
+        // Everyone answers about one server of one game, so both are there in full.
+        if (/^visit-(asked|password|full|ready|failed|failed-leader|pass|away|away-leader|sign-in)$/.test(name)) {
+          const cut = await page.locator('.visit .server .title').evaluate(title => [...title.querySelectorAll('h3, span')].filter(part => {
+            const { top, right, bottom, height } = part.getBoundingClientRect(), box = part.parentElement.getBoundingClientRect()
+            return !height || top < box.top - 1 || bottom > box.bottom + 1 || right > box.right + 1 || part.scrollWidth > part.clientWidth + 1 && getComputedStyle(part).display !== 'inline'
+          }).map(part => part.textContent))
+          const words = await page.locator('.visit .server .title').innerText()
+          if (cut.length || !/Arena/.test(words) || !/Server /.test(words)) faults.push(`${label}: does not say which server, ${cut.join(', ') || words.replaceAll('\n', ' ')}`)
+        }
         if (/^server-|-visiting$/.test(name)) {
           if (name === 'server-watcher-lost' && !await page.getByText('Reconnecting to the server.').count()) faults.push(`${label}: reserves a place for a spectator`)
           if (name === 'server-watcher' && !await page.getByText('Join again to play.').count()) faults.push(`${label}: visitor cannot tell how to play`)

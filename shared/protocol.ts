@@ -1,6 +1,8 @@
 import type { ComputerPlayer } from '../sdk/authority'
 import { resolveMode, statColumns, type Catalog, type Game, type MapDefinition, type Match,
   type Player, type Scores, type Selection, type Settings, type Value } from '../sdk/catalog.ts'
+import type { ServerListing } from './directory'
+import type { Proposal, ProposalAnswer } from './proposal'
 export type { ComputerPlayer, Match, Player, Scores, Selection, Settings, Value }
 
 /** Declared by the authority once. Computers never occupy seats or acquire profiles. */
@@ -45,12 +47,20 @@ export interface QueueEntry {
   addedById: string
 }
 
+export type VisitCommand =
+  | { type: 'propose'; server: ServerListing }
+  | { type: 'answer'; id: string; choice: ProposalAnswer['choice'] }
+  | { type: 'cancel-proposal' | 'confirm'; id: string }
+  | { type: 'back'; id: string; all?: true }
+
 export type QueueEdit =
   | { type: 'queue-add'; gameId: string; mapId: string; position: 'front' | 'end' }
   | { type: 'queue-remove'; id: string }
   | { type: 'queue-move'; id: string; beforeId: string | null }
 
 export interface Room extends Omit<Selection, 'gameId' | 'mapId'>, RoundInfo {
+  proposal?: Proposal
+  visiting?: { id: string; server: ServerListing; members: string[] }
   /** Both absent until the first choice. The SDK only sees a complete Selection. */
   gameId?: string
   mapId?: string
@@ -162,7 +172,7 @@ export type Event =
   | DataEvent
 
 // These messages stay inside the transport. The app and game never receive a seat credential.
-export type Control = Exclude<Command, { type: 'data' }> | { type: 'resume'; token: string } | { type: 'session-ack' }
+export type Control = Exclude<Command, { type: 'data' }> | VisitCommand | { type: 'resume'; token: string } | { type: 'session-ack' }
 export type StateNotice = Extract<Event, { type: 'state' }> & { base?: string }
 export type Notice = StateNotice | ErrorEvent | { type: 'session'; token: string } | { type: 'pulse' }
 

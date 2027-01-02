@@ -64,7 +64,7 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
         {game && map && <GuideButton lobby={lobby} state={state} game={game} map={map} />}
         {isHost && <Confirm kind="quiet" icon="stop" ask="End for everyone?" disabled={link !== 'online'} onConfirm={() => lobby.send({ type: 'return' })}>End match</Confirm>}
         {watching ? <Button kind="quiet" icon="leave" disabled={link !== 'online'} onClick={() => lobby.send({ type: 'spectate', spectating: false })}>Stop watching</Button>
-          : room.publicServer ? <LeaveServer lobby={lobby} own={isHost} />
+          : room.publicServer ? <LeaveServer lobby={lobby} own={isHost} home={!!state.home} />
           : <Confirm kind="quiet" icon="leave" ask="Leave the party?" onConfirm={lobby.leave}>Leave</Confirm>}
       </header>
       {(room.phase === 'loading' || watching && !state.started) && !interrupted && <Loading key={match.id} lobby={lobby} room={room} match={match} state={state} values={lobby.localSettings(match.gameId)} />}

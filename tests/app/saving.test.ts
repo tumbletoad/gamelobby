@@ -313,7 +313,7 @@ test('loading a round can push its successor out of memory', async t => {
     await settle()
   }
 
-  // And this time it ends while its game still loads here, as for somebody who came late to watch.
+  // This time it ends while its game still loads here, as for somebody who came late to watch.
   Object.assign(lobby.state, { kept: stale, ready: 'big/map-0' })
   play('late', false)
   back()

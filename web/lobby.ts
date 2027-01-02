@@ -1,10 +1,12 @@
 import type { Catalog, Settings, Value } from '../sdk/index'
-import { advanceDelay, selectionKey, validName, type Command, type DownloadStatus, type Event, type Room } from '../shared/protocol'
+import { advanceDelay, selectedRoom, selectionKey, validName, type Command, type DownloadStatus, type Event, type Room, type VisitCommand } from '../shared/protocol'
 import type { DesktopBridge, Internet, Sharing } from '../desktop/bridge'
 import { fetchCatalog } from './catalog'
 import { openGuidePage, type Guide } from './guide'
-import { connectRoom } from './network'
+import { connectRoom, connectVisit, type VisitEntry, type VisitHandlers, type VisitInvitation } from './network'
 import { listServers } from './network/directory'
+import type { ServerListing } from '../shared/directory'
+import type { ProposalAnswer } from '../shared/proposal'
 import { askAgain, redeem } from './network/internet'
 import { VerificationError, clearPackageCache, packageInventory, preload, removePackage, saveCore } from './packages'
 import { inventory, memoryEvictions, packageInventory as heldPackages } from './storage'
@@ -102,6 +104,12 @@ export interface State {
   guest: { host: string; used: boolean } | null
   /** The host of an invitation that only a browser can join. */
   elsewhere: string
+  /** On the way to an open server, and where its operator asks for a password or an account. Without a server it goes with the party. */
+  going: { server: ServerListing; access: string } | null
+  /** The plan whose server did not let this player in, while their answer still stands. */
+  stranded: string
+  /** The party that stays together while this player is on a server. */
+  home: { room: Room; selfId: string; link: State['link'] } | null
 }
 
 type Connection = ReturnType<typeof connectRoom>
@@ -162,7 +170,7 @@ interface Pace {
   strained: boolean
   /** Failures and successes the inventory has yet to confirm. */
   tried: Set<string>
-  /** Loading this game, even a second time to watch it, can displace a saved map. */
+  /** The game of this round loads here or still has to, maybe a second time to watch it. That can push other files out, so what is here has to be checked after it. */
   loads: boolean
   /** Check after launch and after a download displaces other files. */
   checking: boolean
@@ -184,6 +192,22 @@ function arriving({ all, current }: NonNullable<State['saving']>, mapId: string)
 export class Lobby {
   state: State
   private connection?: Connection
+  /** The visit of the whole party that this player goes along with, until they are back. */
+  private trip?: VisitInvitation
+  /** Every invitation starts one attempt, however often it arrives. */
+  private readonly used = new WeakSet<VisitInvitation>()
+  /** What this player last chose for a visit of the party. It holds through a lost connection, until the party knows it. Due: the party has to hear
+   *  it even if it seems to know, because an older answer can still be on its way, and every answer brings its own invitation.
+   *  Heard: what the party says about it is no longer about the answer before it. */
+  private chosen?: { id: string; choice: ProposalAnswer['choice']; due: boolean; heard?: boolean }
+  /** This player gives up their place in the party to visit a server alone, and wants it back after that. */
+  private stood: false | 'asked' | 'free' = false
+  /** What the party heard over this connection, so it hears that once. */
+  private readonly heard = new Set<string>()
+  /** The party, while `connection` is the server this player visits. */
+  private party?: Connection
+  /** The server, until it lets this player in. */
+  private next?: Connection
   private frame?: ReturnType<typeof mountGame>
   /** The room as the server last described it, before local edits. */
   private confirmed: Room | null = null
@@ -234,13 +258,14 @@ export class Lobby {
     this.known = stored !== 'nothing' || rounds.some(({ game }) => game === 'Arena')
     this.state = {
       catalog, page: invited || guest ? 'party' : 'games', view: firstView, tuning: null, before: {}, profile: loaded, rounds, recording: keepsHistory(), cleared: false, unsaved: false, link: 'offline', room: null, due: null, counted: '', selfId: '', invited, waiting: false, pasted: '',
-      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : app?.trouble ? unreadable : older ? historyOff : '', offer: '', progress: 0, preparation: null, started: false, prepared: false, raw: {}, ahead: null, saving: null, cores: [], kept: {}, keptBytes: null, fleeting: false, ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', guide: null, servers: directory ? { gameId: '', list: null, looking: false, problem: '', filters: anyServer } : null, internet: null, created: false, guest, elsewhere: ''
+      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : app?.trouble ? unreadable : older ? historyOff : '', offer: '', progress: 0, preparation: null, started: false, prepared: false, raw: {}, ahead: null, saving: null, cores: [], kept: {}, keptBytes: null, fleeting: false, ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', guide: null, servers: directory ? { gameId: '', list: null, looking: false, problem: '', filters: anyServer } : null, internet: null, created: false, guest, elsewhere: '', going: null, stranded: '', home: null
     }
     this.state.profile = this.current(loaded)
     // Stored at once, because later a new player of Arena looks like an old one. What nobody could read stays as it is until the player changes something.
     if (stored !== 'damaged' && this.state.profile !== loaded) saveProfile(this.current)
     window.addEventListener('hashchange', () => {
-      const { room } = this.state
+      // On a server this is about the party that waits.
+      const room = this.state.home?.room ?? this.state.room
       const own = room && !room.publicServer && !guest && this.hostOrigin === location.origin ? `#join=${room.code}` : location.pathname
       const elsewhere = guest ? guestLink(location.hash) : codeIn(location.hash)
       // Going to another invitation, or Back to an earlier one, stays within this page. The browser does not ask then.
@@ -261,8 +286,8 @@ export class Lobby {
       const code = codeIn(location.hash)
       // Back to the first page. That ends an invitation without a seat, also while it waits.
       if (!code && !room && this.state.invited) return this.leave()
-      if (!code || code === this.state.room?.code) return
-      this.leave()
+      if (!code || code === room?.code) return
+      this.depart()
       history.replaceState(null, '', `#join=${code}`)
       this.set({ invited: code, page: 'party' })
     })
@@ -527,13 +552,13 @@ export class Lobby {
       this.pace = undefined
       return
     }
-    const { id } = room.match, late = !!room.publicServer?.waiting.includes(selfId)
-    const next = upcoming(room, selfId), wanted = next ? choice(next.gameId, next.mapId) : ''
+    const { id } = room.match, next = upcoming(room, selfId), wanted = next ? choice(next.gameId, next.mapId) : ''
+    const late = !!room.publicServer?.waiting.includes(selfId)
     const pace: Pace = this.pace = this.pace?.round === id ? this.pace : { round: id, next: '', strained: false, tried: new Set<string>(), loads: along, checking: false }
     pace.next = wanted
-    // The game of this round goes first, also for somebody who watches or comes back.
-    // A late visitor can fetch the next map straight away, until they decide to watch.
+    // The game of this round goes first, also for somebody who watches or comes back. A late visitor has none.
     const running = late || this.frame?.matchId === id && this.state.started && !this.state.interrupted
+    // Who waited can watch after all, and who came back loads it again.
     if (along && !running) pace.loads = true
     if (along && running && pace.loads && Object.keys(kept).length) this.recheck(pace, true)
     const eligible = along && running && !pace.checking && !!next && !!profile.ahead && saving?.state !== 'busy' &&
@@ -721,7 +746,15 @@ export class Lobby {
     return true
   }
 
-  readonly send = (command: Command) => this.connection?.send(command)
+  readonly send = (command: Command | VisitCommand) => this.connection?.send(command)
+
+  /** The answers come together on the party page. */
+  readonly propose = (server: ServerListing) => {
+    // A server that this player is still joining alone would take them away from the others.
+    if (!this.trip) this.turnBack()
+    this.send({ type: 'propose', server })
+    this.show('party')
+  }
 
   /** Show the edit at once. An error restores what the server last confirmed. A field that was drawn for other rules comes too late:
    *  leaving the page can make it settle on what was typed. */
@@ -735,6 +768,16 @@ export class Lobby {
   }
 
   private edited(room: Room): Room {
+    const { chosen } = this, { proposal } = room, { selfId } = this.state
+    if (chosen && proposal?.id === chosen.id && proposal.answers[selfId]?.choice !== chosen.choice) {
+      const answer = chosen.choice === 'pass' ? { choice: chosen.choice } : { choice: chosen.choice, access: 'needed' as const }
+      room = { ...room, proposal: { ...proposal, answers: { ...proposal.answers, [selfId]: answer } } }
+    }
+    // The server lets somebody in for one way there. Once that ended, the party may not know it yet.
+    const plan = room.proposal, own = plan?.answers[selfId]
+    if (plan && own && own.choice !== 'pass' && own.access === 'approved' && this.trip?.id !== plan.id) {
+      room = { ...room, proposal: { ...plan, answers: { ...plan.answers, [selfId]: { ...own, access: 'needed' } } } }
+    }
     for (const [key, { scope, id, value, until }] of this.edits) {
       if (until < performance.now()) this.edits.delete(key)
       else if (scope === 'player') {
@@ -759,7 +802,7 @@ export class Lobby {
 
   private revert(problem = '') {
     this.edits.clear()
-    this.set({ room: this.confirmed, problem })
+    this.set({ room: this.confirmed && this.edited(this.confirmed), problem })
   }
 
   /** What others see of the player in a game. */
@@ -793,6 +836,7 @@ export class Lobby {
   /** Without a game the party gathers first and chooses together. */
   readonly create = (gameId?: string, mapId?: string) => {
     const name = this.state.profile.name.trim()
+    this.turnBack()
     this.entry = undefined
     this.hostOrigin = location.origin
     this.connect({ type: 'create', name, ...gameId && { gameId, mapId, settings: this.playerSettings(gameId) } })
@@ -809,6 +853,7 @@ export class Lobby {
     if (desktop && !link) return this.set({ problem: 'A code alone is not enough here. Paste the whole link.' })
     // A browser opens the friend's own lobby. The app stays on its own files and only connects there.
     if (!desktop && link && link.origin !== location.origin) return location.assign(link)
+    this.turnBack()
     this.entry = { text, name: profile.name.trim(), edited: false, tries: 0, spectator }
     return this.approach(this.entry)
   }
@@ -923,6 +968,7 @@ export class Lobby {
   readonly enter = async (spectator?: true) => {
     if (this.leaving && this.state.link === 'offline') return this.reload()
     if (this.entry || this.replaced()) return
+    this.turnBack()
     this.entry = { text: '', name: this.state.profile.name.trim(), edited: false, tries: 0, spectator }
     return this.present(this.entry)
   }
@@ -958,25 +1004,28 @@ export class Lobby {
     // Ends the search for a friend that this entry replaces.
     if (!url) void this.state.desktop?.leaveHost()
     this.set({ link: 'connecting', problem: '', elsewhere: '', hosting: !!this.state.desktop && !url, created: entry.type === 'create' })
-    this.connection = connectRoom(this.state.catalog, {
+    const own: Connection = this.connection = connectRoom(this.state.catalog, {
       onOpen: () => {
-        if (this.confirmed) return this.set({ link: 'online' })
-        if (entry.type !== 'join') return this.send(entry)
-        // Watch can change the request until the socket is ready. Once sent, the host may
-        // already have given us a seat, even if the answer has not reached this page.
-        if (this.state.waiting === true) this.set({ waiting: 'joining' })
-        this.send({ ...entry, spectator: this.entry?.spectator })
+        if (this.party === own) return
+        if (!this.confirmed) {
+          if (entry.type !== 'join') return this.send(entry)
+          // Watch can change the request until the socket is ready. Once sent, the host may
+          // already have given us a seat, even if the answer has not reached this page.
+          if (this.state.waiting === true) this.set({ waiting: 'joining' })
+          return this.send({ ...entry, spectator: this.entry?.spectator })
+        }
+        this.set({ link: 'online' })
+        this.inform()
       },
       onReconnecting: () => {
-        // Nothing reaches the host now, and what was on its way may be lost.
-        this.synced = false
-        if (this.launching === 'sent') this.launching = 'unsettled'
-        this.revert()
-        this.set({ link: 'reconnecting' })
-        this.prepare(this.confirmed)
+        if (this.party !== own) return this.interrupt()
+        this.heard.clear()
+        this.set({ home: { ...this.state.home!, link: 'reconnecting' } })
       },
-      onEvent: event => this.receive(event),
+      onEvent: event => this.party === own ? this.hearHome(event) : this.receive(event),
+      onVisit: invitation => this.go({ invitation }),
       onClose: (reason, cause) => {
+        if (this.party === own) return this.loseHome('Your party has ended.')
         const { guest } = this.state
         // Sharing is over, also for a link that never got a seat.
         if (guest && cause) this.set({ guest: { ...guest, used: true } })
@@ -984,6 +1033,218 @@ export class Lobby {
         this.end(guest?.used && !cause ? 'The connection to the party was lost.' : reason)
       }
     }, route)
+  }
+
+  /** Nothing reaches the host now, and what was on its way may be lost. */
+  private interrupt() {
+    this.synced = false
+    this.heard.clear()
+    // The invitation that this answer waited for does not come any more.
+    if (this.chosen && this.chosen.choice !== 'pass' && this.chosen.id !== this.trip?.id) this.chosen.due = true
+    if (this.launching === 'sent') this.launching = 'unsettled'
+    this.revert()
+    this.set({ link: 'reconnecting' })
+    this.prepare(this.confirmed)
+  }
+
+  /** Goes to an open server alone. A party goes together, after `propose`. */
+  readonly visit = (server: ServerListing, choice: 'play' | 'watch') => this.go({ server, choice, name: this.state.profile.name.trim() })
+
+  private go(entry: VisitEntry) {
+    const { confirmed } = this, trip = 'invitation' in entry ? entry.invitation : undefined
+    // From a server the way to another one leads through the party.
+    if (confirmed?.publicServer || trip && (this.used.has(trip) || this.chosen?.id === trip.id && this.chosen.choice === 'pass')) return
+    const destination = 'server' in entry ? entry.server : [confirmed?.proposal, confirmed?.visiting].find(plan => plan?.id === trip!.id)?.server
+    if (!destination) return
+    // A party that did not let this player in yet would take their place on the server.
+    if (!confirmed) this.abandon()
+    this.next?.close()
+    this.trip = trip
+    if (trip) this.used.add(trip)
+    // The party sends one for the last answer it heard.
+    if (trip && this.chosen?.id === trip.id) this.chosen.heard = true
+    const origin = this.directory!
+    this.set({ going: { server: destination, access: '' }, stranded: '', problem: '' })
+    const handlers: VisitHandlers = {
+      // Only the operator this page knows gets to ask for a password.
+      onAccess: url => {
+        if (this.next !== server || !this.state.going) return
+        this.set({ going: { ...this.state.going, access: url && URL.parse(url)?.origin === new URL(origin).origin ? url : '' } })
+        this.heed()
+      },
+      onOpen: () => this.connection === server && this.set({ link: 'online' }),
+      onReconnecting: () => this.connection === server && this.interrupt(),
+      onEvent: event => {
+        if (this.next === server && event.type === 'state') this.arrive(server)
+        if (this.connection === server) this.receive(event)
+        else if (this.next === server && event.type === 'error') {
+          this.strand(event.message)
+        }
+      },
+      onClose: reason => {
+        if (this.connection === server) return this.end(reason)
+        if (this.next !== server) return
+        this.strand(reason)
+      }
+    }
+    const server: Connection = this.next = connectVisit(origin, this.state.catalog, handlers, entry)
+  }
+
+  /** Another answer ends what the last one started. A new invitation follows if it needs one. */
+  readonly answer = (id: string, choice: ProposalAnswer['choice']) => {
+    if (this.trip?.id === id) this.turnBack()
+    this.chosen = { id, choice, due: true }
+    this.forgetRefusal()
+    this.inform()
+    if (this.confirmed) this.set({ room: this.edited(this.confirmed) })
+  }
+
+  /** The leader ends the visit for the whole party, from here or from the server. */
+  readonly bringBack = () => {
+    const { home, room } = this.state, { visiting } = (home?.room ?? room)!
+    if (visiting) (this.party ?? this.connection)?.send({ type: 'back', id: visiting.id, all: true })
+  }
+
+  /** The player thought better of it while the server was still asking. The party hears it. */
+  readonly stay = () => {
+    const { trip } = this
+    this.turnBack()
+    if (trip) this.answer(trip.id, 'pass')
+  }
+
+  /** The server did not let the player in. That is no answer of theirs, so the party keeps the one they gave and they can try again. */
+  private strand(problem: string, id = this.trip?.id ?? '') {
+    this.turnBack()
+    this.inform()
+    this.refusal = problem
+    this.set({ room: this.confirmed && this.edited(this.confirmed), stranded: id, problem })
+  }
+  /** The party can hear that the server refused this player before they do, or when they never do. A moment later they can try again in any case.
+   *  A wrong password is a refusal too, so nothing ends while the operator still asks. */
+  private heed() {
+    const { chosen, confirmed } = this, { selfId, going, stranded } = this.state, proposal = confirmed?.proposal, own = proposal?.answers[selfId]
+    const answer = chosen && chosen.id === proposal?.id ? chosen : undefined, current = !answer || !answer.due && answer.choice === own?.choice
+    if (answer && current && own?.access !== 'refused') answer.heard = true
+    // What the party heard about an earlier answer says nothing about this one.
+    if (!proposal || own?.access !== 'refused' || !current || answer && !answer.heard || going?.access || stranded === proposal.id) {
+      clearTimeout(this.refusing)
+      this.refusing = undefined
+      return
+    }
+    const over = () => this.strand('The server did not let you in.', proposal.id)
+    if (!this.next) return over()
+    this.refusing ??= setTimeout(over, 2000)
+  }
+  private refusing?: ReturnType<typeof setTimeout>
+  private refusal = ''
+  /** What kept the player out says nothing about another answer or another server. Other news stays. */
+  private forgetRefusal() {
+    const { stranded, problem } = this.state
+    if (stranded) this.set({ stranded: '', problem: problem === this.refusal ? '' : problem })
+  }
+
+  /** Ends the way to a server. Nothing that still comes from there counts. */
+  private turnBack() {
+    clearTimeout(this.refusing)
+    this.refusing = undefined
+    this.next?.close()
+    this.next = undefined
+    this.trip = undefined
+    if (this.state.going) this.set({ going: null })
+  }
+
+  /** Whether the party still counts on this player for the trip they are on. */
+  private expects({ proposal, visiting }: Room, selfId: string) {
+    const id = this.trip?.id, answer = proposal?.id === id && proposal?.answers[selfId]
+    return answer ? answer.choice !== 'pass' : visiting?.id === id && !!visiting?.members.includes(selfId)
+  }
+
+  /** Tells the party what it does not know yet: that this player turned back from a visit or is not on it any more, and that they want their place back. */
+  private inform() {
+    const { confirmed } = this, { selfId, link } = this.state
+    if (!confirmed || confirmed.publicServer || link !== 'online') return
+    const { proposal, visiting, gameId } = confirmed, tell = (key: string, command: Parameters<Connection['send']>[0]) => {
+      if (this.heard.has(key)) return
+      this.heard.add(key)
+      this.send(command)
+    }
+    const { chosen } = this
+    if (chosen && proposal?.id === chosen.id && (chosen.due || proposal.answers[selfId]?.choice !== chosen.choice && !this.heard.has('answer'))) {
+      const { id, choice } = chosen
+      // It replaces the invitation that this player follows now.
+      if (this.trip?.id === id) this.turnBack()
+      chosen.due = chosen.heard = false
+      this.heard.add('answer')
+      this.send({ type: 'answer', id, choice })
+    }
+    if (visiting?.members.includes(selfId) && visiting.id !== this.trip?.id) tell(visiting.id, { type: 'back', id: visiting.id })
+    if (!this.stood || !gameId) return
+    if (this.heard.delete('seat')) this.stood = false
+    else tell('seat', { type: 'seat', seated: true, wait: true })
+  }
+
+  /** The server let this player in. A party goes on behind it. */
+  private arrive(server: Connection) {
+    const { selfId } = this.state
+    this.next = undefined
+    if (this.connection && this.confirmed) {
+      const { seats, gameId } = this.confirmed
+      // Whoever goes alone must not keep their friends waiting for a launch. A party that goes together has nobody left who waits.
+      this.stood = !this.trip && !!gameId && seats.includes(selfId) && 'asked'
+      this.heard.delete('seat')
+      this.heard.delete('free')
+      this.party = this.connection
+      this.set({ home: { room: this.confirmed, selfId, link: this.state.link } })
+      this.standUp()
+    }
+    this.forget()
+    this.connection = server
+    this.set({ going: null, room: null })
+  }
+
+  /** A lost connection may have taken the request along, so every new one asks again until the place is free. */
+  private standUp() {
+    const { room, selfId, link } = this.state.home!
+    if (this.stood !== 'asked') return
+    if (!room.seats.includes(selfId)) this.stood = 'free'
+    else if (link === 'online' && !this.heard.has('free')) {
+      this.heard.add('free')
+      this.party!.send({ type: 'seat', seated: false })
+    }
+  }
+
+  private hearHome(event: Event) {
+    if (event.type === 'error') return event.code === 'removed' ? this.loseHome(event.message) : this.set({ problem: event.message })
+    if (event.type !== 'state') return
+    const { room, selfId } = event
+    this.set({ home: { room, selfId, link: 'online' } })
+    // The leader called it off or brought everyone back, or a round begins that counts on this player.
+    if (this.trip && !this.expects(room, selfId) || room.match && room.seats.includes(selfId)) return this.leave()
+    this.standUp()
+  }
+
+  /** Nobody has to leave the server for that. */
+  private loseHome(why: string) {
+    const code = this.state.home?.room.code
+    this.party = undefined
+    this.trip = undefined
+    this.stood = false
+    this.heard.clear()
+    if (code && codeIn(location.hash) === code) history.replaceState(null, '', location.pathname)
+    this.set({ home: null, problem: why + ' You are still on this server.' })
+  }
+
+  /** Back from a server to the party that waited. */
+  private comeHome(problem: string) {
+    const { room, selfId, link } = this.state.home!
+    this.connection = this.party
+    this.party = undefined
+    this.trip = undefined
+    this.forget()
+    this.set({ home: null, room: null })
+    this.receive({ type: 'state', selfId, room })
+    if (link !== 'online') this.interrupt()
+    this.set({ problem })
   }
 
   private receive(event: Event) {
@@ -1012,7 +1273,12 @@ export class Lobby {
     if (!before || !sameRound(before, room) || room.phase !== 'lobby') this.edits.clear()
     if (before?.gameId !== room.gameId || room.phase !== 'lobby') this.synced = false
     const { guest } = this.state
-    if (room.publicServer && codeIn(location.hash)) {
+    // A reload still finds the party that waits.
+    const code = codeIn(location.hash)
+    // The player opened another invitation a moment ago. The browser tells this page about it next, and then it needs the address.
+    if (code && code !== room.code && code !== this.state.invited && !(this.party && code === this.state.home?.room.code)) {
+      // Nothing to do here.
+    } else if (entered && room.publicServer && !this.party && code) {
       history.replaceState(null, '', location.pathname)
     } else if (!room.publicServer && !guest && location.hash !== `#join=${room.code}` && this.hostOrigin === location.origin) {
       history.replaceState(null, '', `#join=${room.code}`)
@@ -1027,12 +1293,17 @@ export class Lobby {
         this.failure !== 'graphics' && before.mapId === room.mapId && before.gameId === room.gameId ? this.whyUnable(before.gameId, this.failure)
         : entered || before.phase !== room.phase ? '' : this.state.problem
     })
+    if (![room.proposal?.id, room.visiting?.id].includes(this.state.stranded)) this.forgetRefusal()
     this.keepSaving(room)
     this.prepare(room)
     this.report()
     // A round brings its files along, and nobody looked before the party.
     if (!this.state.desktop && !playing && before?.phase !== 'lobby') void this.takeStock()
     this.record(room)
+    // The leader called it off, or a round or a plan for everyone began and this player is in the party for that.
+    if (this.next && (playing || (this.trip ? !this.expects(room, selfId) : room.proposal))) this.turnBack()
+    this.inform()
+    this.heed()
     if (!this.synced && room.phase === 'lobby') this.sync(room)
     this.follow(room, selfId)
   }
@@ -1136,6 +1407,8 @@ export class Lobby {
   }
 
   readonly launch = (expected: string) => {
+    // Who launches wants to play here.
+    if (!this.trip) this.turnBack()
     this.launching = 'sent'
     this.send({ type: 'launch', expected })
   }
@@ -1153,24 +1426,54 @@ export class Lobby {
     this.end('')
   }
 
-  private end(problem: string) {
+  /** Leaves the server and the party that waits behind it. */
+  private depart() {
+    this.party?.close()
+    this.party = undefined
+    this.set({ home: null })
+    this.leave()
+  }
+
+  /** Ends what has not led to a place in a party yet. */
+  private abandon() {
+    this.withdraw()
     this.attempt++
-    clearTimeout(this.again)
-    this.entry = undefined
-    this.launching = 'no'
+    this.connection?.close()
     this.connection = undefined
+    if (this.state.link !== 'offline') this.refuse({ problem: '' })
+  }
+
+  /** What belongs to one room only. */
+  private forget() {
+    this.launching = 'no'
     this.confirmed = null
     this.played = ''
     this.edits.clear()
     this.keepSaving(null)
     this.prepare(null)
     this.closeGame()
+  }
+
+  private end(problem: string) {
+    if (this.party) return this.comeHome(problem)
+    this.chosen = undefined
+    this.stood = false
+    this.heard.clear()
+    this.attempt++
+    clearTimeout(this.again)
+    this.entry = undefined
+    this.connection = undefined
+    this.turnBack()
+    // Who came from the list of servers goes back there when theirs is over. Nobody invited them, so there is nothing to try again.
+    const { confirmed } = this, { servers, selfId } = this.state, away = problem && servers && confirmed?.publicServer && confirmed.hostId !== selfId ? servers.gameId || confirmed.gameId : ''
+    this.forget()
     if (this.hostOrigin !== location.origin || this.state.link === 'connecting') void this.state.desktop?.leaveHost()
     if (this.state.internet && this.state.internet.state !== 'off') this.openInternet(false)
     // Keep a failed invitation in view so the player can try it again.
     const code = problem ? codeIn(location.hash) : ''
     if (!code) history.replaceState(null, '', location.pathname)
-    this.set({ link: 'offline', room: null, guide: this.state.guide?.page ? this.state.guide : null, held: false, selfId: '', invited: code, waiting: false, page: problem ? 'party' : 'games', network: '', problem })
+    this.set({ link: 'offline', room: null, guide: this.state.guide?.page ? this.state.guide : null, held: false, selfId: '', invited: code, waiting: false, page: away ? 'servers' : problem ? 'party' : 'games', network: '', problem })
+    if (away) void this.findServers(away)
   }
 
   private setSharingState(sharing: Sharing) {

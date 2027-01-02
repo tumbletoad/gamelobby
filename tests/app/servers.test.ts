@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { listenDirectory } from '../../relay/directory/service'
 import { catalog as sample } from '../rooms/support'
-import { anyServer, choose } from '../../web/servers'
+import type { Proposal } from '../../shared/proposal'
+import type { Room } from '../../shared/protocol'
+import { anyServer, choose, visitCrowd, visitNeeds } from '../../web/servers'
 
 const store: Record<string, string> = {}
 Object.assign(globalThis, {
@@ -67,4 +69,21 @@ test('a server with places and no space for more people is full', () => {
   const list = [server(0), server(2), server(7), server(63)]
   const ids = (party: number) => choose(list, { ...anyServer, room: true }, party).map(({ id }) => id)
   assert.deepEqual([ids(1), ids(3), ids(7), ids(8)], [['2', '63', '7'], ['63', '7'], ['63', '7'], []])
+})
+
+test('the party hears what still keeps it from visiting a server', () => {
+  const players = ['Morgan', 'River', 'Kit', 'Oosterhuis-V.'].map((name, n) => ({ id: `p${n}`, name })) as Room['players']
+  const ask = <Said>(say: (room: Pick<Room, 'players'>, proposal: Proposal) => Said) => (answers: Proposal['answers'], taken = 4, space = 63 - taken) => say({ players }, { id: '', server: { places: 8, players: taken, space } as Proposal['server'], expiresAt: 0, answers })
+  const needs = ask((room, proposal) => visitNeeds(room, proposal, 'p0')), crowd = ask(visitCrowd)
+  const go = { choice: 'play', access: 'approved' } as const, pass = { choice: 'pass' } as const, watch = { choice: 'watch', access: 'approved' } as const
+  assert.equal(needs({}), 'Waiting for you, River and 2 more.')
+  assert.equal(needs({ p0: go, p1: { choice: 'watch', access: 'needed' }, p2: pass }), 'Waiting for River and Oosterhuis-V.')
+  assert.equal(needs({ p0: pass, p1: pass, p2: pass, p3: pass }), 'Nobody goes along.')
+  // The list can be a while old. The server itself decides who fits, so this keeps nobody from going.
+  const two = { p0: go, p1: go, p2: pass, p3: pass }
+  assert.deepEqual([needs(two), crowd(two)], ['', ''])
+  assert.deepEqual([needs(two, 7), crowd(two, 7)], ['', '2 want to play, and 1 place was free.'])
+  assert.equal(crowd({ p0: go, p1: go }, 8), '2 want to play, and 0 places were free.', 'also while others still choose')
+  assert.equal(crowd(two, 4, 1), '2 want to play, and 1 place was free.', 'whoever only watches takes up space too')
+  assert.equal(crowd({ p0: go, p1: watch, p2: watch, p3: pass }, 4, 2), '3 want to go, and the server had room for 2.')
 })

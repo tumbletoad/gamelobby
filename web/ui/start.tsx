@@ -19,7 +19,7 @@ function RoundRuns({ lobby, state: { waiting }, children }: { lobby: Lobby; stat
 }
 
 /** The name field, and an action that waits until it holds a name. */
-function useName(lobby: Lobby, state: State) {
+export function useName(lobby: Lobby, state: State) {
   const { profile, guest, invited, room } = state
   const [nameless, setNameless] = useState(false)
   const field = useRef<HTMLInputElement>(null)
