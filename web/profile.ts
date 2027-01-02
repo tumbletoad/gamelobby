@@ -1,4 +1,6 @@
 import { accepts, defaults, type Setting, type Settings, type Value } from '../sdk/index'
+import { isScale } from '../shared/scale'
+import { fitLayout, type Layout } from './documents'
 import { store, type Store } from './store'
 
 export type Theme = 'system' | 'light' | 'dark'
@@ -7,11 +9,17 @@ export type Theme = 'system' | 'light' | 'dark'
 export interface Profile {
   name: string
   theme: Theme
+  /** The size of the interface in percent. Missing follows the screen. It suits this device alone, so it never belongs to an account. */
+  scale?: number
   fullscreen: boolean
   /** How fast the next game downloads while a round runs, in KiB per second. 0 leaves it alone. */
   ahead: number
+  /** Where games and guides open on this device. Missing follows the usual. */
+  documents?: Layout
   /** Game IDs, the newest last. */
   favorites: string[]
+  /** The sections of the first page that the player closed. They suit this device, like the scale. */
+  folded?: string[]
   /** What the player chose per game, and never a default. The choices for a kind of game and for the mouse stand here too, see `placeOf`. */
   games: Record<string, { player?: Settings; /** Null is a reset, see `Choices`. */ local?: Record<string, Value | null>; /** Who somebody was when Arena changed, see `markPlayer`. */ aim?: 'old' | 'new' }>
 }
@@ -56,12 +64,15 @@ export function found(from: Store = store): 'nothing' | 'damaged' | 'profile' {
 }
 
 /** Only the fields and shapes that this version knows. */
-const fit = ({ name, theme, fullscreen, ahead, favorites, games }: Record<string, unknown>): Profile => ({
+const fit = ({ name, theme, scale, fullscreen, ahead, documents, favorites, folded, games }: Record<string, unknown>): Profile => ({
   name: typeof name === 'string' ? fitName(name)[0] : '',
   theme: theme === 'light' || theme === 'dark' ? theme : 'system',
+  ...isScale(scale) && { scale },
   fullscreen: fullscreen !== false,
   ahead: aheadRates.includes(ahead as number) ? ahead as number : 256,
+  ...fitLayout(documents) && { documents: fitLayout(documents) },
   favorites: Array.isArray(favorites) ? [...new Set(favorites.filter(id => typeof id === 'string'))] : [],
+  ...Array.isArray(folded) && { folded: folded.filter(id => typeof id === 'string') },
   games: Object.fromEntries(Object.entries(isRecord(games) ? games : {}).flatMap(([id, entry]) => isRecord(entry) ? [[id, { ...entry, ...Object.fromEntries(oddParts(entry).map(part => [part, undefined])) }]] : []))
 })
 

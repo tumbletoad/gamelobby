@@ -225,7 +225,7 @@ export async function cacheInventory(browser, base) {
     assert.equal(await total(before), 10, 'another unverified release cannot overwrite persistent files')
     assert.equal(await total(after), 13)
     assert.deepEqual((await list(after)).signal, {
-      bytes: 13, coreBytes: 4, mapBytes: { relay: 9 }, maps: ['relay']
+      bytes: 13, coreBytes: 4, core: true, mapBytes: { relay: 9 }, maps: ['relay']
     }, 'count both versions of Relay but only one shared core')
     await after.evaluate(() => packages.removePackage('signal'))
     assert.equal(await total(after), 0)
@@ -301,7 +301,7 @@ export async function cacheInventory(browser, base) {
     changed.orbit.relay.push([digest('new'), 3])
     const next = await tab(JSON.stringify(changed))
     await next.route(base + 'files.json', route => route.abort(), { times: 1 })
-    assert.deepEqual((await list(next)).orbit, { ...held.orbit, maps: [] }, 'unverified releases keep only byte counts')
+    assert.deepEqual((await list(next)).orbit, { ...held.orbit, core: false, maps: [] }, 'unverified releases keep only byte counts')
     await next.route(base + 'files.json', route => route.fulfill({ json: changed }))
     requests.length = 0
     assert.deepEqual((await list(next)).orbit.maps, [], 'an added file invalidates the previously complete map')

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Game } from '../../sdk/index'
-import { arrange, downloadRange, facets, firstView, lately, mapLength, matches, noFilters, options, roundLength, shelved, sizeText, toggled, within, type Shelf } from '../../web/library'
+import { arrange, downloadRange, facets, firstView, laidOut, lately, mapLength, matches, noFilters, options, roundLength, shelved, silentGames, sizeText, successors, toggled, within, type Shelf } from '../../web/library'
 import { loadProfile } from '../../web/profile'
 import { browser } from '../../web/store'
+import { docOf, startIn } from '../../web/ui/game'
+import { states } from './fixtures'
 import { invented } from './shelf'
 
 const shelf: Shelf = { favorites: [], kept: {}, played: {} }
@@ -145,18 +147,20 @@ test('every order is steady and turns around', () => {
   assert.ok(downloadRange(small[0]!)[0] <= downloadRange(small.at(-1)!)[0])
   assert.equal(downloadRange(large[0]!)[0], downloadRange(small.at(-1)!)[0])
   assert.deepEqual(names(arrange(invented, { sort: 'played', down: true }, { ...shelf, played: { cairn: 5, kiln: 9 } })).slice(0, 2), ['Kiln', 'Cairn'])
+  const named = names(arrange([...invented].reverse(), { sort: 'name', down: false }, shelf))
+  assert.deepEqual(named, [...named].sort((a, b) => a.localeCompare(b)))
   const level = names(arrange(invented, { sort: 'played', down: true }, shelf))
   assert.deepEqual(level, [...level].sort((a, b) => a.localeCompare(b)), 'games that are equal stand by name')
 })
 
 test('what this device keeps is ordered by the room it takes here', () => {
-  const held = (bytes: number) => ({ bytes, coreBytes: 1, maps: [], mapBytes: {} })
+  const held = (bytes: number) => ({ bytes, coreBytes: 1, core: true, maps: [], mapBytes: {} })
   const own: Shelf = { ...shelf, kept: { cairn: held(3), kiln: held(1), 'two-keys': held(2) } }
   assert.deepEqual(names(arrange(shelved(invented, 'cached', own), { sort: 'size', down: false }, own, true)), ['Kiln', 'Two Keys', 'Cairn'])
 })
 
 test('a tab holds the favorites or what this device keeps', () => {
-  const own: Shelf = { ...shelf, favorites: ['cairn', 'gone'], kept: { kiln: { bytes: 1, coreBytes: 1, maps: [], mapBytes: {} } } }
+  const own: Shelf = { ...shelf, favorites: ['cairn', 'gone'], kept: { kiln: { bytes: 1, coreBytes: 1, core: true, maps: [], mapBytes: {} } } }
   assert.deepEqual(names(shelved(invented, 'favorites', own)), ['Cairn'])
   assert.deepEqual(names(shelved(invented, 'cached', own)), ['Kiln'])
   assert.equal(shelved(invented, 'explore', own).length, invented.length)
@@ -168,4 +172,48 @@ test('favorites survive a profile that holds something else', () => {
   assert.deepEqual(from({}), [])
   assert.deepEqual(from({ favorites: 'cairn' }), [])
   assert.deepEqual(from({ favorites: ['cairn', 5, 'kiln', 'cairn'] }), ['cairn', 'kiln'])
+})
+
+test('a game that leaves an answer out is counted, and shows when somebody asks for it', () => {
+  const quiet = invented.filter(game => !game.platforms?.length).length
+  assert.ok(quiet > 0)
+  const wanted = { ...noFilters, picked: { platform: ['windows'] } }
+  assert.deepEqual(silentGames(invented, wanted), { count: quiet, about: 'what it runs on' })
+  assert.equal(find({ ...wanted, unsaid: true }).length, find(wanted).length + quiet)
+  assert.equal(silentGames(invented, noFilters).count, 0)
+})
+
+test('a section shows whole rows, and its large card leaves no gap', () => {
+  for (let columns = 1; columns <= 10; columns++) for (let total = 1; total <= 30; total++) for (const lead of [false, true]) {
+    const { shown, span, flat } = laidOut(total, columns, 3, lead), at = `${total} games in ${columns} columns${lead ? ' with a large one' : ''}`
+    assert.ok(shown >= 1 && shown <= total && span <= columns, at)
+    // The cells that the cards take, in the rows they stand in.
+    const cells = shown - Number(span > 0) + span * (flat || !span ? 1 : 2)
+    if (total >= columns) assert.equal(cells % columns, 0, at)
+    else assert.equal(shown, total, at)
+  }
+  assert.deepEqual(laidOut(0, 5, 3, true), { shown: 0, span: 0 })
+})
+
+test('the nearest game takes over from one that leaves, also when its whole section goes', () => {
+  const lists = [['a', 'b'], ['c', 'd', 'e'], ['f', 'g']]
+  assert.deepEqual(successors(lists, 'd'), ['e', 'c', 'f', 'g', 'b', 'a'])
+  assert.deepEqual(successors(lists, 'a'), ['b', 'c', 'd', 'e', 'f', 'g'])
+  assert.deepEqual(successors(lists, 'g'), ['f', 'e', 'd', 'c', 'b', 'a'])
+})
+
+test('closed sections survive a profile that holds something else', () => {
+  const from = (value: unknown) => loadProfile({ ...browser, get: () => JSON.stringify(value) }).folded
+  assert.equal(from({}), undefined)
+  assert.equal(from({ folded: 'new' }), undefined)
+  assert.deepEqual(from({ folded: ['new', 5] }), ['new'])
+})
+
+test('the page of a game starts on the map it was found by, whatever the player looks for after that', () => {
+  const [map] = byName('Cairn').maps
+  const game = { ...byName('Cairn'), maps: [{ ...map!, minPlayers: 1, maxPlayers: 2 }, { ...map!, id: 'big', name: 'Big', minPlayers: 2, maxPlayers: 8 }] }
+  const found = (filters: Partial<typeof noFilters>) => docOf(game, states.games!, { ...noFilters, ...filters }).map
+  assert.deepEqual([found({ seats: 6 }), found({ text: 'big' }), found({ seats: 2 }), found({})], ['big', 'big', undefined, undefined], 'only where that differs from the usual one')
+  const looking = { ...states.games!, page: 'games' as const, view: { ...firstView, tab: 'explore' as const, text: 'zebra' } }
+  assert.deepEqual([startIn(game, looking)?.id, startIn(game, looking, 'big')?.id], [map!.id, 'big'])
 })

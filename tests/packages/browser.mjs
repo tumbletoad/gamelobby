@@ -137,6 +137,7 @@ async function overlap() {
     await page.goto(service.base)
     await enterName(page, 'Piper')
     await button('Settings').click()
+    await button('Downloads').click()
     const started = page.waitForRequest('**' + held)
     await button('Download Signal').click()
     await started
@@ -479,6 +480,7 @@ async function exercise(url, secure) {
   await page.goto(url)
   assert.equal(await page.evaluate(() => isSecureContext), secure)
   await button('Settings').click()
+  await button('Downloads').click()
   assert.deepEqual(visited.splice(0), [], 'Browsing cannot start a download')
   await button('Download Signal').click()
   const saved = page.getByRole('region', { name: 'Downloads' }).getByText('Downloaded', { exact: true })
@@ -487,6 +489,7 @@ async function exercise(url, secure) {
   assert.deepEqual(visited.splice(0).sort(), paths(relay.core), 'Saving a core cannot prefetch any map')
   await page.goto(url)
   await button('Settings').click()
+  await button('Downloads').click()
   await saved.waitFor()
   await button('Games').click()
   await enterName(page, 'Piper')
@@ -555,6 +558,8 @@ async function exercise(url, secure) {
   await latest.nth(1).getByText('Taps 2, Bonus 2', { exact: true }).waitFor()
 
   await button('Settings').click()
+
+  await button('Downloads').click()
   await button('Clear game files').click()
   await button('Clear all?').click()
   await page.getByRole('region', { name: 'Downloads' }).getByText('None').waitFor()

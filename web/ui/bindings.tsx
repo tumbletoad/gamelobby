@@ -1,10 +1,11 @@
-import type { ComponentChildren } from 'preact'
+import type { ComponentChildren, JSX } from 'preact'
 import { useState } from 'preact/hooks'
 import type { ControlProfile, Game, Setting, Value } from '../../sdk/index'
 import { actionsOf, addsTo, apply, baseGroups, choiceFor, clash, dpiOf, dpiRange, fullTurn, hold, isControl, kindOf, kinds, kindsIn, mousePlace, nameOf, news, ofKind, pairs, placeOf, restore, said, saidOf, sharedIn, spread, stays, valuesOf, type Choices, type Held, type Name, type Swap } from '../bindings'
 import type { Profile } from '../profile'
 import type { Lobby, State } from '../lobby'
-import { Button, display, Fields, NumberInput, Switch } from './controls'
+import type { Place, Places } from './preferences'
+import { Button, display, Fields, forDevice, NumberInput, Switch } from './controls'
 import { Icon } from './icons'
 import { firstKeys, KeyInput, keyName } from './keys'
 
@@ -19,23 +20,27 @@ const list = new Intl.ListFormat('en-GB')
 const several = (names: string[], what = 'games') => names.length > 3 ? `${names.length} ${what}` : list.format(names)
 /** Follow the lobby's queued draw before the next press can move focus elsewhere. */
 const focus = (id: string, preventScroll = true) => queueMicrotask(() => document.getElementById(id)?.focus({ preventScroll }))
+/** For whoever comes from elsewhere to the controls of one game. */
+export const focusControls = () => focus('own-title')
 
-/** A place for one value. Empty says that it comes from elsewhere. What the player chose has a way back beside it. */
-function Cell({ id, field, label, value, empty, chosen, derived, undo, plain, about, onChange }: {
-  id: string; field: Setting; label: string; value: Value; empty?: boolean; chosen: boolean; derived?: boolean; undo: string; plain?: boolean; about?: string; onChange: (value: Value | null) => void
+/** A place for one value. One that follows shows what comes from elsewhere. What the player chose has a way back beside it, and what they
+ *  chose for one game alone is marked. */
+function Cell({ id, field, label, value, follows, chosen, marked, derived, undo, back, plain, about, onChange }: {
+  id: string; field: Setting; label: string; value: Value; follows?: boolean; chosen: boolean; marked?: boolean; derived?: boolean; undo: string; /** What comes back. */ back: string; plain?: boolean; about?: string; onChange: (value: Value | null) => void
 }) {
-  const shared = { id, label: empty ? `${label}, as in the first column` : label, empty, describedBy: about }
+  const shared = { id, label: follows ? `${label}, as in the first column` : label, follows, describedBy: about }
   return (
-    <span class={chosen ? 'cell chosen' : 'cell'}>
+    <span class={chosen && marked ? 'cell own' : 'cell'}>
       {field.kind === 'key' ? <KeyInput {...shared} value={String(value)} hold={field.hold} onChange={onChange} />
         : field.kind === 'number' ? <NumberInput {...shared} elsewhere={!chosen || derived} field={field} value={Number(value)} plain={plain} onChange={onChange} />
         // A switch has no third position for a value that comes from elsewhere.
-        : plain ? <select id={id} class={empty ? 'field follows' : 'field'} aria-label={shared.label} aria-describedby={about} value={empty ? '' : String(value)}
+        : plain ? <select id={id} class={follows ? 'field follows' : 'field'} aria-label={shared.label} aria-describedby={about} value={follows ? '' : String(value)}
             onChange={event => onChange(event.currentTarget.value === 'true')}>
-            {empty && <option value="" />}<option value="true">On</option><option value="false">Off</option>
+            {/* The list offers only real choices, so also the value it has now. */}
+            {follows && <option value="" hidden>{display(field, value)}</option>}<option value="true">On</option><option value="false">Off</option>
           </select>
         : <Switch id={id} label={label} checked={value === true} describedBy={about} onChange={onChange} />}
-      {chosen ? <button type="button" class="undo" aria-label={undo} title={undo} onClick={() => { onChange(null); focus(id) }}><Icon name="undo" /></button> : <i />}
+      {chosen ? <button type="button" class="undo" aria-label={undo} title={back} onClick={() => { onChange(null); focus(id) }}><Icon name="undo" /></button> : <i />}
     </span>
   )
 }
@@ -72,7 +77,7 @@ const acceleration = (field: Setting, raw?: boolean) => raw !== undefined && sha
 const refusal = (game: string, field: Setting, wish: Value, { field: own, value }: Held) => `${game} cannot use ${display(field, wish)} and uses ${display(own, value)}.`
 /** The same for a key from before the game wanted one to hold. */
 const outdated = (game: Game, one: Held) => one.refused && refusal(game.name, one.field, one.refused, one)
-const resetBase = (label: string, kind: ControlProfile) => `Reset ${label} for ${kinds[kind].every.toLowerCase()} to the default of each game`
+const undoBase = (label: string, kind: ControlProfile) => ({ undo: `Undo ${label} in ${kinds[kind].every.toLowerCase()}`, back: 'Back to the default of each game' })
 
 function Dpi({ lobby, state }: Shown) {
   const dpi = dpiOf(state.profile)
@@ -93,6 +98,18 @@ function Dpi({ lobby, state }: Shown) {
   )
 }
 
+/** The sections of a table in two halves of about the same length, each below the same titles. */
+function halves(sections: { rows: number; view: JSX.Element }[], titles?: JSX.Element) {
+  const all = sections.reduce((sum, { rows }) => sum + rows + 1, 0)
+  let above = 0
+  const first = sections.filter(({ rows }, index) => {
+    const starts = above
+    above += rows + 1
+    return !index || (starts + above) / 2 < all / 2
+  })
+  return [first, sections.slice(first.length)].map((half, index) => half.length > 0 && <div key={index} class="half">{titles}{half.map(({ view }) => view)}</div>)
+}
+
 /** What every game of a kind gets, unless a game differs. */
 function KindView({ lobby, state, kind }: Shown & { kind: ControlProfile }) {
   const { catalog: { games }, profile, before } = state
@@ -107,12 +124,13 @@ function KindView({ lobby, state, kind }: Shown & { kind: ControlProfile }) {
   const chosen = all.filter(field => choiceFor(profile, kind, field.id) !== undefined)
   return (
     <section class="bindings" aria-label={name}>
-      <header>
-        <div><h2 id="every-title" tabIndex={-1}>{name}</h2><p>For {names.length > 3 ? `all ${names.length} games` : list.format(names)}. A game can differ.</p></div>
+      <h2 id="every-title" class="heading" tabIndex={-1}>{name}</h2>
+      <div class="intro">
+        <p>For {names.length > 3 ? `all ${names.length} games` : list.format(names)}. A game can differ.</p>
         {chosen.length > 0 && <Button onClick={() => { lobby.setLocal(place, Object.fromEntries(all.map(({ id }) => [id, null]))); focus('every-title') }}>Restore defaults</Button>}
-      </header>
-      <div class="groups">
-        {groups.map(({ group, fields }) => (
+      </div>
+      <div class="table">
+        {halves(groups.map(({ group, fields }) => ({ rows: fields.length, view: (
           <section key={group} aria-label={group}>
             <h3>{group}</h3>
             {fields.map(field => {
@@ -127,19 +145,19 @@ function KindView({ lobby, state, kind }: Shown & { kind: ControlProfile }) {
                   notes={[hints[field.id], turn(field, value, dpiOf(profile)), ...refused.map(({ game, held }) => refusal(game, field, value, held)), others.length > 0 && `${list.format(others)}.`]}
                   troubles={clashes.map(({ games, label, swaps }) => ({ text: `Same key as ${label} in ${list.format(games)}.`, ...give(lobby, id, swaps, receiver(swaps)) }))}>
                   <Cell id={id} field={field} label={`${field.label} in ${every}`} value={value} chosen={choice !== undefined} about={`${id}_about`}
-                    undo={resetBase(field.label, kind)} onChange={next => lobby.setLocal(place, { [field.id]: next })} />
+                    {...undoBase(field.label, kind)} onChange={next => lobby.setLocal(place, { [field.id]: next })} />
                 </Row>
               )
             })}
             {fields.some(({ id }) => id === 'sensitivity') && <Dpi lobby={lobby} state={state} />}
           </section>
-        ))}
+        ) })))}
       </div>
     </section>
   )
 }
 
-/** Back to what the kind gives, or to what the game itself brings. Without choices for the kind that is the same.
+/** Two ways back: to the base, which is what the kind gives, or to what the game itself brings. Without choices for the kind that is the same.
  *  An action that only this game has follows nothing. A button that leaves hands the keyboard to the title. */
 function Resets({ lobby, profile, game, held, title }: { lobby: Lobby; profile: Profile; game: Game; held: Held[]; title: string }) {
   const kind = kindOf(game), shared = held.filter(({ field }) => sharedIn(field)), differs = ({ value, follows, own }: Held) => own || value !== follows
@@ -149,8 +167,8 @@ function Resets({ lobby, profile, game, held, title }: { lobby: Lobby; profile: 
   }
   return (
     <div class="resets">
-      {kind && held.some(({ based }) => based) && shared.some(differs) && <Button onClick={() => set(Object.fromEntries(shared.map(({ field }) => [field.id, null])))}>Follow {kinds[kind].every.toLowerCase()}</Button>}
-      {held.some(({ field, value, follows, own }) => value !== field.default || own && follows === value) && <Button onClick={() => set(restore(game, profile))}>Restore defaults</Button>}
+      {kind && held.some(({ based }) => based) && shared.some(differs) && <Button onClick={() => set(Object.fromEntries(shared.map(({ field }) => [field.id, null])))} hint={`${kinds[kind].every} decides again for ${game.name}`}>Use base</Button>}
+      {held.some(({ field, value, follows, own }) => value !== field.default || own && follows === value) && <Button hint={`Everything as ${game.name} itself brings it`} onClick={() => set(restore(game, profile))}>Restore game defaults</Button>}
     </div>
   )
 }
@@ -178,14 +196,14 @@ function troublesOf(lobby: Lobby, state: State, game: Game, held: Held[], one: H
   return others.length ? [{ text: `Same key as ${list.format(others.map(({ field }) => said(nameOf(game, field))))}.`, ...give(lobby, row, swap ? [swap] : []) }] : []
 }
 
-/** The cell for the game itself. In one column it always shows the value. */
-function OwnCell({ lobby, game, one, id, empty, two }: { lobby: Lobby; game: Game; one: Held; id: string; empty?: boolean; two?: boolean }) {
+/** The cell for the game itself. Beside the base it tells whether it is the same. */
+function OwnCell({ lobby, game, one, id, same, two }: { lobby: Lobby; game: Game; one: Held; id: string; same?: boolean; two?: boolean }) {
   const { field, value, follows, own, derived, refused } = one, name = said(nameOf(game, field))
-  return <Cell id={id} field={field} label={two ? `${name} in ${game.name}` : name} value={value} empty={empty} chosen={own || !!refused} derived={derived} plain={two} about={`${id}_about`}
-    undo={`Reset ${name} to ${display(field, follows)}`} onChange={next => lobby.setLocal(game.id, { [field.id]: next })} />
+  return <Cell id={id} field={field} label={two ? `${name} in ${game.name}` : name} value={value} follows={same} chosen={own || !!refused} marked derived={derived} plain={two} about={`${id}_about`}
+    undo={`Undo ${name} in ${game.name}`} back={`Back to ${display(field, follows)}`} onChange={next => lobby.setLocal(game.id, { [field.id]: next })} />
 }
 
-/** One game beside its kind. An empty second cell follows the first. */
+/** One game beside its kind, in one table. */
 function GameView({ lobby, state, game }: Shown & { game: Game }) {
   const { profile, catalog: { games } } = state
   const kind = kindOf(game), held = hold(game, profile).filter(({ field }) => isControl(field))
@@ -200,84 +218,70 @@ function GameView({ lobby, state, game }: Shown & { game: Game }) {
   function troubles(field: Setting, one: Held, base: Value, id: string): Trouble[] {
     const own = troublesOf(lobby, state, game, held, one, id), met = own[0] && actionsOf(clash(game, held, one).others)
     const beyond = news(rest, kind!, field.id, base, profile).clashes.map(({ actions, label, games }) => ({ same: actions === met, games, label }))
-    const see = (text: string): Trouble => ({ text, label: `See ${kinds[kind!].name}`, act() { lobby.tune(placeOf(kind!)); focus(`every-${field.id}`, false) } })
+    const see = (text: string): Trouble => ({ text, label: `See ${kinds[kind!].name}`, act() { lobby.turnTo('controls', placeOf(kind!)); focus(`every-${field.id}`, false) } })
     const also = beyond.flatMap(({ same, games }) => same ? games : [])
     return [...own.map(one => also.length ? { ...one, more: see(`Also in ${list.format(also)}.`) } : one),
       ...beyond.filter(({ same }) => !same).map(({ label, games }) => see(`Same key as ${label} in ${list.format(games)}.`))]
   }
+  const sections = [...groups.map(({ group, rows }) => ({ rows: rows.length, view: (
+      <section key={group} aria-label={group}>
+        <h3>{group}</h3>
+        {rows.map(({ field, one }) => {
+          const id = `own-${one.field.id}`, choice = choiceFor(profile, kind!, field.id), base = choice ?? field.default
+          const differs = one.value !== base, name = nameOf(game, one.field)
+          return (
+            <Row key={field.id} id={id} name={name} troubles={troubles(field, one, base, id)}
+              notes={[about(one.field, name), turn(field, one.value, dpi), acceleration(field, state.raw[game.id]), outdated(game, one) ||
+                differs && !one.own && (choice !== undefined ? refusal(game.name, field, base, one) : one.value !== one.field.default ? `${game.name} keeps ${display(one.field, one.value)} from before.` : `${game.name} starts with ${display(one.field, one.value)}.`)]}>
+              <Cell id={`every-${field.id}`} field={field} label={`${said(name)} in ${kinds[kind!].every.toLowerCase()}`} value={base} chosen={choice !== undefined} plain about={`${id}_about`}
+                {...undoBase(said(name), kind!)} onChange={next => lobby.setLocal(placeOf(kind!), { [field.id]: next })} />
+              <OwnCell lobby={lobby} game={game} one={one} id={id} same={!differs && !one.own && !one.refused} two />
+            </Row>
+          )
+        })}
+        {rows.some(({ field }) => field.id === 'sensitivity') && <Dpi lobby={lobby} state={state} />}
+      </section>
+    ) })), ...alone.length > 0 ? [{ rows: alone.length, view: (
+      <section key="alone" aria-label={kind ? `Only in ${game.name}` : 'Controls'}>
+        <h3>{kind ? `Only in ${game.name}` : 'Controls'}</h3>
+        {alone.map(one => {
+          const id = `own-${one.field.id}`, name = nameOf(game, one.field)
+          return (
+            <Row key={id} id={id} name={name} notes={[about(one.field, name), outdated(game, one)]} troubles={troublesOf(lobby, state, game, held, one, id)}>
+              {/* Every shooter has no such action, so its column has nothing here. */}
+              {kind && <span />}
+              <OwnCell lobby={lobby} game={game} one={one} id={id} />
+            </Row>
+          )
+        })}
+      </section>
+    ) }] : []]
+  const titles = kind && <div class="bind titles" aria-hidden="true"><span>Action</span><b><span class="long">{kinds[kind].every}</span><span class="short">Base</span></b><b><span class="long">Only </span>{game.name}</b></div>
   return (
     <section class={kind ? 'bindings two' : 'bindings'} aria-label={game.name}>
-      <header>
-        <div><h2 id="own-title" tabIndex={-1}>{game.name}</h2>{kind && <p>{rest.length > 0 && `The first column also changes ${several(rest.map(({ name }) => name), 'other games')}. `}An empty place follows {kinds[kind].every.toLowerCase()}.</p>}</div>
+      <h2 id="own-title" class="heading" tabIndex={-1}>{game.name}</h2>
+      <div class="intro">
+        {rest.length > 0 && <p>The first column also changes {several(rest.map(({ name }) => name), 'other games')}.</p>}
         <Resets lobby={lobby} profile={profile} game={game} held={held} title="own-title" />
-      </header>
-      <Spread lobby={lobby} state={state} game={game} />
-      {kind && <div class="bind titles" aria-hidden="true"><span /><b>{kinds[kind].every}</b><b>{game.name}</b></div>}
-      {groups.map(({ group, rows }) => (
-        <section key={group} aria-label={group}>
-          <h3>{group}</h3>
-          {rows.map(({ field, one }) => {
-            const id = `own-${one.field.id}`, choice = choiceFor(profile, kind!, field.id), base = choice ?? field.default
-            const differs = one.value !== base, name = nameOf(game, one.field)
-            return (
-              <Row key={field.id} id={id} name={name} troubles={troubles(field, one, base, id)}
-                notes={[about(one.field, name), turn(field, one.value, dpi), acceleration(field, state.raw[game.id]), outdated(game, one) ||
-                  differs && !one.own && (choice !== undefined ? refusal(game.name, field, base, one) : one.value !== one.field.default ? `${game.name} keeps ${display(one.field, one.value)} from before.` : `${game.name} starts with ${display(one.field, one.value)}.`)]}>
-                <Cell id={`every-${field.id}`} field={field} label={`${said(name)} in ${kinds[kind!].every.toLowerCase()}`} value={base} chosen={choice !== undefined} plain about={`${id}_about`}
-                  undo={resetBase(said(name), kind!)} onChange={next => lobby.setLocal(placeOf(kind!), { [field.id]: next })} />
-                <OwnCell lobby={lobby} game={game} one={one} id={id} empty={!differs && !one.own && !one.refused} two />
-              </Row>
-            )
-          })}
-          {rows.some(({ field }) => field.id === 'sensitivity') && <Dpi lobby={lobby} state={state} />}
-        </section>
-      ))}
-      {alone.length > 0 && (
-        <section class={kind && 'alone'} aria-label={kind ? `Only in ${game.name}` : 'Controls'}>
-          <h3>{kind ? `Only in ${game.name}` : 'Controls'}</h3>
-          {kind && <p>Not shared with other {kinds[kind].name.toLowerCase()}.</p>}
-          {alone.map(one => {
-            const id = `own-${one.field.id}`, name = nameOf(game, one.field)
-            return (
-              <Row key={id} id={id} name={name} notes={[about(one.field, name), outdated(game, one)]} troubles={troublesOf(lobby, state, game, held, one, id)}>
-                <OwnCell lobby={lobby} game={game} one={one} id={id} />
-              </Row>
-            )
-          })}
-        </section>
-      )}
+        <Spread lobby={lobby} state={state} game={game} />
+      </div>
+      <div class="table">{halves(sections, titles)}</div>
     </section>
   )
 }
 
-/** The kinds in this library, then its games. A narrow window has one list to choose from instead. */
-export function ControlSettings({ lobby, state }: Shown) {
-  const { catalog: { games }, profile, tuning } = state
+/** The kinds in this library, then its games. */
+export function controlPlaces({ catalog: { games }, profile }: State): Places {
   const own = (game: Game) => hold(game, profile).filter(({ field, own }) => own && isControl(field)).length
-  const ofKinds = kindsIn(games).map(kind => ({ id: placeOf(kind), name: kinds[kind].name, kind, count: 0 }))
-  const ofGames = games.filter(game => game.localSettings.some(isControl)).map(game => ({ id: game.id, name: game.name, game, count: own(game) }))
-  const places: { id: string; name: string; count: number; kind?: ControlProfile; game?: Game }[] = [...ofKinds, ...ofGames]
-  const at = places.find(({ id }) => id === tuning) ?? places[0]
-  if (!at) return null
-  const entry = ({ id, name, count }: typeof places[number]) => (
-    <li key={id}><button type="button" aria-current={id === at.id ? 'true' : undefined} onClick={() => lobby.tune(id)}>
-      <span>{name}</span>{count > 0 && <small title={`${count} of its own`}>{count}<span class="heard"> of its own</span></small>}
-    </button></li>
-  )
-  const options = (items: typeof places) => items.map(({ id, name, count }) => <option key={id} value={id}>{name}{count > 0 && ` (${count} of its own)`}</option>)
-  return (
-    <div class="tuning">
-      <nav aria-label="Controls for">
-        {ofKinds.length > 0 && <><h3>For every</h3><ul>{ofKinds.map(entry)}</ul></>}
-        <h3>For one game</h3><ul>{ofGames.map(entry)}</ul>
-      </nav>
-      <select class="field" aria-label="Controls for" value={at.id} onChange={event => lobby.tune(event.currentTarget.value)}>
-        {ofKinds.length > 0 && <optgroup label="For every">{options(ofKinds)}</optgroup>}
-        <optgroup label="For one game">{options(ofGames)}</optgroup>
-      </select>
-      {at.kind ? <KindView key={at.id} lobby={lobby} state={state} kind={at.kind} /> : <GameView key={at.id} lobby={lobby} state={state} game={at.game!} />}
-    </div>
-  )
+  return { label: 'Controls for', groups: [
+    { title: 'For every', places: kindsIn(games).map((kind): Place => ({ id: placeOf(kind), name: kinds[kind].name })) },
+    { title: 'For one game', places: games.filter(game => game.localSettings.some(isControl)).map(game => ({ id: game.id, name: game.name, own: own(game) })) }
+  ] }
+}
+
+export function ControlSettings({ lobby, state, place }: Shown & { place: string }) {
+  const { games } = state.catalog, game = games.find(({ id }) => id === place)
+  return game ? <GameView lobby={lobby} state={state} game={game} /> : <KindView lobby={lobby} state={state} kind={kindsIn(games).find(kind => placeOf(kind) === place)!} />
 }
 
 /** Everything one game keeps on this device, for the party and beside a round. It opens with what differs, the mouse and the
@@ -307,7 +311,7 @@ export function GameControls({ lobby, state, game, scope }: Shown & { game: Game
           {first.size < rows.length && <Button class="all" expanded={all} onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${rows.length} controls`}</Button>}
         </section>
       )}
-      <Fields scope={scope} title="This device" fields={game.localSettings.filter(field => !isControl(field))} values={lobby.localSettings(game.id)}
+      <Fields scope={scope} {...forDevice} fields={game.localSettings.filter(field => !isControl(field))} values={lobby.localSettings(game.id)}
         onChange={(id, value) => lobby.setLocal(game.id, { [id]: value })} />
     </>
   )

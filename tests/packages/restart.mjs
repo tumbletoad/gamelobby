@@ -58,6 +58,7 @@ export async function restart(temp, engine, options) {
         page.setDefaultTimeout(15_000)
         await page.goto('http://127.0.0.1:' + server.address().port)
         await page.getByRole('button', { name: 'Settings' }).click()
+        await page.getByRole('button', { name: 'Downloads' }).click()
         if (first) await page.getByRole('button', { name: 'Download Signal' }).click()
         const panel = page.getByRole('region', { name: 'Downloads' })
         try { await panel.getByText('Downloaded', { exact: true }).waitFor() }

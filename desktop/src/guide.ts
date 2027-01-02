@@ -1,7 +1,7 @@
 import { app, screen, type BrowserWindow, type BrowserWindowConstructorOptions } from 'electron'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { placement } from './placement.ts'
+import { firstSize, placement } from './placement.ts'
 import { background, hidden } from './window.ts'
 
 const sizes = { minimum: { width: 360, height: 400 }, preferred: { width: 720, height: 800 } }
@@ -19,7 +19,7 @@ export function createGuide() {
   return {
     /** Null while it is open. */
     options: (): BrowserWindowConstructorOptions | null => open ? null : {
-      ...placement(saved.bounds, screen.getAllDisplays().map(d => d.workArea), sizes),
+      ...placement(saved.bounds, screen.getAllDisplays().map(d => d.workArea), { ...sizes, preferred: firstSize(sizes.preferred, screen.getPrimaryDisplay().size) }),
       minWidth: sizes.minimum.width, minHeight: sizes.minimum.height,
       show: !hidden, title: 'GameLobby', backgroundColor: background(), autoHideMenuBar: true,
       ...(process.platform === 'linux' && { icon: join(import.meta.dirname, 'icon.png') }),

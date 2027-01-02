@@ -3,11 +3,12 @@ import { serverName } from '../../shared/directory'
 import { selectionKey, type SelectedRoom } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
 import { fallback, findGame, findMap, launchBlocker, modeName, pausedAdvice } from '../rules'
+import { Columns } from './columns'
 import { Confirm } from './confirm'
 import { Button, Notice } from './controls'
 import { Members } from './members'
 import { Board, lost, mainOf, Setup, Stage, type Tab, type View } from './party'
-import { onlyWatches, PlaceAction } from './places'
+import { canReserve, onlyWatches, PlaceAction } from './places'
 import { Countdown, startText } from './queue'
 import { sameSetup } from './results'
 import { Companions } from './visit'
@@ -25,12 +26,12 @@ export function ServerRoom({ lobby, state, room, server }: { lobby: Lobby; state
   const coming = room.advanceAt !== undefined, blocker = launchBlocker(room, map)
   const place = room.seats.includes(selfId) || waiting
   const next = waiting ? 'You have a place in the next one.' : watching || place ? ''
-    : visits ? game.spectators ? 'You can watch it. Join again to play.' : 'Nobody can watch this game. Join again to play.'
+    : visits ? game.spectators ? 'You can watch it. Leave and rejoin as a player.' : 'Nobody can watch this game. Leave and rejoin as a player.'
     : room.seats.length + server.waiting.length < server.places ? 'You can join the next round.' : 'All places in the next round are taken.'
   const status = !online ? (place ? lost : 'Connection lost. Reconnecting to the server.')
     : !resting ? `${room.phase === 'loading' ? 'The round is loading.' : 'A round is running.'} ${next}`
     : coming ? startText(room, selfId)
-    : visits ? 'This visit is for watching only. Join again to play.'
+    : visits ? 'This visit is for watching only. Leave and rejoin as a player.'
     : server.rotating ? `${blocker || 'Waiting for everyone to connect.'} The next round then starts by itself.`
     : own ? blocker || 'Ready to launch. After this round the next ones start by themselves.' : 'Waiting for the host to launch.'
   // A press on the old round must not activate its replacement when the owner lets go.
@@ -41,18 +42,15 @@ export function ServerRoom({ lobby, state, room, server }: { lobby: Lobby; state
     <div class="scroll"><div class="page">
       <h1 tabIndex={-1}>{own ? 'Your server' : serverName(server.id)}</h1>
       {room.note && <Notice text={room.note} mistake={false} />}
-      <div class="columns">
-        <div class={mainOf(room)}>
-          <Stage lobby={lobby} state={state} room={room} game={game} map={map} />
-          <Board lobby={lobby} state={state} room={room} game={game} map={map} open={online && resting} view={view} setView={setView} />
-          <Rotation state={state} room={room} />
-        </div>
-        <div class="side">
+      <Columns main={mainOf(room)}
+        top={<Stage lobby={lobby} state={state} room={room} game={game} map={map} />}
+        board={<Board lobby={lobby} state={state} room={room} game={game} map={map} open={online && resting} view={view} setView={setView} />}
+        queue={<Rotation state={state} room={room} />}
+        side={<>
           {state.home && <Companions lobby={lobby} home={state.home} />}
           <Members lobby={lobby} state={state} room={room} />
-          <Setup lobby={lobby} state={state} room={room} map={map} isHost={own} online={online && resting} tab={tab} setTab={setTab} />
-        </div>
-      </div>
+        </>}
+        setup={<Setup lobby={lobby} state={state} room={room} map={map} isHost={own} online={online && resting} tab={tab} setTab={setTab} />} />
     </div></div>
       <footer class="launch">
         <div class="state">
@@ -68,7 +66,7 @@ export function ServerRoom({ lobby, state, room, server }: { lobby: Lobby; state
           <PlaceAction lobby={lobby} room={room} map={map} selfId={selfId} online={online} />
           {game.spectators && !resting && !watching && (waiting
             ? <Confirm icon="watch" ask="Give up your place?" disabled={!online} onConfirm={() => watch(true)}>Watch</Confirm>
-            : <Button kind="primary" icon="watch" disabled={!online} onClick={() => watch(true)}>Watch</Button>)}
+            : <Button kind={canReserve(room, selfId) ? 'plain' : 'primary'} icon="watch" disabled={!online} onClick={() => watch(true)}>Watch</Button>)}
           {own && resting && <Button key={launchKey} id="launch" kind="primary" icon="play" disabled={!online || !!blocker} onClick={() => lobby.launch(launchKey)}>{coming ? 'Launch now' : sameSetup(room) ? 'Rematch' : 'Launch'}</Button>}
         </div>
       </footer>
@@ -91,7 +89,7 @@ function Rotation({ state: { catalog, ahead }, room }: { state: State; room: Sel
         const at = index ? '' : room.phase === 'lobby' ? 'next' : 'now'
         const coming = index === Math.min(1, room.queue.length - 1) && ahead?.gameId === item.gameId && ahead.mapId === item.mapId && `downloading ${Math.round(ahead.progress * 100)}%`
         return (
-          <li key={item.id}>
+          <li key={item.id} aria-current={index ? undefined : 'step'}>
             <img src={map.image} alt="" loading="lazy" />
             <div><b>{map.name}</b><small>{[game.name, modeName(map, item.modeId), at, coming].filter(Boolean).join(', ')}</small></div>
           </li>

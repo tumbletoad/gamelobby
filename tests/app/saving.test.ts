@@ -95,6 +95,43 @@ test('a download that failed here is no news once the files came another way', a
   assert.equal(lobby.state.saving?.state, 'failed', 'the other map is still missing')
 })
 
+test('a download of every map says which one stopped it, unless the game itself never came', async t => {
+  const { lobby, net } = open(t, 10, 20)
+  net.seen = path => { if (path === '/play/big/map-1/package.json') net.down = true }
+  await lobby.saveAll('big')
+  assert.deepEqual([lobby.state.saving?.state, lobby.state.saving?.at, lobby.state.saving?.all], ['failed', 'map-1', ['map-0', 'map-1']])
+  await lobby.takeStock()
+  assert.equal(lobby.state.saving?.at, 'map-1', 'another look keeps its name')
+  await lobby.removeFiles('big')
+  net.down = true
+  await lobby.saveAll('big')
+  assert.deepEqual([lobby.state.saving?.state, lobby.state.saving?.at], ['failed', undefined])
+})
+
+test('a page that only knows from storage what is here still says which map stopped the rest', async t => {
+  const { lobby, net } = open(t, 10, 20, 30)
+  await saveCore('big', new AbortController().signal, undefined, 'map-0')
+  await lobby.takeStock()
+  assert.deepEqual([lobby.state.cores, lobby.state.kept.big?.maps], [[], ['map-0']])
+  net.down = true
+  await lobby.saveAll('big')
+  assert.deepEqual([lobby.state.saving?.at, lobby.state.saving?.all], ['map-1', ['map-1', 'map-2']])
+  net.down = false
+  await lobby.saveAll('big')
+  await lobby.takeStock()
+  assert.deepEqual(lobby.state.kept.big?.maps, ['map-0', 'map-1', 'map-2'])
+})
+
+test('the game itself, without any map, is enough to say which map stopped the rest', async t => {
+  const { lobby, net } = open(t, 10, 20, 30)
+  await saveCore('big', new AbortController().signal)
+  await lobby.takeStock()
+  assert.deepEqual([lobby.state.cores, lobby.state.kept.big?.core, lobby.state.kept.big?.maps], [[], true, []])
+  net.down = true
+  await lobby.saveAll('big')
+  assert.deepEqual([lobby.state.saving?.state, lobby.state.saving?.at], ['failed', 'map-0'])
+})
+
 test('Ready brings the files of the round once, after a download that was there before', async t => {
   const { lobby, net } = open(t, 10, 20, 30)
   const pick = (map: number) => seat(lobby, round(map))

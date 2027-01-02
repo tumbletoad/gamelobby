@@ -15,19 +15,26 @@ export interface Filters {
   /** The game with one map for that group is no larger, in megabytes. */
   size: number
   picked: Partial<Record<FacetId, string[]>>
+  /** Also the games that do not say what they run on or how they are played. */
+  unsaid?: boolean
 }
-/** Nothing was opened yet while `open` is null. It is empty once the player closed what was open. */
-export interface View extends Filters { tab: Tab; sort: SortId; down: boolean; open: string | null }
+export interface View extends Filters { tab: Tab; sort: SortId; down: boolean }
 
-export const noFilters: Filters = { text: '', seats: 0, minutes: 0, size: 0, picked: {} }
-export const firstView: View = { ...noFilters, tab: 'home', sort: 'name', down: false, open: null }
+export const noFilters: Filters = { text: '', seats: 0, minutes: 0, size: 0, picked: {}, unsaid: false }
+export const firstView: View = { ...noFilters, tab: 'home', sort: 'name', down: false }
 
-/** What this browser holds of a game. Only the maps listed are complete. The bytes also count a map that is there in part. */
-export interface Kept { bytes: number; coreBytes: number; maps: string[]; mapBytes: Record<string, number> }
+/** The view after a change. Who asked for the games that do not say did so about the filters of that moment, so the next one asks again. */
+export function browsed(view: View, change: Partial<View>): View {
+  const next = { ...view, ...change }
+  return next.unsaid && !facets.some(({ id, silent }) => silent && next.picked[id]?.length) ? { ...next, unsaid: false } : next
+}
+
+/** What this browser holds of a game. Core says whether the game itself is complete, and only the maps listed are. The bytes also count a map that is there in part. */
+export interface Kept { bytes: number; coreBytes: number; core: boolean; maps: string[]; mapBytes: Record<string, number> }
 export type Shelf = { favorites: string[]; kept: Record<string, Kept>; played: Record<string, number> }
 
 export const platformNames: Record<Platform, string> = { windows: 'Windows', macos: 'macOS', linux: 'Linux', android: 'Android', ios: 'iPhone and iPad' }
-const inputLabels: Record<InputMethod, string> = {
+export const inputLabels: Record<InputMethod, string> = {
   'keyboard-mouse': 'Keyboard and mouse', keyboard: 'Keyboard only', pointer: 'Mouse only', gamepad: 'Gamepad', touch: 'Touch'
 }
 const same = (value: string) => value
@@ -46,12 +53,13 @@ function features({ maps }: Game): string[] {
   ].filter(feature => feature !== false)
 }
 
-/** One group of filters. Values of a game that can have several must all match. Elsewhere any of them will do. */
-export const facets: readonly { id: FacetId; label: string; all?: true; of: (game: Game) => readonly string[]; name: (value: string) => string }[] = [
+/** One group of filters. Values of a game that can have several must all match. Elsewhere any of them will do.
+ *  A game may leave out what stands in a group with `silent`, and that says what nobody knows then. */
+export const facets: readonly { id: FacetId; label: string; all?: true; of: (game: Game) => readonly string[]; name: (value: string) => string; silent?: string }[] = [
+  { id: 'input', label: 'Controls', of: game => game.inputs ?? [], name: value => inputLabels[value as InputMethod], silent: 'how it is played' },
+  { id: 'platform', label: 'Runs on', of: game => game.platforms ?? [], name: value => platformNames[value as Platform], silent: 'what it runs on' },
   { id: 'genre', label: 'Genre', of: game => [game.genre], name: same },
   { id: 'feature', label: 'Ways to play', all: true, of: features, name: same },
-  { id: 'platform', label: 'Runs on', of: game => game.platforms ?? [], name: value => platformNames[value as Platform] },
-  { id: 'input', label: 'Controls', of: game => game.inputs ?? [], name: value => inputLabels[value as InputMethod] },
   { id: 'tag', label: 'Tags', all: true, of: game => game.tags ?? [], name: same }
 ]
 
@@ -113,12 +121,40 @@ export function within(game: Game, { text, seats, minutes, size, picked }: Filte
 export function matches(game: Game, filters: Filters, except?: FacetId): boolean {
   const usable = within(game, filters)
   return usable.maps.length > 0
-    && facets.every(({ id, all, of }) => {
+    && facets.every(({ id, all, of, silent }) => {
       const wanted = filters.picked[id]
       if (id === except || !wanted?.length) return true
       const values = of(usable)
+      if (silent && filters.unsaid && !values.length) return true
       return all ? wanted.every(value => values.includes(value)) : wanted.some(value => values.includes(value))
     })
+}
+
+/** The games that only miss because they leave something out, and what that is. */
+export function silentGames(games: Game[], filters: Filters): { count: number; about: string } {
+  const some = games.filter(game => !matches(game, { ...filters, unsaid: false }) && matches(game, { ...filters, unsaid: true }))
+  const about = facets.filter(({ id, of, silent }) => silent && filters.picked[id]?.length && some.some(game => !of(game).length)).map(({ silent }) => silent)
+  return { count: some.length, about: about.join(' or ') }
+}
+
+/** How many games a section of the first tab shows, in whole rows, and how many columns the large card at its start takes. Without such a card that is 0.
+ *  Only a section with less than one row of games leaves room beside them. */
+export function laidOut(total: number, columns: number, rows: number, lead: boolean): { shown: number; span: number; flat?: boolean } {
+  const plain = { shown: total < columns ? total : Math.min(Math.floor(total / columns), rows) * columns, span: 0 }
+  if (!lead || !total || total === 2 && columns === 2) return plain
+  // It has a row for itself, and whole rows below it.
+  if (columns < 3) return { shown: 1 + Math.min(Math.floor((total - 1) / columns), 3 - columns) * columns, span: columns, flat: true }
+  // Too few for a row, so it takes the room that is left, and all of them share one higher row.
+  if (total < columns) return { shown: total, span: Math.min(columns - total + 1, 3), flat: true }
+  // It is two rows high, and the others stand beside it two by two.
+  const pairs = Math.min(Math.floor((total - 1) / 2), columns - 2), span = columns - pairs
+  return span > 3 ? plain : { shown: 1 + 2 * pairs, span }
+}
+
+/** Who can take the place of one that leaves, the nearest first: its own list from there on and back, then the lists below it, then the ones above. */
+export function successors<T>(lists: readonly (readonly T[])[], gone: T): T[] {
+  const list = lists.findIndex(list => list.includes(gone)), own = lists[list] ?? [], at = own.indexOf(gone)
+  return [...own.slice(at + 1), ...own.slice(0, Math.max(at, 0)).reverse(), ...lists.slice(list + 1).flat(), ...lists.slice(0, Math.max(list, 0)).flat().reverse()]
 }
 
 /** Each value of a group and how many games have it, of those that answer the other questions. The most common comes first. */

@@ -3,6 +3,7 @@ import { inputLimit, loadingIdleMs, loadingLimitMs } from '../shared/protocol'
 import { handshake, type Assets } from '../sdk/connect'
 import { playURL } from '../shared/package'
 import { download, VerificationError } from './packages'
+import { holdScale } from './scale'
 
 /** A local hint for the player. The party only learns who could not load. */
 export type LoadFailure = 'download' | 'verification' | 'timeout' | 'startup' | 'graphics'
@@ -38,8 +39,8 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
   frame.style.cssText = 'position:fixed;left:0;width:calc(100% - var(--beside, 0px));border:0;background:#101316'
   function capture(engaged: boolean) {
     app.hidden = engaged
-    frame.style.top = engaged ? '0' : 'var(--bar, 48px)'
-    frame.style.height = engaged ? '100%' : 'calc(100% - var(--bar, 48px))'
+    frame.style.top = engaged ? '0' : 'var(--bar)'
+    frame.style.height = engaged ? '100%' : 'calc(100% - var(--bar))'
     // A game can prevent the default mouse-down action. Browsers then grant
     // pointer lock without moving keyboard focus out of the parent document.
     if (engaged) frame.focus({ preventScroll: true })
@@ -117,6 +118,7 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
     assets = undefined
     frame.remove()
     app.hidden = false
+    release()
   }
   function fail(reason: LoadFailure = 'startup') {
     if (loading.signal.aborted) return
@@ -189,6 +191,7 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
     }
   }
   window.addEventListener('message', accept)
+  const release = holdScale()
   document.body.append(frame)
 
   function start() {

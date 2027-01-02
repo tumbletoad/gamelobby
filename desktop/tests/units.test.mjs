@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { lanNetworks } from '../../shared/addresses.ts'
 import { createHandover, parseInvite, revision } from '../src/invite.ts'
 import { choices, reach } from '../src/networks.ts'
-import { placement } from '../src/placement.ts'
+import { firstSize, isBar, placement } from '../src/placement.ts'
 
 test('reads an invitation', () => {
   assert.deepEqual(parseInvite(' http://192.168.1.20:4200/#join=ABCDEFGH\n'), { origin: 'http://192.168.1.20:4200', code: 'ABCDEFGH' })
@@ -108,4 +108,19 @@ test('restores a window only where it can be reached', () => {
   for (const broken of [undefined, null, 'x', { x: 1 }, { x: 1.5, y: 0, width: 900, height: 700 }]) {
     assert.deepEqual(placement(broken, screens), { width: 1200, height: 800 })
   }
+})
+
+test('opens the first window as large as the screen asks, and never larger than it', () => {
+  const size = { width: 1200, height: 800 }
+  assert.deepEqual(firstSize(size, { width: 1366, height: 768 }), { width: 1200, height: 768 })
+  assert.deepEqual(firstSize(size, { width: 3840, height: 1600 }), { width: 1620, height: 1080 })
+  for (const [width, height] of [[1920, 1080], [1200, 1600], [2560, 1440], [3840, 2160]]) {
+    const first = firstSize(size, { width, height })
+    assert(first.height < height && first.width <= width, `${width} x ${height}`)
+  }
+})
+
+test('takes only a height that the bar of the page can have', () => {
+  for (const good of [36, 48, 64, 96]) assert(isBar(good))
+  for (const bad of [35, 97, 48.5, '48', NaN, null, undefined]) assert(!isBar(bad))
 })

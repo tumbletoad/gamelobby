@@ -85,6 +85,23 @@ test('checks bridge arguments', async () => {
   assert.deepEqual(refused, ['refused', 'refused', 'refused', 'refused'])
 })
 
+test('keeps the buttons of the window as high as the bar of the page', async () => {
+  const height = () => page.evaluate(() => navigator.windowControlsOverlay?.getTitlebarAreaRect().height)
+  if (!await height()) return // Only Windows and Linux draw them over the page.
+  assert.equal(await height(), 48)
+  for (const bar of [64, 96, 36]) {
+    await page.evaluate(bar => gamelobby.setBar(bar), bar)
+    await until('a bar of ' + bar, async () => await height() === bar)
+  }
+  await page.evaluate(() => { for (const bar of [0, -48, 35, 97, 1e9, 40.5, NaN, '64', null, undefined, {}]) gamelobby.setBar(bar) })
+  await page.evaluate(() => gamelobby.sharing())
+  assert.equal(await height(), 36)
+  // A page that loads again starts with the usual bar.
+  await page.reload()
+  await until('the usual bar', async () => await height() === 48)
+  await page.waitForFunction(() => window.fromGame)
+})
+
 test('follows the theme', async () => {
   const dark = () => page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches)
   assert.equal(await dark(), false)

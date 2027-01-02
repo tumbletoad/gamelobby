@@ -79,6 +79,26 @@ async function joined(lobby: InstanceType<typeof Lobby>, home: Route, id: string
 }
 const told = (route: Route, from = 0) => route.sent.slice(from).filter(({ type }) => type === 'answer' || type === 'back')
 
+test('whoever watches keeps the guide beside the round, and whoever waits has it in the lobby', async t => {
+  const { lobby } = await party(t)
+  /** The news of a round without the game itself, which needs a page. */
+  const round = (phase: 'loading' | 'playing', watches: boolean) => {
+    const { players, ...own } = room([me, friend]), match = { ...own, id: uuid(), players: players.slice(1) } as unknown as Room['match']
+    const next = { ...own, players, phase, match, seats: [friend], sittingOut: [me], spectators: watches ? [me] : [] }
+    Object.assign(lobby.state, lobby['turnDocuments'](lobby.state.room, next), { room: next })
+  }
+  const reads = () => [!!lobby.state.guide, lobby.state.documents.open]
+  round('loading', true)
+  lobby.openGuide('example', 'solo')
+  assert.deepEqual(reads(), [true, false])
+  round('playing', true)
+  assert.deepEqual(reads(), [true, false], 'nobody needs the keys who only looks')
+  lobby.closeGuide()
+  round('playing', false)
+  lobby.openGuide('example', 'solo')
+  assert.deepEqual(reads(), [false, true])
+})
+
 test('a player visits a server while the party waits, and comes back to it as it is by then', async t => {
   const { lobby, home } = await party(t)
   const seen = () => [lobby.state.room?.players.length, !!lobby.state.room?.publicServer, lobby.state.home?.room.players.length, lobby.state.selfId, lobby.state.link]
@@ -685,6 +705,38 @@ test('an invitation that comes again starts nothing', async t => {
   invite(lobby, first)
   await Promise.resolve()
   assert.deepEqual([Route.all.length, Route.all[2]!.readyState], [3, 0], 'and not in the place of a newer one')
+})
+
+test('a spectator who returns stays without a place, also after the round ends', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] })
+  Route.all = []
+  const lobby = new Lobby(catalog, () => {})
+  // The view itself needs a page.
+  t.mock.method(lobby as unknown as { follow(): void }, 'follow', () => {})
+  t.after(() => lobby.leave())
+  lobby.remember({ name: 'Player 1' })
+  await lobby.join('ABCDEFGH', true)
+  await Promise.resolve()
+  const watching = { seats: [friend], sittingOut: [me], spectators: [me] }, { players, gameId, mapId, gameSettings, mapSettings, queue } = room([friend, me])
+  const round = { ...watching, queue, phase: 'playing' as const, startedAt: 0, ready: [friend], match: { id: uuid(), hostId: friend, players: players.slice(0, 1), gameId: gameId!, mapId: mapId!, gameSettings, mapSettings } }
+  const seen = () => [lobby.state.link, lobby.state.room?.phase, lobby.state.room?.seats, lobby.state.room?.spectators]
+  const first = Route.all[0]!
+  first.open()
+  first.state(me, room([friend, me], round))
+  assert.deepEqual(seen(), ['online', 'playing', [friend], [me]])
+  first.onclose({ code: 1006 })
+  assert.equal(lobby.state.link, 'reconnecting')
+  t.mock.timers.tick(5000)
+  const again = Route.all.at(-1)!
+  assert.notEqual(again, first)
+  again.open()
+  again.state(me, room([friend, me], round))
+  assert.deepEqual(seen(), ['online', 'playing', [friend], [me]])
+  // The round is over and a place is free. Only the player can ask for it.
+  again.state(me, room([friend, me], { ...watching, queue }))
+  again.state(me, room([friend, me], { ...watching, queue }))
+  assert.deepEqual(seen(), ['online', 'lobby', [friend], [me]])
+  assert.deepEqual([...first.sent, ...again.sent].filter(({ type }) => type === 'seat'), [])
 })
 
 test('a friend who visits a server alone never holds up a round of the party', async t => {

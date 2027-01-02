@@ -72,7 +72,7 @@ Use `shared` only in `localSettings`. It identifies the same action across games
 | Number | `sensitivity`, where 1 turns 0.022 degrees per mouse count. `zoomSensitivity`, which multiplies it while zoomed. `fieldOfView`, in horizontal degrees on a 16:9 screen |
 | Toggle | `invertY` |
 
-With `controls` and `shared` in place, **Settings → Controls and mouse** has one list for every game of that kind. A player can still choose another key for your game alone, or give the keys of one game to every game of its kind. For each setting your game receives the first of these values that it accepts.
+With `controls` and `shared` in place, **Settings → Controls and mouse** has one list for every game of that kind. On the page of your game it stands beside the values your game gets. A player can still choose another key for your game alone, or give the keys of one game to every game of its kind. For each setting your game receives the first of these values that it accepts.
 
 1. The player's value for this game.
 2. The player's value for this kind of game. GameLobby moves a number to your nearest step.
@@ -110,7 +110,7 @@ Tell a new player in a few minutes what they need for the first round. Put the s
 
 An `image` is a file in `art/`, like the lobby previews. Use a square picture of 512 pixels with a transparent background. Refer to the local key setting in `uses` so a guide reader can show the player’s current binding even after a remap.
 
-Players open the guide with **Guide** in the library, in the party and during a round. It can stay open beside the game in a window of its own. In a party the chosen map's part comes first. If the party plays another mode there, its `description` and its settings take the place of the map's sections. In the library the parts of all maps follow the game's, each in its default mode and under its name. Pictures are 72 to 96 pixels wide there, so keep their shapes simple.
+Players open the guide with **Guide** in the library, in the party and during a round. It can stay open beside the game in a window of its own. The sections of the game come first, so put how to play there: the goal, moving, what a player can do and pick up. In a party the part of the chosen map follows. If the party plays another mode there, its `description` and its settings take the place of the map's sections. In the library the parts of all maps follow, each in its default mode and under its name. The guide never shows the `description` of a map, which stands on the page of the game to invite players, so write advice in `guide` and not a second invitation. Pictures are 72 to 96 pixels wide there, so keep their shapes simple.
 
 A choice in the `settings` of the game, the map or the mode gets a section of its own if its options have a `description`. Choices in `playerSettings` and `localSettings` get none. So do not repeat in the guide what bots do on each level. The button appears only when the game or the map has a `guide`.
 
@@ -325,7 +325,7 @@ The release index at `/files.json` groups digest and byte count pairs by game an
 
 The host sends the index digest in the `GameLobby-Files` header on `/cores.json` and each map’s `package.json`. If a host restarts with a different index, reload the lobby before downloading or launching a game.
 
-**Settings → Downloads** shows the amount saved and lets players clear it. Saving a game here uses the core inventory at `/cores.json` and requests no map files. In the party, **Download now** also saves the selected map. The browser reads the same package descriptor as a launch to count the missing bytes. Neither action runs game code. A player who changes browser or host address may have to download again.
+**Settings → Downloads** shows the amount saved and lets players clear it, or remove one game or map. Saving a game here uses the core inventory at `/cores.json` and requests no map files. Each map in its row can be saved on its own. In the party, **Download now** also saves the selected map. The browser reads the same package descriptor as a launch to count the missing bytes. Neither action runs game code. A player who changes browser or host address may have to download again.
 
 If the party launches during a matching manual download, the lobby reuses completed files and shares outstanding requests. Stopping either operation leaves the other running. When the party changes maps in the same game, the browser drops the old map and finishes the requested core. It waits for a new request before starting the new map. A core download from Settings can serve any map in the game. Launching another game cancels it. Two assets with the same digest and length travel once, even if they have different names in the core and map. The two package limits still apply independently.
 

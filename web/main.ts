@@ -1,12 +1,17 @@
 import { h, render } from 'preact'
 import { fetchCatalog, noGames } from './catalog'
 import { Lobby } from './lobby'
+import { loadProfile } from './profile'
 import { takeLink } from './rules'
+import { followScale } from './scale'
 import { App } from './ui/app'
 import { Stopped } from './ui/shell'
 import './ui/styles.css'
 import './ui/library.css'
+import './ui/cards.css'
 import './ui/guide.css'
+import './ui/documents.css'
+import './ui/detail.css'
 import './ui/controls.css'
 
 const root = document.getElementById('app')!
@@ -37,6 +42,7 @@ async function open() {
 }
 
 open().catch((error: unknown) => {
+  followScale(window, loadProfile().scale)
   const reason = error instanceof Error && !(error instanceof TypeError) ? error.message : 'The host did not answer.'
   render(h(Stopped, { reason }), root)
 })

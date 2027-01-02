@@ -34,21 +34,21 @@ test('inventory and removal share bytes across maps and games without reading a 
   await saveCore('other', signal, undefined, 'river')
   assert.equal((await packageStorage()).bytes, 25)
   requests.length = 0
-  const sample = { bytes: 19, coreBytes: 7, maps: ['river', 'bank'], mapBytes: { river: 11, bank: 9 } }
-  const other = { bytes: 17, coreBytes: 6, maps: ['river'], mapBytes: { river: 11 } }
+  const sample = { bytes: 19, coreBytes: 7, core: true, maps: ['river', 'bank'], mapBytes: { river: 11, bank: 9 } }
+  const other = { bytes: 17, coreBytes: 6, core: true, maps: ['river'], mapBytes: { river: 11 } }
   assert.deepEqual(await packageInventory(), { sample, other })
   await removePackage('sample', 'river')
   await removePackage('sample', 'river')
   await removePackage('unknown')
   assert.deepEqual(await packageInventory(), {
-    sample: { bytes: 16, coreBytes: 7, maps: ['bank'], mapBytes: { bank: 9 } }, other
+    sample: { bytes: 16, coreBytes: 7, core: true, maps: ['bank'], mapBytes: { bank: 9 } }, other
   })
   await removePackage('other')
   assert.deepEqual(requests, [])
   assert.equal((await packageStorage()).bytes, 16)
   assert.equal((await packageStorage(river)).remaining, 3)
   await removePackage('sample', 'bank')
-  assert.deepEqual(await packageInventory(), { sample: { bytes: 7, coreBytes: 7, maps: [], mapBytes: {} } })
+  assert.deepEqual(await packageInventory(), { sample: { bytes: 7, coreBytes: 7, core: true, maps: [], mapBytes: {} } })
   await removePackage('sample')
   assert.deepEqual(await packageInventory(), {})
   assert.equal((await packageStorage()).bytes, 0)
@@ -64,14 +64,14 @@ test('offline replacements count retained cores and maps but require the current
   } } }
   const held = new Map(files('old', 'art', 'water', 'bank', 'wave'))
   const read = () => summarize(disk, memory, held, true).sample
-  assert.deepEqual(read(), { bytes: 19, coreBytes: 6, mapBytes: { river: 12, bank: 4 }, maps: [] })
+  assert.deepEqual(read(), { bytes: 19, coreBytes: 6, core: false, mapBytes: { river: 12, bank: 4 }, maps: [] })
   held.set(digest('new'), 3)
-  assert.deepEqual(read(), { bytes: 22, coreBytes: 9, mapBytes: { river: 12, bank: 4 }, maps: ['river'] })
+  assert.deepEqual(read(), { bytes: 22, coreBytes: 9, core: true, mapBytes: { river: 12, bank: 4 }, maps: ['river'] })
   held.delete(digest('wave'))
-  assert.deepEqual(read(), { bytes: 18, coreBytes: 9, mapBytes: { river: 8, bank: 4 }, maps: [] })
+  assert.deepEqual(read(), { bytes: 18, coreBytes: 9, core: true, mapBytes: { river: 8, bank: 4 }, maps: [] })
   const sameRelease = { sample: { groups: { '': disk.sample.groups[''], river: disk.sample.groups.river } } }
   assert.deepEqual(summarize(disk, sameRelease, held, false).sample, {
-    bytes: 15, coreBytes: 6, mapBytes: { river: 8, bank: 4 }, maps: ['river', 'bank']
+    bytes: 15, coreBytes: 6, core: true, mapBytes: { river: 8, bank: 4 }, maps: ['river', 'bank']
   })
 })
 

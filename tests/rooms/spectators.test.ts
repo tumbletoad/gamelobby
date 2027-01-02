@@ -86,6 +86,16 @@ async function checkHandover({ leader, clients, connect }: Awaited<ReturnType<ty
   await state([viewer, current], 'lobby')
 }
 
+test('a round without a spectator view says that it runs, so who wanted to watch waits for its end', async t => {
+  const { leader, clients, connect, code } = await lobby(t, 2)
+  leader.send({ type: 'select', gameId: 'other', mapId: 'race' })
+  await state(clients, 'lobby')
+  const late = await connect(), watch = { type: 'join', code, name: 'Late', spectator: true } as const
+  assert.equal(await late.rejected(watch), 'other', 'no round to wait for')
+  await play(clients)
+  assert.equal(await late.rejected(watch), 'in-progress')
+})
+
 test('viewers do not gate loading or share a player data path in either direction', async t => {
   const { leader, clients, games, connect, code } = await lobby(t, 2)
   const [, waiting] = clients

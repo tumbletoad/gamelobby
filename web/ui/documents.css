@@ -1,0 +1,420 @@
+/* What a player has open beside the library: a row of tabs, and the page of one of them */
+
+.documents {
+  position: fixed;
+  z-index: 2;
+  inset: var(--bar) 0 0 0;
+}
+
+.documents:focus-visible {
+  outline: 0;
+}
+
+/* It scrolls with the keys, so it is a stop of its own. */
+.pane:focus-visible {
+  outline-offset: -2px;
+}
+
+.frame {
+  container: frame / inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  background: var(--surface);
+}
+
+/* A window over the page. It keeps one size, so the row of tabs stands still from one to the next. */
+.documents[data-at='window'] {
+  display: grid;
+  place-items: center;
+  padding: var(--space-2) var(--space-4);
+  background: rgb(0 0 0 / 0.55);
+}
+
+.documents[data-at='window'] .frame {
+  overflow: hidden;
+  width: min(80rem, 100%);
+  height: min(66rem, 100%);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-large);
+  box-shadow: 0 1.5rem 4rem rgb(0 0 0 / 0.35);
+}
+
+/* In the place of the page, between the rail and the status line */
+.documents[data-at='page'] {
+  inset: var(--bar) 0 1.625rem 4.75rem;
+}
+
+.documents[data-at='page'] .frame {
+  overflow: hidden;
+  border: solid var(--line);
+  border-width: 1px 0 1px 1px;
+  border-radius: 0.5rem 0 0 0.5rem;
+}
+
+/* Beside the page, which makes room for it */
+.documents[data-at='side'] {
+  left: auto;
+  width: var(--beside);
+  border-left: 1px solid var(--line);
+}
+
+/* The only place in a small window. The desktop app keeps its window buttons above it. */
+.documents[data-at='whole'] {
+  inset: env(titlebar-area-height, 0px) 0 0;
+}
+
+[data-documents='page'] .content,
+[data-documents='whole'] .shell {
+  visibility: hidden;
+}
+
+/* A question that was open already stands in front, and nothing else answers until it closes. */
+[data-documents] .shell dialog[open] {
+  visibility: visible;
+}
+
+.splitter {
+  position: absolute;
+  z-index: 1;
+  inset: 0 auto 0 -0.375rem;
+  display: grid;
+  place-items: center;
+  width: max(0.75rem, 12px);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.splitter::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto;
+  width: 3px;
+}
+
+.splitter::after {
+  content: '';
+  width: 0.3125rem;
+  height: 2.5rem;
+  border: 1px solid var(--surface);
+  border-radius: 0.1875rem;
+  background: var(--edge);
+}
+
+.splitter:is(:hover, :focus-visible, .held)::before,
+.splitter:is(:hover, :focus-visible, .held)::after {
+  background-color: var(--accent);
+}
+
+.splitter:focus-visible {
+  outline: 0;
+}
+
+.splitter:focus-visible::after {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+
+/* The row of tabs */
+
+.strip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0.375rem 0.5rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--chrome);
+}
+
+.opened-tabs {
+  display: flex;
+  flex: 1;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow-x: auto;
+  /* Room for the focus line, which this would cut off. */
+  padding: 0.1875rem;
+  scrollbar-width: none;
+}
+
+.opened-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.tab {
+  display: flex;
+  flex: none;
+  align-items: center;
+  max-width: min(16rem, 100%);
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+}
+
+.tab:hover {
+  background: var(--veil);
+}
+
+.tab.shown {
+  border-color: var(--line);
+  background: var(--card);
+}
+
+.tab.dragging {
+  border-color: var(--accent);
+  cursor: grabbing;
+}
+
+.tab [role='tab'] {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  min-height: 2rem;
+  padding: 0 0.25rem 0 0.625rem;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--dim);
+  font: inherit;
+  cursor: pointer;
+}
+
+.tab.shown [role='tab'] {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.tab.shown [role='tab'] .icon {
+  color: var(--accent);
+}
+
+.tab [role='tab'] span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.strip .icon {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+.remove {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.625rem;
+  height: 1.625rem;
+  margin-right: 0.25rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.remove:hover {
+  background: var(--veil);
+  color: var(--text);
+}
+
+.remove .icon {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
+.places {
+  display: flex;
+  flex: none;
+  gap: 0.125rem;
+}
+
+.strip .places {
+  padding-left: 0.5rem;
+  border-left: 1px solid var(--line);
+}
+
+.strip :is(.places .button, .own-window, .shut) {
+  padding-inline: 0.5rem;
+}
+
+.back {
+  margin-right: 0.25rem;
+}
+
+/* One line says what is open where a row of tabs has no room. */
+.chooser {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  margin: 0;
+  padding-left: 0.5rem;
+}
+
+div.chooser {
+  padding-left: 0;
+}
+
+.chooser > .button {
+  justify-content: flex-start;
+  max-width: 100%;
+  flex-shrink: 1;
+  min-width: 0;
+  padding-inline: 0.5rem;
+}
+
+.chooser b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chooser .count {
+  min-width: 1.375rem;
+  padding: 0 0.3125rem;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-small);
+  font: var(--type-mark);
+}
+
+.chooser ul {
+  position: absolute;
+  z-index: 2;
+  top: calc(100% + 0.5rem);
+  left: 0;
+  overflow: auto;
+  width: min(22rem, 100%);
+  max-height: 60cqh;
+  padding: 0.25rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 0.3);
+}
+
+.chooser li {
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-small);
+}
+
+.chooser li:hover {
+  background: var(--veil);
+}
+
+.chooser li > button:first-child {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  min-height: var(--control);
+  padding: 0.25rem 0.5rem;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.chooser li > button:first-child span {
+  min-width: 0;
+}
+
+.chooser li > [aria-current] {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+:where([data-finger]) .tab [role='tab'] {
+  min-width: var(--control);
+  min-height: var(--control);
+}
+
+:where([data-finger]) .remove {
+  width: var(--control);
+  height: var(--control);
+  margin-right: 0;
+}
+
+/* Only the grip gets as wide as a finger, so the sides of both pages stay free. */
+:where([data-finger]) .splitter::after {
+  box-sizing: content-box;
+  height: var(--control);
+  padding: 0 calc((var(--control) - 0.3125rem) / 2);
+  border-width: 0;
+  background-clip: content-box;
+}
+
+/* The words of the places leave first, for the eye only. */
+@container frame (max-width: 58rem) {
+  .strip :is(.places, .own-window) span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+@container frame (max-width: 32rem) {
+  .strip .back {
+    gap: 0;
+  }
+
+  .strip .back span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .strip .places {
+    padding-left: 0.25rem;
+  }
+}
+
+/* One document. The page of a game scrolls here, and a guide by itself. */
+.pane {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.pane .game-page {
+  padding: var(--space-4);
+}
+
+.guide.in-tab {
+  height: 100%;
+}
+
+.in-tab .reading {
+  row-gap: var(--space-4);
+}
+
+.in-tab header {
+  grid-column: 1 / -1;
+  padding: 0 0 0.25rem;
+  border: 0;
+}
+
+.in-tab h1 {
+  font: var(--type-page);
+}
+
+@container frame (min-width: 46rem) {
+  .pane .game-page {
+    padding: var(--space-6);
+  }
+}

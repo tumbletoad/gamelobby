@@ -8,13 +8,15 @@ import { askable, company, contenders, fallback, findGame, findMap, inputCaution
 import { fitsGroup } from '../library'
 import { Confirm } from './confirm'
 import { GameControls } from './bindings'
-import { Button, clickOnce, Facts, Fields, follow, Notice, Segments, selects, Switch } from './controls'
+import { Columns } from './columns'
+import { Button, clickOnce, Facts, Fields, follow, forOthers, Notice, Segments, selects, Switch } from './controls'
 import { PartyDownload } from './downloads'
 import { GuideButton } from './guide'
 import { startMap } from './game'
 import { lastPlayed } from './games'
 import { InternetInvite, Renew, useEnding } from './internet'
 import { MapPicker } from './maps'
+import { Controls, Platforms } from './marks'
 import { Members } from './members'
 import { PlaceAction, Places, seatsOn } from './places'
 import { Name } from './preferences'
@@ -68,8 +70,8 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
     <div class="scroll"><div class="page">
       <h1 tabIndex={-1}>{isHost ? 'Your party' : `${host?.name}'s party`}</h1>
       {room.note && <Notice text={room.note} mistake={false} />}
-      <div class="columns">
-        <div class={mainOf(room)}>
+      <Columns main={mainOf(room)}
+        top={<>
           {room.proposal && <Visit lobby={lobby} state={state} room={room} proposal={room.proposal} />}
           {room.visiting && <Away lobby={lobby} state={state} room={room} visiting={room.visiting} />}
           <Stage lobby={lobby} state={state} room={room} game={game} map={map}>
@@ -77,15 +79,14 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
             {isHost && askable(catalog).length > 0 && <Button kind="quiet" disabled={!open} onClick={() => { setTab('match'); setTimeout(showMode) }}>Change mode</Button>}
             {(isHost || addedById === selfId) && <Button key={entry} id="skip" kind="quiet" label={isHost && waiting ? `Skip ${map.name}` : `Remove ${map.name} from the queue`} disabled={!open || coming} onClick={clickOnce(() => lobby.send({ type: 'queue-remove', id: entry }))}>{isHost && waiting ? 'Skip' : 'Remove'}</Button>}
           </Stage>
-          <Board lobby={lobby} state={state} room={room} game={game} map={map} open={open} view={view} setView={setView} />
-          <UpNext lobby={lobby} state={state} room={room} online={online} />
-        </div>
-        <div class="side">
+        </>}
+        board={<Board lobby={lobby} state={state} room={room} game={game} map={map} open={open} view={view} setView={setView} />}
+        queue={<UpNext lobby={lobby} state={state} room={room} online={online} />}
+        side={<>
           <Members lobby={lobby} state={state} room={room} />
           {!state.guest && <Invite lobby={lobby} state={state} />}
-          <Setup lobby={lobby} state={state} room={room} map={map} isHost={isHost} online={open} tab={tab} setTab={setTab} />
-        </div>
-      </div>
+        </>}
+        setup={<Setup lobby={lobby} state={state} room={room} map={map} isHost={isHost} online={open} tab={tab} setTab={setTab} />} />
     </div></div>
       <footer class="launch">
         <div class="state">
@@ -157,7 +158,10 @@ export function Stage({ lobby, state, room, game, map, children }: Shown & { chi
         <div class="place">
           <p class="tag">{game.name}{picker && `, picked by ${picker}`}</p>
           <h2 tabIndex={-1}>{map.name}</h2>
-          <Facts items={[modeName(map, room.modeId), map.format, playerCount(map), waiting ? `${waiting} more after this` : undefined]} />
+          <Facts items={[modeName(map, room.modeId), map.format, playerCount(map), waiting ? `${waiting} more after this` : undefined]}>
+            {game.inputs?.length && <span><Controls game={game} /></span>}
+            {game.platforms?.length && <span><Platforms game={game} /></span>}
+          </Facts>
         </div>
         <p class="about">{map.description}</p>
         {caution && <p class="mistake">{caution}</p>}
@@ -412,7 +416,7 @@ export function Setup({ lobby, state, room, map, isHost, online, tab, setTab }:
       ) : (
         <>
           {!room.publicServer && <section class="fields" aria-label="Name"><Name lobby={lobby} name={profile.name} /></section>}
-          <Fields key={game.id + '/player'} scope="player" title="What others see" fields={game.playerSettings}
+          <Fields key={game.id + '/player'} scope="player" {...forOthers} fields={game.playerSettings}
             values={fitSettings(game.playerSettings, own)}
             onChange={online ? (id, value) => lobby.personalize(game.id, id, value) : undefined} />
           <GameControls key={game.id} scope="local" lobby={lobby} state={state} game={game} />

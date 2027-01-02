@@ -35,6 +35,7 @@ const bridge: DesktopBridge = {
   },
   showGuide: () => ipcRenderer.send('show-guide'),
   setTheme: theme => ipcRenderer.send('set-theme', theme),
+  setBar: height => ipcRenderer.send('set-bar', height),
   setPlaying: (playing, fullscreen) => ipcRenderer.send('set-playing', playing, fullscreen)
 }
 
