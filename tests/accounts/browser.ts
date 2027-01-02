@@ -1,8 +1,9 @@
-// Explicit headless check with installed Chrome. Only the empty account page is stubbed.
+// Headless check with two independent sessions. Only the empty account page is stubbed.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { build } from 'esbuild'
 import { chromium } from 'playwright-core'
+import { testChannel } from '../play/chromium'
 import { listenAccounts } from '../../relay/accounts/http'
 import type { accountClient, Pending, Session } from '../../web/network/accounts'
 
@@ -21,7 +22,7 @@ test('two isolated tabs sign in and revoke independently without browser storage
   const bundle = await build({
     entryPoints: ['web/network/accounts.ts'], bundle: true, globalName: 'accounts', write: false
   })
-  const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--disable-gpu'] })
+  const browser = await chromium.launch({ channel: testChannel(), headless: true, args: ['--disable-gpu'] })
   t.after(() => browser.close())
   async function visit(name: string) {
     const context = await browser.newContext()
