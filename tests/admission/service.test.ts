@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
+import { syncBuiltinESMExports } from 'node:module'
 import { test } from 'node:test'
 import { createAdmission, type Principal } from '../../relay/admission/service.ts'
 
@@ -129,6 +131,36 @@ test('access changes invalidate outstanding and in-flight checks and fail closed
   assert.equal(await gate.setAccess({ ...open, password: '' }), false)
   assert.equal(await stale, false)
   assert.equal(await gate.approve(local), undefined)
+})
+
+test('a full protected party retries busy checks without spending extra attempts', async t => {
+  // Hold the rate limit clock still and simulate only the expensive password work.
+  t.mock.method(performance, 'now', () => 0)
+  const derive = t.mock.method(crypto, 'scrypt', (...args: Parameters<typeof crypto.scrypt>) => {
+    queueMicrotask(() => args[4](null, Buffer.alloc(32)))
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    derive.mock.restore()
+    syncBuiltinESMExports()
+  })
+
+  const gate = listing()
+  assert.ok(await gate.setAccess({ ...open, password: locked.password }))
+  for (const invalid of ['', 'x'.repeat(129), '\ud800']) assert.equal(await gate.approve(local, invalid), undefined)
+  let waiting = Array.from({ length: 64 }, (_, i) => visitor(i))
+  const tokens: string[] = []
+  for (let wave = 0; wave < 4; wave++) {
+    const results = await Promise.all(waiting.map(member => gate.approve(member, locked.password)))
+    const issued = results.filter(token => token !== undefined)
+    assert.equal(issued.length, 16)
+    tokens.push(...issued)
+    waiting = waiting.filter((_, i) => results[i] === undefined)
+    gate.advance(1_000)
+  }
+  assert.equal(gate.redeem(tokens)?.length, 64)
+  assert.equal(await gate.approve(local, locked.password), undefined)
+  assert.equal(derive.mock.callCount(), 65) // One setup and exactly 64 checks.
 })
 
 test('a ban follows the account across session and access changes on this server alone', async () => {

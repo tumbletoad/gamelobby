@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { partyLimit } from '../../shared/protocol'
-import { budget } from '../operator-limits'
+import { budget, type Budget } from '../operator-limits'
 
 export type Principal = ({ accountId: string } | { visitorId: string }) & {
   /** Recheck this exact session and identity at the operator. */
@@ -30,9 +30,10 @@ const digest = (token: string) => createHash('sha256').update(token).digest('hex
 
 // Bound queued work across listings, including checks whose listing has closed.
 let jobs = 0
-async function derive(password: unknown, salt: Buffer) {
+async function derive(password: unknown, salt: Buffer, charge: Budget) {
   if (jobs >= 16 || typeof password !== 'string' || password.length === 0 || password.length > 128 ||
       /[\ud800-\udfff]/u.test(password)) return
+  if (!charge()) return
   jobs++
   try {
     return await new Promise<Buffer>((resolve, reject) => {
@@ -92,10 +93,9 @@ export function createAdmission({ listingId, signal, clock = () => performance.n
       policy = { accountsOnly }
       return true
     }
-    if (!changePassword()) return false
     const version = revision
     const salt = randomBytes(16)
-    const hash = await derive(password, salt)
+    const hash = await derive(password, salt, changePassword)
     if (!hash || version !== revision || signal.aborted) return false
     policy = { accountsOnly, proof: { salt, hash } }
     return true
@@ -127,8 +127,7 @@ export function createAdmission({ listingId, signal, clock = () => performance.n
     const { current } = principal
     if (banned.has(alias) || !active(current)) return
     if (access.proof) {
-      if (!attempt()) return
-      const hash = await derive(password, access.proof.salt)
+      const hash = await derive(password, access.proof.salt, attempt)
       if (!hash || !timingSafeEqual(hash, access.proof.hash) || !active(current)) return
     } else if (password !== undefined) return
     if (access !== policy || signal.aborted || banned.has(alias) || prune(alias) >= 4 || pending.size >= 256) return

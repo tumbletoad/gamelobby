@@ -40,6 +40,7 @@ The room owns seat allocation, duplicate attendance checks, and continued sessio
 Each listing allows 256 pending approvals, four per identity, and 2,048 distinct admitted identities
 over its lifetime. Expired records are pruned on use. Password attempts replenish once per second
 with a burst of 64. Password updates have a separate burst of four at the same rate.
+Malformed passwords and requests refused at the concurrent job limit spend neither budget.
 The module accepts at most 16 concurrent [scrypt](https://nodejs.org/api/crypto.html#cryptoscryptpassword-salt-keylen-options-callback)
 jobs across listings. It uses [OWASP's 16 MiB parameters](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#scrypt).
 Refusals can differ in timing. Any future network adapter needs its own transport protection,
