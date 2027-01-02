@@ -64,7 +64,7 @@ Each field has an ID, a plain text label and a default. Describe a toggle, a ste
 
 Some actions last while their key is down, such as walking or showing the scores. Put `"hold": true` on those keys. Nobody can keep a wheel down, so GameLobby then refuses the wheel for them. Leave it out for a jump or a change of weapon.
 
-Players set their controls once and expect them in every game. Name what a local setting means with `shared`, each at most once per game. Keep your own IDs and labels.
+Use `shared` only in `localSettings`. It identifies the same action across games, even when each game uses its own ID and label. Use each shared value at most once per game.
 
 | Kind | Values for `shared` |
 | --- | --- |
@@ -94,7 +94,7 @@ Tell a new player in a few minutes what they need for the first round. Put the s
 ]
 ```
 
-An `image` is a file in `art/`, like the lobby previews. Use a square picture of 512 pixels with a transparent background. Never write the name of a key in a text, because players change them. Name the local key setting in `uses` instead. GameLobby shows the key that player has.
+An `image` is a file in `art/`, like the lobby previews. Use a square picture of 512 pixels with a transparent background. Refer to the local key setting in `uses` so a guide reader can show the player’s current binding even after a remap.
 
 ### Use the roster from the match
 

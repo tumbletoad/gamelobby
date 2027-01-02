@@ -225,8 +225,23 @@ test('a local setting can say what it means in every game, once per game', () =>
   assert.throws(() => validateGame({ ...game, controls: 'puzzle' }), /controls/)
   assert.throws(() => validateGame({ ...game, localSettings: [...shared, { ...shared[0], id: 'run', default: 'KeyR' }] }), /Duplicate shared setting/)
   assert.throws(() => validateGame({ ...game, localSettings: [{ ...shared[0], shared: 'sensitivity' }] }), /shared/)
-  assert.throws(() => validateGame({ ...game, settings: [shared[1]] }), /local setting/)
-  assert.throws(() => validateGame({ ...game, playerSettings: [shared[2]] }), /local setting/)
+  const schema = JSON.parse(readFileSync(new URL('../../sdk/game.schema.json', import.meta.url), 'utf8'))
+  const editor = new Ajv2020().compile(schema)
+  assert.ok(editor({ ...game, controls: 'shooter', localSettings: shared }))
+  const map = game.maps[0]
+  map.modeName = 'Relay'
+  map.modes = [{ id: 'pairs', name: 'Team taps', description: 'Score together.', format: 'Two teams',
+    teams: game.maps[1].teams, settings: [] }]
+  assert.ok(editor(game))
+  assert.equal(validateGame(game), game)
+  for (const fields of [game.settings, game.playerSettings, map.settings, map.modes[0].settings]) {
+    for (const setting of shared.slice(1)) {
+      fields.push(setting)
+      assert.equal(editor(game), false)
+      assert.throws(() => validateGame(game), /\/shared belongs to a local setting/)
+      fields.pop()
+    }
+  }
 })
 
 test('a guide names only keys the player has', () => {
@@ -295,8 +310,7 @@ test('setting diagnostics follow the declared kind without changing which shapes
         const game = definition()
         const fields = group === 'map' ? game.maps[0].settings : game[group]
         fields.splice(0, fields.length, Object.assign({ ...field }, change))
-        // An editor cannot tell that only a local setting has a shared meaning.
-        if (editor(game) && (group === 'localSettings' || !('shared' in field))) assert.equal(validateGame(game), game)
+        if (editor(game)) assert.equal(validateGame(game), game)
         else assert.throws(() => validateGame(game), ManifestError)
       }
     }

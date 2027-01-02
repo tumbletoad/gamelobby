@@ -56,7 +56,7 @@
       "maxItems": 96,
       "items": {
         "oneOf": [
-          { "$ref": "#/$defs/settings/items" },
+          { "$ref": "#/$defs/valueSetting" },
           {
             "type": "object",
             "additionalProperties": false,
@@ -276,74 +276,79 @@
     "settings": {
       "type": "array",
       "items": {
-        "oneOf": [
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [ "id", "label", "kind", "default" ],
-            "properties": {
-              "id": { "$ref": "#/$defs/id" },
-              "label": { "$ref": "#/$defs/label" },
-              "description": { "$ref": "#/$defs/description" },
-              "kind": { "const": "toggle" },
-              "default": { "type": "boolean" },
-              "shared": { "description": "Local settings only.", "const": "invertY" }
-            }
-          },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [ "id", "label", "kind", "default", "options" ],
-            "properties": {
-              "id": { "$ref": "#/$defs/id" },
-              "label": { "$ref": "#/$defs/label" },
-              "description": { "$ref": "#/$defs/description" },
-              "kind": { "const": "choice" },
-              "default": { "$ref": "#/$defs/choice" },
-              "options": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": [ "value", "label" ],
-                  "properties": {
-                    "value": { "$ref": "#/$defs/choice" },
-                    "label": { "$ref": "#/$defs/label" },
-                    "description": { "$ref": "#/$defs/description" }
-                  }
-                },
-                "minItems": 2,
-                "maxItems": 128
-              }
-            }
-          },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [ "id", "label", "kind", "default", "min", "max", "step" ],
-            "properties": {
-              "id": { "$ref": "#/$defs/id" },
-              "label": { "$ref": "#/$defs/label" },
-              "description": { "$ref": "#/$defs/description" },
-              "kind": { "const": "number" },
-              "default": { "$ref": "#/$defs/number" },
-              "min": { "$ref": "#/$defs/number" },
-              "max": { "$ref": "#/$defs/number" },
-              "step": {
-                "type": "number",
-                "exclusiveMinimum": 0
-              },
-              "unit": { "$ref": "#/$defs/label" },
-              "shared": {
-                "description": "Local settings only. Sensitivity 1 turns 0.022 degrees per mouse count, zoomSensitivity multiplies it while zoomed, and fieldOfView counts horizontal degrees on a 16:9 screen.",
-                "enum": [ "sensitivity", "zoomSensitivity", "fieldOfView" ]
-              }
-            }
-          }
-        ]
+        "$ref": "#/$defs/valueSetting",
+        "type": "object",
+        "properties": { "shared": false }
       },
       "minItems": 0,
       "maxItems": 32
+    },
+    "valueSetting": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [ "id", "label", "kind", "default" ],
+          "properties": {
+            "id": { "$ref": "#/$defs/id" },
+            "label": { "$ref": "#/$defs/label" },
+            "description": { "$ref": "#/$defs/description" },
+            "kind": { "const": "toggle" },
+            "default": { "type": "boolean" },
+            "shared": { "description": "Local settings only.", "const": "invertY" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [ "id", "label", "kind", "default", "options" ],
+          "properties": {
+            "id": { "$ref": "#/$defs/id" },
+            "label": { "$ref": "#/$defs/label" },
+            "description": { "$ref": "#/$defs/description" },
+            "kind": { "const": "choice" },
+            "default": { "$ref": "#/$defs/choice" },
+            "options": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [ "value", "label" ],
+                "properties": {
+                  "value": { "$ref": "#/$defs/choice" },
+                  "label": { "$ref": "#/$defs/label" },
+                  "description": { "$ref": "#/$defs/description" }
+                }
+              },
+              "minItems": 2,
+              "maxItems": 128
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [ "id", "label", "kind", "default", "min", "max", "step" ],
+          "properties": {
+            "id": { "$ref": "#/$defs/id" },
+            "label": { "$ref": "#/$defs/label" },
+            "description": { "$ref": "#/$defs/description" },
+            "kind": { "const": "number" },
+            "default": { "$ref": "#/$defs/number" },
+            "min": { "$ref": "#/$defs/number" },
+            "max": { "$ref": "#/$defs/number" },
+            "step": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "unit": { "$ref": "#/$defs/label" },
+            "shared": {
+              "description": "Local settings only. Sensitivity 1 turns 0.022 degrees per mouse count, zoomSensitivity multiplies it while zoomed, and fieldOfView counts horizontal degrees on a 16:9 screen.",
+              "enum": [ "sensitivity", "zoomSensitivity", "fieldOfView" ]
+            }
+          }
+        }
+      ]
     },
     "number": {
       "type": "number",

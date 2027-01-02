@@ -5,11 +5,11 @@ import { accepts, statColumns, statLimit, type GameDefinition, type GuideSection
 const schema = JSON.parse(readFileSync(new URL('../sdk/game.schema.json', import.meta.url), 'utf8'))
 // Select the oneOf branch by kind so a malformed choice never gets a toggle's
 // error. Keep this Ajv hint out of the portable schema used by other editors.
-const shared = schema.$defs.settings.items
+const valueSetting = schema.$defs.valueSetting
 const local = schema.properties.localSettings.items
 local.oneOf = local.oneOf.flatMap((rule: { $ref?: string }) =>
-  rule.$ref === '#/$defs/settings/items' ? shared.oneOf : rule)
-for (const item of [shared, local]) {
+  rule.$ref === '#/$defs/valueSetting' ? valueSetting.oneOf : rule)
+for (const item of [valueSetting, local]) {
   item.type = 'object'
   item.discriminator = { propertyName: 'kind' }
 }
@@ -25,9 +25,12 @@ export class ManifestError extends Error {
 
 function structuralError({ instancePath, keyword, params, message }: ErrorObject) {
   if (keyword === 'discriminator') {
-    const item = instancePath.startsWith('/localSettings/') ? local : shared
+    const item = instancePath.startsWith('/localSettings/') ? local : valueSetting
     const kinds = item.oneOf.map((rule: { properties: { kind: { const: string } } }) => rule.properties.kind.const)
     return new ManifestError(instancePath + '/kind', 'must be one of ' + kinds.join(', '))
+  }
+  if (keyword === 'false schema' && instancePath.endsWith('/shared')) {
+    return new ManifestError(instancePath, 'belongs to a local setting')
   }
   if (keyword === 'additionalProperties') {
     const name: string = params.additionalProperty
@@ -77,7 +80,6 @@ function settings(fields: Setting[], path: string) {
     }
     if (field.kind === 'key') unique(keys, field.default, 'key binding', pointer + '/default')
     if (field.kind !== 'choice' && field.shared) {
-      if (path !== '/localSettings') throw new ManifestError(pointer + '/shared', 'belongs to a local setting')
       unique(purposes, field.shared, 'shared setting', pointer + '/shared')
     }
   }
