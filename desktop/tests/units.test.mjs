@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { lanNetworks } from '../../shared/addresses.ts'
-import { createHandover, parseInvite } from '../src/invite.ts'
+import { createHandover, parseInvite, revision } from '../src/invite.ts'
 import { choices, reach } from '../src/networks.ts'
 import { placement } from '../src/placement.ts'
 
@@ -23,6 +23,37 @@ test('hands only the offered invitation to the browser, and says when none opene
   browser.offer(null)
   assert.equal(await browser.open(), false)
   assert.deepEqual(opened, ['http://play.example/#join=ABCD2345', 'http://play.example/#join=ABCD2345'])
+})
+
+test('reads the revision of a lobby with any number of games, and of an older one', async () => {
+  const asked = []
+  const host = files => async url => {
+    const path = new URL(url).pathname
+    asked.push(path)
+    return Object.hasOwn(files, path) ? new Response(files[path]) : new Response(null, { status: 404 })
+  }
+  const catalog = size => JSON.stringify({ games: 'x'.repeat(size), revision: 'one' })
+  assert.equal(await revision('http://host', host({ '/revision.json': '{"revision":"one"}', '/catalog.json': catalog(2_000_000) })), 'one')
+  assert.deepEqual(asked, ['/revision.json'])
+  assert.equal(await revision('http://host', host({ '/catalog.json': catalog(900_000) })), 'one')
+  assert.equal(await revision('http://host', host({ '/catalog.json': catalog(1_000_000) })), null)
+  assert.equal(await revision('http://host', host({ '/revision.json': catalog(1000), '/catalog.json': catalog(10) })), null)
+  assert.equal(await revision('http://host', host({})), null)
+})
+
+test('stops reading an error response before trying an older lobby', async () => {
+  const events = []
+  const host = status => async url => {
+    const path = new URL(url).pathname
+    events.push(path)
+    if (path === '/catalog.json') return Response.json({ revision: 'one' })
+    return new Response(new ReadableStream({ cancel() { events.push('cancel') } }), { status })
+  }
+  assert.equal(await revision('http://host', host(404)), 'one')
+  assert.deepEqual(events, ['/revision.json', 'cancel', '/catalog.json'])
+  events.length = 0
+  assert.equal(await revision('http://host', host(503)), null)
+  assert.deepEqual(events, ['/revision.json', 'cancel'])
 })
 
 test('refuses anything else', () => {

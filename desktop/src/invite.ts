@@ -1,4 +1,3 @@
-const sizeLimit = 1_000_000
 const timeout = 5000
 
 type Invite = { origin: string; code: string }
@@ -24,16 +23,21 @@ export function createHandover(openExternal: (link: string) => Promise<void>) {
   }
 }
 
-/** The catalog revision a lobby serves, or null if this is not a reachable lobby. */
+/** The revision a lobby serves, or null if this is not a reachable lobby. */
 export async function revision(origin: string, fetch: typeof globalThis.fetch): Promise<string | null> {
   const stop = new AbortController()
   const timer = setTimeout(() => stop.abort(), timeout)
-  try {
+  async function read(path: string, sizeLimit: number): Promise<string | null> {
     // A redirect could lead the check to a host the player never agreed to.
-    const res = await fetch(origin + '/catalog.json', {
+    const res = await fetch(origin + path, {
       redirect: 'error', credentials: 'omit', cache: 'no-store', signal: stop.signal
     })
-    if (!res.ok || !res.body) return null
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => {})
+      // An older lobby has the revision only in its catalog.
+      return res.status === 404 && path === '/revision.json' ? read('/catalog.json', 1_000_000) : null
+    }
+    if (!res.body) return null
     const reader = res.body.getReader()
     stop.signal.addEventListener('abort', () => void reader.cancel().catch(() => {}))
     const chunks: Uint8Array[] = []
@@ -49,8 +53,11 @@ export async function revision(origin: string, fetch: typeof globalThis.fetch): 
       }
       chunks.push(value)
     }
-    const catalog = JSON.parse(Buffer.concat(chunks).toString())
-    return typeof catalog?.revision === 'string' ? catalog.revision : null
+    const answer = JSON.parse(Buffer.concat(chunks).toString())
+    return typeof answer?.revision === 'string' ? answer.revision : null
+  }
+  try {
+    return await read('/revision.json', 1000)
   } catch {
     return null
   } finally {
