@@ -60,6 +60,44 @@ Finish any required checks before renewing. Close the lease if a check fails.
 
 The directory frees the slot before notifying abort listeners. A new lease always gets a new ID.
 
+## Publish from a separate player lobby
+
+This opt-in service link shares discovery across local processes. The player runs the room, checks
+access and hosts each round. The directory receives only a release revision and public listing
+details. The link carries no game files, player identities, visit approvals or game messages.
+It supplies no cross-lobby join route. Leave the normal lobby and LAN settings unchanged.
+
+1. In the directory process, use `listenDirectory({ catalog, approve, publishers: true })`.
+   Keep the listener on loopback and away from port forwarders. Give each trusted host a different
+   temporary approval. Use synthetic credentials only. A second host can share the same directory.
+2. In each player process, [create a publisher](publisher.ts) with
+   `publisherDirectory({ catalog, origin, credential })`. Configure the exact loopback origin
+   returned by the directory. The trusted function `credential(owner)` returns the bearer for
+   that local approval signal, or `undefined` to refuse. Keep the bearer out of browser state and URLs.
+3. Use the resulting directory with [createHosting](../hosting/README.md#publish). The host can
+   withdraw by closing its handle. Abort its approval to cancel a pending publication.
+4. In a separate lobby, use the [read route](#read-from-the-lobby) with the same catalog and
+   directory origin. Always check admission at the player host. Discovering a row grants no access.
+
+### Connection lifetime
+
+The host opens one WebSocket to `/publication` with one `Authorization: Bearer` header.
+The directory rejects browser origins and cookies. Each text frame has a 1 KiB limit.
+Up to 16 connections can publish, within the listener's 32 connections and the shared listing budget.
+Each link allows two updates per second with an initial burst of eight.
+
+| Host sends | Directory replies | Effect |
+| --- | --- | --- |
+| First complete [publication](../../shared/directory.ts) | `{ id, revision }` as JSON | Reserve one hidden ID for this approval |
+| Next complete publication | `ok` | Make the row visible or replace it and restart its 30-second lease |
+| Update while the request budget is busy | `busy` | Keep the previous state and deadline |
+
+The host waits for a reply before sending again. It retries a busy update after a second with
+fresh room details. A missing reply ends the connection after eight
+seconds at most. A closed connection, revoked approval or expired lease ends the listing and the
+dedicated room. A search already in flight can still return an old row. After an interruption,
+start a fresh publication and search again. Previous IDs and visit approvals cannot be reused.
+
 ## HTTP contract
 
 | Request | Result |
@@ -101,3 +139,7 @@ Capacity and request limits return `429`. Write bodies have a 1 KiB limit. The v
 From the repository root, run `node --import tsx --test "tests/directory/*.test.ts"`.
 The [tests](../../tests/directory/directory.test.ts) exercise the synthetic Example and Other games,
 including map defaults, the Pairs alternative, a release mismatch, revocation, and shutdown.
+Run `node --import tsx --test tests/hosting/shared-directory.test.ts` for the
+[separate process checks](../../tests/hosting/shared-directory.test.ts). Two player hosts use
+Example, a separate directory and an independent lobby reader. The tests cover local password
+admission, rotation, withdrawal, process loss and fresh publication after restart.
