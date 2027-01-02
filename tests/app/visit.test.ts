@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
+import { visitFailure, type VisitRequest } from '../../shared/visit'
+import { invitation, type VisitInvitation } from '../../web/network/visits'
 import { rotationPlaces, type Room } from '../../shared/protocol'
 import type { ServerListing } from '../../shared/directory'
 import { catalog as sample } from '../rooms/support'
@@ -26,6 +28,7 @@ class Route {
   static all: Route[] = []
   readyState = 0
   sent: { type: string; request?: number }[] = []
+  visit?: VisitRequest
   onopen!: () => void
   onclose!: (event: { code: number }) => void
   onmessage!: (event: { data: string }) => void
@@ -33,15 +36,34 @@ class Route {
   open() {
     this.readyState = 1
     this.onopen()
+    if (this.url.pathname === '/visit' && this.readyState === 1) {
+      this.visit = this.sent[0] as VisitRequest
+      assert.equal(this.visit.type, 'visit')
+      assert.equal(this.visit.operator, operator)
+      this.hear({ type: 'route', key: 'K'.repeat(43), challenge: 'C'.repeat(43) })
+      if (this.visit.party) this.hear({ type: 'waiting' })
+    }
     this.hear({ type: 'session', token: 'A'.repeat(43) })
   }
   hear(event: object) { this.onmessage({ data: JSON.stringify(event) }) }
   send(text: string) { this.sent.push(JSON.parse(text)) }
-  state(selfId: string, room: Room) { this.hear({ type: 'state', selfId, room }) }
+  state(selfId: string, room: Room) {
+    if (this.visit && room.publicServer) {
+      const { name, choice } = this.visit
+      room = { ...room, players: room.players.map(p => p.id === selfId ? { ...p, name } : p) }
+      if (choice === 'watch') {
+        room.seats = [room.hostId]
+        room.spectators = [selfId]
+        room.sittingOut = [selfId]
+        room.publicServer = { ...room.publicServer!, watchOnly: [selfId] }
+      }
+    }
+    this.hear({ type: 'state', selfId, room })
+  }
   close() { this.readyState = 3 }
   get alive() { return this.readyState === 1 }
 }
-const location = Object.assign(new URL('http://127.0.0.1/'), {})
+const location = Object.assign(new URL('http://127.0.0.1:4200/'), {})
 Object.assign(globalThis, {
   localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, location, WebSocket: Route, window: new EventTarget(),
   history: { replaceState(_: null, __: string, url: string) { location.hash = url.startsWith('#') ? url : '' } },
@@ -66,7 +88,15 @@ async function party(t: TestContext) {
 const plan = (id: string, choice: 'play' | 'watch' | 'pass' = 'play') => ({ proposal: { id, server: listing, expiresAt: 1, answers: { [me]: choice === 'pass' ? { choice } : { choice, access: 'needed' as const } } } })
 const trip = (id: string, members: string[]) => ({ visiting: { id, server: listing, members } })
 /** The party's own connection brings the invitation. */
-const invite = (lobby: InstanceType<typeof Lobby>, invitation: { id: string }) => (lobby as unknown as { go(entry: object): void }).go({ invitation })
+const invitations = new WeakMap<object, VisitInvitation>()
+function invite(lobby: InstanceType<typeof Lobby>, choice: { id: string }) {
+  let offer = invitations.get(choice)
+  if (!offer) {
+    offer = invitation(choice.id, { server: listing, name: 'Player 2', choice: 'play' }, 'T'.repeat(43))
+    invitations.set(choice, offer)
+  }
+  ;(lobby as unknown as { go(entry: object): void }).go({ invitation: offer })
+}
 async function joined(lobby: InstanceType<typeof Lobby>, home: Route, id: string) {
   home.state(me, room([friend, me], plan(id)))
   invite(lobby, { id })
@@ -141,7 +171,7 @@ test('a player visits a server while the party waits, and comes back to it as it
   lobby.visit(listing, 'play')
   await Promise.resolve()
   const server = Route.all[1]!
-  assert.equal(server.url.host, new URL(operator).host)
+  assert.equal(server.url.host, location.host)
   server.open()
   assert.deepEqual(seen(), [2, false, undefined, me, 'online'], 'the party stays in view until the server lets somebody in')
   server.state(there, inside)
@@ -225,8 +255,8 @@ test('who cancels stays home, and who is refused can try again without having sa
   home.state(me, room([friend, me], plan(id, 'pass')))
   lobby.answer(id, 'play')
   // Neither a refusal nor a lost connection is an answer of the player.
-  ;(await begin()).hear({ type: 'error', code: 'other', message: 'This server is full.' })
-  assert.deepEqual([lobby.state.problem, lobby.state.going, lobby.state.stranded, told(home).slice(1)], ['This server is full.', null, id, [play]])
+  ;(await begin()).onclose({ code: visitFailure.full })
+  assert.deepEqual([lobby.state.problem, lobby.state.going, lobby.state.stranded, told(home).slice(1)], ['The server has too few places available.', null, id, [play]])
   assert.equal(lobby.state.room?.proposal?.answers[me]?.choice, 'play')
   lobby.answer(id, 'play')
   assert.deepEqual([lobby.state.stranded, told(home).slice(2)], ['', [play]])
@@ -255,12 +285,12 @@ test('what kept a player out is no news about the next plan or after another ans
     invite(lobby, { id })
     await Promise.resolve()
     Route.all.at(-1)!.open()
-    Route.all.at(-1)!.hear({ type: 'error', code: 'other', message: 'This server is full.' })
-    assert.equal(lobby.state.problem, 'This server is full.')
+    Route.all.at(-1)!.onclose({ code: visitFailure.full })
+    assert.equal(lobby.state.problem, 'The server has too few places available.')
   }
   await refused(first)
   home.state(me, room([friend, me], plan(first)))
-  assert.equal(lobby.state.problem, 'This server is full.', 'it stays while that plan does')
+  assert.equal(lobby.state.problem, 'The server has too few places available.', 'it stays while that plan does')
   home.state(me, room([friend, me], plan(uuid())))
   assert.deepEqual([lobby.state.problem, lobby.state.stranded], ['', ''])
   const second = uuid()
@@ -380,8 +410,8 @@ test('a player who came alone stays on the server when the party ends, and can c
   lobby.visit(listing, 'play')
   await Promise.resolve()
   Route.all.at(-1)!.open()
-  Route.all.at(-1)!.hear({ type: 'error', code: 'room-full', message: 'This server is full.' })
-  assert.deepEqual([lobby.state.problem, lobby.state.going, lobby.state.room?.players.length], ['This server is full.', null, 2])
+  Route.all.at(-1)!.onclose({ code: visitFailure.full })
+  assert.deepEqual([lobby.state.problem, lobby.state.going, lobby.state.room?.players.length], ['The server has too few places available.', null, 2])
   lobby.visit(listing, 'watch')
   await Promise.resolve()
   const server = Route.all.at(-1)!
