@@ -121,23 +121,41 @@ try {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `no sideways scrolling at ${width}`)
     await page.context().close()
   }
-  // The five tabs beside the page stay whole in a low window at every scale. Only a finger may have to scroll them.
-  for (const [width, height, scale, finger] of [[640, 360, 100], [640, 359, 100], [640, 321, 100], [800, 395, 110], [651, 460, 125], [660, 449, 125], [660, 450, 125],
-    ...engine === 'firefox' ? [] : [[640, 280, 75, true], [640, 298, 75, true], [640, 360, 100, true]]]) {
-    const page = await open({ viewport: { width, height }, ...finger && { hasTouch: true, isMobile: true } }, scale), what = `${width} x ${height} at ${scale}%${finger ? ' for a finger' : ''}`
-    const seen = await page.locator('.rail').evaluate(async rail => {
-      const tabs = [...rail.querySelectorAll('button')], scrolls = rail.scrollHeight - rail.clientHeight > 1, lost = []
-      for (const tab of tabs) {
-        tab.scrollIntoView({ block: 'nearest' })
-        const box = tab.getBoundingClientRect(), frame = rail.getBoundingClientRect()
-        if (box.top < frame.top - 1 || box.bottom > frame.bottom + 1 || box.bottom > innerHeight + 1) lost.push(tab.textContent)
+  // The five tabs beside the page stay whole in every low window, whatever the scale. They scroll only where a finger needs more height than there is.
+  let scrolled = 0
+  for (const [scale, kind] of [[75, 'mouse'], [100, 'mouse'], [125, 'mouse'], [75, 'laptop'], ...engine === 'firefox' ? [] : [[75, 'finger'], [100, 'finger']]]) {
+    const page = await open({ viewport: { width: 680, height: 480 }, ...kind !== 'mouse' && { hasTouch: true }, ...kind === 'finger' && { isMobile: true } }, scale)
+    // The device has a touchscreen, and its player uses the mouse.
+    if (kind === 'laptop') await page.mouse.click(340, 24)
+    for (let height = 480; height >= 180; height -= 5) {
+      await page.setViewportSize({ width: 680, height })
+      const seen = await page.locator('.rail').evaluate(async rail => {
+        await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+        const unit = parseFloat(getComputedStyle(document.documentElement).fontSize), lost = [], frame = rail.getBoundingClientRect(), tabs = [...rail.querySelectorAll('button')]
+        const scrolls = rail.scrollHeight - rail.clientHeight > 1
+        let before = -Infinity
+        for (const tab of tabs) {
+          tab.scrollIntoView({ block: 'nearest' })
+          const box = tab.getBoundingClientRect(), word = tab.querySelector('span').getBoundingClientRect(), icon = tab.querySelector('.icon').getBoundingClientRect(), top = box.top + rail.scrollTop
+          if (box.top < frame.top - 1 || box.bottom > frame.bottom + 1 || box.bottom > innerHeight + 1 || box.left < frame.left - 1 || box.right > frame.right + 1) lost.push(tab.textContent)
+          if (word.top < box.top - 1 || word.bottom > box.bottom + 1 || word.left < box.left - 1 || word.right > box.right + 1 || icon.height && icon.top < box.top - 1) lost.push('the words of ' + tab.textContent)
+          if (top < before) lost.push('the place of ' + tab.textContent)
+          before = top + box.height
+        }
+        rail.scrollTop = 0
+        return { tabs: tabs.length, high: innerHeight / unit, lost, scrolls, can: getComputedStyle(rail).overflowY, finger: 'finger' in document.documentElement.dataset }
+      })
+      const what = `680 x ${height} at ${scale}% with a ${kind}, ${seen.high.toFixed(2)} rem high`
+      assert.deepEqual([seen.tabs, seen.finger, seen.lost], [5, kind === 'finger', []], what)
+      if (seen.scrolls) {
+        assert.ok(kind === 'finger' || seen.high < 15, `the tabs scroll in ${what}`)
+        assert.equal(seen.can, 'auto', what)
+        scrolled++
       }
-      return { tabs: tabs.length, scrolls, lost }
-    })
-    assert.deepEqual([seen.tabs, seen.lost], [5, []], what)
-    assert.ok(finger || !seen.scrolls, `the tabs scroll in ${what}`)
+    }
     await page.context().close()
   }
+  if (engine !== 'firefox') assert.ok(scrolled, 'somewhere a finger has to scroll')
   // A finger finds every control, also at the smallest scale.
   for (const width of engine === 'firefox' ? [] : [1280, 390]) {
     const page = await open({ viewport: { width, height: 800 }, hasTouch: true, isMobile: true }, 75)

@@ -200,15 +200,20 @@ b {
   flex-direction: column;
   gap: 0.25rem;
   padding: 0.5rem 0.375rem;
+  overflow: hidden auto;
 }
 
+/* In a low window the tabs give up their air before they scroll. */
 .rail button {
   font: var(--type-small);
   position: relative;
   display: grid;
+  align-content: center;
   justify-items: center;
   gap: 0.125rem;
-  padding: 0.5625rem 0 0.4375rem;
+  height: 3.5625rem;
+  min-height: 2.6875rem;
+  padding: 0.125rem 0 0;
   border: 0;
   border-radius: var(--radius);
   background: none;
@@ -233,7 +238,7 @@ b {
 .rail [aria-current]::before {
   content: '';
   position: absolute;
-  inset: 1rem auto 1rem 0;
+  inset: 28% auto 28% 0;
   width: 0.1875rem;
   border-radius: 0.125rem;
   background: var(--accent);
@@ -259,9 +264,11 @@ b {
 /* The party stays in view on every page. */
 .rail .crew {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   justify-content: center;
   gap: 0.5rem;
+  height: auto;
   margin-top: 0.5rem;
   padding: 0.625rem 0.375rem;
   border: 1px solid var(--line);
@@ -2553,34 +2560,19 @@ kbd {
   }
 }
 
-/* Beside the page the tabs scroll by themselves where a finger needs more height than there is. */
-@container app (width > 32.5rem) and (height <= 27.5rem) {
-  .rail {
-    overflow: auto;
-  }
-}
-
-/* Five tabs need a little less air in a low window. */
-@container app (width > 32.5rem) and (height >= 22.5rem) and (height <= 24.75rem) {
-  .rail:has(.servers) button {
-    padding-block: 0.3125rem 0.1875rem;
-  }
-}
-
-/* With their names alone all tabs fit. In an even lower window they scroll by themselves, or they would take the whole window along. */
+/* With their names alone all tabs fit. */
 @container app (height <= 20rem) or ((width > 32.5rem) and (height < 22.5rem)) {
-  .rail {
-    overflow: auto;
-  }
-
   .rail .icon {
     display: none;
   }
 
   .rail button {
     grid-auto-flow: column;
+    align-items: center;
     justify-content: center;
     gap: 0.25rem;
+    height: 2.1875rem;
+    min-height: 1.25rem;
   }
 
   .rail b {
@@ -2588,7 +2580,7 @@ kbd {
   }
 
   .rail [aria-current]::before {
-    inset-block: 0.5rem;
+    inset-block: 23%;
   }
 }
 
