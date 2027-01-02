@@ -5,6 +5,29 @@ The [operator](service.ts) connects a [player-hosted room](../../server/room/pub
 This integration opens no additional listener. The player runs the game and serves its files.
 The operator never dials an address from a listing or uses a private invitation to admit a visitor.
 
+## Try a rotation on one computer
+
+Use a trusted checkout and a local build in `dist`. [Check the game package](../../sdk/README.md)
+and review its host code before building. Run `node --import tsx scripts/try-community.mjs`
+from the repository root in an interactive terminal. The [launcher](../../scripts/community.ts)
+checks the release against the checkout and serves a private copy. Normal launches stay unchanged.
+
+1. Open the printed address with a test profile. Create the first party, stay alone and add
+   maps to the queue. Choose a public test name before you list the rotation.
+2. Type the private party code in the terminal. Check the first map and capacity, then set a
+   temporary test password. Both inputs stay hidden. To allow guests without a password,
+   start with `--open` and confirm with `OPEN` when prompted. A failed pairing ends the trial.
+3. Use a separate browser profile on this computer to open the same address. Choose **Servers**
+   for that game. Guests use the listing and any server password. Keep the party code private.
+4. Start the first round as the owner. Later rounds follow the queue. Leaving as owner closes
+   the listing. Other private parties can keep playing. Press Ctrl+C to stop the whole trial
+   and remove its working copy.
+
+The terminal can approve only the original local creator of the first party. A new owner or
+changed queue needs a new trial. Both listeners use `127.0.0.1` on temporary ports. Keep the
+address on this computer and never forward either port. The trial has no account provider.
+A block ends a guest's visit, but they can use a new guest identity.
+
 ## Connect a local lobby
 
 The optional [community service](operator.ts) combines these interfaces for local testing.

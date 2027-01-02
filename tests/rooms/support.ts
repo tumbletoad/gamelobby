@@ -52,8 +52,8 @@ export class Client {
   readonly messages: (Notice | Uint8Array)[] = []
   id = ''
   token = ''
-  constructor(readonly socket: WebSocket) {
-    const read = noticeReader(catalog)
+  constructor(readonly socket: WebSocket, release = catalog) {
+    const read = noticeReader(release)
     socket.on('message', (raw, binary) => {
       if (binary) {
         assert(Buffer.isBuffer(raw))

@@ -40,13 +40,21 @@ interface Seat {
   slot?: Scope['slot']
 }
 
+/** A development launcher can pair its terminal with the first local creator. */
+interface LocalPreview {
+  worker: URL
+  created(code: string, offer: () => PublicOffer | undefined): void
+}
+
 export function attachRooms(server: Server, catalog: Catalog, source: AuthoritySource,
-    extraNames: readonly string[] = [], visits?: StartGroup | CommunityVisits): RoomHost & {
+    extraNames: readonly string[] = [], visits?: StartGroup | CommunityVisits, preview?: LocalPreview): RoomHost & {
       setupTimer(data: unknown): boolean
       setupSharing(data: unknown): boolean
       publicOffer(code: string, playerId: string, localKey: string): PublicOffer | undefined
     } {
   const community = typeof visits === 'object' ? visits : undefined
+  if (preview && !community) throw new Error('A local preview needs its own operator')
+  let first = preview?.created
   if (community && community.catalog.revision !== catalog.revision) throw new Error('Different operator release')
   const localMembers = new Set<string>()
   const startGroup: StartGroup | undefined = visits && (request => {
@@ -67,7 +75,7 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
     for (const { member, marker } of sessions.values()) {
       if (member.id === captain && member.peer && sameMarker(marker, timer.localKey)) return timer.receipt
     }
-  })
+  }, preview?.worker)
   // A second interruption can swallow the reply to a resume. Keep at most one
   // fallback per seat, only until the replacement reaches that client.
   const pending = new Map<string, Seat>()
@@ -80,7 +88,8 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
   const sockets = new WebSocketServer({
     noServer: true, path: '/ws', maxPayload: inputLimit + 16,
     maxFragments: 128, maxBufferedChunks: 512, perMessageDeflate: false,
-    verifyClient: ({ req }: { req: IncomingMessage }) => sockets.clients.size < 256 && allowedOrigin(req, extraNames)
+    verifyClient: ({ req }: { req: IncomingMessage }) => sockets.clients.size < 256 && allowedOrigin(req, extraNames) &&
+      (!preview || !!community && localVisitor(req, community) && req.headers['x-gamelobby-owner'] === undefined)
   })
   server.on('upgrade', (request, socket, head) => {
     if (visitors && community && request.url?.split('?')[0] === '/visit') {
@@ -254,9 +263,28 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
       }
       const member = install(party, id, command.type === 'create' ? marker : undefined)
       party.add(member, name, command.settings, command.type === 'join' && command.spectator)
+      if (first && local && command.type === 'create') {
+        const created = first
+        first = undefined
+        created(party.room.code, () => {
+          // Keep the original creator and the entire rotation through asynchronous password setup.
+          const rotation = JSON.stringify(party.room.queue)
+          return offer(party, member, () => !closed && !!member.peer && !member.beforeLeave &&
+            party.room.hostId === id && localMembers.has(id) && JSON.stringify(party.room.queue) === rotation)
+        })
+      }
       scope?.bound(member)
     }
     return install
+  }
+
+  function offer(party: Party, member: Member, eligible: () => boolean) {
+    return offerServer(catalog, party, member, {
+      eligible,
+      free: () => closed ? 0 : sessionLimit - sessions.size,
+      fresh: socket => !routed.has(socket),
+      connect
+    })
   }
 
   function ownerOf(code: string, playerId: string, localKey: string) {
@@ -288,12 +316,7 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
     publicOffer(code, playerId, localKey) {
       const owner = ownerOf(code, playerId, localKey)
       if (!owner) return
-      return offerServer(catalog, owner.party, owner.member, {
-        eligible: () => ownerOf(code, playerId, localKey) === owner,
-        free: () => closed ? 0 : sessionLimit - sessions.size,
-        fresh: socket => !routed.has(socket),
-        connect
-      })
+      return offer(owner.party, owner.member, () => ownerOf(code, playerId, localKey) === owner)
     }
   }
 }
