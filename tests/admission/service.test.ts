@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict'
-import crypto from 'node:crypto'
-import { syncBuiltinESMExports } from 'node:module'
-import { test, type TestContext } from 'node:test'
+import { test } from 'node:test'
 import { createAdmission, type Principal } from '../../relay/admission/service.ts'
+import { locked, simulatePasswords } from './passwords.ts'
 
 const listingId = 'a'.repeat(32)
 const account = { accountId: 'b'.repeat(64), current: () => true }
 const local = { visitorId: account.accountId, current: () => true }
 const open = { accountsOnly: false }
-const locked = { accountsOnly: true, password: 'synthetic 🔐' }
 const visitor = (n: number) => ({ visitorId: String(n).padStart(16, '0'), current: () => true })
 
 function listing(id = listingId) {
@@ -133,20 +131,6 @@ test('access changes invalidate outstanding and in-flight checks and fail closed
   assert.equal(await stale, false)
   assert.equal(await gate.approve(local), undefined)
 })
-
-function simulatePasswords(t: TestContext) {
-  let time = 0
-  t.mock.method(performance, 'now', () => time)
-  const derive = t.mock.method(crypto, 'scrypt', (...args: Parameters<typeof crypto.scrypt>) => {
-    queueMicrotask(() => args[4](null, Buffer.alloc(32, args[0] === locked.password ? 1 : 0)))
-  })
-  syncBuiltinESMExports()
-  t.after(() => {
-    derive.mock.restore()
-    syncBuiltinESMExports()
-  })
-  return { calls: () => derive.mock.callCount(), advance: (ms: number) => { time += ms } }
-}
 
 test('a full protected party retries busy checks without spending extra attempts', async t => {
   const work = simulatePasswords(t)

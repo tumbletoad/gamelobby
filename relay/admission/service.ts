@@ -185,5 +185,9 @@ export function createAdmission({ listingId, signal, clock = () => performance.n
     return true
   }
 
-  return { listingId, setAccess, approve, redeem, ban, close }
+  return {
+    listingId, setAccess, approve, redeem, ban, close,
+    // Let queued checks detect replacement even if the next password is identical.
+    get accessRevision() { return policy && !signal.aborted ? revision : undefined }
+  }
 }
