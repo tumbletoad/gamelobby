@@ -266,6 +266,12 @@ try {
           }
           await page.setViewportSize({ width, height })
         }
+        // Only the leader can bring the party back. A friend at home reads who to wait for, also without a place in the round.
+        const back = { 'visit-away': 'Waiting for Morgan to bring the party back from the server.', 'visit-away-out': 'Waiting for Morgan to bring the party back from the server.', 'visit-away-leader': 'Bring the party back from the server before starting a round.' }[name]
+        if (back) {
+          const said = await page.locator('#launch-status').innerText()
+          if (!said.startsWith(back)) faults.push(`${label}: says ${said}`)
+        }
         // The weapons, and what only one game has, stand at the end of its page.
         if (/^controls-(game|defaults)$/.test(name)) {
           await page.locator('.table').evaluate(group => group.scrollIntoView({ block: 'end' }))

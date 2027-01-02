@@ -50,7 +50,8 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
   // Nothing starts while the party still answers about a server. Only the leader can end that.
   const asked = resting ? room.proposal : undefined
   const blocker = !online ? (seated ? lost : reconnecting) : !resting ? room.phase === 'loading' ? 'The round is loading.' : `A round is running. ${next}`
-    : asked ? isHost ? 'Cancel the visit before starting a round.' : `Waiting for ${host?.name} to decide about the server.` : launchBlocker(room, map)
+    : asked ? isHost ? 'Cancel the visit before starting a round.' : `Waiting for ${host?.name} to decide about the server.`
+    : room.visiting && !isHost ? `Waiting for ${host?.name} to bring the party back from the server.` : launchBlocker(room, map)
   const watchHint = online && game.spectators && !seated && !out && !watching ? ' Watching takes you off the waiting list.' : ''
   const { bots, alone } = company(room, game, map)
   const coming = room.advanceAt !== undefined
@@ -61,7 +62,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
   const ready = room.readyUp.includes(selfId), friends = room.seats.filter(id => id !== selfId), others = friends.filter(id => room.readyUp.includes(id)).length
   const hosts = alone && seated ? 'Ready to launch alone, without bots.' : (seated ? 'Ready to launch.' : watching ? 'Ready to launch. You will watch.' : 'Ready to launch without you.') +
     (!others ? '' : others === friends.length ? ' Everyone is ready.' : ` ${others} of ${friends.length} friends ${others === 1 ? 'is' : 'are'} ready.`)
-  const status = coming && online ? startText(room, selfId) : blocker && (isHost || seated || asked || !open || !fits) ? blocker
+  const status = coming && online ? startText(room, selfId) : blocker && (isHost || seated || asked || room.visiting || !open || !fits) ? blocker
     : (isHost ? hosts : seated ? `${ready ? 'You are ready. ' : ''}Waiting for ${host?.name} to launch.` : watching ? 'You will watch this round.' : out ? 'You are sitting out.' : full ? 'All places are taken. You are waiting for one.' : 'You are not in this round.') + joining + shuffle
   const missing = fallback(catalog, map, room.modePreference)
   const { id: entry, addedById } = room.queue[0]!, waiting = room.queue.length - 1

@@ -392,6 +392,7 @@ export const states: Record<string, State> = {
   'visit-failed-elsewhere': { ...browsing({ tab: 'explore' }), ...pick(proposed('p2', 3, answers)), stranded: 'plan' },
   'visit-pass': proposed('p1', 3, { p0: answers.p0!, p1: answers.p1!, p2: answers.p0!, p3: answers.p0!, p4: answers.p0! }),
   'visit-away': inParty({ ...room(5, 'heliostat'), visiting: { id: '', server: listed[3]!, members: ['p0', 'p1', 'p2', 'p3'] } }, { selfId: 'p4', catalog: moded }),
+  'visit-away-out': inParty({ ...room(5, 'heliostat'), seats: ['p0', 'p1', 'p2', 'p3'], sittingOut: ['p4'], visiting: { id: '', server: listed[3]!, members: ['p0', 'p1', 'p2', 'p3'] } }, { selfId: 'p4', catalog: moded }),
   'visit-away-leader': inParty({ ...room(5, 'heliostat'), visiting: { id: '', server: listed[0]!, members: ['p1'] } }, { ...hosting, catalog: moded }),
   'visit-sign-in': proposed('p2', listed.findIndex(({ password }) => password), answers, { going: { server: listed.find(({ password }) => password)!, access: 'http://127.0.0.1:1/' } }),
   // Who came along to watch goes back with the others, or alone.
