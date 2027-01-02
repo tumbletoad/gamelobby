@@ -1,26 +1,27 @@
 import type { Socket } from 'node:net'
 
-export type Budget = (cost?: number) => boolean
+export type Budget = (cost?: number, preload?: boolean) => boolean
 
 /** A refused request takes nothing, including when a second limit turns it down. */
-export function budget(perSecond: number, burst: number, perRequest?: Budget): Budget {
+export function budget(perSecond: number, burst: number, perRequest?: Budget, reserve = 0): Budget {
   let left = burst
   let last = performance.now()
-  return (cost = 1) => {
+  return (cost = 1, preload = false) => {
     const now = performance.now()
     left = Math.min(burst, left + (now - last) * perSecond / 1000)
     last = now
-    if (cost > left || (perRequest && !perRequest())) return false
+    if (cost + (preload ? reserve : 0) > left || (perRequest && !perRequest(1, preload))) return false
     left -= cost
     return true
   }
 }
 
 /** Price a GET in decoded bytes and a HEAD at zero bytes. Both cost one request.
- * Allow three cold downloads per seat, with a ceiling even for large libraries. */
+ * Allow three cold downloads per seat. Preloads must leave one release
+ * available, up to the existing request ceiling for large libraries. */
 export function downloadBudget(releaseBytes: number, routes: number) {
-  const requests = budget(100, Math.min(4096, Math.max(1000, 3 * routes)))
-  return budget(2 ** 18, 3 * releaseBytes, requests)
+  const requests = budget(100, Math.min(4096, Math.max(1000, 3 * routes)), undefined, routes)
+  return budget(2 ** 18, 3 * releaseBytes, requests, releaseBytes)
 }
 
 /** An IPv6 subscriber controls at least a /64, so its addresses count as one source. */

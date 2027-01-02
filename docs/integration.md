@@ -268,7 +268,21 @@ The host sends the index digest in the `GameLobby-Files` header on `/cores.json`
 
 **Settings → Downloads** shows the amount saved and lets players clear it. Saving a game here uses the core inventory at `/cores.json` and requests no map files. In the party, **Download now** also saves the selected map. The browser reads the same package descriptor as a launch to count the missing bytes. Neither action runs game code. A player who changes browser or host address may have to download again.
 
-If the party launches during a matching download, the lobby reuses completed files and shares outstanding requests. Stopping either operation leaves the other running. When the party changes maps in the same game, the browser drops the old map and finishes the requested core. It waits for a new request before starting the new map. A core download from Settings can serve any map in the game. Launching another game cancels it. Two assets with the same digest and length travel once, even if they have different names in the core and map. The two package limits still apply independently.
+If the party launches during a matching manual download, the lobby reuses completed files and shares outstanding requests. Stopping either operation leaves the other running. When the party changes maps in the same game, the browser drops the old map and finishes the requested core. It waits for a new request before starting the new map. A core download from Settings can serve any map in the game. Launching another game cancels it. Two assets with the same digest and length travel once, even if they have different names in the core and map. The two package limits still apply independently.
+
+### Preload the next map during play
+
+After the player opts in, the lobby can call `preload({ gameId, mapId }, kibPerSecond, signal, onProgress?)` from [the package loader](../web/packages.ts) for the next queue entry. Use a whole number from 32 to 2048 KiB/s. Call the controller’s `abort()` if play slows down or the queue changes. The promise resolves when the cache holds the verified core and map. Progress counts decoded file bytes. Preloading never runs game code.
+
+Each page allows one preload. A replacement, a manual save, a launch, clearing downloads or removing that selection cancels it. A preload requested during a manual save or launch rejects with `AbortError`. Completed files remain reusable.
+
+The client requests one file at a time and budgets an extra KiB per request for overhead. The host echoes the `GameLobby-Preload` rate on successful descriptor and asset responses. It paces the response body in slices of at most 16 KiB, counting compressed bytes when it sends gzip. A missing or mismatched echo stops the preload. An HTTP refusal reports its status and stops the preload.
+
+The client retries a dropped or stalled request once after 750 ms. Each attempt has 30 seconds to deliver the first body bytes, including the wait for headers. Each nonempty chunk restarts that clock. A retry starts the file from the beginning. There is no overall deadline.
+
+The relay charges the full decoded size when each request starts, even if the player cancels it. Preloads must leave one release’s bytes and one request per route available on the seat. A release with 4,096 or more routes reaches the request ceiling and disables relay preloads. Other foreground work can still spend the reserve.
+
+The rate limit applies per page. The client verifies each distinct cached file once per preload, including the core. Avoid starting the same preload repeatedly. Hashing large files, other players and network buffering can still affect gameplay.
 
 ## Write the host simulation
 

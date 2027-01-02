@@ -13,6 +13,7 @@ import { Pair } from '../../relay/operator-pair.ts'
 import { readSettings } from '../../relay/operator-settings.ts'
 import { listenRelay, SetupError } from '../../relay/service.ts'
 import { paired } from '../../relay/wire.ts'
+import { preloadHeader } from '../../shared/package.ts'
 import { inputLimit } from '../../shared/protocol.ts'
 import { large, random, reason, relay, release, tls } from './operator-support.ts'
 
@@ -46,6 +47,53 @@ test('one seat pays for both file count and bytes, and never for a failed reserv
     assert(!allow(3000))
     assert(allow(2600))
   }
+})
+
+test('preloads reserve a release in both budgets and never spend a refused charge', t => {
+  let now = 0
+  t.mock.method(performance, 'now', () => now)
+  for (const [routes, burst] of [[6, 1000], [512, 1536], [2000, 4096], [5000, 4096]]) {
+    const allow = downloadBudget(1_000_000, routes)
+    if (routes < burst) {
+      assert(!allow(2_000_001, true))
+      assert(allow(1_000_000, true))
+      assert(allow(1_000_000, true))
+      assert(!allow(1, true))
+      for (let i = 2; i < burst - routes; i++) assert(allow(0, true))
+    }
+    assert(!allow(0, true))
+    for (let i = 1; i < Math.min(routes, burst); i++) assert(allow(0))
+    assert(allow(routes < burst ? 1_000_000 : 3_000_000))
+    assert(!allow(0))
+  }
+  const mixed = downloadBudget(1_000_000, 6)
+  assert(mixed(1_000_000))
+  assert(mixed(1_000_000, true))
+  assert(!mixed(1, true))
+  now += 1000
+  assert(mixed(2 ** 18, true))
+  assert(!mixed(1, true))
+  assert(mixed(1_000_000))
+  assert(!mixed(1))
+})
+
+test('cancelled relay preloads leave one large foreground download on the same seat', async t => {
+  const { publish, seat, http, origin } = await relay(t)
+  const { pass } = await seat(await publish())
+  const now = performance.now()
+  t.mock.method(performance, 'now', () => now)
+  const headers = { Cookie: pass.cookie, [preloadHeader]: '32' }
+  for (const status of [200, 200, 429]) {
+    const req = request(origin + large, { headers, ca: tls.certificate, agent: false }).end()
+    const [res] = await once(req, 'response', { signal: AbortSignal.timeout(4000) })
+    res.destroy()
+    assert.equal(res.statusCode, status)
+    assert.equal(res.headers[preloadHeader], status === 200 ? '32' : undefined)
+  }
+  // A range still pays the full decoded price, but needs only one byte on the wire.
+  const foreground = { Cookie: pass.cookie, Range: 'bytes=0-0' }
+  assert.equal((await http(large, { headers: foreground })).status, 206)
+  assert.equal((await http(large, { headers: foreground })).status, 429)
 })
 
 test('a guest downloading many files leaves room for others to visit, join and recover', async t => {

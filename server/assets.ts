@@ -2,7 +2,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createReadStream } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { pipeline } from 'node:stream/promises'
+import timers from 'node:timers/promises'
 import { createGunzip } from 'node:zlib'
+import { preloadHeader, validPreloadRate } from '../shared/package'
 import { allowedHost } from './room/transport'
 
 /** Built at the same time as the catalog. Only a game document has script hashes. */
@@ -36,6 +38,23 @@ function acceptsGzip(value = '') {
   return value.split(',').some(entry => /^gzip\s*(?:;\s*q\s*=\s*(?:1(?:\.0*)?|0?\.\d*[1-9]\d*))?$/i.test(entry.trim()))
 }
 
+// Pay for each slice before sending it, including the first one. A slow
+// socket cannot accumulate credit to spend in a burst when it recovers.
+function pace(kib: number, res: ServerResponse) {
+  const controller = new AbortController()
+  res.once('close', () => controller.abort())
+  const slice = Math.min(16 * 1024, kib * 32)
+  return async function* (source: AsyncIterable<Buffer>) {
+    for await (const chunk of source) {
+      for (let offset = 0; offset < chunk.length; offset += slice) {
+        const bytes = chunk.subarray(offset, offset + slice)
+        await timers.setTimeout(Math.ceil(bytes.length * 1000 / (kib * 1024)), undefined, { signal: controller.signal })
+        yield bytes
+      }
+    }
+  }
+}
+
 // A retry asks for the rest of a file. Support a single byte range, ignore
 // unknown or multipart requests, and distinguish an unsatisfiable range (null).
 function singleRange(range: string, size: number) {
@@ -66,9 +85,21 @@ export async function serveSite(root: URL, names: readonly string[] = []) {
       return
     }
     const asset = routes[path]
+    const header = req.headers[preloadHeader]
+    const rate = Number(header ?? 0)
+    if (header !== undefined) {
+      const pkg = path.startsWith('/files/') || (path.startsWith('/play/') && path.endsWith('/package.json'))
+      if (!pkg || path !== req.url || req.method !== 'GET' || req.headers.range !== undefined ||
+          (req.headers['sec-fetch-site'] ?? 'same-origin') !== 'same-origin' ||
+          !validPreloadRate(rate) || header !== String(rate)) {
+        res.writeHead(400, { 'Cache-Control': 'no-store' }).end()
+        return
+      }
+      res.setHeader(preloadHeader, header)
+    }
     const gzip = asset.gzip && acceptsGzip(req.headers['accept-encoding'])
     // Fetch counts decoded bytes. Offsets into a gzip stream are different.
-    const seekable = path.startsWith('/files/') && !asset.gzip
+    const seekable = !rate && path.startsWith('/files/') && !asset.gzip
     const range = seekable && req.method === 'GET' && req.headers.range && !req.headers['if-range']
       ? singleRange(req.headers.range, asset.bytes) : undefined
     if (range === null) {
@@ -85,13 +116,18 @@ export async function serveSite(root: URL, names: readonly string[] = []) {
       'Content-Security-Policy': policy(asset.hashes),
       'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
       'Referrer-Policy': 'no-referrer',
-      'Cache-Control': asset.immutable ? 'private, max-age=31536000, immutable' : 'no-store',
+      'Cache-Control': asset.immutable && !rate ? 'private, max-age=31536000, immutable' : 'no-store',
       'Vary': 'Accept-Encoding',
       ...(gzip && { 'Content-Encoding': 'gzip' })
     })
     if (req.method === 'HEAD') return res.end()
     const file = createReadStream(new URL(asset.file, root), range)
-    const result = asset.gzip && !gzip ? pipeline(file, createGunzip(), res) : pipeline(file, res)
+    const decode = asset.gzip && !gzip
+    let result: Promise<void>
+    if (rate) {
+      const limit = pace(rate, res)
+      result = decode ? pipeline(file, createGunzip(), limit, res) : pipeline(file, limit, res)
+    } else result = decode ? pipeline(file, createGunzip(), res) : pipeline(file, res)
     void result.catch(() => res.destroy())
   }
 }

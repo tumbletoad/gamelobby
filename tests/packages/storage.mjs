@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
 import { digest } from '../../scripts/site.ts'
-import { fileURL } from '../../shared/package.ts'
+import { fileURL, preloadHeader } from '../../shared/package.ts'
 
 // Exercise the real storage module in two tabs sharing an origin. Await its
 // transaction directly so that even a late deletion fails the test.
@@ -533,6 +533,54 @@ export async function cacheInventory(browser, base) {
     await other.evaluate(() => packages.clearPackageCache())
     assert.equal(await total(first), 0)
     console.log('PASS  Inventory, release races, rollback, legacy files, read-only storage and removal across tabs.')
+
+    // Hold the first background file. Launching the same map must be able to
+    // finish before that request gets an answer, even on a cold browser.
+    const playing = await tab()
+    const choice = { gameId: 'signal', mapId: 'relay' }
+    const files = base + 'files/*'
+    let heldFile
+    await playing.route(files, route => {
+      if (route.request().headers()[preloadHeader]) heldFile = route
+      else return route.continue()
+    })
+    const [started] = await Promise.all([
+      playing.waitForRequest(request => request.url().startsWith(base + 'files/') &&
+        request.headers()[preloadHeader] === '2048', { timeout: 10000 }),
+      playing.evaluate(choice => {
+        window.background = packages.preload(choice, 2048, AbortSignal.timeout(15000))
+          .then(() => 'completed', error => error.name)
+      }, choice)
+    ])
+    const [foreground, scripts] = await Promise.all([
+      playing.waitForRequest(request => request.url() === started.url() &&
+        !request.headers()[preloadHeader], { timeout: 10000 }),
+      playing.evaluate(async choice =>
+        (await packages.download(choice, AbortSignal.timeout(10000))).scripts.length, choice)
+    ])
+    assert.equal(foreground.method(), 'GET')
+    assert.equal(scripts, 2)
+    assert.equal(await playing.evaluate(() => window.background), 'AbortError')
+    await heldFile.abort()
+    await playing.close()
+    assert.equal(await missing(await tab()), 0)
+
+    // Now let a paced transfer finish and check its contents from a new tab.
+    await first.evaluate(() => packages.clearPackageCache())
+    const nextMap = await tab()
+    const rates = []
+    nextMap.on('request', request => rates.push(request.headers()[preloadHeader]))
+    const fractions = await nextMap.evaluate(async choice => {
+      const progress = []
+      await packages.preload(choice, 2048, AbortSignal.timeout(10000), fraction => progress.push(fraction))
+      return progress
+    }, choice)
+    assert.ok(rates.length > 1 && rates.every(rate => rate === '2048'))
+    assert.equal(fractions.at(-1), 1)
+    assert.deepEqual(fractions, [...fractions].sort((a, b) => a - b))
+    await nextMap.close()
+    assert.equal(await missing(await tab()), 0)
+    console.log('PASS  Launch preempts a stalled preload. Completed preloads survive closing the tab.')
   } finally {
     await context.close()
   }
