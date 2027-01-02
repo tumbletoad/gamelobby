@@ -138,13 +138,15 @@ function measure() {
   }
   // A name keeps enough letters to tell people apart, and a bot is always marked as one.
   for (const name of scope.querySelectorAll('.tally .name, .members .name, .scores tbody:has(.self) tr:not(.team) th span')) {
+    // Beside a score of five characters a phone has less room for a name.
+    if (name.matches('.tally *') && [...document.querySelectorAll('.tally b')].some(score => score.textContent.length > 4)) continue
     const enough = Math.min(size(38), 3.2 * parseFloat(getComputedStyle(name).fontSize))
     if (name.checkVisibility({ visibilityProperty: true }) && name.getBoundingClientRect().width < Math.min(enough, name.scrollWidth - 1)) lost.push('enough of ' + name.textContent)
   }
   const level = [...scope.querySelectorAll('.tally .name')].filter(name => name.checkVisibility({ visibilityProperty: true })).map(name => name.getBoundingClientRect().top)
   if (Math.max(...level) - Math.min(...level) > 2) lost.push('the names beside each other level')
   for (const row of scope.querySelectorAll('.members li')) {
-    const parts = [...row.querySelectorAll('.name, .tags, .state, .button')].filter(part => part.checkVisibility() && part.textContent).map(part => part.matches('.tags, .state') ? written(part) : part.getBoundingClientRect())
+    const parts = [...row.querySelectorAll('.name, .tags, .state, .button')].filter(part => part.checkVisibility() && (part.textContent || part.matches('.button'))).map(part => part.matches('.tags, .state') ? written(part) : part.getBoundingClientRect())
     const inside = row.getBoundingClientRect()
     if (parts.some(part => part.right > inside.right + 1 || part.bottom > inside.bottom + 1)) lost.push('all of the row for ' + row.textContent)
     if (parts.some((a, i) => parts.slice(i + 1).some(b => a.right > b.left + 1 && b.right > a.left + 1 && a.bottom > b.top + 1 && b.bottom > a.top + 1))) lost.push('a clear row for ' + row.textContent)
@@ -264,11 +266,11 @@ try {
     page.on('pageerror', error => faults.push(`${size}: ${error.message}`))
     for (const name of names) {
       if (['squat', 'lowest', 'taller'].includes(size) && !/^(party-countdown|party-countdown-out|results-rotated|results-teams)$/.test(name)) continue
-      if ((['thumb', 'pocket'].includes(size) || began[size]) && !/^match(-(bots|ahead|duel|names|four|hundred|teams|lost))?$|^server-playing$/.test(name)) continue
+      if ((['thumb', 'pocket'].includes(size) || began[size]) && !/^match(-(bots|ahead|duel|names|four|hundred|teams|lost|watched|many|two|below))?$|^server-playing$/.test(name)) continue
       if (['full', 'widest'].includes(size) && !/^(party-(teams|queue|empty|watch-running)|results-teams|server-(own|next)|servers|visit-(asked|away))$/.test(name)) continue
       if (['laptop', 'window'].includes(size) && !/^(results|library|guide|documents|settings|account|controls|servers|visit)/.test(name) || size === 'least' && !name.startsWith('guide-page') || ['between', 'above'].includes(size) && !/^(visit|party)/.test(name) || size === 'beside' && !/^(library|documents)/.test(name) || size === 'narrow' && !winners[name] && !/^(library|documents|settings|account|controls|match-controls|servers|visit)/.test(name)) continue
       // Some states have a second view behind a button.
-      const second = { 'modes-default': 'Change map', 'modes-fallback': 'Change map', 'party-teams': 'Change map', 'party-alone': 'Change map', 'party-shelf': 'Change game or map', 'match-names': 'Leave', 'match-four': 'Leave', 'match-bots': 'End match', 'match-duel': 'End match', 'match-teams': 'End match', 'match-lost': 'Players', 'match-unsaved': 'Preferences', 'match-controls': 'Preferences', 'settings-downloads': 'Maps in Arena', 'match-internet': 'Preferences', match: 'Players', 'loading-preparing': 'Players', 'server-playing': 'Players', 'server-refused': 'Players' }[name]
+      const second = { 'modes-default': 'Change map', 'modes-fallback': 'Change map', 'party-teams': 'Change map', 'party-alone': 'Change map', 'party-shelf': 'Change game or map', 'match-names': 'Leave', 'match-four': 'Leave', 'match-bots': 'End match', 'match-duel': 'End match', 'match-teams': 'End match', 'match-hundred': 'End match', 'match-two': 'End match', 'match-watched': 'End match', 'match-many': 'Leave', 'match-below': 'Leave', 'match-lost': 'Players', 'match-unsaved': 'Preferences', 'match-controls': 'Preferences', 'settings-downloads': 'Maps in Arena', 'match-internet': 'Preferences', match: 'Players', 'loading-preparing': 'Players', 'server-playing': 'Players', 'server-refused': 'Players' }[name]
       for (const press of second ? ['', second] : ['']) {
         const label = `${name}${press ? '-' + press.split(' ')[0].toLowerCase() : ''}-${size}${theme === 'dark' ? '-dark' : ''}`
         const [wide0, high0, scale] = began[size] ?? []
@@ -294,7 +296,7 @@ try {
         })))
         await page.screenshot({ path: new URL(`${label}.png`, shots).pathname.replace(/^\/(\w:)/, '$1') })
         // Every score shows all of its digits at every width, also while a question is open.
-        if (size === 'desktop' && theme !== 'dark' && /^match-(ahead|bots|names|four|hundred|teams)$/.test(name)) for (let width = 320; width <= 1280; width += 16) {
+        if (size === 'desktop' && theme !== 'dark' && /^match-(ahead|bots|names|four|hundred|teams|watched|many|two|below)$/.test(name)) for (let width = 320; width <= 1280; width += 16) {
           await page.setViewportSize({ width, height: 720 })
           const cut = await page.evaluate(() => [...document.querySelectorAll('.matchbar .tally b')].filter(score => {
             const range = document.createRange(), report = score.closest('.report').getBoundingClientRect()
@@ -307,6 +309,7 @@ try {
           if (out.length) faults.push(`${label}: pushes ${out.join(' and ')} out of the window at ${width}`)
         }
         await page.setViewportSize({ width, height })
+        if (press && press !== 'Players' && /^match-/.test(name) && !await page.locator('.matchbar .asking').count()) faults.push(`${label}: the question closed too early to look at it`)
         // The question in place of Leave is narrower than the buttons it stands for. Nothing beside it may move, at any width.
         if (size === 'desktop' && theme !== 'dark' && /^(visit-ready|visit-asked|party-countdown|party-loading-out)$/.test(name)) {
           const bar = () => page.evaluate(() => [document.querySelector('.launch'), document.querySelector('.launch .state')].map(node => { const { x, y, height } = node.getBoundingClientRect(); return [x, y, height].map(Math.round).join() }).join(' and '))
@@ -436,7 +439,7 @@ try {
         for (const button of steps ?? []) await page.getByRole('button', { name: button, exact: true }).and(page.locator(':not([inert] *)')).click()
         const last = steps && await page.evaluate(() => window.calls.at(-1))
         if (steps && JSON.stringify(last) !== JSON.stringify(['send', heard])) faults.push(`${label}: sends ${JSON.stringify(last)}`)
-        const expected = { 'match-bots': 2, 'match-ahead': 2, 'match-duel': 2, 'match-names': 2, match: 2, 'match-teams': 2, 'match-lost': 2, 'match-four': 4, 'match-hundred': 4 }[name]
+        const expected = { 'match-bots': 2, 'match-ahead': 2, 'match-duel': 2, 'match-names': 2, match: 2, 'match-teams': 2, 'match-lost': 2, 'match-four': 4, 'match-hundred': 4, 'match-watched': 4, 'match-many': 4, 'match-two': 2, 'match-below': 2 }[name]
         if (expected && (['phone', 'thumb', 'pocket'].includes(size) || began[size]) && (!press || press === 'Players')) {
           const bar = await page.locator('.matchbar .tally b').evaluateAll(all => all.filter(one => one.checkVisibility({ visibilityProperty: true })).length)
           if (bar !== expected) faults.push(`${label}: shows ${bar} of ${expected} scores`)

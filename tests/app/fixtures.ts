@@ -164,6 +164,11 @@ const shelf: Catalog = { ...catalog, games: [game,
 const four: Room = { ...room(7), gameId: 'command', mapId: 'command-0',
   players: people(7).map((player, n) => ({ ...player, team: ['amber', 'teal', 'violet', 'stone'][n % 4]! })) }
 
+// The most teams a bar can meet, with wide initials.
+const wharves = Array.from({ length: 20 }, (_, n) => ({ id: `w${n}`, name: `Wharf ${n + 1}`, color: '#4f8a8b' }))
+const docks: Room = { ...four, players: four.players.map((player, n) => ({ ...player, team: `w${n}` })) }
+const pair: Room = { ...room(2, 'heliostat'), players: people(2).map((player, n) => ({ ...player, name: ['Wilhelmina Oosterhuis-V.', 'Maximiliaan van den Berg'][n]! })) }
+
 // A first game whose maps take exactly two, four and three.
 const sized = (...sizes: number[]) => sizes.map((size, n) => {
   const { maps } = shelf.games[1]!, { id, name, image } = maps[n]!
@@ -536,6 +541,11 @@ export const states: Record<string, State> = {
   waiting: inParty({ ...team, phase: 'loading', match: matchOf(team), ready: ['p0', 'p1'] }, { progress: 1 }),
   'match-four': inParty({ ...four, phase: 'playing', match: matchOf(four), teamScores: { amber: 34, teal: 52, violet: 8, stone: 100 }, startedAt: 0 }, { catalog: shelf }),
   'match-hundred': inParty({ ...four, phase: 'playing', match: matchOf(four), teamScores: { amber: 134, teal: 152, violet: 108, stone: 100 }, startedAt: 0 }, { catalog: shelf }),
+  // Somebody who watches and leads the party has the most in the bar.
+  'match-watched': inParty({ ...four, phase: 'playing', match: matchOf({ ...four, players: four.players.slice(1) }), seats: four.players.slice(1).map(({ id }) => id), spectators: ['p0'], sittingOut: ['p0'], teamScores: { amber: 134, teal: 152, violet: 108, stone: 100 }, startedAt: 0 }, { catalog: shelf }),
+  'match-many': inParty({ ...docks, phase: 'playing', match: matchOf(docks), teamScores: Object.fromEntries(wharves.map(({ id }, n) => [id, 100 + n])), startedAt: 0 }, { catalog: { ...shelf, games: shelf.games.map(game => ({ ...game, maps: game.maps.map(map => map.id === docks.mapId ? { ...map, teams: wharves } : map) })) } }),
+  'match-two': inParty({ ...pair, phase: 'playing', match: matchOf(pair), scores: { p0: 114, p1: 109 }, startedAt: 0 }),
+  'match-below': inParty({ ...room(1, 'heliostat', { phase: 'playing', scores: { p0: 1, 'bot-0': -8888 }, startedAt: 0, computerPlayers: bots.slice(0, 1) }), match: matchOf(room(1, 'heliostat')) }),
   'match-teams': inParty({ ...team, phase: 'playing', match: matchOf(team), ready: [], teamScores: { ebb: 134, flood: 152 }, scores, startedAt: 0 }),
   'match-lost': inParty({ ...team, phase: 'playing', match: matchOf(team), ready: [], disconnected: ['p1'], teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }),
   'match-names': inParty({ ...solo, phase: 'playing', match: matchOf({ ...solo, players: solo.players.map((player, n) =>

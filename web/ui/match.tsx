@@ -225,12 +225,16 @@ function Loading({ lobby, room, match, state: { catalog, progress, preparation, 
 }
 
 function Scoreline({ state, room, match }: { state: State; room: Room; match: Match }) {
-  const teams = findMap(state.catalog, match)?.teams ?? []
+  const all = findMap(state.catalog, match)?.teams ?? [], scored = (id: string) => room.teamScores[id] ?? 0
+  // Four teams fit every window. Of more, the bar shows the best three and the player's own, and the result shows all.
+  const mine = match.players.find(({ id }) => id === state.selfId)?.team
+  const best = all.length > 4 ? [...all].sort((a, b) => Number(b.id === mine) - Number(a.id === mine) || scored(b.id) - scored(a.id)).slice(0, 4) : all
+  const teams = all.filter(team => best.includes(team))
   // A narrow bar makes the scores smaller when they are long.
   const sized = (scores: number[]) => ({ '--tallies': scores.length, '--digits': scores.join('').length })
   if (teams.length) return <>{teams.map(team => (
-    <span key={team.id} class="tally" style={sized(teams.map(({ id }) => room.teamScores[id] ?? 0))}><i class="swatch" style={{ background: team.color }} />
-      <span class="full">{team.name}</span><span class="initial" aria-hidden="true">{[...team.name][0]}</span><b>{room.teamScores[team.id] ?? 0}</b></span>
+    <span key={team.id} class="tally" style={sized(teams.map(({ id }) => scored(id)))}><i class="swatch" style={{ background: team.color }} />
+      <span class="full">{team.name}</span><span class="initial" aria-hidden="true">{[...team.name][0]}</span><b>{scored(team.id)}</b></span>
   ))}</>
   const ranked = contenders(match.players, room.computerPlayers).sort((a, b) => (room.scores[b.id] ?? 0) - (room.scores[a.id] ?? 0))
   const shown = ranked.filter((player, rank) => rank < 3 || player.id === state.selfId)
