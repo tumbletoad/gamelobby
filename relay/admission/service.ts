@@ -27,7 +27,7 @@ interface Approval {
 }
 
 const partyHoldMs = 90_000
-const lifetimeMs = 30_000
+export const soloApprovalMs = 30_000
 const digest = (token: string) => createHash('sha256').update(token).digest('hex')
 
 // Bound queued work across listings, including checks whose listing has closed.
@@ -164,7 +164,7 @@ export function createAdmission({ listingId, signal, clock = () => performance.n
     if (access !== policy || signal.aborted || banned.has(alias) || prune(alias) >= 4 || pending.size >= 256) return
     if (deadline && (clock() >= deadline.elapsed || Date.now() >= deadline.wall)) return
     const token = randomBytes(32).toString('base64url')
-    const expiry = deadline ?? { elapsed: clock() + lifetimeMs, wall: Date.now() + lifetimeMs }
+    const expiry = deadline ?? { elapsed: clock() + soloApprovalMs, wall: Date.now() + soloApprovalMs }
     pending.set(digest(token), { alias, current, ...expiry })
     return token
   }

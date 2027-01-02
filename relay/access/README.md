@@ -15,7 +15,7 @@ The [operator](service.ts) owns the page and the checks. The player hosting the 
    Open servers need no page. Missing requirements or a full queue of approval pages return `undefined`.
    A page does not reserve a place. [Hosting](../hosting/README.md) checks room for visitors and players at admission.
 4. Open `origin + '/access#' + challenge` in a new tab with `noopener,noreferrer`. Treat the link as a secret.
-   Only use links you requested on the same machine. A forwarded link approves the sender.
+   Only use links you requested on the same machine. Approving a link sent by someone else lets that person in.
    The first tab to claim it wins. Reloading or closing the tab requires a new link.
 5. In `approve(accountToken, password, { signal, current })`, use the operator's [visitor API](../hosting/README.md).
    Unneeded credentials are `undefined`. Follow the cancellation rules below.
@@ -27,6 +27,19 @@ After asynchronous work, recheck the session, role, listing, and proposal deadli
 committing, with no intervening await or callback. It checks both clocks, the active attempt, and the HTTP connection.
 It returns false once this attempt finishes, even during a retry. Return `true` only after accepting the visit.
 
+The lobby must show why a visit ended, even if the approval tab is idle or closed. Recheck the selected server
+after a failed check. Cancel the link when the server is gone or has changed, then offer a fresh listing.
+During a submission, aborting with `changed`, `gone`, `full` or `reconnecting` also tells the tab what happened.
+Other cancellation details stay private. Return `false` for denied access only. On password servers this
+asks for another attempt. The last allowed attempt carries a warning.
+
+If a solo visitor has a valid permit but the last place was taken or the host disconnected, keep that
+permit in memory and return `full` or `reconnecting`. The visitor can choose **Try again** in the same tab.
+The next submission has an empty value. Use the same permit, visitor socket, server and role. Recheck
+admission without another password. This reserves no place. The earlier of the original link deadline and
+30 seconds from starting the successful check ends the wait. Further retries cannot extend it.
+For a party, the leader retries confirmation in the lobby with the existing group approvals.
+
 The callback's signal spans password retries. It aborts on terminal failure, expiry, cancellation, shutdown, or a
 disconnect detected during approval. Revoke abandoned grants on abort. Discard any grant from a failed attempt
 before returning `false`. A disconnect can only be detected once the server observes it.
@@ -35,10 +48,13 @@ The operator must revoke the successful session when the visit ends. The page re
 
 ## Limits
 
-The [page](page.ts) removes the fragment immediately. It claims the challenge once with a random key held in
+With JavaScript enabled, the [page](page.ts) removes the fragment immediately. It claims the challenge once with a random key held in
 tab memory. Each subsequent same-origin JSON POST to `/access` must match that key, step, and turn.
 Responses contain only presentation data or an outcome. The page ignores ambient loopback cookies and rejects Authorization headers.
 Verify the origin before entering details. This assumes a trusted machine and browser.
+If JavaScript is disabled, close the tab without sharing the address. It still includes the private link.
+An invalid email address returns to the field only for correction on the same page. The operator never echoes
+the address, password or code. The countdown is visual. The field description gives the time limit.
 
 The first of 90 seconds of elapsed or wall time ends access. Verification and retries share this deadline.
 One visit allows three email address attempts, one code request, five code attempts, and three password attempts.

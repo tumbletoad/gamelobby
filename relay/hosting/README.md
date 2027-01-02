@@ -63,8 +63,12 @@ The normal lobby can still run by itself. Use a single trusted installation and 
 The operator limits each lobby to 256 visitor sockets with 24 upgrades per second and an initial
 burst of 128. Up to 128 sockets across lobbies can wait for admission. All lobbies share one
 loopback source with a separate limit of 128 visitor sessions, including held approvals.
-Each access page calls
-`settled(approved)` once. The page revokes abandoned sessions. After approval, the operator
+For protected solo visits the lobby reports the socket's reason for closure. A changed server
+needs a fresh selection. When a place disappears or the host reconnects after sign-in, the
+[approval tab](../access/README.md) can retry the same permit for up to 30 seconds. The
+operator checks the current server and capacity on each try and discards the permit on cancellation.
+
+Each access page calls `settled(approved)` once. The page revokes abandoned sessions. After approval, the operator
 revokes the account session when the visit ends or a pending party approval is withdrawn.
 The [operator tests](../../tests/hosting/operator.test.ts) exercise these paths with the Example game.
 
