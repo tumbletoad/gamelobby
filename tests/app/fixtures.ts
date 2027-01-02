@@ -97,7 +97,7 @@ function room(count: number, mapId = 'sluice', patch: Partial<Room> = {}): Room 
   const players = people(count, map.teams.length > 0)
   return {
     code: 'QK7MX2RD', hostId: 'p0', players, gameId: 'arena', mapId, gameSettings: defaults(game.settings), mapSettings: defaults(map.settings),
-    spectators: [], readyUp: [], downloads: {}, autoNext: false, queue: [{ id: 'q0', gameId: 'arena', mapId, addedById: 'p0', addedBy: players[0].name }],
+    spectators: [], sittingOut: [], readyUp: [], downloads: {}, autoNext: false, queue: [{ id: 'q0', gameId: 'arena', mapId, addedById: 'p0', addedBy: players[0].name }],
     phase: 'lobby', seats: players.map(p => p.id), match: null, ready: [], disconnected: [], ping: Object.fromEntries(players.map((player, i) => [player.id, i * 9 + 1])),
     scores: {}, teamScores: {}, startedAt: null, result: null, note: '', ...patch
   }
@@ -321,8 +321,11 @@ export const states: Record<string, State> = {
   // Every game is for two or for four.
   'party-empty-few': inParty(gathering(3), { ...hosting, catalog: { ...sizes, games: sizes.games.slice(1) } }),
   'party-empty-guest': inParty(gathering(3), { selfId: 'p1' }),
-  'party-sitting': inParty(room(8, 'sluice', { seats: ['p0', 'p1', 'p3', 'p4', 'p5'], disconnected: ['p6'] }), hosting),
+  'party-sitting': inParty(room(8, 'sluice', { seats: ['p0', 'p1', 'p3', 'p4', 'p5'], sittingOut: ['p2'], disconnected: ['p6'] }), hosting),
   // Many friends and a small map: who does not play still fits.
+  // Eight friends on a map for six. One waits for a larger map, and one wants no place.
+  'party-overflow': inParty(room(8, 'sluice', { seats: people(6).map(({ id }) => id), sittingOut: ['p7'] }), { selfId: 'p6', catalog: { ...catalog, games: catalog.games.map(game => ({ ...game, maps: game.maps.map(map => ({ ...map, maxPlayers: 6 })) })) } }),
+  'party-join': inParty({ ...room(5, 'sluice', { seats: ['p0', 'p1', 'p2', 'p3'], sittingOut: ['p4'] }), result: { match: matchOf(room(4)), scores, teamScores: { ebb: 61, flood: 100 }, winner: 'flood', stats } }, { selfId: 'p4', catalog: shown }),
   'party-watching': inParty(room(6, 'sluice', { seats: ['p0', 'p1', 'p3'], spectators: ['p2', 'p4'] }), { selfId: 'p2', catalog: shown }),
   'party-watch-next': inParty(room(6, 'sluice', { seats: ['p0', 'p1', 'p3'], spectators: ['p4'] }), { selfId: 'p2', catalog: shown }),
   'party-watch-running': inParty({ ...room(5, 'sluice', { seats: ['p0', 'p1', 'p3'], spectators: ['p4'], phase: 'playing', teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }), match: watched }, { selfId: 'p2', catalog: shown }),

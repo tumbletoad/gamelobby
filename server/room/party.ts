@@ -26,8 +26,6 @@ export interface Member {
   id: string
   /** Position in the map's team list. Survives individual rounds and transport changes. */
   side?: number
-  /** Choosing to sit out lasts until a new seat is taken. Capacity overflow does not. */
-  sittingOut?: boolean
   /** Validated player choices for games the party has set aside. */
   preferences?: Map<Game, Settings>
   peer?: Peer
@@ -89,7 +87,7 @@ export class Party {
               private selected: Choice | undefined, private readonly host: Host) {
     this.room = {
       code, hostId, players: [], seats: [], queue: [], autoNext: false, disconnected: [], ping: {}, phase: 'lobby',
-      spectators: [], readyUp: [], downloads: {},
+      spectators: [], sittingOut: [], readyUp: [], downloads: {},
       ...(selected && { gameId: selected.game.id, mapId: selected.map.id }),
       gameSettings: defaults(selected?.game.settings ?? []), mapSettings: defaults(selected?.map.settings ?? []),
       match: null, ready: [], scores: {}, teamScores: {}, startedAt: null, result: null, note: ''
@@ -188,7 +186,7 @@ export class Party {
     }
     let team = null
     if (spectator) {
-      member.sittingOut = true
+      this.room.sittingOut.push(member.id)
       this.room.spectators.push(member.id)
     } else if (this.selected && seats.length < this.selected.map.maxPlayers) {
       this.cancelAdvance(friendJoined)
@@ -270,9 +268,9 @@ export class Party {
   }
 
   private arrange(map: MapDefinition) {
-    const { teamPolicy, seats } = this.room
+    const { teamPolicy, seats, sittingOut } = this.room
     const { teams } = map
-    const waiting = this.room.players.filter(p => !seats.includes(p.id) && !this.members.get(p.id)!.sittingOut)
+    const waiting = this.room.players.filter(p => !seats.includes(p.id) && !sittingOut.includes(p.id))
     this.room.seats = seats.concat(waiting.map(p => p.id)).slice(0, map.maxPlayers)
     for (const p of this.room.players) p.team = null
     const players = seatedPlayers(this.room)
@@ -374,6 +372,7 @@ export class Party {
     if (seated || room.hostId === id) this.cancelAdvance(playersChanged)
     room.seats = room.seats.filter(p => p !== id)
     room.spectators = room.spectators.filter(p => p !== id)
+    room.sittingOut = room.sittingOut.filter(p => p !== id)
     room.players = room.players.filter(p => p.id !== id)
     room.disconnected = room.disconnected.filter(p => p !== id)
     room.ready = room.ready.filter(p => p !== id)
@@ -635,7 +634,7 @@ export class Party {
           this.clearReady(id)
           player.team = null
         }
-        this.members.get(id)!.sittingOut = true
+        if (!room.sittingOut.includes(id)) room.sittingOut.push(id)
         room.spectators.push(id)
       } else {
         this.watch(id, false)
@@ -726,7 +725,9 @@ export class Party {
     if (!personal && id !== hostId) return error('Only the host can do that.')
     // The host can remove a viewer immediately without changing the active roster.
     const outside = command.type === 'remove' && !room.seats.includes(command.playerId)
-    if (command.type !== 'return' && !outside && phase !== 'lobby') return error('Return to the lobby first.', 'in-progress')
+    // Whoever has no place can settle during a round whether they want the next one.
+    const aside = command.type === 'seat' && command.playerId === undefined && !room.seats.includes(id)
+    if (command.type !== 'return' && !outside && !aside && phase !== 'lobby') return error('Return to the lobby first.', 'in-progress')
     if ('expected' in command && command.expected !== undefined && command.expected !== selectionKey(room, command)) {
       return error('The selection changed. Check the lobby and try again.')
     }
@@ -787,20 +788,30 @@ export class Party {
           ? players.find(p => p.id === command.playerId) : player
         if (!target) return error('Choose a player in this party.')
         const member = this.members.get(target.id)!
-        const seated = room.seats.includes(target.id)
+        const seated = room.seats.includes(target.id), out = room.sittingOut.includes(target.id)
         if (command.type === 'seat' && !command.seated) {
-          member.sittingOut = true
-          if (!seated) return
-          this.cancelAdvance(playersChanged)
-          room.seats = room.seats.filter(p => p !== target.id)
-          this.clearReady(target.id)
-          target.team = null
+          if (out) return
+          room.sittingOut.push(target.id)
+          if (seated) {
+            this.cancelAdvance(playersChanged)
+            room.seats = room.seats.filter(p => p !== target.id)
+            this.clearReady(target.id)
+            target.team = null
+          }
           this.publishChanges()
           return
         }
         if (!seated && command.type === 'team') return error(target === player ? 'Take a seat first.' : 'That player is sitting out.')
         if (id !== target.id && room.spectators.includes(target.id)) return error('Ask the spectator to take a seat first.')
-        if (!seated && room.seats.length >= map.maxPlayers) return error('This map has no open seats.')
+        if (!seated && (phase !== 'lobby' || room.seats.length >= map.maxPlayers)) {
+          if (!out || id !== target.id || command.team !== undefined || room.spectators.includes(id)) {
+            return phase === 'lobby' ? error('This map has no open seats.') : error('Return to the lobby first.', 'in-progress')
+          }
+          // They take the next place that a larger map brings, like everyone else without one.
+          room.sittingOut = room.sittingOut.filter(p => p !== id)
+          this.publishChanges()
+          return
+        }
         if (command.team !== undefined) {
           if (room.teamPolicy === 'shuffle') return error('Teams will be drawn when the match starts.')
           const side = map.teams.findIndex(t => t.id === command.team)
@@ -826,7 +837,7 @@ export class Party {
         }
         this.cancelAdvance(playersChanged)
         if (!seated) {
-          delete member.sittingOut
+          room.sittingOut = room.sittingOut.filter(p => p !== target.id)
           room.spectators = room.spectators.filter(p => p !== target.id)
           room.seats.push(target.id)
         }

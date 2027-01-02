@@ -557,24 +557,24 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(third, 'Sit out').click()
     for (const page of [host, guest]) {
       await apart(page).filter({ hasText: 'Kit' }).waitFor()
-      await member(page, 'Kit').getByText('Not in this round').waitFor()
+      await member(page, 'Kit').getByText('Sitting out').waitFor()
       await page.locator('.board header').getByText('2 of ').waitFor()
     }
-    await third.getByText('You are not in this round.').waitFor()
+    await third.getByText('You are sitting out.').waitFor()
 
     // The round runs for two. The third follows it from the party and can change nothing about it.
     await button(host, 'Launch').click()
     await Promise.all([host, guest].map(playing))
     await heading(third, 'Playing now').waitFor()
     assert.equal(await third.locator('iframe').count(), 0)
-    await third.getByText('A round is running. You can join the next one.').waitFor()
+    await third.getByText('A round is running. You are sitting out.').waitFor()
     await member(third, 'River').getByText('Playing', { exact: true }).waitFor()
     // The board shows the two who started, not the places of a next round.
     await third.locator('.board header').getByText('2 players', { exact: true }).waitFor()
     assert.equal(await third.locator('.board').getByText('Kit').count(), 0)
     assert.equal(await button(third, 'Join round').count(), 0)
     await third.locator('.rail .games').click()
-    await third.locator('.rail').getByRole('button', { name: /^In your party: Morgan Playing, River Playing, Kit Not playing$/ }).click()
+    await third.locator('.rail').getByRole('button', { name: /^In your party: Morgan Playing, River Playing, Kit Sitting out$/ }).click()
     await heading(third, 'Playing now').waitFor()
     await button(host, 'End match').click()
     await button(host, 'End for everyone?').click()
@@ -1102,7 +1102,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       // Back in the party, and watching once more, while the others play on.
       await button(third, 'Stop watching').click()
       await heading(third, /'s party$/).waitFor()
-      await third.getByText('A round is running. You can join the next one.').waitFor()
+      await third.getByText('A round is running. You are sitting out.').waitFor()
       await button(third, 'Watch').click()
       await watches(third)
       await seen(third, 1)
@@ -1131,7 +1131,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await host.getByRole('radio', { name: 'Players' }).check()
       await host.locator('.sides').getByText('Ash').waitFor()
       await button(third, 'Stop watching').click()
-      await host.locator('.apart', { hasText: 'Not in this round' }).getByText('Kit').waitFor()
+      await host.locator('.apart', { hasText: 'Sitting out' }).getByText('Kit').waitFor()
 
       // Nobody can watch the other game, and who wants to hears so and keeps waiting.
       await openGame(host, 'Signal')
@@ -2365,7 +2365,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await chooseMap(host, 'Sluice')
       await usual()
       await chooseMap(host, 'Counterweight')
-      const without = 'You are not in this round. All places are taken.'
+      const without = 'All places are taken. You join when a map has room.'
       await usual()
       await says(kai, without)
       assert.equal(await barHeight(), height, 'the bar keeps its height')
@@ -3542,15 +3542,14 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await host.locator('.board header').getByText('2 of 2').waitFor()
       await host.locator('.apart').getByText('Kai').waitFor()
       assert.equal(await button(host, 'Launch').isEnabled(), true)
-      assert.equal(await button(guests[1]!, 'No place left').isDisabled(), true)
-      await guests[1]!.getByText('You are not in this round. All places are taken.').waitFor()
+      await guests[1]!.getByText('All places are taken. You join when a map has room.').waitFor()
       // The organizer can give up a place, run the round and bring everyone back.
       await button(host, 'Sit out').click()
       await button(guests[1]!, 'Join round').click()
       await host.locator('.apart').getByText('Pim').waitFor()
       await button(host, 'Launch').click()
       await Promise.all(guests.map(playing))
-      await host.getByText('A round is running. You can join when a place opens.').waitFor()
+      await host.getByText('A round is running. You are sitting out.').waitFor()
       assert.equal(await host.locator('iframe').count(), 0)
       assert.equal(await host.evaluate(() => document.activeElement?.tagName), 'H1')
       assert.equal(await host.locator('.board .open').count(), 0)
@@ -3606,6 +3605,74 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await button(host, 'Launch').click()
       await Promise.all([host, ...guests].map(playing))
       assert.equal(JSON.parse((await game(host).locator('body').getAttribute('data-player'))!).badge, 'mint')
+    } finally {
+      await close()
+    }
+  },
+
+  /** A friend without a place waits for the next larger map, or stays out until they want to play again. */
+  async overflow() {
+    const { create, close } = await serve(4, 'sizes')
+    try {
+      const host = await create('Pim', 'Trio'), guest = await invite(host, 'Zoë'), third = await invite(host, 'Kai'), { press, place, reach } = keyboard(third)
+      const members = host.locator('.members li', { hasText: 'Kai' }), says = (text: string) => third.locator('.launch').getByText(text, { exact: true }).waitFor()
+      const play = async () => {
+        await button(host, 'Launch').click()
+        await Promise.all([host, guest].map(playing))
+      }
+      async function win() {
+        const points = game(guest).getByText('Tap')
+        for (let taps = 0; taps < 3; taps++) await points.click()
+        await third.locator('.board h2', { hasText: 'Zoë wins' }).waitFor()
+        await third.locator('.stage h2', { hasText: 'Circle' }).waitFor()
+      }
+      await third.setViewportSize({ width: 640, height: 360 })
+
+      // Two play on Pair, and Circle has room for everyone after it.
+      await openGame(host, 'Trio')
+      await button(host, 'Add Circle to the queue').click()
+      await host.locator('.rail .party').click()
+      await says('All places are taken. You join when a map has room.')
+      await members.getByText('No place yet').waitFor()
+      await host.locator('.apart', { hasText: 'Waiting for a place' }).getByText('Kai').waitFor()
+      await reach('Sit out')
+      await press('Enter')
+      await says('You are sitting out.')
+      assert.equal(await place(), 'Wait for a place', 'the same key takes it back')
+      await host.locator('.apart', { hasText: 'Sitting out' }).getByText('Kai').waitFor()
+      await play()
+      await says('A round is running. You are sitting out.')
+      await win()
+      // Circle has room, and only Kai decides. It stands beside the result of the last round.
+      await members.getByText('Sitting out').waitFor()
+      assert.equal(await third.getByRole('radio', { name: 'Last round' }).isChecked(), true)
+      for (const [width, height] of [[1280, 800], [390, 844], [640, 360]] as const) {
+        await third.setViewportSize({ width, height })
+        assert.ok(await inView(button(third, 'Join round')), `in view at ${width} x ${height}`)
+      }
+      await reach('Join round')
+      await press('Enter')
+      await says('Waiting for Pim to launch.')
+      assert.equal(await place(), 'Ready')
+      await members.getByText('Sitting out').waitFor({ state: 'detached' })
+
+      // Whoever only waits plays as soon as a map has room, also after another thought during the round.
+      await openGame(host, 'Trio')
+      await button(host, 'Play Pair next').click()
+      await says('All places are taken. You join when a map has room.')
+      await play()
+      await reach('Sit out')
+      await press('Enter')
+      await says('A round is running. You are sitting out.')
+      assert.equal(await place(), 'Wait for a place')
+      await press('Enter')
+      await says('A round is running. You join when a map has room.')
+      await win()
+      await says('Waiting for Pim to launch.')
+      assert.equal(await button(third, 'Join round').count(), 0)
+      assert.notEqual(await place(), '', 'the keyboard stays on the page')
+      await button(host, 'Launch').click()
+      await Promise.all([host, guest, third].map(playing))
     } finally {
       await close()
     }

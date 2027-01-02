@@ -18,7 +18,7 @@ function fixture() {
   }
   const room: Room = {
     ...structuredClone(match), match: { ...match, id: '29332d97-a356-4e07-9cfd-c77100c856f3' },
-    spectators: [], readyUp: [], downloads: {}, autoNext: false, queue: [{ id: 'c82eee35-6718-409b-b4f3-6340f96c93da', addedById: selfId, addedBy: 'Guest 0',
+    spectators: [], sittingOut: [], readyUp: [], downloads: {}, autoNext: false, queue: [{ id: 'c82eee35-6718-409b-b4f3-6340f96c93da', addedById: selfId, addedBy: 'Guest 0',
       gameId: game.id, mapId: map.id }],
     phase: 'playing', code: 'ABCDEFGH', seats: [selfId, otherId], ready: [selfId, otherId], disconnected: [], ping: { [selfId]: 7, [otherId]: 0 },
     scores: { [selfId]: 1 }, teamScores: {}, startedAt: 123, result: null, note: ''
