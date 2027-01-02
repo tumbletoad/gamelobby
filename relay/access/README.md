@@ -12,7 +12,8 @@ The [operator](service.ts) owns the page and the checks. The player hosting the 
    `pages.issue({ server, choice, signal, approve })`. Bind the callback to the authenticated visitor,
    listing, and play or watch choice. Keep one live page per visitor. Abort the previous request before issuing a new link.
    Abort on withdrawal, disconnection, or a change to the visitor, listing, or role.
-   Open servers need no page. Missing requirements or capacity return `undefined`.
+   Open servers need no page. Missing requirements or a full queue of approval pages return `undefined`.
+   A page does not reserve a place. [Hosting](../hosting/README.md) checks room for visitors and players at admission.
 4. Open `origin + '/access#' + challenge` in a new tab with `noopener,noreferrer`. Treat the link as a secret.
    Only use links you requested on the same machine. A forwarded link approves the sender.
    The first tab to claim it wins. Reloading or closing the tab requires a new link.
@@ -53,7 +54,8 @@ their own allowance of 32 per second with a burst of 256.
 Bodies must fit in 1,024 bytes and arrive within five seconds.
 
 Run `node --import tsx --test tests/access/service.test.ts` and `npm run check` from the repository root.
-Browser checks need installed Google Chrome or the Firefox or WebKit build matching the project's locked Playwright version.
+For the Chromium check on Windows, [install the matching headless shell](../../README.md#develop-and-test).
+Other systems use Chrome by default. Firefox and WebKit need the builds matching the project's locked Playwright version.
 The loopback checks exercise HTTP and account verification. To exercise a browser, run
 `node --import tsx tests/access/browser.ts chrome`, then repeat with `firefox` and `webkit`.
 On Chrome and Firefox, `--screenshots` saves private views of the synthetic flow under `.audit/access/`.
