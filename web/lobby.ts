@@ -150,11 +150,9 @@ interface Pace {
   round: string
   /** The choice that follows. */
   next: string
-  /** The ping before anything downloaded. */
-  lag: number | null
   /** The line has to stay free for the rest of this round. */
   strained: boolean
-  /** What came or failed. The lobby brings the rest. */
+  /** Failures and successes the inventory has yet to confirm. */
   tried: Set<string>
   /** Check after launch and after a download displaces other files. */
   checking?: boolean
@@ -464,12 +462,17 @@ export class Lobby {
 
   private behind?: { choice: string; rate: number; evictions: number; controller: AbortController }
   private pace?: Pace
+  /** A launch download can already be slowing the line when the round starts. */
+  private bestPing = Infinity
   get preloadPaused() { return !!this.pace?.strained }
   /** Choices in the queue whose files somebody took away. They come back with a press. */
   private readonly gone = new Set<string>()
   /** Downloads the next round of the queue while this one runs. Nobody plays in the lobby, so what is not here by then comes at full speed. */
   private prepare(room: Room | null) {
     const { desktop, profile, link, selfId, kept, saving } = this.state, queue = room?.queue.map(item => choice(item.gameId, item.mapId)) ?? []
+    const ping = room?.ping?.[selfId] ?? null
+    if (!room) this.bestPing = Infinity
+    else if (ping !== null && link === 'online') this.bestPing = Math.min(this.bestPing, ping)
     for (const chosen of this.gone) if (!queue.includes(chosen)) this.gone.delete(chosen)
     const along = !!room && room.seats.includes(selfId)
     if (room && !along) {
@@ -486,18 +489,17 @@ export class Lobby {
       this.pace = undefined
       return
     }
-    const { id } = room.match, next = room.queue[1], wanted = queue[1] ?? '', ping = room.ping[selfId] ?? null
-    const pace: Pace = this.pace = this.pace?.round === id ? this.pace : { round: id, next: '', lag: null, strained: false, tried: new Set<string>() }
+    const { id } = room.match, next = room.queue[1], wanted = queue[1] ?? ''
+    const pace: Pace = this.pace = this.pace?.round === id ? this.pace : { round: id, next: '', strained: false, tried: new Set<string>() }
     pace.next = wanted
     if (along && pace.checking === undefined && Object.keys(kept).length) this.recheck(pace)
-    if (this.behind && (link !== 'online' || (ping ?? 0) >= pace.lag! + 60)) pace.strained = true
-    // Without a first ping nothing tells whether the download slows the round down.
-    const go = along && !pace.checking && !!next && link === 'online' && !!profile.ahead && !pace.strained && (pace.lag ?? ping) !== null && saving?.state !== 'busy' &&
+    const eligible = along && !pace.checking && !!next && !!profile.ahead && saving?.state !== 'busy' &&
       !pace.tried.has(wanted) && !this.gone.has(wanted) && !kept[next.gameId]?.maps.includes(next.mapId)
+    if ((this.behind && link !== 'online') || (eligible && ping !== null && ping >= this.bestPing + 60)) pace.strained = true
+    const go = eligible && link === 'online' && ping !== null && !pace.strained
     if (go && this.behind?.choice === wanted && this.behind.rate === profile.ahead) return
     this.stopBehind()
     if (!go || pace.checking) return
-    pace.lag ??= ping
     const { gameId, mapId } = next, own = this.behind = { choice: wanted, rate: profile.ahead, evictions: memoryEvictions, controller: new AbortController() }
     const show = (ahead: State['ahead']) => { if (this.behind === own) this.set({ ahead }) }
     show({ gameId, mapId, progress: 0 })
@@ -625,6 +627,11 @@ export class Lobby {
   private async readStock(turn: number) {
     const kept = await heldPackages(), { bytes, persistent } = await inventory()
     if (turn !== this.stock) return
+    // Once confirmed, kept prevents repeats and a later eviction can free the choice again.
+    if (this.pace) for (const key of this.pace.tried) {
+      const [game, map] = key.split('/')
+      if (kept[game!]?.maps.includes(map!)) this.pace.tried.delete(key)
+    }
     // Another window may have finished what failed here.
     const { saving } = this.state
     const done = saving?.state === 'failed' && (saving.mapId ? kept[saving.gameId]?.maps.includes(saving.mapId) : saving.all && this.complete(saving.gameId, kept))

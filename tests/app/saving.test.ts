@@ -128,20 +128,26 @@ test('the party hears how far its own map is, and the library how far they all a
   net.hold = bytes => bytes === 1 ? Promise.resolve() : new Promise(done => { held.push(done) })
   const pick = (map: number) => seat(lobby, round(map), sent), told = () => lobby.state.room!.downloads.p0
   const progress = (done: number, of: number) => assert.equal(lobby.state.saving?.progress, done / of)
-  const next = async () => { held.shift()!(); await settle() }
+  const untilHeld = async () => {
+    for (let tries = 0; !held.length && tries < 100; tries++) await settle()
+    assert.equal(held.length, 1, 'the next file is waiting')
+  }
+  const next = () => held.shift()!()
   const one = lobby.saveGame('big', 'map-1', false)
-  await settle()
-  await next()
+  await untilHeld()
+  next()
   await one
+  await lobby.takeStock()
 
   // One map is here already, so the last one is third in line and not fourth.
   pick(3)
   const all = lobby.saveAll('big')
-  await settle()
+  await untilHeld()
   progress(0.25, 3)
   assert.equal(told(), 'missing', 'it waits for its turn')
   vote(lobby, true)
-  await next()
+  next()
+  await untilHeld()
   progress(1.25, 3)
   assert.equal(told(), 'missing')
   pick(2)
@@ -154,10 +160,11 @@ test('the party hears how far its own map is, and the library how far they all a
   pick(3)
   assert.equal(told(), 'missing')
   vote(lobby, true)
-  await next()
+  next()
+  await untilHeld()
   progress(2.25, 3)
   assert.deepEqual(told(), { percent: 25 })
-  await next()
+  next()
   await all
   await settle()
   assert.equal(told(), 'ready')
@@ -170,7 +177,7 @@ test('the party hears how far its own map is, and the library how far they all a
   net.asked.length = 0
   pick(3)
   const stopped = lobby.saveAll('big')
-  await settle()
+  await untilHeld()
   vote(lobby, true)
   lobby.cancelSaving()
   await stopped
@@ -251,14 +258,9 @@ test('loading a round can push its successor out of memory', async t => {
   await settle()
 })
 
-test('changing the queue after one file evicts a map brings it back', async t => {
+test('changing the queue after one file evicts a previously preloaded map brings it back', async t => {
   const { lobby, net, file, packs } = open(t, 99_999_999, 99_999_999, 2)
   packs.get('/play/big/map-2/package.json')!.map.push({ ...file(3, 5), path: 'last' })
-  const signal = new AbortController().signal
-  await saveCore('big', signal, undefined, 'map-0')
-  await saveCore('big', signal, undefined, 'map-1')
-  await lobby.takeStock()
-  assert.ok(lobby.state.kept.big?.maps.includes('map-0'))
   const internals = lobby as unknown as { confirmed: Room; prepare(room: Room): void }
   const tell = (playing: boolean, ...maps: number[]) => {
     const queue = maps.map(n => ({ id: 'q' + n, gameId: 'big', mapId: 'map-' + n, addedById: 'p0', addedBy: 'Ada' }))
@@ -268,6 +270,11 @@ test('changing the queue after one file evicts a map brings it back', async t =>
     internals.confirmed = room
     internals.prepare(room)
   }
+  tell(true, 1, 0)
+  for (let tries = 0; lobby.state.ahead && tries < 200; tries++) await settle()
+  await saveCore('big', new AbortController().signal, undefined, 'map-1')
+  await lobby.takeStock()
+  assert.ok(lobby.state.kept.big?.maps.includes('map-0'))
   let arrived = false
   net.hold = async bytes => {
     if (bytes === 3) arrived = true
@@ -323,6 +330,22 @@ test('the next round of the queue downloads behind the one that runs, and lets g
   assert.deepEqual([ahead(), sent.length], [undefined, 0], 'sitting out uses no bandwidth for the next game')
   await tell(room('lobby', null, [1], 15, []))
   assert.deepEqual([saving(), sent.length], [undefined, 0], 'returning to the party does not start it either')
+  await over()
+
+  await tell(room('lobby', null, [0, 1], 30))
+  await tell(room('loading', 'busy', [0, 1], 250))
+  await play('busy', [0, 1], 250)
+  assert.deepEqual([ahead(), sent.length, lobby.preloadPaused], [undefined, 0, true], 'the launch already raised ping before play')
+  await play('busy', [0, 2], 30)
+  assert.equal(ahead(), undefined, 'a paused round stays free')
+  await over()
+  await play('far', [0, 1], 250)
+  assert.equal(ahead(), 'map-1', 'a new party has its own baseline')
+  await play('far', [0, 1], 30)
+  await play('far', [0, 1], 90)
+  assert.ok(lobby.preloadPaused, 'a lower ping during play improves the baseline')
+  await over()
+  sent.length = 0
 
   await play('one', [0, 1], null)
   assert.deepEqual([ahead(), sent.length], [undefined, 0], 'without a ping nobody would know what it does to the round')
