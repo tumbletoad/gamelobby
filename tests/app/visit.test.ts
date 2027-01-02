@@ -86,6 +86,29 @@ async function party(t: TestContext) {
   home!.state(me, room([me, friend]))
   return { lobby, home: home! }
 }
+
+test('listing a party clears the old invitation even though the owner stays connected', async t => {
+  const { lobby, home } = await party(t)
+  const solo = room([me])
+  home.state(me, solo)
+  assert.equal(location.hash, '#join=ABCDEFGH')
+  home.state(me, { ...solo, autoNext: true, publicServer: inside.publicServer })
+  assert.equal(lobby.state.room?.publicServer?.id, listing.id)
+  assert.equal(lobby.state.inviteUrl, '')
+  assert.equal(location.hash, '')
+  assert(home.alive)
+})
+
+test('a different invitation arriving as the owner lists a party stays in the address bar', async t => {
+  const { home } = await party(t)
+  const solo = room([me])
+  home.state(me, solo)
+  location.hash = '#join=BCDEFGHJ'
+  home.state(me, { ...solo, autoNext: true, publicServer: inside.publicServer })
+  assert.equal(location.hash, '#join=BCDEFGHJ')
+  location.hash = ''
+})
+
 /** The leader asked everyone to come along, and this player said yes. */
 const plan = (id: string, choice: 'play' | 'watch' | 'pass' = 'play') => ({ proposal: { id, server: listing, expiresAt: 1, answers: { [me]: choice === 'pass' ? { choice } : { choice, access: 'needed' as const } } } })
 const trip = (id: string, members: string[]) => ({ visiting: { id, server: listing, members } })
