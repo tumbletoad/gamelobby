@@ -45,7 +45,11 @@ test('a temporary outage keeps the last list but an incompatible or unreadable r
   await service.close()
   await lobby.findServers('example')
   assert.deepEqual([names(), lobby.state.servers!.looking, lobby.state.servers!.problem], [[lease.id], false, 'unreachable'])
-  await lobby.findServers('other')
+  const retry = lobby.findServers('example')
+  assert.deepEqual([names(), lobby.state.servers!.looking, lobby.state.servers!.problem], [[lease.id], true, 'unreachable'], 'the last list is still stale while retrying')
+  const change = lobby.findServers('other')
+  assert.deepEqual([names(), lobby.state.servers!.problem], [undefined, ''], 'no stale warning for a new game')
+  await Promise.all([retry, change])
   assert.deepEqual([names(), lobby.state.servers!.filters], [undefined, { ...anyServer, open: true }], 'another game has its own servers and modes')
 })
 
