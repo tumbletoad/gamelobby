@@ -266,7 +266,7 @@ try {
     page.on('pageerror', error => faults.push(`${size}: ${error.message}`))
     for (const name of names) {
       if (['squat', 'lowest', 'taller'].includes(size) && !/^(party-countdown|party-countdown-out|results-rotated|results-teams)$/.test(name)) continue
-      if ((['thumb', 'pocket'].includes(size) || began[size]) && !/^match(-(bots|ahead|duel|names|four|hundred|teams|lost|watched|many|two|short|below|coached|titled|practice))?$|^server-playing$/.test(name) && !(size === 'pocket' && /^(party|visit|server)-/.test(name) && !/elsewhere|^party-words$|^server-(late|reserve|blind)$|^party-(organizer|watch-running)$/.test(name))) continue
+      if ((['thumb', 'pocket'].includes(size) || began[size]) && !/^match(-(bots|ahead|duel|names|four|hundred|teams|lost|watched|many|two|short|below|coached|observed|titled|practice))?$|^server-playing$/.test(name) && !(size === 'pocket' && /^(party|visit|server)-/.test(name) && !/elsewhere|^party-words$|^server-(late|reserve|blind)$|^party-(organizer|watch-running)$/.test(name))) continue
       if (['full', 'widest'].includes(size) && !/^(party-(teams|queue|empty|watch-running)|results-teams|server-(own|next)|servers|visit-(asked|away))$/.test(name)) continue
       if (['laptop', 'window'].includes(size) && !/^(results|library|guide|documents|settings|controls|servers|visit)/.test(name) || size === 'least' && !name.startsWith('guide-page') || ['between', 'above'].includes(size) && !/^(visit|party)/.test(name) || size === 'beside' && !/^(library|documents)/.test(name) || size === 'narrow' && !winners[name] && !/^(library|documents|settings|controls|match-controls|servers|visit)/.test(name)) continue
       // Some states have a second view behind a button.
@@ -296,7 +296,7 @@ try {
         })))
         await page.screenshot({ path: new URL(`${label}.png`, shots).pathname.replace(/^\/(\w:)/, '$1') })
         // Every score shows all of its digits at every width, also while a question is open.
-        if (size === 'desktop' && theme !== 'dark' && /^match-(ahead|bots|names|four|hundred|teams|watched|many|two|short|below|coached|titled|practice)$/.test(name)) for (const width of [...Array.from({ length: 61 }, (_, n) => 320 + 16 * n), ...[22, 26.875, 32.5, 40, 47.5, 53.75, 58.75, 67.5, 75.9375, 79.9375].flatMap(edge => [Math.floor(edge * 16), Math.floor(edge * 16) + 1])]) {
+        if (size === 'desktop' && theme !== 'dark' && /^match-(ahead|bots|names|four|hundred|teams|watched|many|two|short|below|coached|observed|titled|practice)$/.test(name)) for (const width of [...Array.from({ length: 61 }, (_, n) => 320 + 16 * n), ...[22, 26.875, 32.5, 40, 47.5, 53.75, 58.75, 67.5, 75.9375, 79.9375].flatMap(edge => [Math.floor(edge * 16), Math.floor(edge * 16) + 1])]) {
           await page.setViewportSize({ width, height: 720 })
           const cut = await page.evaluate(() => [...document.querySelectorAll('.matchbar .tally b')].filter(score => {
             const range = document.createRange(), report = score.closest('.report').getBoundingClientRect()
@@ -305,6 +305,7 @@ try {
             return score.checkVisibility({ visibilityProperty: true }) && (left < report.left - 1 || right > report.right + 1)
           }).map(score => score.textContent))
           if (cut.length) faults.push(`${label}: cuts off ${cut.join(' and ')} at ${width}`)
+          if (name === 'match-observed' && !press && await page.locator('.matchbar .tally b:visible').count() !== 2) faults.push(`${label}: a spectator loses a score at ${width}`)
           const out = await page.evaluate(() => [...document.querySelectorAll('.matchbar button')].filter(button => button.checkVisibility() && (button.getBoundingClientRect().right > innerWidth || button.getBoundingClientRect().left < 0)).map(button => button.textContent))
           if (out.length) faults.push(`${label}: pushes ${out.join(' and ')} out of the window at ${width}`)
         }
@@ -441,7 +442,7 @@ try {
         for (const button of steps ?? []) await page.getByRole('button', { name: button, exact: true }).and(page.locator(':not([inert] *)')).click()
         const last = steps && await page.evaluate(() => window.calls.at(-1))
         if (steps && JSON.stringify(last) !== JSON.stringify(['send', heard])) faults.push(`${label}: sends ${JSON.stringify(last)}`)
-        const expected = { 'match-bots': 2, 'match-ahead': 2, 'match-duel': 2, 'match-names': 2, match: 2, 'match-teams': 2, 'match-lost': 2, 'match-four': 4, 'match-hundred': 4, 'match-watched': 4, 'match-many': 4, 'match-two': 2, 'match-short': 2, 'match-below': 2, 'match-coached': 1, 'match-practice': 1, 'match-titled': 2 }[name]
+        const expected = { 'match-bots': 2, 'match-ahead': 2, 'match-duel': 2, 'match-names': 2, match: 2, 'match-teams': 2, 'match-lost': 2, 'match-four': 4, 'match-hundred': 4, 'match-watched': 4, 'match-many': 4, 'match-two': 2, 'match-short': 2, 'match-below': 2, 'match-coached': 1, 'match-observed': 2, 'match-practice': 1, 'match-titled': 2 }[name]
         if (expected && (['phone', 'thumb', 'pocket'].includes(size) || began[size]) && (!press || press === 'Players')) {
           const bar = await page.locator('.matchbar .tally b').evaluateAll(all => all.filter(one => one.checkVisibility({ visibilityProperty: true })).length)
           if (bar !== expected) faults.push(`${label}: shows ${bar} of ${expected} scores`)

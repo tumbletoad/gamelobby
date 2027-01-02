@@ -621,6 +621,29 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await ends.waitFor({ state: 'detached' })
   },
 
+  async removesWhileLoading({ create }) {
+    const host = await create('Morgan'), guest = await invite(host, 'River')
+    await button(guest, 'Sit out').click()
+    await host.locator('.apart li').filter({ hasText: 'River' }).waitFor()
+    // Keep the host in the loading screen until the last guest has left.
+    const waiting = new Promise<Route>(hold => void host.route(url => url.pathname.startsWith('/play/'), hold, { times: 1 }))
+    await button(host, 'Launch').click()
+    const game = await within(waiting, 'Opening the game')
+    try {
+      await button(host, 'Players').click()
+      await button(host, 'Remove River').click()
+      await button(host, 'Remove River?').click()
+      await guest.getByText('The host removed you from the room.').waitFor()
+      await host.locator('.members li', { hasText: 'River' }).waitFor({ state: 'detached' })
+      await button(host.locator('.sheet'), 'Close').click()
+      await host.locator('#open-players').waitFor({ state: 'detached' })
+      await host.waitForFunction(() => document.activeElement?.id === 'open-preferences', null, { timeout: 3000 })
+    } finally {
+      await game.continue()
+    }
+    await playing(host)
+  },
+
   async places({ open }) {
     // Friends gather first. Nobody needs to know yet what they will play.
     const host = await open('Morgan')
