@@ -28,7 +28,8 @@ Bind the lobby to `127.0.0.1` on a separate port. Without this option the lobby 
 
 Call `listServers(location.origin, catalog, filter, signal)` from the lobby. A browser can send
 loopback cookies across ports. The lobby ignores cookies, rejects authorization headers and
-builds a fresh request from the game and optional mode. It forwards no browser headers or redirects.
+builds a fresh request from the game and optional mode. This request goes directly to the
+loopback service, even with an HTTP proxy configured. It forwards no browser headers or redirects.
 The lobby and game keep their usual content security policies.
 
 The route accepts `GET /servers?gameId=example` with an optional `&modeId=pairs` filter.

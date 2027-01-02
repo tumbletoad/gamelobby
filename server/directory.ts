@@ -1,8 +1,9 @@
-import { Server, type IncomingMessage, type ServerResponse } from 'node:http'
+import { get, Server, type IncomingMessage, type ServerResponse } from 'node:http'
+import { compatibleCatalog, decodeList, listBytes, validDirectoryOrigin, type ServerList } from '../relay/directory/list'
 import { budget } from '../relay/operator-limits'
+import { handshakeMs } from '../relay/wire'
 import type { Catalog } from '../sdk/catalog'
-import { validFilter } from '../shared/directory'
-import { listServers, validDirectoryOrigin } from '../web/network/directory'
+import { validFilter, type ServerFilter } from '../shared/directory'
 
 export interface Community {
   origin: string
@@ -24,12 +25,39 @@ function reply(res: ServerResponse, status: number, body = '') {
   }).end(body)
 }
 
+// The loopback service must be contacted directly, even when Node uses a system proxy.
+async function lookup(origin: string, catalog: Catalog, filter: ServerFilter, signal: AbortSignal): Promise<ServerList> {
+  if (!compatibleCatalog(catalog)) return { ok: false, reason: 'incompatible' }
+  const { gameId, modeId } = filter
+  const url = origin + '/servers?gameId=' + gameId + (modeId ? '&modeId=' + modeId : '')
+  try {
+    const response = await new Promise<IncomingMessage>((resolve, reject) => {
+      get(url, { agent: false, signal }, resolve).on('error', reject)
+    })
+    if (response.statusCode !== 200 || response.headers['content-type'] !== 'application/json' ||
+        response.headersDistinct['content-type']?.length !== 1 || response.headers['content-encoding'] !== undefined) {
+      response.destroy()
+      return { ok: false, reason: response.statusCode === 429 ? 'busy' : 'invalid' }
+    }
+    const bytes = new Uint8Array(listBytes)
+    let length = 0
+    for await (const chunk of response) {
+      if (length + chunk.length > bytes.length) return { ok: false, reason: 'invalid' }
+      bytes.set(chunk, length)
+      length += chunk.length
+    }
+    return decodeList(bytes.subarray(0, length), catalog, filter)
+  } catch {
+    return { ok: false, reason: 'unreachable' }
+  }
+}
+
 export function createDirectoryReader({ origin, catalog }: Community) {
   if (!validDirectoryOrigin(origin)) throw new Error('Invalid directory origin')
   const allow = budget(8, 32)
   let active = 0
 
-  async function read(req: IncomingMessage, res: ServerResponse) {
+  return async function read(req: IncomingMessage, res: ServerResponse) {
     const { headers, url = '' } = req
     const lobby = 'http://' + headers.host
     if (!localLobby(req) || lobby === origin) return reply(res, 421)
@@ -46,19 +74,22 @@ export function createDirectoryReader({ origin, catalog }: Community) {
     if (active >= 4 || !allow()) return reply(res, 429)
     active++
     const controller = new AbortController()
-    res.once('close', () => controller.abort())
+    const stop = () => controller.abort()
+    res.once('close', stop)
+    req.socket.once('close', stop)
     try {
       // Build a fresh request. Browser cookies can span every port on this host.
-      const result = await listServers(origin, catalog, filter, controller.signal, 'directory')
-      if (res.destroyed) return
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(handshakeMs)])
+      const result = await lookup(origin, catalog, filter, signal)
+      if (controller.signal.aborted || res.destroyed) return
       if (result.ok) return reply(res, 200, JSON.stringify({ revision: catalog.revision, servers: result.servers }))
       if (result.reason === 'busy') return reply(res, 429)
       if (result.reason === 'incompatible') return reply(res, 409)
       reply(res, 502)
     } finally {
+      req.socket.off('close', stop)
+      res.off('close', stop)
       active--
     }
   }
-
-  return read
 }

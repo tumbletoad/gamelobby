@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
 import { mkdtemp, rmdir, unlink, writeFile } from 'node:fs/promises'
-import { createServer, request, type RequestListener } from 'node:http'
+import * as http from 'node:http'
+import { createServer, request, type RequestListener, type Server } from 'node:http'
+import { connect } from 'node:net'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test, type TestContext } from 'node:test'
 import { listenDirectory } from '../../relay/directory/service.ts'
@@ -31,8 +33,8 @@ async function site(t: TestContext) {
   return root
 }
 
-async function listen(t: TestContext, handle: RequestListener) {
-  const server = createServer(handle)
+async function listen(t: TestContext, handle: RequestListener | Server) {
+  const server = typeof handle === 'function' ? createServer(handle) : handle
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => {
@@ -44,7 +46,7 @@ async function listen(t: TestContext, handle: RequestListener) {
   return 'http://127.0.0.1:' + address.port
 }
 
-test('directory reads require an explicit origin and leave both content policies unchanged', async t => {
+test('directory reads require opt-in and leave the lobby and game policies unchanged', async t => {
   const root = await site(t)
   const origin = 'http://127.0.0.1:4201'
   for (const bad of ['https://127.0.0.1:4201', 'http://localhost:4201', 'http://127.1:4201',
@@ -61,9 +63,57 @@ test('directory reads require an explicit origin and leave both content policies
     return response.headers.get('content-security-policy')
   }
   const original = await policy(plain)
-  assert(original && !original.includes('127.0.0.1'))
+  assert(original?.includes("connect-src 'self' blob:;"))
   assert.equal(await policy(lobby), original)
   assert.equal(await policy(lobby + '/game'), await policy(plain + '/game'))
+})
+
+test('a loopback connection cannot read listings through a wildcard listener', async t => {
+  let calls = 0
+  const origin = await listen(t, (_, res) => {
+    calls++
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(snapshot))
+  })
+  const server = createServer(await serveSite(await site(t), [], { origin, catalog }))
+  const lobby = await listen(t, server)
+  const bound = server.address()
+  assert(bound && typeof bound === 'object' && bound.address === '127.0.0.1')
+  const wildcard = t.mock.method(server, 'address', () => ({ ...bound, address: '0.0.0.0' }))
+  assert.equal((await fetch(lobby + query)).status, 421)
+  assert.equal(calls, 0)
+  wildcard.mock.restore()
+  assert.deepEqual(await listServers(lobby, catalog, filter), { ok: true, servers: [listing] })
+  assert.equal(calls, 1)
+})
+
+test('a configured HTTP proxy never sees the lobby’s directory query', { timeout: 5000 }, async t => {
+  if (!('setGlobalProxyFromEnv' in http) || typeof http.setGlobalProxyFromEnv !== 'function') {
+    return t.skip('This Node version has no global proxy switch')
+  }
+  let direct = 0, forwarded = 0
+  const origin = await listen(t, (req, res) => {
+    direct++
+    assert.equal(req.url, query)
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(snapshot))
+  })
+  const lobby = await listen(t, await serveSite(await site(t), [], { origin, catalog }))
+  const proxy = createServer((_, res) => { forwarded++; res.writeHead(429).end() })
+  proxy.on('connect', (_, socket) => { forwarded++; socket.end('HTTP/1.1 429 Too Many Requests\r\n\r\n') })
+  const address = await listen(t, proxy)
+  const restore = http.setGlobalProxyFromEnv({ HTTP_PROXY: address, NO_PROXY: '' })
+  t.after(restore)
+  const read = async (viaProxy: boolean) => {
+    const req = request(lobby + query, viaProxy ? {} : { agent: false })
+    req.end()
+    const [response] = await once(req, 'response')
+    response.resume()
+    return response.statusCode
+  }
+  assert.equal(await read(true), 429)
+  assert.equal(forwarded, 1)
+  assert.equal(await read(false), 200)
+  assert.equal(direct, 1)
+  assert.equal(forwarded, 1)
 })
 
 test('the lobby lists matching games and modes with cross-origin directory access disabled', async t => {
@@ -192,6 +242,26 @@ test('closing a reader cancels its upstream request and frees capacity for that 
   await once(events, 'cancelled')
   for (const result of await Promise.all(pending)) assert.deepEqual(result, { ok: false, reason: 'cancelled' })
   assert.deepEqual(await listServers(lobby, catalog, filter), { ok: true, servers: [listing] })
+})
+
+test('disconnecting drops all outstanding directory reads on one connection', { timeout: 5000 }, async t => {
+  const events = new EventEmitter()
+  let started = 0, closed = 0
+  const origin = await listen(t, (_, res) => {
+    res.once('close', () => { if (++closed === 3) events.emit('done') })
+    if (++started === 3) events.emit('reading')
+  })
+  const lobby = await listen(t, await serveSite(await site(t), [], { origin, catalog }))
+  const { port, host } = new URL(lobby)
+  const socket = connect(Number(port), '127.0.0.1')
+  t.after(() => { socket.destroy() })
+  await once(socket, 'connect')
+  const done = once(events, 'done')
+  socket.write(('GET ' + query + ' HTTP/1.1\r\nHost: ' + host + '\r\n\r\n').repeat(3))
+  await once(events, 'reading')
+  socket.destroy()
+  await done
+  assert.equal(closed, 3)
 })
 
 test('completed queries still count against the per-lobby request budget', async t => {
