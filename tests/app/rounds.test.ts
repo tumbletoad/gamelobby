@@ -47,6 +47,31 @@ test('a waiting organizer sends profile edits once on return and keeps device se
   ])
 })
 
+test('a late host edit cannot carry over to another copy of the same map', t => {
+  const { room, selfId } = states['party-solo']!
+  assert.ok(room)
+  Object.assign(globalThis, { window: new EventTarget(), location: new URL('http://localhost/#join=' + room.code) })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'window')
+    Reflect.deleteProperty(globalThis, 'location')
+  })
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const lobby = new Lobby(catalog, () => {})
+  t.after(() => lobby['windows'].close())
+  const sent: Command[] = []
+  t.mock.method(lobby, 'send', (command: Command) => { sent.push(command) })
+  lobby['receive']({ type: 'state', selfId, room })
+  lobby.configure('game', 'bots', 3, room)
+  assert.equal(lobby.state.room?.gameSettings.bots, 3)
+  const next = { ...room, queue: [{ ...room.queue[0], id: 'other' }, ...room.queue] }
+  lobby['receive']({ type: 'state', selfId, room: next })
+  assert.deepEqual(lobby.state.room?.gameSettings, room.gameSettings)
+  const count = sent.length
+  lobby.configure('game', 'bots', 4, room)
+  assert.equal(sent.length, count)
+  assert.deepEqual(lobby.state.room?.gameSettings, room.gameSettings)
+})
+
 /** Lets something happen while a method runs, as another window can. */
 async function during(name: 'getItem' | 'setItem' | 'removeItem', act: () => void, run: () => void) {
   const proto = Object.getPrototypeOf(storage), real = proto[name]

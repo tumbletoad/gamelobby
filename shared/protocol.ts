@@ -221,14 +221,18 @@ export function selectionRules(catalog: Catalog, value: { gameId?: unknown; mapI
 /** Only guard choices that depend on the rules the player saw. Catalog IDs cannot contain a slash. */
 export function selectionKey(room: Pick<Room, 'gameId' | 'mapId' | 'modeId' | 'teamPolicy' | 'seats' | 'queue'>,
                              command: Extract<Command, { type: 'select' | 'setting' | 'team' | 'seat' | 'launch' }>): string {
-  if (command.type === 'select') return room.queue[0]?.id ?? ''
-  if (command.type === 'setting' && command.scope !== 'map') return room.gameId ?? ''
+  const entry = room.queue[0]?.id ?? ''
+  if (command.type === 'select') return entry
   const map = [room.gameId, room.mapId, room.modeId].join('/')
+  if (command.type === 'setting') {
+    if (command.scope === 'player') return room.gameId ?? ''
+    return command.scope === 'game' ? entry : entry + '/' + map
+  }
   if (command.type !== 'launch' && command.type !== 'seat') return map
   // Two players can take different open seats on the same turn. Only a
   // launch depends on exactly who the organizer saw in the match.
   const rules = [map, room.teamPolicy ?? 'default']
-  return (command.type === 'launch' ? rules.concat(room.queue[0]?.id ?? '', room.seats) : rules).join('/')
+  return (command.type === 'launch' ? rules.concat(entry, room.seats) : rules).join('/')
 }
 
 export function launchBlocker(room: Room, map: MapDefinition): string {

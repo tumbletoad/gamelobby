@@ -134,8 +134,9 @@ const editWindow = 2000
 const reloadWindow = 5000
 const badName = 'Choose a name with 1 to 24 visible characters.'
 
-/** Whether two rooms play by the same rules, whatever their settings are. */
-const sameRules = (a: Room, b: Room) => a.gameId === b.gameId && a.mapId === b.mapId && a.modeId === b.modeId
+/** A second copy of the map can have different rules. */
+const sameRound = (a: Room, b: Room) => a.queue[0]?.id === b.queue[0]?.id &&
+  a.gameId === b.gameId && a.mapId === b.mapId && a.modeId === b.modeId
 
 export const choice = (gameId: string, mapId: string) => gameId + '/' + mapId
 
@@ -499,7 +500,7 @@ export class Lobby {
   /** Show the edit at once. An error restores what the server last confirmed. A field that was drawn for other rules comes too late:
    *  leaving the page can make it settle on what was typed. */
   readonly configure = (scope: Edit['scope'], id: string, value: Value, drawn?: Room) => {
-    if (this.confirmed?.phase !== 'lobby' || drawn && !sameRules(drawn, this.confirmed)) return
+    if (this.confirmed?.phase !== 'lobby' || drawn && !sameRound(drawn, this.confirmed)) return
     this.edits.set(scope + ' ' + id, { scope, id, value, until: performance.now() + editWindow })
     this.set({ room: this.edited(this.confirmed) })
     this.send({ type: 'setting', scope, id, value })
@@ -745,7 +746,7 @@ export class Lobby {
     const entered = !before
     this.confirmed = room
     this.entry = undefined
-    if (!before || !sameRules(before, room) || room.phase !== 'lobby') this.edits.clear()
+    if (!before || !sameRound(before, room) || room.phase !== 'lobby') this.edits.clear()
     if (before?.gameId !== room.gameId || room.phase !== 'lobby') this.synced = false
     const { guest } = this.state
     if (!guest && location.hash !== `#join=${room.code}` && this.hostOrigin === location.origin) {

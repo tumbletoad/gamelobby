@@ -28,6 +28,8 @@ export interface Member {
   side?: number
   /** Choosing to sit out lasts until a new seat is taken. Capacity overflow does not. */
   sittingOut?: boolean
+  /** Validated player choices for games the party has set aside. */
+  preferences?: Map<Game, Settings>
   peer?: Peer
   expiry?: NodeJS.Timeout
   beforeLeave?(): void
@@ -183,6 +185,16 @@ export class Party {
     const room = this.room
     const head = room.queue[0]
     this.cancelAdvance()
+    // Two changes can arrive before the next broadcast. A client that
+    // never saw the intervening game won't know to resend its preferences.
+    const previous = this.selected?.game
+    if (previous?.playerSettings.length && previous.id !== head?.gameId) {
+      for (const player of room.players) {
+        const member = this.members.get(player.id)!
+        member.preferences ??= new Map()
+        member.preferences.set(previous, player.settings)
+      }
+    }
     if (!head) {
       this.selected = undefined
       delete room.gameId
@@ -207,7 +219,9 @@ export class Party {
     if (game !== this.selected?.game) {
       room.gameId = game.id
       room.gameSettings = defaults(game.settings)
-      for (const player of room.players) player.settings = defaults(game.playerSettings)
+      for (const player of room.players) {
+        player.settings = this.members.get(player.id)!.preferences?.get(game) ?? defaults(game.playerSettings)
+      }
     }
     if (saved) room.gameSettings = saved.game
     if (saved && saved.modeId === head.modeId) room.mapSettings = saved.map

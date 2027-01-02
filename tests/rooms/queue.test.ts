@@ -117,12 +117,19 @@ test('repeating a choice keeps settings, but an older launch cannot start a repl
   const { clients, leader, games } = await lobby(t)
   const before = await edit(clients, { type: 'setting', scope: 'map', id: 'mist', value: false })
   const stale = selectionKey(before, { type: 'launch' })
+  const duration = { type: 'setting', scope: 'game', id: 'minutes', value: 5 } as const
+  const mist = { type: 'setting', scope: 'map', id: 'mist', value: true } as const
+  const kit = { type: 'setting', scope: 'player', id: 'kit', value: 'swift' } as const
   const repeat = await edit(clients, add('solo', 'front'), clients[1])
   assert.notEqual(repeat.queue[0].id, before.queue[0].id)
   assert.equal(repeat.mapSettings.mist, false)
   await leader.rejected({ type: 'select', gameId: 'other', mapId: 'race', expected: before.queue[0].id })
   await leader.rejected({ type: 'launch', expected: stale })
-  await edit(clients, { type: 'setting', scope: 'map', id: 'mist', value: true })
+  await leader.rejected({ ...duration, expected: selectionKey(before, duration) })
+  await leader.rejected({ ...mist, expected: selectionKey(before, mist) })
+  const own = await edit(clients, { ...kit, expected: selectionKey(before, kit) })
+  assert.equal(own.players[0].settings.kit, 'swift')
+  await edit(clients, mist)
   await play(clients)
   games[0].output.finish({})
   const next = await state(clients, 'lobby')
@@ -132,6 +139,7 @@ test('repeating a choice keeps settings, but an older launch cannot start a repl
 
 test('a guest can play first or change their mind without resetting the host’s configured round', async t => {
   const { clients, games } = await lobby(t)
+  await edit(clients, { type: 'setting', scope: 'player', id: 'kit', value: 'swift' }, clients[1])
   await edit(clients, { type: 'setting', scope: 'game', id: 'minutes', value: 5 })
   const before = await edit(clients, { type: 'setting', scope: 'map', id: 'mist', value: false })
   const next = add('race', 'front', 'other')
@@ -141,6 +149,7 @@ test('a guest can play first or change their mind without resetting the host’s
   const restored = await edit(clients, remove(first.queue[0].id), clients[1])
   assert.deepEqual(restored.gameSettings, before.gameSettings)
   assert.deepEqual(restored.mapSettings, before.mapSettings)
+  assert.deepEqual(restored.players, before.players)
   await edit(clients, next, clients[1])
   await play(clients)
   games[0].output.finish({})
@@ -148,6 +157,7 @@ test('a guest can play first or change their mind without resetting the host’s
   assert.deepEqual(after.queue, before.queue)
   assert.deepEqual(after.gameSettings, before.gameSettings)
   assert.deepEqual(after.mapSettings, before.mapSettings)
+  assert.deepEqual(after.players, before.players)
 })
 
 test('reordering restores the game settings and applies only map settings for the chosen mode', async t => {
