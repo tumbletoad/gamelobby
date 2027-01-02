@@ -342,7 +342,7 @@ test('the next round of the queue downloads behind the one that runs, and lets g
   const { lobby, net } = open(t, 10, 20, 30), sent: string[] = []
   const queue = (...maps: number[]) => maps.map(map => ({ id: `q${map}`, gameId: 'big', mapId: `map-${map}`, addedById: 'p0', addedBy: 'Ada' }))
   const room = (phase: string, match: string | null, maps: number[], ping: number | null, seats = ['p0']) =>
-    ({ phase, match: match && { id: match }, gameId: 'big', mapId: `map-${maps[0]}`, queue: queue(...maps), ping: { p0: ping }, seats, spectators: [], readyUp: [], downloads: {} }) as unknown as Room
+    ({ phase, match: match && { id: match }, gameId: 'big', mapId: `map-${maps[0]}`, queue: queue(...maps), ping: { p0: ping }, seats, spectators: [], sittingOut: [], readyUp: [], downloads: {} }) as unknown as Room
   const internals = lobby as unknown as { confirmed: Room; prepare(room: Room | null): void; keepSaving(room: Room): void; windows: { onmessage(event: { data: string }): void } }
   const settle = () => new Promise(done => setTimeout(done, 30))
   let runs = true

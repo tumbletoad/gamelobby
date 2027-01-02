@@ -24,7 +24,7 @@ export function Places({ game, ...shared }: Shared & { game: Game }) {
   const players = seatedPlayers(room), teams = sidesOf(room, map)
   const own = players.find(player => player.id === selfId)
   const watching = room.players.filter(player => room.spectators.includes(player.id))
-  const out = room.players.filter(player => !room.seats.includes(player.id) && !watching.includes(player))
+  const aside = room.players.filter(player => !room.seats.includes(player.id) && !watching.includes(player)), sitting = (player: Player) => room.sittingOut.includes(player.id)
   const { sides } = company(room, game, map)
   const free = map.maxPlayers - players.length
   // Open places keep their rows, so a friend who joins never moves a control. Large maps show eight, and one more for every team.
@@ -74,7 +74,7 @@ export function Places({ game, ...shared }: Shared & { game: Game }) {
           </div>
         )) : list(players, length, Math.max(0, sides.reduce((sum, size) => sum + size, 0) - players.length))}
       </div>
-      {([['Watching', watching], ['Not in this round', out]] as const).map(([name, players]) => players.length > 0 && (
+      {([['Watching', watching], ['Waiting for a place', aside.filter(player => !sitting(player))], ['Sitting out', aside.filter(sitting)]] as const).map(([name, players]) => players.length > 0 && (
         <div key={name} class="apart">
           <h3>{name}</h3>
           <ul>{players.map(player => <Place key={player.id} {...shared} player={player} out shown={!!game.spectators} />)}</ul>
@@ -91,7 +91,9 @@ function useFocusFollows(box: { current: HTMLDivElement | null }, selfId: string
   useLayoutEffect(() => {
     if (!id || document.activeElement !== document.body) return
     const row = box.current?.querySelector(`[data-player="${CSS.escape(id)}"]`)
-    follow(from!.id ? row?.querySelector<HTMLElement>('#' + from!.id) : row?.querySelector<HTMLElement>('button:not(:disabled), select'))
+    const place = document.getElementById('place')
+    if (id === selfId && !from!.id && place) return follow(place)
+    follow((from!.id ? row?.querySelector<HTMLElement>('#' + from!.id) : row?.querySelector<HTMLElement>('button:not(:disabled), select')) ?? place)
   })
 }
 
@@ -99,7 +101,7 @@ function Place({ player, out, shown, lobby, room, map, selfId, open }: Shared & 
   const self = player.id === selfId, watching = room.spectators.includes(player.id), teams = sidesOf(room, map)
   const full = out && room.seats.length >= map.maxPlayers
   // A press counts for the game and the map it began on, and the second click of a double click for nothing.
-  const seat = selectionKey(room, { type: 'seat', seated: !!out }), entry = room.queue[0]?.id
+  const entry = room.queue[0]?.id
   function move(to: string) {
     const playerId = player.id, team = to.startsWith('team:') ? to.slice(5) : undefined
     lobby.send(team && !out ? { type: 'team', team, playerId } : { type: 'seat', seated: to !== '', playerId, ...team && { team } })
@@ -108,8 +110,7 @@ function Place({ player, out, shown, lobby, room, map, selfId, open }: Shared & 
     <li class={self ? 'self' : ''} data-player={player.id}>
       <Avatar id={player.id} name={player.name} tone={!out && room.readyUp.includes(player.id) ? 'ready' : undefined} />
       <span class="name" title={player.name}>{player.name}</span>{self && <span class="tags">you</span>}
-      {open && self && (out ? <Button key={`in ${seat}`} kind="quiet" disabled={full} onClick={clickOnce(() => lobby.send({ type: 'seat', seated: true, expected: seat }))}>{full ? 'No place left' : 'Join round'}</Button>
-        : <Button key="out" kind="quiet" onClick={clickOnce(() => lobby.send({ type: 'seat', seated: false }))}>Sit out</Button>)}
+      {open && self && !out && <Button key="out" kind="quiet" onClick={clickOnce(() => lobby.send({ type: 'seat', seated: false }))}>Sit out</Button>}
       {open && self && shown && <Button key={`${watching} ${entry}`} kind="quiet" id="watch" onClick={clickOnce(() => lobby.send({ type: 'spectate', spectating: !watching, expected: entry }))}>{watching ? 'Stop watching' : 'Watch'}</Button>}
       {open && !self && !full && !watching && room.hostId === selfId && (
         <label class="move" title={`Move ${player.name}`}>
@@ -122,4 +123,21 @@ function Place({ player, out, shown, lobby, room, map, selfId, open }: Shared & 
       )}
     </li>
   )
+}
+
+/** What somebody without a place can do about it. It stands beside Launch, so it is in view next to a result too. */
+export function PlaceAction({ lobby, room, map, selfId, online }: { lobby: Lobby; room: SelectedRoom; map: GameMap; selfId: string; online: boolean }) {
+  const seated = room.seats.includes(selfId), out = room.sittingOut.includes(selfId), free = room.seats.length < map.maxPlayers
+  const here = !!document.activeElement?.matches('#place')
+  // A place takes the button along. The keyboard goes to what comes next.
+  useLayoutEffect(() => {
+    if (here && document.activeElement === document.body) follow(document.querySelector<HTMLElement>('#place:not(:disabled), #ready:not(:disabled), .launch .primary:not(:disabled)') ?? document.querySelector('h1'))
+  })
+  if (seated) return null
+  // Each of these has a button of its own for each map, so a press that began on one never counts for the next.
+  const expected = selectionKey(room, { type: 'seat', seated: !seated })
+  const act = (kind: 'plain' | 'primary', seated: boolean, words: string, wait?: true) => <Button key={`${words} ${expected}`} id="place" kind={kind} disabled={!online} onClick={clickOnce(() => lobby.send({ type: 'seat', seated, wait, expected }))}>{words}</Button>
+  if (room.phase === 'lobby' && free) return act(room.hostId === selfId ? 'plain' : 'primary', true, 'Join round')
+  if (room.spectators.includes(selfId)) return null
+  return out ? act('plain', true, 'Wait for a place', true) : act('plain', false, 'Sit out')
 }

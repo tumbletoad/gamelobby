@@ -65,7 +65,7 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
       </header>
       {(room.phase === 'loading' || watching && !state.started) && !interrupted && <Loading key={match.id} lobby={lobby} room={room} match={match} state={state} values={lobby.localSettings(match.gameId)} />}
       {interrupted && (
-        <main class="loading"><Notice text={stoppedAdvice(game?.name ?? 'The game', interrupted)} /></main>
+        <main class="loading"><Notice text={stoppedAdvice(game?.name ?? 'The game', interrupted, watching)} /></main>
       )}
       {open && !interrupted && <Sheet lobby={lobby} sharing={sharing} state={state} game={game} onClose={close} />}
     </>

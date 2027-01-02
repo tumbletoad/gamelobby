@@ -3,8 +3,9 @@ import { test } from 'node:test'
 import type { Room } from '../../shared/protocol'
 import { accepts, type Game } from '../../sdk/index'
 import { askable, company, fallback, findMap, loadAdvice, openingMap, partyFields, partySizes, pausedAdvice, seatCap, snap, stoppedAdvice, stagePercent, stageText, teamsAreDrawn, unevenTeams, unfit, wished, type GameMap } from '../../web/rules'
-import { catalog, moded } from './fixtures'
+import { catalog, moded, states } from './fixtures'
 import { standing } from '../../web/ui/members'
+import { startText } from '../../web/ui/queue'
 
 const game = catalog.games[0]!
 const sluice = game.maps[0]!
@@ -130,9 +131,20 @@ test('a game that did not load comes with advice that fits the reason and the de
   for (const reason of ['download', 'verification', 'timeout', 'startup'] as const) assert.doesNotMatch(say(reason), /3D|graphics|driver/)
 })
 
+test('the countdown tells a spectator they will keep watching, even when they are the host', () => {
+  const { room, selfId } = states['party-countdown-out']!
+  assert.ok(room)
+  const watching = { ...room, sittingOut: [], spectators: [selfId] }
+  assert.equal(startText(room, selfId), 'The next round starts automatically, without you.')
+  assert.equal(startText(watching, selfId), 'The next round starts automatically. You will watch.')
+  assert.equal(startText({ ...watching, hostId: selfId }, selfId), 'The next round starts automatically. You will watch. Stop turns this off.')
+})
+
 test('a graphics problem is only what the game reports, and promises no cure', () => {
   assert.equal(stoppedAdvice('Arena', 'startup'), 'The game stopped on this device. You can stay for the result or leave.')
   assert.equal(stoppedAdvice('Arena', 'graphics'), 'Arena reports a graphics problem on this device. Wait for the result or leave.')
+  assert.equal(stoppedAdvice('Arena', 'graphics', true), 'Arena reports a graphics problem on this device. Wait for the result or stop watching.')
+  assert.equal(stoppedAdvice('Arena', 'startup', true), 'The game stopped on this device. You can stay for the result or stop watching.')
   assert.equal(pausedAdvice('Arena', false), 'Games are paused in this tab because Arena reported a graphics problem.')
   assert.equal(pausedAdvice('Arena', true), 'Games are paused in this window because Arena reported a graphics problem.')
   for (const words of [stoppedAdvice('Arena', 'graphics'), pausedAdvice('Arena', true)]) assert.doesNotMatch(words, /restart|try again|driver|safe/i)
@@ -304,14 +316,15 @@ test('a number moves on the steps of its setting, however small they are', () =>
 })
 
 test('each member shows the one thing that counts now', () => {
-  const room = { phase: 'loading', gameId: 'arena', mapId: 'sluice', disconnected: ['d'], seats: ['a', 'b', 'd'], ready: ['a'], readyUp: [], spectators: [], downloads: {} } as unknown as Room
+  const room = { phase: 'loading', gameId: 'arena', mapId: 'sluice', disconnected: ['d'], seats: ['a', 'b', 'd'], ready: ['a'], readyUp: [], spectators: [], sittingOut: [], downloads: {} } as unknown as Room
   const say = (phase: Room['phase']) => ['a', 'b', 'c', 'd'].map(id => standing({ ...room, phase }, id).text)
-  assert.deepEqual(say('loading'), ['Ready', 'Loading', 'Not playing', 'Reconnecting'])
-  assert.deepEqual(say('playing'), ['Playing', 'Playing', 'Not playing', 'Reconnecting'])
-  assert.deepEqual(say('lobby'), ['', '', 'Not in this round', 'Reconnecting'])
+  assert.deepEqual(say('loading'), ['Ready', 'Loading', 'No place yet', 'Reconnecting'])
+  assert.deepEqual(say('playing'), ['Playing', 'Playing', 'No place yet', 'Reconnecting'])
+  assert.deepEqual(say('lobby'), ['', '', 'No place yet', 'Reconnecting'])
+  for (const phase of ['lobby', 'playing'] as const) assert.equal(standing({ ...room, phase, sittingOut: ['c'] }, 'c').text, 'Sitting out')
   assert.equal(standing({ ...room, phase: 'playing', spectators: ['c'] }, 'c').text, 'Watching')
   const waiting: Room = { ...room, phase: 'lobby', readyUp: ['a'], downloads: { a: { percent: 47 }, b: 'missing', c: 'missing' } }
   assert.deepEqual(['a', 'b', 'c'].map(id => standing(waiting, id)), [
-    { tone: 'ready', text: 'Ready, downloading 47%' }, { tone: 'here', text: 'Not downloaded' }, { tone: 'out', text: 'Not in this round' }])
+    { tone: 'ready', text: 'Ready, downloading 47%' }, { tone: 'here', text: 'Not downloaded' }, { tone: 'out', text: 'No place yet' }])
   assert.equal(standing({ ...waiting, downloads: { a: 'ready' } }, 'a').text, 'Ready')
 })

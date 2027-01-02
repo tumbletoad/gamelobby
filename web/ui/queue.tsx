@@ -81,8 +81,10 @@ export function Coming({ lobby, state: { selfId, due }, room }: { lobby: Lobby; 
 }
 
 /** Stop is the host's, and does more than end this countdown. */
-export const startText = ({ seats, spectators, hostId }: Room, selfId: string) =>
-  `The next round starts automatically${seats.includes(selfId) || spectators.includes(selfId) ? '' : ', without you'}.${hostId === selfId ? ' Stop turns this off.' : ''}`
+export function startText({ seats, spectators, hostId }: Room, selfId: string) {
+  const place = spectators.includes(selfId) ? '. You will watch.' : seats.includes(selfId) ? '.' : ', without you.'
+  return 'The next round starts automatically' + place + (hostId === selfId ? ' Stop turns this off.' : '')
+}
 
 /** Seconds until the next round. */
 export function Countdown({ due }: { due: number }) {

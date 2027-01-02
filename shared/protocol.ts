@@ -69,6 +69,8 @@ export interface Room extends Omit<Selection, 'gameId' | 'mapId'>, RoundInfo {
   seats: string[]
   /** Watching is opt-in. These members never appear in the active match roster. */
   spectators: string[]
+  /** Chose not to play. No map gives them a place until they ask for one. Somebody without a place who is not here waits for it. */
+  sittingOut: string[]
   /** Voluntary lobby signals. Neither can satisfy the match's loading barrier. */
   readyUp: string[]
   downloads: Record<string, DownloadStatus>
@@ -112,7 +114,8 @@ export type Command =
   | { type: 'remove'; playerId: string }
   /** Only for somebody who has a seat. The host can name another player. */
   | { type: 'team'; team: string; playerId?: string; expected?: string }
-  | { type: 'seat'; seated: boolean; playerId?: string; team?: string; expected?: string }
+  /** With `wait` a member who sits out takes the next place there is. Without it a full map refuses. */
+  | { type: 'seat'; seated: boolean; wait?: true; playerId?: string; team?: string; expected?: string }
   | { type: 'spectate'; spectating: boolean; expected?: string }
   | { type: 'watching'; matchId: string; active: boolean }
   | { type: 'launch'; expected?: string }

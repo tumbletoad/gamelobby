@@ -19,7 +19,7 @@ const loadingFields = new Set(['type', 'base', 'ready', 'loading', 'ping'])
 const liveFields = new Set(['type', 'base', 'ping', 'scores', 'teamScores'])
 const queueFields = new Set(['id', 'gameId', 'mapId', 'modeId', 'addedBy', 'addedById'])
 const roomFields = new Set([...selectedFields, ...scoreFields, 'code', 'phase', 'ready', 'loading', 'disconnected', 'ping',
-  'startedAt', 'result', 'note', 'modePreference', 'teamPolicy', 'seats', 'spectators', 'queue', 'autoNext', 'advanceAt', 'readyUp', 'downloads'])
+  'startedAt', 'result', 'note', 'modePreference', 'teamPolicy', 'seats', 'spectators', 'sittingOut', 'queue', 'autoNext', 'advanceAt', 'readyUp', 'downloads'])
 
 function only(value: Record<string, unknown>, fields: Set<string>) {
   return Object.keys(value).every(key => fields.has(key))
@@ -82,7 +82,7 @@ function validQueue(catalog: Catalog, value: Record<string, unknown>, preference
 function validRoom(catalog: Catalog, value: unknown, selfId: string): value is Room {
   if (!record(value) || !only(value, roomFields) || typeof value.code !== 'string' || !/^[A-Z0-9]{8}$/.test(value.code) ||
       typeof value.note !== 'string' || value.note.length > 512) return false
-  const { modePreference, teamPolicy, seats, spectators } = value
+  const { modePreference, teamPolicy, seats, spectators, sittingOut } = value
   if (!Array.isArray(seats) || seats.length > partyLimit) return false
   if (modePreference !== undefined && (typeof modePreference !== 'string' || !hasMode(catalog, modePreference))) return false
   if (!validQueue(catalog, value, modePreference)) return false
@@ -101,7 +101,8 @@ function validRoom(catalog: Catalog, value: unknown, selfId: string): value is R
     new Set(list).size === list.length && list.every(id => ids.has(id))
   if (!ids.has(selfId) || typeof hostId !== 'string' || !ids.has(hostId) ||
       !subset(seats) || !subset(disconnected) || disconnected.includes(selfId) ||
-      !subset(spectators) || spectators.some(id => seats.includes(id)) ||
+      !subset(sittingOut) || sittingOut.some(id => seats.includes(id)) ||
+      !subset(spectators) || spectators.some(id => seats.includes(id) || !sittingOut.includes(id)) ||
       spectators.length > 0 && selected?.game.spectators !== true ||
       !subset(ready) || ready.some(id => !seats.includes(id)) ||
       !record(ping) || Object.keys(ping).length !== ids.size || !Object.entries(ping).every(([id, n]) =>

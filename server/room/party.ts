@@ -26,8 +26,6 @@ export interface Member {
   id: string
   /** Position in the map's team list. Survives individual rounds and transport changes. */
   side?: number
-  /** Choosing to sit out lasts until a new seat is taken. Capacity overflow does not. */
-  sittingOut?: boolean
   /** Validated player choices for games the party has set aside. */
   preferences?: Map<Game, Settings>
   peer?: Peer
@@ -84,12 +82,14 @@ export class Party {
   private base?: string
   private pending?: NodeJS.Timeout
   private nextUpdate = 0
+  /** Everyone without a place who did not say they sit out, in the order in which they began to wait. */
+  private line: string[] = []
 
   constructor(code: string, hostId: string, private readonly catalog: Catalog,
               private selected: Choice | undefined, private readonly host: Host) {
     this.room = {
       code, hostId, players: [], seats: [], queue: [], autoNext: false, disconnected: [], ping: {}, phase: 'lobby',
-      spectators: [], readyUp: [], downloads: {},
+      spectators: [], sittingOut: [], readyUp: [], downloads: {},
       ...(selected && { gameId: selected.game.id, mapId: selected.map.id }),
       gameSettings: defaults(selected?.game.settings ?? []), mapSettings: defaults(selected?.map.settings ?? []),
       match: null, ready: [], scores: {}, teamScores: {}, startedAt: null, result: null, note: ''
@@ -100,6 +100,7 @@ export class Party {
   // Change the room immediately. Combine large displays for existing players,
   // but give a joining or returning player a complete state on this turn.
   private publishChanges(arriving?: Member) {
+    this.waiting()
     const delay = this.nextUpdate - performance.now()
     if (delay <= 0) return this.broadcast()
     this.pending ??= setTimeout(() => this.broadcast(), Math.ceil(delay))
@@ -111,6 +112,7 @@ export class Party {
   }
 
   private broadcast() {
+    this.waiting()
     clearTimeout(this.pending)
     this.pending = undefined
     clearTimeout(this.downloadNotice)
@@ -188,7 +190,7 @@ export class Party {
     }
     let team = null
     if (spectator) {
-      member.sittingOut = true
+      this.room.sittingOut.push(member.id)
       this.room.spectators.push(member.id)
     } else if (this.selected && seats.length < this.selected.map.maxPlayers) {
       this.cancelAdvance(friendJoined)
@@ -272,8 +274,7 @@ export class Party {
   private arrange(map: MapDefinition) {
     const { teamPolicy, seats } = this.room
     const { teams } = map
-    const waiting = this.room.players.filter(p => !seats.includes(p.id) && !this.members.get(p.id)!.sittingOut)
-    this.room.seats = seats.concat(waiting.map(p => p.id)).slice(0, map.maxPlayers)
+    this.room.seats = seats.concat(this.waiting()).slice(0, map.maxPlayers)
     for (const p of this.room.players) p.team = null
     const players = seatedPlayers(this.room)
     // Neither individual play nor a single co-op side gives anyone a choice of teammates.
@@ -353,6 +354,8 @@ export class Party {
     member.peer = peer
     this.room.ping[id] = null
     this.room.disconnected = this.room.disconnected.filter(p => p !== id)
+    // A place can have opened while they were away.
+    if (this.fill()) this.cancelAdvance(friendJoined)
     if (this.room.seats.includes(id)) this.dispatch?.({ type: 'reconnect', id })
     if (this.room.phase === 'loading') {
       this.tryStart()
@@ -374,6 +377,7 @@ export class Party {
     if (seated || room.hostId === id) this.cancelAdvance(playersChanged)
     room.seats = room.seats.filter(p => p !== id)
     room.spectators = room.spectators.filter(p => p !== id)
+    room.sittingOut = room.sittingOut.filter(p => p !== id)
     room.players = room.players.filter(p => p.id !== id)
     room.disconnected = room.disconnected.filter(p => p !== id)
     room.ready = room.ready.filter(p => p !== id)
@@ -404,6 +408,7 @@ export class Party {
       else if (peer) this.dispatch?.({ type: 'disconnect', id })
     }
     if (phase !== room.phase) return this.broadcast()
+    this.fill()
     this.publishChanges()
   }
 
@@ -438,9 +443,15 @@ export class Party {
   private nextRound() {
     const room = this.room
     // Keep a final choice available for a rematch. Never silently loop.
-    if (room.queue.length < 2) return
-    room.queue.shift()
-    this.applyHead()
+    const advance = room.queue.length > 1
+    if (advance) {
+      room.queue.shift()
+      this.applyHead()
+    }
+    // Offering places on the previous map first would put those friends at the back
+    // of the line if the new map had no room for them.
+    this.fill()
+    if (!advance) return
     const { hostId, queue: [head] } = room
     const canStart = () => {
       if (!room.autoNext || room.phase !== 'lobby' || room.queue[0] !== head || hostId !== room.hostId ||
@@ -458,10 +469,26 @@ export class Party {
     }, advanceDelay)
   }
 
-  private reset(note: string) {
+  /** Puts somebody who takes a place on a side. */
+  private join(player: Room['players'][number]) {
+    const { teams } = this.selected!.map, { players, teamPolicy } = this.room, member = this.members.get(player.id)!
+    const prior = teamPolicy === 'keep' ? member.side : undefined
+    const count = teams.length
+    let side = prior ?? smallestSide(teams, players)
+    if (count > 1 && prior !== undefined && prior >= count) {
+      // Rejoining a merged group must not overwrite its original team.
+      if (this.mergedSides?.count !== count) this.mergedSides = { count, assignments: new Map() }
+      side = this.mergedSides.assignments.get(prior) ?? smallestSide(teams, players)
+      this.mergedSides.assignments.set(prior, side)
+    } else if (count > 1) member.side = side
+    else side = 0
+    player.team = teams[side]?.id ?? null
+  }
+
+  private reset(note: string, result: Room['result'] = null) {
     this.cancelAdvance()
     this.stopMatch()
-    const room = this.room
+    const room = this.room, over = room.phase !== 'lobby'
     room.phase = 'lobby'
     room.match = null
     delete room.computerPlayers
@@ -472,8 +499,30 @@ export class Party {
     room.scores = {}
     room.teamScores = {}
     room.startedAt = null
-    room.result = null
+    room.result = result
     room.note = note
+    if (result) this.nextRound()
+    else if (over) this.fill()
+  }
+
+  /** The connected friends who wait for a place, and the longest wait first. Every change of the room keeps that order up to date. */
+  private waiting() {
+    const { players, seats, sittingOut } = this.room
+    const now = players.map(({ id }) => id).filter(id => !seats.includes(id) && !sittingOut.includes(id))
+    this.line = this.line.filter(id => now.includes(id)).concat(now.filter(id => !this.line.includes(id)))
+    return this.line.filter(id => this.members.get(id)!.peer)
+  }
+
+  /** A place that is open before the launch goes to whoever waits longest. Says whether somebody did. */
+  private fill() {
+    const { room, selected } = this
+    if (!selected || room.phase !== 'lobby') return false
+    const waiting = this.waiting().slice(0, Math.max(0, selected.map.maxPlayers - room.seats.length))
+    for (const id of waiting) {
+      this.join(room.players.find(player => player.id === id)!)
+      room.seats.push(id)
+    }
+    return waiting.length > 0
   }
 
   private launch() {
@@ -592,9 +641,7 @@ export class Party {
           // The match is a snapshot. Later edits must leave its result and these defaults alone.
           if (game.settings.length) this.playedGames.set(game, match.gameSettings)
           if (map.settings.length) this.playedMaps.set(rulesKey(match), match.mapSettings)
-          this.reset('')
-          room.result = result
-          this.nextRound()
+          this.reset('', result)
         } else {
           this.host.warn(match, 'result', undefined, undefined, resultDetail(result, game, map))
           this.reset('The game returned an invalid result.')
@@ -635,8 +682,9 @@ export class Party {
           this.clearReady(id)
           player.team = null
         }
-        this.members.get(id)!.sittingOut = true
+        if (!room.sittingOut.includes(id)) room.sittingOut.push(id)
         room.spectators.push(id)
+        this.fill()
       } else {
         this.watch(id, false)
         room.spectators = room.spectators.filter(p => p !== id)
@@ -726,7 +774,9 @@ export class Party {
     if (!personal && id !== hostId) return error('Only the host can do that.')
     // The host can remove a viewer immediately without changing the active roster.
     const outside = command.type === 'remove' && !room.seats.includes(command.playerId)
-    if (command.type !== 'return' && !outside && phase !== 'lobby') return error('Return to the lobby first.', 'in-progress')
+    // Whoever has no place can settle during a round whether they want the next one.
+    const aside = command.type === 'seat' && command.playerId === undefined && !room.seats.includes(id)
+    if (command.type !== 'return' && !outside && !aside && phase !== 'lobby') return error('Return to the lobby first.', 'in-progress')
     if ('expected' in command && command.expected !== undefined && command.expected !== selectionKey(room, command)) {
       return error('The selection changed. Check the lobby and try again.')
     }
@@ -787,20 +837,33 @@ export class Party {
           ? players.find(p => p.id === command.playerId) : player
         if (!target) return error('Choose a player in this party.')
         const member = this.members.get(target.id)!
-        const seated = room.seats.includes(target.id)
+        const seated = room.seats.includes(target.id), out = room.sittingOut.includes(target.id)
         if (command.type === 'seat' && !command.seated) {
-          member.sittingOut = true
-          if (!seated) return
-          this.cancelAdvance(playersChanged)
-          room.seats = room.seats.filter(p => p !== target.id)
-          this.clearReady(target.id)
-          target.team = null
+          if (out) return
+          // The host can take a place away. Whether somebody without one waits for the next is their own choice.
+          if (!seated && id !== target.id) return error('That player has no place in this round.')
+          room.sittingOut.push(target.id)
+          if (seated) {
+            this.cancelAdvance(playersChanged)
+            room.seats = room.seats.filter(p => p !== target.id)
+            this.clearReady(target.id)
+            target.team = null
+            this.fill()
+          }
           this.publishChanges()
           return
         }
         if (!seated && command.type === 'team') return error(target === player ? 'Take a seat first.' : 'That player is sitting out.')
         if (id !== target.id && room.spectators.includes(target.id)) return error('Ask the spectator to take a seat first.')
-        if (!seated && room.seats.length >= map.maxPlayers) return error('This map has no open seats.')
+        if (!seated && (phase !== 'lobby' || room.seats.length >= map.maxPlayers)) {
+          if (command.type !== 'seat' || !command.wait || !out || room.spectators.includes(id)) {
+            return phase === 'lobby' ? error('This map has no open seats.') : error('Return to the lobby first.', 'in-progress')
+          }
+          // They take the next place that a larger map brings, like everyone else without one.
+          room.sittingOut = room.sittingOut.filter(p => p !== id)
+          this.publishChanges()
+          return
+        }
         if (command.team !== undefined) {
           if (room.teamPolicy === 'shuffle') return error('Teams will be drawn when the match starts.')
           const side = map.teams.findIndex(t => t.id === command.team)
@@ -811,22 +874,10 @@ export class Party {
           if (map.teams.length > 1) member.side = side
           target.team = command.team
         } else if (seated) return
-        else {
-          const prior = room.teamPolicy === 'keep' ? member.side : undefined
-          const count = map.teams.length
-          let side = prior ?? smallestSide(map.teams, players)
-          if (count > 1 && prior !== undefined && prior >= count) {
-            // Rejoining a merged group must not overwrite its original team.
-            if (this.mergedSides?.count !== count) this.mergedSides = { count, assignments: new Map() }
-            side = this.mergedSides.assignments.get(prior) ?? smallestSide(map.teams, players)
-            this.mergedSides.assignments.set(prior, side)
-          } else if (count > 1) member.side = side
-          else side = 0
-          target.team = map.teams[side]?.id ?? null
-        }
+        else this.join(target)
         this.cancelAdvance(playersChanged)
         if (!seated) {
-          delete member.sittingOut
+          room.sittingOut = room.sittingOut.filter(p => p !== target.id)
           room.spectators = room.spectators.filter(p => p !== target.id)
           room.seats.push(target.id)
         }

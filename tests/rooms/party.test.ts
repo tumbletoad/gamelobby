@@ -69,12 +69,9 @@ test('only the host moves other players and stale seat changes cannot replace th
   }
   const unseat = { type: 'seat', seated: false, playerId: a.id } as const
   const previous = selectionKey(duel, { type: 'launch' })
-  const open = await edit(clients, unseat)
-  assert.deepEqual(open.seats, [leader.id])
-  await leader.rejected({ type: 'launch' })
   await b.rejected({ type: 'seat', seated: true, expected: 'other/race//default' })
-  const filled = await edit(clients, { type: 'seat', seated: true }, b)
-  assert.deepEqual(filled.seats, [leader.id, b.id])
+  const filled = await edit(clients, unseat)
+  assert.deepEqual(filled.seats, [leader.id, b.id], 'the friend who waits gets the place')
   await leader.rejected({ type: 'launch', expected: previous })
   const sides = await edit(clients, choose('sides'))
   assert.deepEqual(sides.seats, filled.seats)
@@ -183,6 +180,8 @@ test('overflow and sitting out are different, and keep restores merged teams aft
   await edit(clients, { type: 'teams', policy: 'keep' })
   await edit(clients, choose('duel'))
   // The third player chooses to keep waiting even if the next map has space.
+  const waiting = await edit(clients, { type: 'seat', seated: false }, clients[2])
+  assert.deepEqual([waiting.seats.length, waiting.sittingOut], [2, [clients[2].id]])
   clients[2].send({ type: 'seat', seated: false })
   assert.deepEqual(await clients[2].drain(), [])
   const sides = await edit(clients, choose('sides'))
@@ -192,4 +191,131 @@ test('overflow and sitting out are different, and keep restores merged teams aft
   await edit(clients, { type: 'seat', seated: true }, clients[3])
   const restored = await edit(clients, choose('four'))
   assert.deepEqual(restored.players, four.players)
+})
+
+test('a place that opens before the launch goes to the first friend who waits, and not to a newcomer', async t => {
+  const { clients, leader, connect, code } = await lobby(t, 4)
+  const [, a, b, c] = clients
+  await edit(clients, choose('duel'))
+  let room = await edit(clients, { type: 'seat', seated: false }, a)
+  assert.deepEqual([room.seats, room.sittingOut], [[leader.id, b.id], [a.id]])
+  const late = await connect()
+  late.send({ type: 'join', name: 'Late', code })
+  const everyone = [...clients, late]
+  room = await state(everyone, 'lobby')
+  assert.deepEqual(room.seats, [leader.id, b.id])
+  // Nobody holds a place for a friend who is away. They get one that is left when they return.
+  c.socket.terminate()
+  const here = [leader, a, b, late]
+  await state(here, 'lobby')
+  room = await edit(here, { type: 'seat', seated: false }, b)
+  assert.deepEqual(room.seats, [leader.id, late.id])
+  room = await edit(here, { type: 'seat', seated: false }, late)
+  assert.deepEqual(room.seats, [leader.id])
+  const back = await connect()
+  back.send({ type: 'resume', token: c.token })
+  room = await state([leader, a, b, back, late], 'lobby')
+  assert.deepEqual([room.seats, room.sittingOut], [[leader.id, c.id], [a.id, b.id, late.id]])
+  // Leaving opens a place as well.
+  await edit([leader, a, b, back, late], { type: 'seat', seated: true, wait: true }, late)
+  back.send({ type: 'leave' })
+  room = await state([leader, a, b, late], 'lobby')
+  assert.deepEqual(room.seats, [leader.id, late.id])
+})
+
+test('whoever waits longest comes first, whenever they joined the party', async t => {
+  const { clients, leader } = await lobby(t, 4)
+  const [, seated, b, c] = clients, wait = { type: 'seat', seated: true, wait: true } as const
+  await edit(clients, choose('duel'))
+  await edit(clients, { type: 'seat', seated: false }, b)
+  await edit(clients, wait, b)
+  const room = await edit(clients, { type: 'seat', seated: false }, seated)
+  assert.deepEqual(room.seats, [leader.id, c.id])
+  // The same when a larger map gives out the places.
+  await edit(clients, { type: 'seat', seated: false }, b)
+  await edit(clients, wait, seated)
+  await edit(clients, wait, b)
+  assert.deepEqual((await edit(clients, choose('solo'))).seats, [leader.id, c.id, seated.id, b.id])
+})
+
+test('a smaller map puts whoever lost their place in the line at once', async t => {
+  const { clients, leader } = await lobby(t, 4)
+  const [, out, b, c] = clients
+  await edit(clients, { type: 'seat', seated: false }, out)
+  assert.deepEqual((await edit(clients, choose('duel'))).seats, [leader.id, b.id])
+  await edit(clients, { type: 'seat', seated: true, wait: true }, out)
+  assert.deepEqual((await edit(clients, { type: 'seat', seated: false }, b)).seats, [leader.id, c.id])
+})
+
+test('a larger map keeps no place for a waiting friend who is away', async t => {
+  const { clients, leader, connect } = await lobby(t, 3)
+  const [, b, c] = clients
+  await edit(clients, choose('duel'))
+  c.socket.terminate()
+  await state([leader, b], 'lobby')
+  assert.deepEqual((await edit([leader, b], choose('solo'))).seats, [leader.id, b.id])
+  const back = await connect()
+  back.send({ type: 'resume', token: c.token })
+  assert.deepEqual((await state([leader, b, back], 'lobby')).seats, [leader.id, b.id, c.id], 'it is there when they return')
+})
+
+test('a friend without a place settles for themselves whether a larger map may seat them', async t => {
+  const { clients, connect } = await lobby(t, 3)
+  const [owner, , friend] = clients
+  await edit(clients, choose('duel'))
+  await friend.rejected({ type: 'seat', seated: true })
+  await edit(clients, { type: 'seat', seated: false }, friend)
+  await edit(clients, { type: 'seat', seated: true, wait: true }, friend)
+  await owner.rejected({ type: 'seat', seated: false, playerId: friend.id })
+  await edit(clients, { type: 'seat', seated: false }, friend)
+  // Somebody else was faster with the last place. That is no wish to wait for another one.
+  await friend.rejected({ type: 'seat', seated: true })
+  friend.send({ type: 'rename', name: 'Kit' })
+  assert.deepEqual((await friend.state('lobby')).sittingOut, [friend.id])
+  for (const client of clients.slice(0, 2)) await client.state('lobby')
+  // Nobody else decides.
+  await owner.rejected({ type: 'seat', seated: true, playerId: friend.id })
+  let room = await edit(clients, { type: 'seat', seated: true, wait: true }, friend)
+  assert.deepEqual([room.seats.length, room.sittingOut], [2, []], 'waits again')
+  room = await edit(clients, choose('solo'))
+  assert.deepEqual(room.seats, clients.map(({ id }) => id))
+
+  // The choice survives a lost connection and the next map, and it can change while the others play.
+  await edit(clients, choose('duel'))
+  await edit(clients, { type: 'seat', seated: false }, friend)
+  friend.socket.terminate()
+  for (const client of clients.slice(0, 2)) assert.deepEqual((await client.state('lobby')).disconnected, [friend.id])
+  const back = await connect()
+  back.send({ type: 'resume', token: friend.token })
+  clients[2] = back
+  for (const client of clients) assert.deepEqual((await client.state('lobby')).sittingOut, [friend.id])
+  back.id = friend.id
+  room = await edit(clients, choose('solo'))
+  assert.deepEqual([room.seats.length, room.sittingOut], [2, [friend.id]])
+  await edit(clients, choose('duel'))
+  owner.send({ type: 'launch' })
+  for (const client of clients) await client.state('loading')
+  back.send({ type: 'seat', seated: true, wait: true })
+  for (const client of clients) {
+    room = await client.state('loading')
+    assert.deepEqual([room.seats.length, room.sittingOut], [2, []])
+  }
+  assert.equal(await back.rejected({ type: 'seat', seated: true, wait: true }), 'in-progress')
+  assert.equal(await owner.rejected({ type: 'seat', seated: false }), 'in-progress')
+  // The same map has no place after the round either, and a map with two sides gives one on the smallest.
+  owner.send({ type: 'return' })
+  for (const client of clients) room = await client.state('lobby')
+  assert.deepEqual([room.seats.length, room.sittingOut], [2, []])
+
+  await edit(clients, choose('sides'))
+  await edit(clients, { type: 'seat', seated: false }, back)
+  owner.send({ type: 'launch' })
+  for (const client of clients) await client.state('loading')
+  back.send({ type: 'seat', seated: true, wait: true })
+  for (const client of clients) room = await client.state('loading')
+  assert.deepEqual([room.seats.length, room.sittingOut], [2, []])
+  owner.send({ type: 'return' })
+  for (const client of clients) room = await client.state('lobby')
+  assert.deepEqual(room.seats, clients.map(({ id }) => id))
+  assert.ok(room.players.every(({ team }) => team))
 })
