@@ -112,6 +112,7 @@ export class Party {
   }
 
   private broadcast() {
+    this.waiting()
     clearTimeout(this.pending)
     this.pending = undefined
     clearTimeout(this.downloadNotice)

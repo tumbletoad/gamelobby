@@ -238,6 +238,15 @@ test('whoever waits longest comes first, whenever they joined the party', async 
   assert.deepEqual((await edit(clients, choose('solo'))).seats, [leader.id, c.id, seated.id, b.id])
 })
 
+test('a smaller map puts whoever lost their place in the line at once', async t => {
+  const { clients, leader } = await lobby(t, 4)
+  const [, out, b, c] = clients
+  await edit(clients, { type: 'seat', seated: false }, out)
+  assert.deepEqual((await edit(clients, choose('duel'))).seats, [leader.id, b.id])
+  await edit(clients, { type: 'seat', seated: true, wait: true }, out)
+  assert.deepEqual((await edit(clients, { type: 'seat', seated: false }, b)).seats, [leader.id, c.id])
+})
+
 test('a larger map keeps no place for a waiting friend who is away', async t => {
   const { clients, leader, connect } = await lobby(t, 3)
   const [, b, c] = clients
