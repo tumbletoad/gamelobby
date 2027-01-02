@@ -44,6 +44,11 @@
       "minItems": 1,
       "maxItems": 5
     },
+    "controls": {
+      "description": "The set of controls this game starts from.",
+      "enum": [ "shooter", "racing", "strategy", "platformer", "sports" ]
+    },
+    "guide": { "$ref": "#/$defs/guide" },
     "settings": { "$ref": "#/$defs/settings" },
     "playerSettings": { "$ref": "#/$defs/settings" },
     "localSettings": {
@@ -51,7 +56,7 @@
       "maxItems": 96,
       "items": {
         "oneOf": [
-          { "$ref": "#/$defs/settings/items" },
+          { "$ref": "#/$defs/valueSetting" },
           {
             "type": "object",
             "additionalProperties": false,
@@ -61,7 +66,16 @@
               "label": { "$ref": "#/$defs/label" },
               "description": { "$ref": "#/$defs/description" },
               "kind": { "const": "key" },
-              "default": { "$ref": "#/$defs/choice" }
+              "default": { "$ref": "#/$defs/choice" },
+              "shared": {
+                "description": "What this binding does in any game.",
+                "enum": [
+                  "forward", "back", "left", "right", "jump", "crouch", "sprint", "fire", "alternate",
+                  "zoom", "reload", "melee", "grenade", "use", "next", "previous", "lastWeapon", "scoreboard",
+                  "weapon1", "weapon2", "weapon3", "weapon4", "weapon5", "weapon6", "weapon7", "weapon8", "weapon9"
+                ]
+              },
+              "hold": { "description": "The action lasts while the key is down. The wheel cannot be bound to it.", "const": true }
             }
           }
         ]
@@ -126,6 +140,49 @@
       "type": "string",
       "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}\\.(?:webp|jpg|png)$"
     },
+    "guide": {
+      "description": "What a new player reads before the first round.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [ "title" ],
+        "anyOf": [ { "required": [ "text" ] }, { "required": [ "entries" ] } ],
+        "properties": {
+          "title": { "$ref": "#/$defs/label" },
+          "text": { "$ref": "#/$defs/description" },
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [ "name", "text" ],
+              "properties": {
+                "name": { "$ref": "#/$defs/label" },
+                "text": { "$ref": "#/$defs/description" },
+                "image": { "$ref": "#/$defs/image" },
+                "uses": {
+                  "description": "What a key does here. Each key is the ID of a local key setting.",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [ "key", "text" ],
+                    "properties": { "key": { "$ref": "#/$defs/id" }, "text": { "$ref": "#/$defs/description" } }
+                  },
+                  "minItems": 1,
+                  "maxItems": 8
+                }
+              }
+            },
+            "minItems": 1,
+            "maxItems": 32
+          }
+        }
+      },
+      "minItems": 1,
+      "maxItems": 16
+    },
     "playerCount": {
       "type": "integer",
       "minimum": 1,
@@ -153,6 +210,8 @@
         },
         "stats": { "$ref": "#/properties/stats" },
         "minutes": { "$ref": "#/$defs/minutes" },
+        "guide": { "$ref": "#/$defs/guide" },
+        "practice": { "description": "A place to try things alone, offered apart from the maps for a round.", "const": true },
         "minPlayers": { "$ref": "#/$defs/playerCount" },
         "maxPlayers": { "$ref": "#/$defs/playerCount" },
         "fill": {
@@ -217,68 +276,79 @@
     "settings": {
       "type": "array",
       "items": {
-        "oneOf": [
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [ "id", "label", "kind", "default" ],
-            "properties": {
-              "id": { "$ref": "#/$defs/id" },
-              "label": { "$ref": "#/$defs/label" },
-              "description": { "$ref": "#/$defs/description" },
-              "kind": { "const": "toggle" },
-              "default": { "type": "boolean" }
-            }
-          },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [ "id", "label", "kind", "default", "options" ],
-            "properties": {
-              "id": { "$ref": "#/$defs/id" },
-              "label": { "$ref": "#/$defs/label" },
-              "description": { "$ref": "#/$defs/description" },
-              "kind": { "const": "choice" },
-              "default": { "$ref": "#/$defs/choice" },
-              "options": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": [ "value", "label" ],
-                  "properties": {
-                    "value": { "$ref": "#/$defs/choice" },
-                    "label": { "$ref": "#/$defs/label" }
-                  }
-                },
-                "minItems": 2,
-                "maxItems": 128
-              }
-            }
-          },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [ "id", "label", "kind", "default", "min", "max", "step" ],
-            "properties": {
-              "id": { "$ref": "#/$defs/id" },
-              "label": { "$ref": "#/$defs/label" },
-              "description": { "$ref": "#/$defs/description" },
-              "kind": { "const": "number" },
-              "default": { "$ref": "#/$defs/number" },
-              "min": { "$ref": "#/$defs/number" },
-              "max": { "$ref": "#/$defs/number" },
-              "step": {
-                "type": "number",
-                "exclusiveMinimum": 0
-              },
-              "unit": { "$ref": "#/$defs/label" }
-            }
-          }
-        ]
+        "$ref": "#/$defs/valueSetting",
+        "type": "object",
+        "properties": { "shared": false }
       },
       "minItems": 0,
       "maxItems": 32
+    },
+    "valueSetting": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [ "id", "label", "kind", "default" ],
+          "properties": {
+            "id": { "$ref": "#/$defs/id" },
+            "label": { "$ref": "#/$defs/label" },
+            "description": { "$ref": "#/$defs/description" },
+            "kind": { "const": "toggle" },
+            "default": { "type": "boolean" },
+            "shared": { "description": "Local settings only.", "const": "invertY" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [ "id", "label", "kind", "default", "options" ],
+          "properties": {
+            "id": { "$ref": "#/$defs/id" },
+            "label": { "$ref": "#/$defs/label" },
+            "description": { "$ref": "#/$defs/description" },
+            "kind": { "const": "choice" },
+            "default": { "$ref": "#/$defs/choice" },
+            "options": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [ "value", "label" ],
+                "properties": {
+                  "value": { "$ref": "#/$defs/choice" },
+                  "label": { "$ref": "#/$defs/label" },
+                  "description": { "$ref": "#/$defs/description" }
+                }
+              },
+              "minItems": 2,
+              "maxItems": 128
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [ "id", "label", "kind", "default", "min", "max", "step" ],
+          "properties": {
+            "id": { "$ref": "#/$defs/id" },
+            "label": { "$ref": "#/$defs/label" },
+            "description": { "$ref": "#/$defs/description" },
+            "kind": { "const": "number" },
+            "default": { "$ref": "#/$defs/number" },
+            "min": { "$ref": "#/$defs/number" },
+            "max": { "$ref": "#/$defs/number" },
+            "step": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "unit": { "$ref": "#/$defs/label" },
+            "shared": {
+              "description": "Local settings only. Sensitivity 1 turns 0.022 degrees per mouse count, zoomSensitivity multiplies it while zoomed, and fieldOfView counts horizontal degrees on a 16:9 screen.",
+              "enum": [ "sensitivity", "zoomSensitivity", "fieldOfView" ]
+            }
+          }
+        }
+      ]
     },
     "number": {
       "type": "number",

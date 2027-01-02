@@ -1,15 +1,15 @@
 import { readFileSync } from 'node:fs'
 import { Ajv2020, type ErrorObject } from 'ajv/dist/2020.js'
-import { accepts, statColumns, statLimit, type GameDefinition, type ModeDefinition, type Setting } from '../sdk/catalog'
+import { accepts, statColumns, statLimit, type GameDefinition, type GuideSection, type ModeDefinition, type Setting } from '../sdk/catalog'
 
 const schema = JSON.parse(readFileSync(new URL('../sdk/game.schema.json', import.meta.url), 'utf8'))
 // Select the oneOf branch by kind so a malformed choice never gets a toggle's
 // error. Keep this Ajv hint out of the portable schema used by other editors.
-const shared = schema.$defs.settings.items
+const valueSetting = schema.$defs.valueSetting
 const local = schema.properties.localSettings.items
 local.oneOf = local.oneOf.flatMap((rule: { $ref?: string }) =>
-  rule.$ref === '#/$defs/settings/items' ? shared.oneOf : rule)
-for (const item of [shared, local]) {
+  rule.$ref === '#/$defs/valueSetting' ? valueSetting.oneOf : rule)
+for (const item of [valueSetting, local]) {
   item.type = 'object'
   item.discriminator = { propertyName: 'kind' }
 }
@@ -25,9 +25,12 @@ export class ManifestError extends Error {
 
 function structuralError({ instancePath, keyword, params, message }: ErrorObject) {
   if (keyword === 'discriminator') {
-    const item = instancePath.startsWith('/localSettings/') ? local : shared
+    const item = instancePath.startsWith('/localSettings/') ? local : valueSetting
     const kinds = item.oneOf.map((rule: { properties: { kind: { const: string } } }) => rule.properties.kind.const)
     return new ManifestError(instancePath + '/kind', 'must be one of ' + kinds.join(', '))
+  }
+  if (keyword === 'false schema' && instancePath.endsWith('/shared')) {
+    return new ManifestError(instancePath, 'belongs to a local setting')
   }
   if (keyword === 'additionalProperties') {
     const name: string = params.additionalProperty
@@ -59,6 +62,7 @@ function distinct(label: string, items: { id: string }[], path: string, existing
 function settings(fields: Setting[], path: string) {
   distinct('setting', fields, path)
   const keys = new Set<string>()
+  const purposes = new Set<string>()
   for (const [i, field] of fields.entries()) {
     const pointer = `${path}/${i}`
     const { id } = field
@@ -75,6 +79,9 @@ function settings(fields: Setting[], path: string) {
       throw new ManifestError(pointer + '/default', 'Invalid default for ' + id)
     }
     if (field.kind === 'key') unique(keys, field.default, 'key binding', pointer + '/default')
+    if (field.kind !== 'choice' && field.shared) {
+      unique(purposes, field.shared, 'shared setting', pointer + '/shared')
+    }
   }
 }
 
@@ -85,6 +92,18 @@ function playerCount(field: Setting | undefined) {
 
 function checkMinutes(minutes: [number, number] | undefined, path: string) {
   if (minutes && minutes[0] > minutes[1]) throw new ManifestError(path + '/minutes', 'must run from the shorter round to the longer one')
+}
+
+function checkGuide(source: GameDefinition, guide: GuideSection[] | undefined, path: string) {
+  for (const [i, { entries }] of (guide ?? []).entries()) {
+    for (const [j, { uses }] of (entries ?? []).entries()) {
+      for (const [k, { key }] of (uses ?? []).entries()) {
+        if (!source.localSettings.some(field => field.kind === 'key' && field.id === key)) {
+          throw new ManifestError(`${path}/guide/${i}/entries/${j}/uses/${k}/key`, 'must name a local key setting: ' + key)
+        }
+      }
+    }
+  }
 }
 
 function validateRules(source: GameDefinition, gameStats: Set<string>, rules: ModeDefinition,
@@ -131,6 +150,7 @@ export function validateGame(source: unknown): GameDefinition {
   if (source.released && new Date(source.released).toISOString().slice(0, 10) !== source.released) {
     throw new ManifestError('/released', 'must be a day that exists')
   }
+  checkGuide(source, source.guide, '')
   distinct('map', source.maps, '/maps')
   for (const group of ['settings', 'playerSettings', 'localSettings'] as const) {
     settings(source[group], '/' + group)
@@ -139,6 +159,8 @@ export function validateGame(source: unknown): GameDefinition {
   for (const [i, map] of source.maps.entries()) {
     const path = '/maps/' + i
     if (map.minPlayers > map.maxPlayers) throw new ManifestError(path, `Invalid player count for ${map.id}`)
+    checkGuide(source, map.guide, path)
+    if (map.practice && map.minPlayers > 1) throw new ManifestError(path + '/minPlayers', 'must be 1 for practice')
     validateRules(source, gameStats, map, map.maxPlayers, path)
     if (map.modes) {
       distinct('mode', map.modes, path + '/modes')

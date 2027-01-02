@@ -12,7 +12,7 @@ import { serveSite } from '../../server/assets'
 import { digest, Site } from '../../scripts/site'
 import { packageGame } from '../../scripts/package'
 import { fileURL, playURL, type LaunchFiles } from '../../shared/package'
-import { makeFixture } from './fixture'
+import { definition, makeFixture } from './fixture'
 
 async function setup(t: TestContext) {
   const parent = await realpath(tmpdir())
@@ -224,6 +224,35 @@ test('validate standalone host modules without executing them, and keep preview 
   await packageIt()
   await truncate(join(dist, 'art/cover.png'), 2_000_001)
   await assert.rejects(packageIt(), /artwork exceeds/)
+})
+
+test('pictures in a guide are served like the other artwork', async t => {
+  const { dist, packageIt } = await setup(t)
+  const entries = [{ name: 'Tap', text: 'One point.', image: 'tap.png' }, { name: 'Wait', text: 'Nothing.' }]
+  const source = definition()
+  source.guide = [{ title: 'Goal', text: 'Tap.' }, { title: 'Ways', entries }]
+  source.maps[0].guide = [{ title: 'Here', entries }]
+  await writeFile(join(dirname(dist), 'game.json'), JSON.stringify(source))
+  await assert.rejects(packageIt(), /tap\.png/)
+  await cp(join(dist, 'art/cover.png'), join(dist, 'art/tap.png'))
+  const { game } = await packageIt()
+  const shown = [{ ...entries[0], image: game.image }, entries[1]]
+  assert.deepEqual(game.guide, [source.guide[0], { title: 'Ways', entries: shown }])
+  assert.deepEqual(game.maps[0].guide, [{ title: 'Here', entries: shown }])
+  assert.equal(game.maps[1].guide, undefined)
+})
+
+test('the same files make the same release, however long each picture takes', async t => {
+  const { dist, packageIt } = await setup(t)
+  const source = definition()
+  const pixel = await readFile(join(dist, 'art/cover.png'))
+  const names = Array.from({ length: 12 }, (_, n) => `tip-${n}.png`)
+  for (const [n, name] of names.entries()) await writeFile(join(dist, 'art', name), Buffer.concat([pixel, Buffer.alloc((12 - n) * 50_000, n)]))
+  source.guide = [{ title: 'Tips', entries: names.map(image => ({ name: image, text: 'A tip.', image })) }]
+  await writeFile(join(dirname(dist), 'game.json'), JSON.stringify(source))
+  const releases = new Set<string>()
+  for (let build = 0; build < 4; build++) releases.add((await packageIt()).site.revision())
+  assert.equal(releases.size, 1)
 })
 
 test('the game document can run only the loader, core and selected map', async t => {

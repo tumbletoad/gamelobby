@@ -3,7 +3,7 @@ import { lstat, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Script } from 'node:vm'
 import { matchesGameBuild } from '../sdk/build.mjs'
-import { packageLimit, type Game, type GameDefinition } from '../sdk/catalog'
+import { packageLimit, type Game, type GameDefinition, type GuideSection } from '../sdk/catalog'
 import { fileURL, groupFiles, playURL, type PackageGroups, type Resource } from '../shared/package'
 import { ManifestError, validateGame } from './manifest'
 import { digest, Site } from './site'
@@ -120,13 +120,20 @@ export async function packageGame(site: Site, root: string, expectedId: string, 
     await site.write(url, imageTypes[format], image)
     return url
   }
+  // One after the other, because the order of the files is part of the release ID.
+  async function illustrated(guide: GuideSection[]) {
+    const sections = structuredClone(guide)
+    for (const entry of sections.flatMap(section => section.entries ?? [])) if (entry.image) entry.image = await artwork(entry.image)
+    return sections
+  }
   const loadLast = new Map(source.loadLast?.map(folder => [folder, false]))
   const core = await pack(site, join(dir, 'core'), loadLast, template.length)
   const files: PackageGroups = { '': groupFiles(core.files) }
   const scripts: Record<string, string> = { 'core.js': core.files[0].digest }
   const count = (files: PackageGroups[string]) => files.reduce((sum, [, bytes]) => sum + bytes, 0)
   const inCore = new Set(files[''].map(([hash]) => hash)), added: PackageGroups[string] = []
-  const game: Game = { ...source, image: await artwork(source.image), coreBytes: template.length + count(files['']), maps: [] }
+  const game: Game = { ...source, image: await artwork(source.image), coreBytes: template.length + count(files['']), maps: [],
+    ...(source.guide && { guide: await illustrated(source.guide) }) }
   const revision = [digest(template), digest(bootstrap), digest(JSON.stringify(core.files))]
   for (const map of source.maps) {
     const active = await pack(site, join(dir, 'maps', map.id), loadLast)
@@ -137,7 +144,8 @@ export async function packageGame(site: Site, root: string, expectedId: string, 
     await site.write(route + 'package.json', 'application/json', JSON.stringify({ core: core.files, map: active.files }))
     const own = files[map.id].filter(([hash]) => !inCore.has(hash))
     added.push(...own)
-    game.maps.push({ ...map, image: await artwork(map.image), bytes: count(own) })
+    game.maps.push({ ...map, image: await artwork(map.image), bytes: count(own),
+      ...(map.guide && { guide: await illustrated(map.guide) }) })
     revision.push(digest(JSON.stringify(active.files)))
   }
   const sharedBytes = count(added) - count([...new Map(added)])

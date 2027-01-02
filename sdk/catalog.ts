@@ -5,12 +5,21 @@ export const statLimit = 32
 
 export type Value = string | number | boolean
 export type Settings = Record<string, Value>
-export interface Choice { value: string; label: string }
+/** A description says what the option changes, such as what bots do on this level. */
+export interface Choice { value: string; label: string; description?: string }
+/** What a binding does in any game. A player who changes it once can use it everywhere. */
+export type SharedKey = 'forward' | 'back' | 'left' | 'right' | 'jump' | 'crouch' | 'sprint' | 'fire' | 'alternate' | 'zoom' |
+  'reload' | 'melee' | 'grenade' | 'use' | 'next' | 'previous' | 'lastWeapon' | 'scoreboard' |
+  `weapon${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`
+/** Sensitivity 1 turns 0.022 degrees per mouse count, zoomSensitivity multiplies it while zoomed,
+ *  and fieldOfView counts horizontal degrees on a 16:9 screen. */
+export type SharedNumber = 'sensitivity' | 'zoomSensitivity' | 'fieldOfView'
 export type Setting = { id: string; label: string; description?: string } & (
-  | { kind: 'toggle'; default: boolean }
+  | { kind: 'toggle'; default: boolean; shared?: 'invertY' }
   | { kind: 'choice'; default: string; options: Choice[] }
-  | { kind: 'number'; default: number; min: number; max: number; step: number; unit?: string }
-  | { kind: 'key'; default: string }
+  | { kind: 'number'; default: number; min: number; max: number; step: number; unit?: string; shared?: SharedNumber }
+  /** A hold action lasts while the key is down. A wheel has no such moment, so it cannot be bound to one. */
+  | { kind: 'key'; default: string; shared?: SharedKey; hold?: true }
 )
 
 export interface Team { id: string; name: string; color: string }
@@ -23,6 +32,24 @@ export interface Stat {
 export type InputMethod = 'keyboard-mouse' | 'keyboard' | 'pointer' | 'gamepad' | 'touch'
 /** Where a game was tested. Everything runs in a browser or the desktop app. */
 export type Platform = 'windows' | 'macos' | 'linux' | 'android' | 'ios'
+
+/** The set of controls a game starts from. */
+export type ControlProfile = 'shooter' | 'racing' | 'strategy' | 'platformer' | 'sports'
+
+/** A few minutes of reading before the first round, in the order a new player needs it. */
+export interface GuideSection {
+  title: string
+  text?: string
+  entries?: GuideEntry[]
+}
+export interface GuideEntry {
+  name: string
+  text: string
+  /** A picture among the game's artwork. */
+  image?: string
+  /** What a key does here. The key is the ID of a local key setting, so players see their own binding. */
+  uses?: { key: string; text: string }[]
+}
 
 export interface ModeDefinition {
   id: string
@@ -54,6 +81,10 @@ export interface MapDefinition extends ModeDefinition {
   modeName?: string
   /** Each alternative supplies its own complete rules, in display order. */
   modes?: ModeDefinition[]
+  /** What to know on this map, besides the game's guide. */
+  guide?: GuideSection[]
+  /** A place to try things alone. It is offered apart from the maps for a round. */
+  practice?: true
 }
 
 export interface GameDefinition {
@@ -76,6 +107,8 @@ export interface GameDefinition {
   /** Top-level asset directories that can load while the game prepares the other files. */
   loadLast?: string[]
   image: string
+  controls?: ControlProfile
+  guide?: GuideSection[]
   /** Result columns shared by every map. */
   stats?: Stat[]
   settings: Setting[]
@@ -188,7 +221,7 @@ function onDecimalStep(min: number, step: number, value: number): boolean {
 
 export function accepts(field: Setting, value: unknown): value is Value {
   switch (field.kind) {
-    case 'key': return acceptsKey(value)
+    case 'key': return acceptsKey(value) && !(field.hold && value.startsWith('Wheel'))
     case 'toggle': return typeof value === 'boolean'
     case 'choice': return field.options.some(o => o.value === value)
     case 'number': {

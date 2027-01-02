@@ -307,6 +307,13 @@ async function preferencesDuringLoad() {
       await volume.press('ArrowUp')
       await frame.waitForFunction(v => window.waiting.session.localSettings.volume === v, step)
     }
+    for (const [raw, text] of [[false, 'This browser did not let the game turn off mouse acceleration.'], [true, 'Mouse acceleration is off in the game.']]) {
+      await frame.evaluate(raw => window.waiting.session.input({ raw }), raw)
+      await page.getByText(text, { exact: true }).waitFor()
+    }
+    await frame.evaluate(() => window.waiting.session.input({}))
+    await page.evaluate(() => new Promise(done => setTimeout(done, 100)))
+    await page.getByText('Mouse acceleration is off in the game.', { exact: true }).waitFor()
     await button('Close').click()
     await frame.evaluate(() => window.waiting.finish())
     const body = frame.locator('body[data-started=true]')

@@ -54,10 +54,23 @@ Players look for a game by more than its name. These optional fields fill the li
 | `minutes` | Game, map or mode | How long an ordinary round takes, such as `[5, 10]` |
 | `developer` | Game | Who made it |
 | `released` | Game | The first release, such as `"2026-12-31"` |
+| `practice` | Map | `true` for a place to try things alone |
+| `controls` | Game | The set of controls it starts from: `shooter`, `racing`, `strategy`, `platformer` or `sports` |
+| `guide` | Game or map | [What a new player reads first](#write-a-guide) |
 
 GameLobby works out the download sizes, the number of players and the ways to play from the package and the maps.
 
-Each field has an ID, a plain text label and a default. Describe a toggle, a stepped number, a choice with named options or a local key binding. Use a short description when changing the value has a consequence people might miss. Key bindings use physical codes such as `KeyW` and `Mouse0`. Keep Escape free. Put the actions a newcomer needs first. The loading screen shows up to nine bindings. Players can open **Preferences** for the complete list.
+Each field has an ID, a plain text label and a default. Describe a toggle, a stepped number, a choice with named options or a local key binding. Use a short description when changing the value has a consequence people might miss. An option of a choice can have its own, for example what bots do on that level. Key bindings use physical codes such as `KeyW` and `Mouse0`. Keep Escape free. Put the actions a newcomer needs first. The loading screen shows up to nine bindings. Players can open **Preferences** for the complete list.
+
+Some actions last while their key is down, such as walking or showing the scores. Put `"hold": true` on those keys. Nobody can keep a wheel down, so GameLobby then refuses the wheel for them. Leave it out for a jump or a change of weapon.
+
+Use `shared` only in `localSettings`. It identifies the same action across games, even when each game uses its own ID and label. Use each shared value at most once per game.
+
+| Kind | Values for `shared` |
+| --- | --- |
+| Key | `forward`, `back`, `left`, `right`, `jump`, `crouch`, `sprint`, `fire`, `alternate`, `zoom`, `reload`, `melee`, `grenade`, `use`, `next`, `previous`, `lastWeapon`, `scoreboard`, `weapon1` to `weapon9` |
+| Number | `sensitivity`, where 1 turns 0.022 degrees per mouse count. `zoomSensitivity`, which multiplies it while zoomed. `fieldOfView`, in horizontal degrees on a 16:9 screen |
+| Toggle | `invertY` |
 
 For a number, start at `min` and count in positive `step` increments. Both `max` and `default` must fall on a step. With `min: 0.1` and `step: 0.2`, `0.3` is valid and `0.4` is between steps. For very fine ranges, prefer whole units such as milliseconds. Check that adjacent choices stay distinct as JavaScript numbers and pass [`accepts`](../sdk/catalog.ts). Integer `min` and `step` require exact integer values.
 
@@ -66,6 +79,22 @@ Declare shared result columns in `stats`. Add columns for a map’s default rule
 For a percentage, declare `{ "id": "accuracy", "label": "Accuracy", "format": "percent" }`. Send the number `34` for 34%. GameLobby adds the percent sign to the value in results and history. Leave out `format` to show a plain number.
 
 [Build validation](../scripts/manifest.ts) checks the schema, uniqueness, reserved IDs, defaults, ranges and keys. The service validates incoming changes again. Switching the map or the active mode resets its map settings. Switching games also resets the game and player fields to their defaults.
+
+### Write a guide
+
+Tell a new player in a few minutes what they need for the first round. Put the sections in reading order in `guide` on the game. Put what matters only on one map in `guide` on that map. A section has a `title` with a `text`, a list of `entries` or both.
+
+```json
+"guide": [
+  { "title": "The idea", "text": "Everybody starts with the same armour. Anything stronger lies in the arena." },
+  { "title": "Tools", "entries": [
+    { "name": "Breaker", "image": "guide-breaker.webp", "text": "For a few steps away.",
+      "uses": [{ "key": "fire", "text": "Nine fragments at once." }] }
+  ] }
+]
+```
+
+An `image` is a file in `art/`, like the lobby previews. Use a square picture of 512 pixels with a transparent background. Refer to the local key setting in `uses` so a guide reader can show the player’s current binding even after a remap.
 
 ### Use the roster from the match
 
@@ -184,7 +213,7 @@ dist/
     lock/                   optional private assets of this map
     ridge.js                another map
     ridge/
-  art/                      lobby previews named in game.json
+  art/                      lobby previews and guide pictures named in game.json
   authority.mjs             trusted host implementation for this game
 ```
 
@@ -194,7 +223,7 @@ Include exactly one `<!--gamelobby-->` inside the body of `index.html`. The load
 | --- | --- | --- |
 | Game core | Original HTML, `core.js` and all files under `core/` | 100,000,000 bytes |
 | Each map | `maps/<id>.js` and all files under `maps/<id>/` | 100,000,000 bytes |
-| Each lobby preview | One JPG, WebP or PNG in `art/` | 2,000,000 bytes |
+| Each lobby preview or guide picture | One JPG, WebP or PNG in `art/` | 2,000,000 bytes |
 
 Keep files well below these ceilings. The time to first play includes verification, decoding and GPU preparation. Shared assets should earn their place in every first launch. Choose filenames with letters, digits, dots, underscores or hyphens, beginning with a letter or digit. Keep previews useful at thumbnail size. A guest may see them before selecting anything.
 
@@ -258,7 +287,7 @@ The SDK rounds down to whole percentages and ignores repeats, steps backwards an
 
 ### During play
 
-The game receives keyboard focus at the start and when the player closes Preferences during play. A shooter still needs an explicit click to capture the mouse. Catch errors when an optional feature is unavailable and provide a fallback. Report a fatal error with `session.failed()`. Avoid putting player names or secrets into exceptions.
+The game receives keyboard focus at the start and when the player closes Preferences during play. A shooter still needs an explicit click to capture the mouse. Ask for `unadjustedMovement`, so the system adds no acceleration. After each capture call `session.input({ raw })` with whether you got it. GameLobby says so beside the sensitivity. Catch errors when an optional feature is unavailable and provide a fallback. Report a fatal error with `session.failed()`. Avoid putting player names or secrets into exceptions.
 
 The loader verifies SHA-384 digests even when reusing local files. Files are stored by content in IndexedDB when possible. Switching to another library at the same address keeps downloads for games that are temporarily absent. When a game changes, the lobby can discard an older file once no saved core or map needs it. Files saved before the lobby tracked which games use them can remain until you clear them. Browsers can [evict site data](https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria). Blocked or full storage falls back to memory.
 

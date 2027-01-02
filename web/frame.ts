@@ -13,6 +13,7 @@ interface FrameOptions {
   onPreparation?: (fraction: number) => void
   onLoadFailure?: (reason: LoadFailure) => void
   onInterrupted?: (reason: LoadFailure) => void
+  onInput?: (raw: boolean) => void
 }
 
 export function mountGame(match: Match, selfId: string, send: (msg: Command) => void,
@@ -125,6 +126,7 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
   function receive({ data }: MessageEvent) {
     if (loading.signal.aborted || !data || typeof data !== 'object') return
     if (started && data.type === 'capture') capture(data.active === true)
+    else if (data.type === 'input' && typeof data.raw === 'boolean') options.onInput?.(data.raw)
     else if (data.type === 'failed') fail(data.reason === 'graphics' ? 'graphics' : 'startup')
     else if (data.type === 'preparing' && !prepared) {
       const percent = data.percent

@@ -154,7 +154,7 @@ function Control({ field, value, id, describedBy, onChange }:
   switch (field.kind) {
     case 'toggle': return <Switch id={id} checked={value === true} describedBy={describedBy} onChange={onChange} />
     case 'number': return <NumberInput field={field} value={Number(value)} id={id} describedBy={describedBy} onChange={onChange} />
-    case 'key': return <KeyInput id={id} value={String(value)} label={field.label} describedBy={describedBy} onChange={onChange} />
+    case 'key': return <KeyInput id={id} value={String(value)} label={field.label} hold={field.hold} describedBy={describedBy} onChange={onChange} />
     case 'choice': return (
       <select id={id} class="field" value={String(value)} aria-describedby={describedBy}
         onChange={event => onChange(event.currentTarget.value)}>
@@ -185,8 +185,9 @@ export function Fields({ scope, title, fields, values, cap, onChange }: {
         const id = `${scope}-${declared.id}`
         const limit = cap?.field.id === declared.id ? cap : undefined
         const field = limit?.field ?? declared
-        const about = [field.description && `${id}_about`, limit && `${id}_seats`].filter(Boolean).join(' ') || undefined
         const held = values[field.id] ?? field.default
+        const chosen = field.kind === 'choice' ? field.options.find(option => option.value === held)?.description : undefined
+        const about = [field.description && `${id}_about`, chosen && `${id}_chosen`, limit && `${id}_seats`].filter(Boolean).join(' ') || undefined
         // The room keeps a higher number for a larger map. Only a change by the host replaces it.
         const value = limit ? Math.min(Number(held), limit.field.max) : held
         const clash = field.kind === 'key' ? sharedWith(fields, values, field) : []
@@ -195,6 +196,7 @@ export function Fields({ scope, title, fields, values, cap, onChange }: {
             <div>
               {onChange ? <label for={id}>{field.label}</label> : <span>{field.label}</span>}
               {field.description && <p id={`${id}_about`}>{field.description}</p>}
+              {chosen && <p id={`${id}_chosen`}>{chosen}</p>}
               {limit && <p id={`${id}_seats`}>Up to {limit.seats} {limit.seats === 1 ? 'player' : 'players'} on this map.</p>}
               {clash.length > 0 && <p class="mistake">Same key as {clash.join(' and ')}</p>}
             </div>
@@ -208,14 +210,18 @@ export function Fields({ scope, title, fields, values, cap, onChange }: {
   )
 }
 
-/** What a game keeps on this device: how it feels, then its keys. */
-export function DeviceFields({ scope, title, fields, values, onChange }: {
-  scope: string; title: string; fields: Setting[]; values: Settings; onChange: (id: string, value: Value) => void
+/** What a game keeps on this device: how it feels, then its keys. `raw` says whether the browser left out the system's
+ *  mouse acceleration when the game last asked. */
+export function DeviceFields({ scope, title, fields, values, raw, onChange }: {
+  scope: string; title: string; fields: Setting[]; values: Settings; raw?: boolean; onChange: (id: string, value: Value) => void
 }) {
   const keys = fields.filter(field => field.kind === 'key')
+  const mouse = raw ? 'Mouse acceleration is off in the game.' : 'This browser did not let the game turn off mouse acceleration.'
+  const feel = fields.filter(field => field.kind !== 'key').map(field => raw === undefined || field.kind !== 'number' || field.shared !== 'sensitivity'
+    ? field : { ...field, description: [field.description, mouse].filter(Boolean).join(' ') })
   return (
     <>
-      <Fields scope={scope} title={title} fields={fields.filter(field => field.kind !== 'key')} values={values} onChange={onChange} />
+      <Fields scope={scope} title={title} fields={feel} values={values} onChange={onChange} />
       <Fields scope={scope} title="Controls" fields={keys} values={values} onChange={onChange} />
     </>
   )

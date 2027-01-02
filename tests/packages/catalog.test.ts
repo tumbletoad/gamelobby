@@ -11,7 +11,7 @@ test('a map selects rules while the game, player and local fields stay distinct'
   assert.deepEqual(defaults(game.settings), { practice: false })
   assert.deepEqual(defaults(game.maps[0].settings), { goal: 3 })
   assert.deepEqual(defaults(game.playerSettings), { badge: 'sky' })
-  assert.deepEqual(defaults(game.localSettings), { tap: 'Space', volume: 0.5 })
+  assert.deepEqual(defaults(game.localSettings), { tap: 'Space', volume: 0.5, lean: 'KeyL', aim: 1.25 })
   for (const fields of [game.settings, game.maps[0].settings, game.playerSettings, game.localSettings]) {
     assert.ok(validSettings(fields, defaults(fields)))
     assert.equal(validSettings(fields, { ...defaults(fields), extra: true }), false)
@@ -201,6 +201,69 @@ test('the first release is a day that exists', () => {
   for (const released of ['2026-02-29', '2026-02-31', '2026-04-31', '2026-13-01', '26-01-01']) assert.throws(() => validateGame({ ...game, released }), /released/)
 })
 
+test('an action that lasts takes no wheel, and one that needs a press does', () => {
+  const press: Setting = { id: 'next', label: 'Next', kind: 'key', default: 'WheelUp' }
+  const hold: Setting = { ...press, default: 'KeyW', hold: true }
+  for (const code of ['WheelUp', 'WheelDown']) {
+    assert.ok(accepts(press, code))
+    assert.ok(!accepts(hold, code))
+  }
+  for (const code of ['KeyR', 'Mouse4']) assert.ok(accepts(hold, code))
+  const game = definition()
+  game.localSettings = [{ ...hold, default: 'WheelUp' }]
+  assert.throws(() => validateGame(game), /Invalid default/)
+})
+
+test('a local setting can say what it means in every game, once per game', () => {
+  const game = definition()
+  const shared: Setting[] = [
+    { id: 'walk', label: 'Walk', kind: 'key', default: 'KeyW', shared: 'forward' },
+    { id: 'sens', label: 'Sensitivity', kind: 'number', default: 1, min: 0.1, max: 10, step: 0.1, shared: 'sensitivity' },
+    { id: 'flip', label: 'Invert', kind: 'toggle', default: false, shared: 'invertY' }
+  ]
+  assert.ok(validateGame({ ...game, controls: 'shooter', localSettings: shared }))
+  assert.throws(() => validateGame({ ...game, controls: 'puzzle' }), /controls/)
+  assert.throws(() => validateGame({ ...game, localSettings: [...shared, { ...shared[0], id: 'run', default: 'KeyR' }] }), /Duplicate shared setting/)
+  assert.throws(() => validateGame({ ...game, localSettings: [{ ...shared[0], shared: 'sensitivity' }] }), /shared/)
+  const schema = JSON.parse(readFileSync(new URL('../../sdk/game.schema.json', import.meta.url), 'utf8'))
+  const editor = new Ajv2020().compile(schema)
+  assert.ok(editor({ ...game, controls: 'shooter', localSettings: shared }))
+  const map = game.maps[0]
+  map.modeName = 'Relay'
+  map.modes = [{ id: 'pairs', name: 'Team taps', description: 'Score together.', format: 'Two teams',
+    teams: game.maps[1].teams, settings: [] }]
+  assert.ok(editor(game))
+  assert.equal(validateGame(game), game)
+  for (const fields of [game.settings, game.playerSettings, map.settings, map.modes[0].settings]) {
+    for (const setting of shared.slice(1)) {
+      fields.push(setting)
+      assert.equal(editor(game), false)
+      assert.throws(() => validateGame(game), /\/shared belongs to a local setting/)
+      fields.pop()
+    }
+  }
+})
+
+test('a guide names only keys the player has', () => {
+  const game = definition()
+  const guide = (key: string) => [{ title: 'Scoring', entries: [{ name: 'Tap', text: 'One point.', image: 'tap.webp', uses: [{ key, text: 'Scores.' }] }] }]
+  game.maps[1].practice = true
+  assert.throws(() => validateGame({ ...game, maps: [{ ...game.maps[1], minPlayers: 2 }] }), /practice/)
+  game.guide = guide('tap')
+  game.maps[0].guide = guide('lean')
+  assert.equal(validateGame(game), game)
+  for (const key of ['volume', 'badge', 'missing']) {
+    assert.throws(() => validateGame({ ...game, guide: guide(key) }), (error: unknown) =>
+      error instanceof ManifestError && error.pointer === '/guide/0/entries/0/uses/0/key')
+  }
+  game.maps[0].guide = guide('volume')
+  assert.throws(() => validateGame(game), /\/maps\/0\/guide/)
+  for (const invalid of [[], [{ title: 'Empty' }], [{ title: 'Markup', text: 'Two\nlines' }],
+    [{ title: 'Away', entries: [{ name: 'A', text: 'B', image: 'https://other.invalid/a.webp' }] }]]) {
+    assert.throws(() => validateGame({ ...game, guide: invalid }), /guide/)
+  }
+})
+
 test('input options describe complete alternatives and can be omitted', () => {
   const game = definition()
   assert.equal(validateGame(game).inputs, undefined)
@@ -278,7 +341,7 @@ test('the first diagnostic points to the broken setting or the second use of an 
   reject(g => { g.maps[1].id = g.maps[0].id }, '/maps/1/id', /Duplicate map ID/)
   reject(g => { g.maps[1].stats = g.stats }, '/maps/1/stats/0/id', /Duplicate stat ID/)
   reject(g => { g.localSettings.push({ ...g.localSettings[0], id: 'alternate' }) },
-    '/localSettings/2/default', /Duplicate key binding/)
+    '/localSettings/4/default', /Duplicate key binding/)
 })
 
 test('a game can say what players look for, and nothing that means nothing', () => {

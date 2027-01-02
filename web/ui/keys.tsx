@@ -27,10 +27,10 @@ export function sharedWith(fields: Setting[], values: Settings, field: Setting):
     .map(other => other.label)
 }
 
-export function KeyInput({ id, value, label, describedBy, onChange }:
-  { id: string; value: string; label: string; describedBy?: string; onChange: (code: string) => void }) {
+export function KeyInput({ id, value, label, hold, describedBy, onChange }:
+  { id: string; value: string; label: string; hold?: boolean; describedBy?: string; onChange: (code: string) => void }) {
   const [waiting, setWaiting] = useState(false)
-  const [refused, setRefused] = useState(false)
+  const [refused, setRefused] = useState('')
 
   useLayoutEffect(() => {
     if (!waiting) return
@@ -38,8 +38,9 @@ export function KeyInput({ id, value, label, describedBy, onChange }:
     function take(event: Event, code: string) {
       event.preventDefault()
       event.stopImmediatePropagation()
-      if (code !== 'Escape' && !acceptsKey(code)) return setRefused(true)
-      setRefused(false)
+      if (code !== 'Escape' && !acceptsKey(code)) return setRefused('That key is reserved')
+      if (hold && code.startsWith('Wheel')) return setRefused('Choose a key or button you can hold')
+      setRefused('')
       setWaiting(false)
       if (code !== 'Escape' && code !== value) onChange(code)
     }
@@ -57,9 +58,9 @@ export function KeyInput({ id, value, label, describedBy, onChange }:
 
   return (
     <span class="binding">
-      {refused && waiting && <small class="mistake" role="alert">That key is reserved</small>}
+      {refused && waiting && <small class="mistake" role="alert">{refused}</small>}
       <button id={id} type="button" class={waiting ? 'button key waiting' : 'button key'} aria-describedby={describedBy}
-        aria-label={`${label}: ${waiting ? 'press a key' : keyName(value)}`} onClick={() => { setRefused(false); setWaiting(true) }}>
+        aria-label={`${label}: ${waiting ? 'press a key' : keyName(value)}`} onClick={() => { setRefused(''); setWaiting(true) }}>
         {waiting ? 'Press a key' : keyName(value)}
       </button>
     </span>
