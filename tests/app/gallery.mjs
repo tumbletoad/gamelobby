@@ -266,7 +266,7 @@ try {
     page.on('pageerror', error => faults.push(`${size}: ${error.message}`))
     for (const name of names) {
       if (['squat', 'lowest', 'taller'].includes(size) && !/^(party-countdown|party-countdown-out|results-rotated|results-teams)$/.test(name)) continue
-      if ((['thumb', 'pocket'].includes(size) || began[size]) && !/^match(-(bots|ahead|duel|names|four|hundred|teams|lost|watched|many|two|short|below|coached|titled|practice))?$|^server-playing$/.test(name)) continue
+      if ((['thumb', 'pocket'].includes(size) || began[size]) && !/^match(-(bots|ahead|duel|names|four|hundred|teams|lost|watched|many|two|short|below|coached|titled|practice))?$|^server-playing$/.test(name) && !(size === 'pocket' && /^(party|visit|server)-/.test(name) && !/elsewhere|^party-words$|^server-(late|reserve|blind)$|^party-(organizer|watch-running)$/.test(name))) continue
       if (['full', 'widest'].includes(size) && !/^(party-(teams|queue|empty|watch-running)|results-teams|server-(own|next)|servers|visit-(asked|away))$/.test(name)) continue
       if (['laptop', 'window'].includes(size) && !/^(results|library|guide|documents|settings|controls|servers|visit)/.test(name) || size === 'least' && !name.startsWith('guide-page') || ['between', 'above'].includes(size) && !/^(visit|party)/.test(name) || size === 'beside' && !/^(library|documents)/.test(name) || size === 'narrow' && !winners[name] && !/^(library|documents|settings|controls|match-controls|servers|visit)/.test(name)) continue
       // Some states have a second view behind a button.
@@ -330,6 +330,8 @@ try {
           await leave.click()
           await page.setViewportSize({ width: 320, height: 640 })
           const question = page.getByRole('button', { name: 'Leave the party?' })
+          // The page hears about its new size with a next frame.
+          await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
           if (await question.evaluate(node => node.style.minWidth || node.getBoundingClientRect().right > innerWidth)) faults.push(`${label}: the question keeps the width of the old window`)
           await page.keyboard.press('Escape')
           await leave.waitFor()

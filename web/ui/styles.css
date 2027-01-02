@@ -1347,10 +1347,13 @@ img {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0 0.5rem;
-  min-width: 0;
+  min-width: 4.5rem;
 }
 
+/* A long state takes two lines, so the name keeps its room. */
 .members .state {
+  flex: 0 1 auto;
+  text-align: right;
   font-variant-numeric: tabular-nums;
 }
 
@@ -3162,6 +3165,48 @@ kbd {
     display: none;
   }
 
+  /* A name, what somebody is and what they do stand below each other. What they do also has the room below the button. */
+  .members li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0 0.625rem;
+    height: auto;
+    min-height: calc(var(--control) + 0.25rem);
+    padding-block: 0.25rem;
+  }
+
+  .members li > * {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+
+  .members li > .who {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+  }
+
+  .members li > .state {
+    grid-column: 2 / -1;
+    grid-row: 2;
+    overflow-wrap: anywhere;
+    text-align: left;
+  }
+
+  .members li > .button {
+    grid-column: 3;
+    grid-row: 1;
+  }
+
+  .members li > .asking {
+    grid-column: 1 / -1;
+  }
+
+  /* Nine of these fit, and a longer list is one that the keyboard can reach. */
+  .members ul {
+    max-height: 42rem;
+  }
+
   /* The words need the room more than they need to end level. */
   .members ul:has(.button) li:not(:has(.button)) {
     padding-right: 0.25rem;
@@ -3257,43 +3302,6 @@ kbd {
   .report {
     font-size: 15px;
     line-height: 22px;
-  }
-
-  /* A name, what somebody is and what they do stand below each other. What they do also has the room below the button. */
-  .members li {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 0 0.625rem;
-    height: auto;
-    min-height: calc(var(--control) + 0.25rem);
-    padding-block: 0.25rem;
-  }
-
-  .members li > * {
-    grid-column: 1;
-    grid-row: 1 / span 2;
-  }
-
-  .members li > .who {
-    flex-wrap: wrap;
-    grid-column: 2;
-    grid-row: 1;
-    gap: 0 0.5rem;
-  }
-
-  .members li > .state {
-    grid-column: 2 / -1;
-    grid-row: 2;
-    overflow-wrap: anywhere;
-  }
-
-  .members li > .button {
-    grid-column: 3;
-    grid-row: 1;
-  }
-
-  .members li > .asking {
-    grid-column: 1 / -1;
   }
 
   .setting:has(> .field) {
