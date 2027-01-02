@@ -10,15 +10,25 @@ function trackDeadlines(delays) {
   const set = window.setTimeout.bind(window)
   const clear = window.clearTimeout.bind(window)
   const pending = new Map()
+  // The held request also has a two-minute header deadline. Once the other
+  // files have arrived, only the frame has restarted its idle callback.
+  const seen = new WeakSet()
   window.setTimeout = (fn, delay, ...args) => {
     const id = set(fn, delay, ...args)
-    if (delays.includes(delay)) pending.set(id, { fn, delay })
+    if (delays.includes(delay)) {
+      pending.set(id, { fn, delay, restarted: seen.has(fn) })
+      seen.add(fn)
+    }
     return id
   }
   window.clearTimeout = id => { pending.delete(id); clear(id) }
   window.deadlines = () => [...pending.values()].map(item => item.delay).sort((a, b) => a - b)
   window.timer = ms => [...pending].find(([, event]) => event.delay === ms)?.[0]
-  window.expireLoad = ms => [...pending.values()].find(item => item.delay === ms).fn()
+  window.expireLoad = ms => {
+    const matches = [...pending.values()].filter(item => item.delay === ms && item.restarted)
+    if (matches.length !== 1) throw Error('Expected one frame deadline')
+    matches[0].fn()
+  }
 }
 
 // The scene can start making progress while a lower priority asset is on its way.
@@ -124,7 +134,7 @@ export async function preparation(browser, base) {
           await guest.getByRole('spinbutton', { name: 'Volume' }).press('ArrowUp')
           await guest.getByRole('button', { name: 'Close', exact: true }).click()
         }
-        assert.deepEqual(await guest.evaluate(() => window.deadlines()), deadlines)
+        assert.deepEqual(await guest.evaluate(() => window.deadlines()), [loadingIdleMs, ...deadlines])
         if (typeof outcome === 'number') {
           await guest.evaluate(ms => window.expireLoad(ms), outcome)
           await guest.getByRole('alert').filter({ hasText: /took too long/ }).waitFor()
