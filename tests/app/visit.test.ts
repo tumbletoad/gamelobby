@@ -33,14 +33,16 @@ class Route {
   onclose!: (event: { code: number }) => void
   onmessage!: (event: { data: string }) => void
   constructor(readonly url: URL) { Route.all.push(this) }
-  open() {
+  open(until: 'request' | 'access' | 'session' = 'session') {
     this.readyState = 1
     this.onopen()
     if (this.url.pathname === '/visit' && this.readyState === 1) {
       this.visit = this.sent[0] as VisitRequest
       assert.equal(this.visit.type, 'visit')
       assert.equal(this.visit.operator, operator)
+      if (until === 'request') return
       this.hear({ type: 'route', key: 'K'.repeat(43), challenge: 'C'.repeat(43) })
+      if (until === 'access') return
       if (this.visit.party) this.hear({ type: 'waiting' })
     }
     this.hear({ type: 'session', token: 'A'.repeat(43) })
@@ -476,11 +478,11 @@ test('a refusal can be the first report about a new answer, without a separate i
 test('a refusal that only the party knows lets the player try again, and ends nothing that still goes on', async t => {
   const { lobby, home } = await party(t), id = uuid()
   const says = (access: 'needed' | 'refused', choice: 'play' | 'watch' = 'play', plan = id) => home.state(me, room([friend, me], { proposal: { id: plan, server: listing, expiresAt: 1, answers: { [me]: { choice, access } } } }))
-  const begin = async () => {
+  const begin = async (until: 'access' | 'session' = 'session') => {
     invite(lobby, { id })
     await Promise.resolve()
     const server = Route.all.at(-1)!
-    server.open()
+    server.open(until)
     return server
   }
   const seen = () => [lobby.state.stranded, lobby.state.problem, !!lobby.state.going]
@@ -505,22 +507,21 @@ test('a refusal that only the party knows lets the player try again, and ends no
   says('needed')
   const second = await begin()
   says('refused')
-  second.hear({ type: 'error', code: 'other', message: 'This server is full.' })
-  assert.deepEqual(seen(), [id, 'This server is full.', false])
+  second.onclose({ code: visitFailure.full })
+  assert.deepEqual(seen(), [id, 'The server has too few places available.', false])
   t.mock.timers.tick(3000)
   says('refused')
-  assert.deepEqual(seen(), [id, 'This server is full.', false], 'the reason stays')
+  assert.deepEqual(seen(), [id, 'The server has too few places available.', false], 'the reason stays')
 
   // A wrong password is a refusal as well, while the operator asks again.
   lobby.answer(id, 'play')
   says('needed')
-  const third = await begin()
-  const asks = (access: string) => { lobby.state = { ...lobby.state, going: { ...lobby.state.going!, access } } }
-  asks(operator + '/access')
+  const third = await begin('access')
+  assert.ok(lobby.state.going?.access)
   says('refused')
   t.mock.timers.tick(3000)
   assert.deepEqual([seen(), third.alive], [['', '', true], true])
-  asks('')
+  third.hear({ type: 'waiting' })
 
   // Another answer, and another plan, have nothing to do with it.
   says('refused')
@@ -535,6 +536,35 @@ test('a refusal that only the party knows lets the player try again, and ends no
   assert.deepEqual(seen(), ['', '', false])
   assert.equal(told(home).length, answers + 4, 'the party hears each answer once')
 })
+
+for (const again of [false, true]) {
+  test('leaving during a password retry cannot ' + (again ? 'close a later solo visit' : 'bring the refusal back'), async t => {
+    const { lobby, home } = await party(t), id = uuid()
+    const where = { id, server: listing, expiresAt: 1 }
+    home.state(me, room([friend, me], { proposal: { ...where, answers: {} } }))
+    lobby.answer(id, 'play')
+    home.hear({ type: 'visit', id, request: home.sent.at(-1)!.request, ticket: 'T'.repeat(43) })
+    await Promise.resolve()
+    const first = Route.all.at(-1)!
+    first.open('access')
+    assert.ok(lobby.state.going?.access)
+    home.state(me, room([friend, me], { proposal: { ...where, answers: { [me]: { choice: 'play', access: 'refused' } } } }))
+    // Closing this socket clears the access URL synchronously, before leave returns.
+    lobby.leave()
+    assert.equal(first.alive, false)
+    if (again) {
+      lobby.visit(listing, 'play')
+      await Promise.resolve()
+      Route.all.at(-1)!.open('request')
+    }
+    t.mock.timers.tick(5000)
+    assert.deepEqual([lobby.state.stranded, lobby.state.problem, !!lobby.state.going, Route.all.at(-1)!.alive], ['', '', again, again])
+    if (again) {
+      Route.all.at(-1)!.hear({ type: 'route', key: 'K'.repeat(43), challenge: 'D'.repeat(43) })
+      assert.equal(lobby.state.going?.access, operator + '/access#' + 'D'.repeat(43))
+    }
+  })
+}
 
 test('who came alone is back at the list when the server ends, without an invitation to try again', async t => {
   const go = async (lobby: InstanceType<typeof Lobby>) => {

@@ -1140,7 +1140,7 @@ export class Lobby {
     if (!destination) return
     // A party that did not let this player in yet would take their place on the server.
     if (!confirmed) this.abandon()
-    this.next?.close()
+    this.turnBack()
     this.trip = trip
     if (trip) this.used.add(trip)
     // The party sends one for the last answer it heard.
@@ -1229,9 +1229,11 @@ export class Lobby {
   private turnBack() {
     clearTimeout(this.refusing)
     this.refusing = undefined
-    this.next?.close()
+    // Closing a pending visit clears access synchronously. Its callback must see that this visit is over.
+    const next = this.next
     this.next = undefined
     this.trip = undefined
+    next?.close()
     if (this.state.going) this.set({ going: null })
   }
 
