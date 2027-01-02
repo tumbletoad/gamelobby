@@ -919,11 +919,10 @@ export class Party {
       (command.type === 'team' || command.type === 'seat') && (command.playerId ?? id) === id ||
       command.type === 'setting' && command.scope === 'player'
     if (!personal && id !== hostId) return error('Only the host can do that.')
-    const canRemove = command.type === 'remove' && (room.publicServer || !room.seats.includes(command.playerId))
     // Whoever has no place can settle during a round whether they want the next one.
     const aside = command.type === 'seat' && command.playerId === undefined && !room.seats.includes(id) &&
       (!room.publicServer || command.wait)
-    if (command.type !== 'return' && !canRemove && !aside && phase !== 'lobby') return error('Return to the lobby first.', 'in-progress')
+    if (command.type !== 'return' && command.type !== 'remove' && !aside && phase !== 'lobby') return error('Return to the lobby first.', 'in-progress')
     if ('expected' in command && command.expected !== undefined && command.expected !== selectionKey(room, command)) {
       return error('The selection changed. Check the lobby and try again.')
     }

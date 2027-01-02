@@ -6,7 +6,7 @@ import { test, type TestContext } from 'node:test'
 import { WebSocket, WebSocketServer } from 'ws'
 import { sharingExpired, sharingStopped } from '../../relay/wire.ts'
 import type { GuestSlot } from '../../server/rooms.ts'
-import { catalog, Client, service, state } from '../rooms/support.ts'
+import { catalog, Client, play, service, state } from '../rooms/support.ts'
 
 const key = () => randomBytes(32).toString('base64url')
 const noop = () => {}
@@ -209,4 +209,39 @@ test('owner departure releases the remote seats before handing over to a LAN gue
   assert.equal(ended, 1)
   assert.equal(revoked, 1)
   await pipe(slot, true, false)
+})
+
+test('a mid-round removal revokes only the relay slot of the absent player before a reconnect', async t => {
+  const { owner, code, share } = await fixture(t)
+  const pipe = await pipes(t)
+  const active = share()!
+  const revoked: string[] = []
+  const first = active.offer(() => revoked.push('first'))!
+  const second = active.offer(() => revoked.push('second'))!
+  const one = await pipe(first)
+  one.client.send({ type: 'join', name: 'One', code })
+  await state([owner, one.client], 'lobby')
+  const two = await pipe(second)
+  two.client.send({ type: 'join', name: 'Two', code })
+  const all = [owner, one.client, two.client]
+  await state(all, 'lobby')
+  const id = await play(all)
+  one.pipe.terminate()
+  const keep = [owner, two.client]
+  assert.deepEqual((await state(keep, 'playing')).disconnected, [one.client.id])
+  owner.send({ type: 'remove', playerId: one.client.id })
+  const room = await state(keep, 'playing')
+  assert.equal(room.match?.id, id)
+  assert.deepEqual(room.seats, keep.map(client => client.id))
+  assert.deepEqual(room.disconnected, [])
+  assert.deepEqual(revoked, ['first'])
+  await pipe(first, true, false)
+  await pipe(first, false, false)
+  two.pipe.terminate()
+  assert.deepEqual((await owner.state('playing')).disconnected, [two.client.id])
+  const back = await pipe(second, true)
+  back.client.send({ type: 'resume', token: two.client.token })
+  assert.equal((await state([owner, back.client], 'playing')).match?.id, id)
+  assert.equal(back.client.id, two.client.id)
+  active.close()
 })
