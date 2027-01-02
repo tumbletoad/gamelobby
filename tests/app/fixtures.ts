@@ -325,6 +325,7 @@ export const states: Record<string, State> = {
   // Many friends and a small map: who does not play still fits.
   // Eight friends on a map for six. One waits for a larger map, and one wants no place.
   'party-overflow': inParty(room(8, 'sluice', { seats: people(6).map(({ id }) => id), sittingOut: ['p7'] }), { selfId: 'p6', catalog: { ...catalog, games: catalog.games.map(game => ({ ...game, maps: game.maps.map(map => ({ ...map, maxPlayers: 6 })) })) } }),
+  'party-vacancy': inParty(room(5, 'sluice', { seats: ['p0', 'p1', 'p2', 'p3'] }), { selfId: 'p4', catalog: shown }),
   'party-join': inParty({ ...room(5, 'sluice', { seats: ['p0', 'p1', 'p2', 'p3'], sittingOut: ['p4'] }), result: { match: matchOf(room(4)), scores, teamScores: { ebb: 61, flood: 100 }, winner: 'flood', stats } }, { selfId: 'p4', catalog: shown }),
   'party-watching': inParty(room(6, 'sluice', { seats: ['p0', 'p1', 'p3'], spectators: ['p2', 'p4'] }), { selfId: 'p2', catalog: shown }),
   'party-watch-next': inParty(room(6, 'sluice', { seats: ['p0', 'p1', 'p3'], spectators: ['p4'] }), { selfId: 'p2', catalog: shown }),
