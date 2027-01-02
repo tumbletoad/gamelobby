@@ -829,7 +829,7 @@ export class Party {
         if (!seated && command.type === 'team') return error(target === player ? 'Take a seat first.' : 'That player is sitting out.')
         if (id !== target.id && room.spectators.includes(target.id)) return error('Ask the spectator to take a seat first.')
         if (!seated && (phase !== 'lobby' || room.seats.length >= map.maxPlayers)) {
-          if (!out || id !== target.id || command.team !== undefined || room.spectators.includes(id)) {
+          if (command.type !== 'seat' || !command.wait || !out || room.spectators.includes(id)) {
             return phase === 'lobby' ? error('This map has no open seats.') : error('Return to the lobby first.', 'in-progress')
           }
           // They take the next place that a larger map brings, like everyone else without one.

@@ -202,12 +202,17 @@ test('a friend without a place settles for themselves whether a larger map may s
   await edit(clients, choose('duel'))
   await friend.rejected({ type: 'seat', seated: true })
   await edit(clients, { type: 'seat', seated: false }, friend)
-  await edit(clients, { type: 'seat', seated: true }, friend)
+  await edit(clients, { type: 'seat', seated: true, wait: true }, friend)
   await owner.rejected({ type: 'seat', seated: false, playerId: friend.id })
   await edit(clients, { type: 'seat', seated: false }, friend)
+  // Somebody else was faster with the last place. That is no wish to wait for another one.
+  await friend.rejected({ type: 'seat', seated: true })
+  friend.send({ type: 'rename', name: 'Kit' })
+  assert.deepEqual((await friend.state('lobby')).sittingOut, [friend.id])
+  for (const client of clients.slice(0, 2)) await client.state('lobby')
   // Nobody else decides.
   await owner.rejected({ type: 'seat', seated: true, playerId: friend.id })
-  let room = await edit(clients, { type: 'seat', seated: true }, friend)
+  let room = await edit(clients, { type: 'seat', seated: true, wait: true }, friend)
   assert.deepEqual([room.seats.length, room.sittingOut], [2, []], 'waits again')
   room = await edit(clients, choose('solo'))
   assert.deepEqual(room.seats, clients.map(({ id }) => id))
@@ -227,12 +232,12 @@ test('a friend without a place settles for themselves whether a larger map may s
   await edit(clients, choose('duel'))
   owner.send({ type: 'launch' })
   for (const client of clients) await client.state('loading')
-  back.send({ type: 'seat', seated: true })
+  back.send({ type: 'seat', seated: true, wait: true })
   for (const client of clients) {
     room = await client.state('loading')
     assert.deepEqual([room.seats.length, room.sittingOut], [2, []])
   }
-  assert.equal(await back.rejected({ type: 'seat', seated: true }), 'in-progress')
+  assert.equal(await back.rejected({ type: 'seat', seated: true, wait: true }), 'in-progress')
   assert.equal(await owner.rejected({ type: 'seat', seated: false }), 'in-progress')
   // The same map has no place after the round either, and a map with two sides gives one on the smallest.
   owner.send({ type: 'return' })
@@ -243,7 +248,7 @@ test('a friend without a place settles for themselves whether a larger map may s
   await edit(clients, { type: 'seat', seated: false }, back)
   owner.send({ type: 'launch' })
   for (const client of clients) await client.state('loading')
-  back.send({ type: 'seat', seated: true })
+  back.send({ type: 'seat', seated: true, wait: true })
   for (const client of clients) room = await client.state('loading')
   assert.deepEqual([room.seats.length, room.sittingOut], [2, []])
   owner.send({ type: 'return' })

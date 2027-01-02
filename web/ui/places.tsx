@@ -132,9 +132,9 @@ export function PlaceAction({ lobby, room, map, selfId, online }: { lobby: Lobby
     if (here && document.activeElement === document.body) follow(document.querySelector<HTMLElement>('#place:not(:disabled), #ready:not(:disabled), .launch .primary:not(:disabled)') ?? document.querySelector('h1'))
   })
   if (seated) return null
-  const act = (kind: 'quiet' | 'plain' | 'primary', seated: boolean, words: string, id = 'place') => <Button id={id} kind={kind} disabled={!online} onClick={() => lobby.send({ type: 'seat', seated })}>{words}</Button>
+  const act = (kind: 'quiet' | 'plain' | 'primary', seated: boolean, words: string, more: { id?: string; wait?: true } = {}) => <Button id={more.id ?? 'place'} kind={kind} disabled={!online} onClick={() => lobby.send({ type: 'seat', seated, wait: more.wait })}>{words}</Button>
   // A place that opens before the launch is for whoever takes it.
-  if (room.phase === 'lobby' && free) return <>{!out && act('quiet', false, 'Sit out', 'rest')}{act(room.hostId === selfId ? 'plain' : 'primary', true, 'Join round')}</>
+  if (room.phase === 'lobby' && free) return <>{!out && act('quiet', false, 'Sit out', { id: 'rest' })}{act(room.hostId === selfId ? 'plain' : 'primary', true, 'Join round')}</>
   if (room.spectators.includes(selfId)) return null
-  return out ? act('plain', true, 'Wait for a place') : act('plain', false, 'Sit out')
+  return out ? act('plain', true, 'Wait for a place', { wait: true }) : act('plain', false, 'Sit out')
 }

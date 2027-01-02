@@ -68,8 +68,9 @@ export function parseCommand(text: string): Control | null {
         ? { type, matchId, active: value.active } : null
     case 'seat':
       if (typeof value.seated !== 'boolean' || playerId !== undefined && typeof playerId !== 'string' ||
+          value.wait !== undefined && (value.wait !== true || !value.seated || playerId !== undefined || team !== undefined) ||
           team !== undefined && (!value.seated || typeof team !== 'string')) return null
-      return { type, seated: value.seated, playerId, team, expected }
+      return { type, seated: value.seated, wait: value.wait, playerId, team, expected }
     case 'launch': return { type, expected }
     case 'leave': return { type }
     case 'return': return value.roundId === undefined || typeof value.roundId === 'string' ? { type, roundId: value.roundId } : null

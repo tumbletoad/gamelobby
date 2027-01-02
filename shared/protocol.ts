@@ -114,7 +114,8 @@ export type Command =
   | { type: 'remove'; playerId: string }
   /** Only for somebody who has a seat. The host can name another player. */
   | { type: 'team'; team: string; playerId?: string; expected?: string }
-  | { type: 'seat'; seated: boolean; playerId?: string; team?: string; expected?: string }
+  /** With `wait` a member who sits out takes the next place there is. Without it a full map refuses. */
+  | { type: 'seat'; seated: boolean; wait?: true; playerId?: string; team?: string; expected?: string }
   | { type: 'spectate'; spectating: boolean; expected?: string }
   | { type: 'watching'; matchId: string; active: boolean }
   | { type: 'launch'; expected?: string }
