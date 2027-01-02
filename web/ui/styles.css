@@ -2455,6 +2455,22 @@ kbd {
   }
 }
 
+/* Just before the page gets smaller the launch bar already takes as much. */
+@container app (max-height: 32rem) {
+  /* After a round the title gives its room to the result. The rail and the launch bar tell where this is, and a screen reader still hears it. */
+  .page:has(.board .segments) > h1 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .page:has(.board .segments) > h1 + .columns {
+    margin-top: 0;
+  }
+}
+
 /* A small window at 200% zoom. The result of a round still shows without scrolling. */
 @container app (max-height: 27.5rem) {
   .scroll > .page {
@@ -2473,19 +2489,6 @@ kbd {
 
   .main {
     gap: 0.5rem;
-  }
-
-  /* After a round the title gives its room to the result. The rail and the launch bar tell where this is, and a screen reader still hears it. */
-  .page:has(.board .segments) > h1 {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-
-  .page:has(.board .segments) > h1 + .columns {
-    margin-top: 0;
   }
 
   /* The mode, or what stands for it. */
