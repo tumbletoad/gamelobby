@@ -31,13 +31,16 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
   /** The keys belong to a running game. Before that, focus returns to where it came from. */
   function close() {
     setOpen('')
-    // In a narrow window the players have no button of their own.
-    const opener = ['open-' + open, 'open-preferences'].map(id => document.getElementById(id)).find(button => button?.checkVisibility())
-    const next = room.phase === 'playing' ? document.querySelector('iframe') : opener
+    const opener = document.getElementById('open-' + open)
+    const game = room.phase === 'playing' ? document.querySelector('iframe') : null
     // Firefox refuses to focus a sandboxed frame while it handles a key. Whatever took the focus since then keeps it.
     setTimeout(() => {
       const now = document.activeElement
-      if (now === document.body || now === opener) next?.focus({ preventScroll: true })
+      if (now !== document.body && now !== opener) return
+      // Players can disappear with its panel when the host is alone, or when the window narrows.
+      const next = [game, opener, document.getElementById('open-preferences'), document.querySelector<HTMLElement>('.matchbar h1')]
+        .find(node => node?.isConnected && node.checkVisibility())
+      next?.focus({ preventScroll: true })
     })
   }
   const toggle = (sheet: 'preferences' | 'players') => {
@@ -238,9 +241,10 @@ function Scoreline({ state, room, match }: { state: State; room: Room; match: Ma
   ))}</>
   const ranked = contenders(match.players, room.computerPlayers).sort((a, b) => (room.scores[b.id] ?? 0) - (room.scores[a.id] ?? 0))
   const shown = ranked.filter((player, rank) => rank < 3 || player.id === state.selfId)
-  // A narrow bar keeps this player and the best of the others.
-  const rival = ranked.find(player => player.id !== state.selfId)
-  const rank = (player: Contender) => player.id === state.selfId ? 'self' : player === rival ? '' : 'extra'
+  // Keep this player and their best rival, or the two leaders for a spectator.
+  const self = ranked.find(player => player.id === state.selfId)
+  const leaders = ranked.filter(player => player !== self).slice(0, self ? 1 : 2)
+  const rank = (player: Contender) => player === self ? 'self' : leaders.includes(player) ? '' : 'extra'
   const style = sized(shown.filter(player => rank(player) !== 'extra').map(({ id }) => room.scores[id] ?? 0))
   return <>{shown.map(player => (
     <span key={player.id} class={`tally ${rank(player)}`} style={style}><span class="name">{player.name}</span>{player.bot && <small>bot</small>}<b>{room.scores[player.id] ?? 0}</b></span>

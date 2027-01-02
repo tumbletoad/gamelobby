@@ -16,7 +16,8 @@ import { advanceDelay } from '../../shared/protocol'
 import { codeIn } from '../../web/rules'
 import { catalog, service, type Client } from '../rooms/support'
 
-const engine = process.argv[2] ?? 'chrome', types: Record<string, typeof chromium | undefined> = { chrome: chromium, firefox, webkit }
+const engine = process.argv[2] ?? process.env.BROWSER ?? 'chromium'
+const types: Record<string, typeof chromium | undefined> = { chrome: chromium, chromium, firefox, webkit }
 const type = types[engine]!
 if (!type) throw new Error('Choose chrome, firefox or webkit.')
 
@@ -42,7 +43,7 @@ async function party(t: TestContext) {
   await site.write('/catalog.json', 'application/json', JSON.stringify(readable))
   for (const path of ['/test.png', '/solo.png']) await site.write(path, 'image/svg+xml', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 9"><circle cx="8" cy="4" r="3" fill="green"/></svg>')
   await site.finish()
-  const browser = await type.launch({ headless: true, ...engine === 'chrome' && { channel: testChannel() } })
+  const browser = await type.launch({ headless: true, ...type === chromium && { channel: testChannel() } })
   t.after(() => browser.close())
   const community = await listenCommunity({ catalog })
   t.after(community.close)
