@@ -101,9 +101,9 @@ function validRoom(catalog: Catalog, value: unknown, selfId: string): value is R
     new Set(list).size === list.length && list.every(id => ids.has(id))
   if (!ids.has(selfId) || typeof hostId !== 'string' || !ids.has(hostId) ||
       !subset(seats) || !subset(disconnected) || disconnected.includes(selfId) ||
-      !subset(spectators) || spectators.some(id => seats.includes(id)) ||
-      spectators.length > 0 && selected?.game.spectators !== true ||
       !subset(sittingOut) || sittingOut.some(id => seats.includes(id)) ||
+      !subset(spectators) || spectators.some(id => seats.includes(id) || !sittingOut.includes(id)) ||
+      spectators.length > 0 && selected?.game.spectators !== true ||
       !subset(ready) || ready.some(id => !seats.includes(id)) ||
       !record(ping) || Object.keys(ping).length !== ids.size || !Object.entries(ping).every(([id, n]) =>
         ids.has(id) && (n === null || (typeof n === 'number' && Number.isSafeInteger(n) && n >= 0)))) return false

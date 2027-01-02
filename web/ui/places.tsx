@@ -129,11 +129,11 @@ export function PlaceAction({ lobby, room, map, selfId, online }: { lobby: Lobby
   const here = document.activeElement?.id === 'place'
   // A place takes the button along. The keyboard goes to what comes next.
   useLayoutEffect(() => {
-    if (here && document.activeElement === document.body) follow(document.querySelector<HTMLElement>('.launch .primary:not(:disabled)') ?? document.querySelector('h1'))
+    if (here && document.activeElement === document.body) follow(document.querySelector<HTMLElement>('#ready:not(:disabled), .launch .primary:not(:disabled)') ?? document.querySelector('h1'))
   })
   if (seated) return null
   const act = (kind: 'plain' | 'primary', seated: boolean, words: string) => <Button id="place" kind={kind} disabled={!online} onClick={() => lobby.send({ type: 'seat', seated })}>{words}</Button>
   if (room.phase === 'lobby' && free) return act(room.hostId === selfId ? 'plain' : 'primary', true, 'Join round')
-  if (room.spectators.includes(selfId) || out && free) return null
-  return out ? act('plain', true, 'Wait for a place') : act('plain', false, 'Sit out')
+  if (room.spectators.includes(selfId)) return null
+  return out ? act('plain', true, free ? 'Join next round' : 'Wait for a place') : act('plain', false, 'Sit out')
 }

@@ -135,7 +135,7 @@ test('spectator sockets only subscribe after local start and restore that subscr
   const match = { id: matchId, hostId, players: [host], gameId: room.gameId, mapId: room.mapId,
     gameSettings: room.gameSettings, mapSettings: room.mapSettings }
   const watching = { ...room, hostId, match, phase: 'loading', players: [host, ...room.players],
-    seats: [hostId], spectators: [selfId], ping: { [selfId]: null, [hostId]: null } }
+    seats: [hostId], spectators: [selfId], sittingOut: [selfId], ping: { [selfId]: null, [hostId]: null } }
   const subscribe = { type: 'watching', matchId, active: true } as const
   first.receive({ type: 'state', selfId, room: watching })
   link.send(subscribe)

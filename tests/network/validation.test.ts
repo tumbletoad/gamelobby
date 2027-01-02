@@ -54,14 +54,14 @@ test('a guest rejects inconsistent queue entries, forged shapes and impossible c
 test('viewers must be distinct members outside the seats of a game that opted in', () => {
   const room = fixture()
   const lobby = { ...room, phase: 'lobby', ready: [], match: null, startedAt: null, scores: {}, seats: [selfId] }
-  assert(state({ ...lobby, spectators: [otherId] }))
-  assert(state({ ...lobby, spectators: [otherId], disconnected: [otherId] }))
+  assert(state({ ...lobby, spectators: [otherId], sittingOut: [otherId] }))
+  assert(state({ ...lobby, spectators: [otherId], sittingOut: [otherId], disconnected: [otherId] }))
   for (const spectators of [undefined, null, false, {}, [selfId], [crypto.randomUUID()], [otherId, otherId]]) {
     assert.equal(state({ ...lobby, spectators }), null)
   }
   const unlisted = { ...catalog, games: [{ ...game, spectators: undefined }] }
-  assert.equal(readNotice(unlisted, JSON.stringify({ type: 'state', selfId, room: { ...lobby, spectators: [otherId] } })), null)
-  assert.equal(state({ ...room, spectators: [otherId] }), null)
+  assert.equal(readNotice(unlisted, JSON.stringify({ type: 'state', selfId, room: { ...lobby, spectators: [otherId], sittingOut: [otherId] } })), null)
+  assert.equal(state({ ...room, spectators: [otherId], sittingOut: [otherId] }), null)
 })
 
 test('a guest accepts only connected members’ lobby reports for a selected map', () => {

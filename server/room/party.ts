@@ -457,10 +457,26 @@ export class Party {
     }, advanceDelay)
   }
 
+  /** Puts somebody who takes a place on a side. */
+  private join(player: Room['players'][number]) {
+    const { teams } = this.selected!.map, { players, teamPolicy } = this.room, member = this.members.get(player.id)!
+    const prior = teamPolicy === 'keep' ? member.side : undefined
+    const count = teams.length
+    let side = prior ?? smallestSide(teams, players)
+    if (count > 1 && prior !== undefined && prior >= count) {
+      // Rejoining a merged group must not overwrite its original team.
+      if (this.mergedSides?.count !== count) this.mergedSides = { count, assignments: new Map() }
+      side = this.mergedSides.assignments.get(prior) ?? smallestSide(teams, players)
+      this.mergedSides.assignments.set(prior, side)
+    } else if (count > 1) member.side = side
+    else side = 0
+    player.team = teams[side]?.id ?? null
+  }
+
   private reset(note: string) {
     this.cancelAdvance()
     this.stopMatch()
-    const room = this.room
+    const room = this.room, over = room.phase !== 'lobby'
     room.phase = 'lobby'
     room.match = null
     delete room.computerPlayers
@@ -473,6 +489,13 @@ export class Party {
     room.startedAt = null
     room.result = null
     room.note = note
+    // Whoever waited during the round gets a place that this map still has.
+    if (over) for (const player of room.players) {
+      if (room.seats.length >= this.selected!.map.maxPlayers) break
+      if (room.seats.includes(player.id) || room.sittingOut.includes(player.id)) continue
+      this.join(player)
+      room.seats.push(player.id)
+    }
   }
 
   private launch() {
@@ -791,6 +814,8 @@ export class Party {
         const seated = room.seats.includes(target.id), out = room.sittingOut.includes(target.id)
         if (command.type === 'seat' && !command.seated) {
           if (out) return
+          // The host can take a place away. Whether somebody without one waits for the next is their own choice.
+          if (!seated && id !== target.id) return error('That player has no place in this round.')
           room.sittingOut.push(target.id)
           if (seated) {
             this.cancelAdvance(playersChanged)
@@ -822,19 +847,7 @@ export class Party {
           if (map.teams.length > 1) member.side = side
           target.team = command.team
         } else if (seated) return
-        else {
-          const prior = room.teamPolicy === 'keep' ? member.side : undefined
-          const count = map.teams.length
-          let side = prior ?? smallestSide(map.teams, players)
-          if (count > 1 && prior !== undefined && prior >= count) {
-            // Rejoining a merged group must not overwrite its original team.
-            if (this.mergedSides?.count !== count) this.mergedSides = { count, assignments: new Map() }
-            side = this.mergedSides.assignments.get(prior) ?? smallestSide(map.teams, players)
-            this.mergedSides.assignments.set(prior, side)
-          } else if (count > 1) member.side = side
-          else side = 0
-          target.team = map.teams[side]?.id ?? null
-        }
+        else this.join(target)
         this.cancelAdvance(playersChanged)
         if (!seated) {
           room.sittingOut = room.sittingOut.filter(p => p !== target.id)

@@ -795,6 +795,11 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await agree('Double')
     // Nobody touches anything now.
     await Promise.all([host, guest].map(playing))
+    // This map had room as well. A friend who sat out can still settle for the next round.
+    await button(third, 'Join next round').click()
+    await third.getByText('A round is running. You are in the next one.').waitFor()
+    for (let taps = 0; taps < 3; taps++) await game(guest).getByText('Tap').click()
+    await Promise.all([host, guest, third].map(playing))
   },
 
   /** Launch, Skip and Stop belong to one round. The keyboard goes on with what takes their place, and a key that was already down does nothing there. */
@@ -3655,6 +3660,16 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await says('Waiting for Pim to launch.')
       assert.equal(await place(), 'Ready')
       await members.getByText('Sitting out').waitFor({ state: 'detached' })
+      // Also for a friend who was ready.
+      await press('Enter')
+      await button(third, 'Not ready').waitFor()
+      await third.getByRole('radio', { name: 'Players' }).check()
+      await button(third, 'Sit out').click()
+      await reach('Join round')
+      await press('Enter')
+      await says('You are ready. Waiting for Pim to launch.')
+      assert.equal(await place(), 'Not ready')
+      await third.getByRole('radio', { name: 'Last round' }).check()
 
       // Whoever only waits plays as soon as a map has room, also after another thought during the round.
       await openGame(host, 'Trio')
