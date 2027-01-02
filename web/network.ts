@@ -2,7 +2,7 @@ import type { Catalog } from '../sdk/catalog'
 import { sharingExpired, sharingStopped } from '../relay/wire'
 import {
   advancesLoading, allowance, controlLimit, inputLimit, inputRate, loadingReport, matchHeader, packet, readPacket,
-  reconnectWindow, revisionChanged, selectionKey, snapshotLimit, type Command, type Event, type Room
+  reconnectWindow, revisionChanged, selectionKey, snapshotLimit, validDownload, type Command, type Event, type Room
 } from '../shared/protocol'
 import { noticeReader } from './network/validate'
 import { guestRoute, type Admission } from './network/internet'
@@ -25,7 +25,7 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
   let closed = false
   let token: string | undefined
   let identity: { selfId: string; code: string } | undefined
-  let lobby: Pick<Room, 'gameId' | 'mapId' | 'modeId' | 'teamPolicy' | 'seats' | 'queue' | 'note'> | undefined
+  let lobby: Pick<Room, 'gameId' | 'mapId' | 'modeId' | 'modePreference' | 'teamPolicy' | 'seats' | 'queue' | 'note'> | undefined
   let active: { id: string; header: Uint8Array } | undefined
   let roundId: string | undefined
   let pending: Extract<Command, { type: 'progress' | 'preparing' | 'ready' | 'failed' }> | undefined
@@ -34,9 +34,27 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
   let attempts = 0
   let lastChance: 'waiting' | 'used' | undefined
   let retry: ReturnType<typeof setTimeout> | undefined
+  let downloadTimer: ReturnType<typeof setTimeout> | undefined
+  let latestDownload: string | undefined
   let lastMessage = performance.now()
   // Absorb a short render hitch without forwarding unbounded high-refresh input.
   const allowInput = allowance(inputRate, 30)
+
+  function forgetDownload() {
+    clearTimeout(downloadTimer)
+    downloadTimer = undefined
+    latestDownload = undefined
+  }
+
+  // A fast download can report all 101 percentages in one turn. Keep a
+  // single trailing update so it cannot consume the room command budget.
+  function sendDownload() {
+    downloadTimer = undefined
+    if (!latestDownload || !paired || deadline || socket?.readyState !== WebSocket.OPEN) return
+    socket.send(latestDownload)
+    latestDownload = undefined
+    downloadTimer = setTimeout(sendDownload, 250)
+  }
 
   function pageHidden(event: PageTransitionEvent) {
     // A real reload discards the in-memory token. Release the seat while the
@@ -51,6 +69,7 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
   function stop(reason?: string, cause?: 'internet-expired' | 'internet-stopped') {
     if (closed) return
     closed = true
+    forgetDownload()
     clearTimeout(retry)
     clearInterval(watchdog)
     if (typeof window !== 'undefined') {
@@ -81,8 +100,19 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
           !(payload instanceof Uint8Array) || payload.length < 1 || payload.length > inputLimit ||
           socket.bufferedAmount > 16 * 1024 || !allowInput()) return
       socket.send(packet(active.header, payload))
+    } else if (command.type === 'download') {
+      // The inventory is private. Send only this map's availability.
+      const { gameId, mapId, status } = command
+      if (!lobby?.gameId || lobby.gameId !== gameId || lobby.mapId !== mapId || !validDownload(status)) return
+      latestDownload = JSON.stringify({ type: 'download', gameId, mapId,
+        status: typeof status === 'string' ? status : { percent: status.percent } })
+      if (!downloadTimer) sendDownload()
     } else {
       if (command.type === 'return') command = { ...command, roundId: command.roundId ?? roundId }
+      if (command.type === 'ready-up') {
+        if (!lobby?.gameId || typeof command.ready !== 'boolean') return
+        command = { type: 'ready-up', ready: command.ready, expected: command.expected ?? selectionKey(lobby, command) }
+      }
       if (lobby && (command.type === 'select' || command.type === 'setting' || command.type === 'team' ||
           command.type === 'seat' || command.type === 'launch')) {
         command = { ...command, expected: command.expected ?? selectionKey(lobby, command) }
@@ -95,6 +125,7 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
 
   function recover() {
     if (closed) return
+    forgetDownload()
     const old = socket
     socket = undefined
     old?.close()
@@ -145,9 +176,10 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
     }
     identity ??= { selfId, code: room.code }
     phase = room.phase
-    const { gameId, mapId, modeId, teamPolicy, seats, queue, note } = room
+    const { gameId, mapId, modeId, modePreference, teamPolicy, seats, queue, note } = room
+    if (phase !== 'lobby' || lobby?.gameId !== gameId || lobby?.mapId !== mapId) forgetDownload()
     lobby = phase === 'lobby' ? {
-      gameId, mapId, modeId, teamPolicy, seats: seats.slice(), queue: queue.length ? [{ ...queue[0] }] : [], note
+      gameId, mapId, modeId, modePreference, teamPolicy, seats: seats.slice(), queue: queue.length ? [{ ...queue[0] }] : [], note
     } : undefined
     roundId = room.match?.id ?? room.result?.match.id
     const match = seats.includes(selfId) ? room.match : null

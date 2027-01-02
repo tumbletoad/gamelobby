@@ -71,6 +71,7 @@ export class Party {
   private loadingTimer?: NodeJS.Timeout
   private loadingDeadline?: NodeJS.Timeout
   private loadingNotice?: NodeJS.Timeout
+  private downloadNotice?: NodeJS.Timeout
   private advanceTimer?: NodeJS.Timeout
   private readonly deferred = new WeakMap<QueueEntry, { game: Settings; map: Settings; modeId?: string }>()
   private readonly playedGames = new Map<Game, Settings>()
@@ -85,6 +86,7 @@ export class Party {
               private selected: Choice | undefined, private readonly host: Host) {
     this.room = {
       code, hostId, players: [], seats: [], queue: [], autoNext: false, disconnected: [], ping: {}, phase: 'lobby',
+      readyUp: [], downloads: {},
       ...(selected && { gameId: selected.game.id, mapId: selected.map.id }),
       gameSettings: defaults(selected?.game.settings ?? []), mapSettings: defaults(selected?.map.settings ?? []),
       match: null, ready: [], scores: {}, teamScores: {}, startedAt: null, result: null, note: ''
@@ -108,6 +110,8 @@ export class Party {
   private broadcast() {
     clearTimeout(this.pending)
     this.pending = undefined
+    clearTimeout(this.downloadNotice)
+    this.downloadNotice = undefined
     // This state already carries any queued loading updates.
     this.cancelLoadingNotice()
     // A reconnect, departure or any other structural change gets a new reference.
@@ -197,6 +201,8 @@ export class Party {
     this.cancelAdvance()
     // That was about the round before this one.
     if ([playersChanged, friendJoined, networkOff].includes(room.note)) room.note = ''
+    room.readyUp = []
+    if (room.gameId !== head?.gameId || room.mapId !== head?.mapId) room.downloads = {}
     // Two changes can arrive before the next broadcast. A client that
     // never saw the intervening game won't know to resend its preferences.
     const previous = this.selected?.game
@@ -292,8 +298,18 @@ export class Party {
     }
   }
 
+  private clearReady(id: string) {
+    this.room.readyUp = this.room.readyUp.filter(p => p !== id)
+  }
+
+  private clearStatus(id: string) {
+    this.clearReady(id)
+    delete this.room.downloads[id]
+  }
+
   lost(member: Member) {
     const { id } = member
+    this.clearStatus(id)
     member.peer = undefined
     this.room.ping[id] = null
     this.room.disconnected.push(id)
@@ -308,6 +324,7 @@ export class Party {
     clearTimeout(member.expiry)
     if (member.peer) {
       // The old socket can still look open after a route change.
+      this.clearStatus(id)
       if (this.room.seats.includes(id) || this.room.hostId === id) this.cancelAdvance(playersChanged)
       member.peer.close(4002)
       if (this.room.seats.includes(id)) this.dispatch?.({ type: 'disconnect', id })
@@ -338,6 +355,7 @@ export class Party {
     room.players = room.players.filter(p => p.id !== id)
     room.disconnected = room.disconnected.filter(p => p !== id)
     room.ready = room.ready.filter(p => p !== id)
+    this.clearStatus(id)
     delete room.ping[id]
     member.forget()
     if (!room.players.length) return this.dispose()
@@ -346,6 +364,7 @@ export class Party {
       // When a non-playing organizer leaves, keep the captain everyone is already loading.
       room.hostId = phase === 'loading' && !seated ? room.match!.hostId
         : room.players.find(p => this.members.get(p.id)?.peer)?.id ?? room.players[0].id
+      this.clearReady(room.hostId)
       // The worker can already have the organizer's timer while it starts.
       this.dispatch?.({ type: 'handoff' })
     }
@@ -361,6 +380,7 @@ export class Party {
 
   dispose() {
     clearTimeout(this.pending)
+    clearTimeout(this.downloadNotice)
     this.cancelAdvance()
     this.stopMatch()
     for (const member of this.members.values()) clearTimeout(member.expiry)
@@ -417,6 +437,8 @@ export class Party {
     delete room.computerPlayers
     delete room.practice
     room.ready = []
+    room.readyUp = []
+    room.downloads = {}
     room.scores = {}
     room.teamScores = {}
     room.startedAt = null
@@ -585,6 +607,31 @@ export class Party {
       this.broadcast()
       return
     }
+    if (command.type === 'download' || command.type === 'ready-up') {
+      // These advisory reports often cross a selection change or a launch.
+      if (phase !== 'lobby' || !this.selected) return
+      if (command.type === 'ready-up') {
+        if (id === hostId || !room.seats.includes(id)) return
+        if (command.expected !== undefined && command.expected !== selectionKey(room, command)) return
+        if (room.readyUp.includes(id) === command.ready) return
+        if (command.ready) room.readyUp.push(id)
+        else this.clearReady(id)
+      } else {
+        if (command.gameId !== room.gameId || command.mapId !== room.mapId) return
+        const before = room.downloads[id], next = command.status
+        if (before === next || typeof before === 'object' && typeof next === 'object' && before.percent === next.percent) return
+        room.downloads[id] = next
+        if (typeof next === 'object') {
+          // A whole lobby can download together. Let a role change or
+          // completion publish the latest percentages sooner if needed.
+          this.downloadNotice ??= setTimeout(() => this.broadcast(), 1000)
+          return
+        }
+      }
+      // One display update for the party, even if everyone downloads at once.
+      this.pending ??= setTimeout(() => this.broadcast(), Math.max(100, Math.ceil(this.nextUpdate - performance.now())))
+      return
+    }
     if (command.type === 'queue-add' || command.type === 'queue-move' || command.type === 'queue-remove') {
       const previous = room.queue[0]
       const problem = editQueue(this.catalog, room, player, command)
@@ -679,6 +726,7 @@ export class Party {
           if (!seated) return
           this.cancelAdvance(playersChanged)
           room.seats = room.seats.filter(p => p !== target.id)
+          this.clearReady(target.id)
           target.team = null
           this.publishChanges()
           return

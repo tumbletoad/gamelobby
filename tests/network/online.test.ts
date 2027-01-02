@@ -9,7 +9,7 @@ const token = 'A'.repeat(43)
 const selfId = 'c6053aa3-93ea-4163-b727-a68e95b28646'
 const room: Room = {
   code: 'ABCDEFGH', phase: 'lobby', seats: [selfId], hostId: selfId, gameId: 'example', mapId: 'solo',
-  autoNext: false, queue: [{ id: crypto.randomUUID(), gameId: 'example', mapId: 'solo', addedById: selfId, addedBy: 'Guest' }],
+  readyUp: [], downloads: {}, autoNext: false, queue: [{ id: crypto.randomUUID(), gameId: 'example', mapId: 'solo', addedById: selfId, addedBy: 'Guest' }],
   players: [{ id: selfId, name: 'Guest', team: null, settings: { kit: 'plain' } }],
   gameSettings: { minutes: 3 }, mapSettings: { mist: true }, ping: { [selfId]: null },
   match: null, startedAt: null, ready: [], disconnected: [], scores: {}, teamScores: {}, result: null, note: ''
@@ -17,7 +17,7 @@ const room: Room = {
 
 // A suspended tab can run a retry much later than planned. Use the actual
 // connection and notice reader, moving only the clock and the socket events.
-async function interrupt(t: TestContext, shift = 0) {
+async function connected(t: TestContext) {
   const page = new EventTarget()
   const routes: Route[] = []
   class Route {
@@ -62,6 +62,11 @@ async function interrupt(t: TestContext, shift = 0) {
   first.open()
   first.receive({ type: 'session', token })
   first.receive({ type: 'state', selfId, room })
+  return { page, link, routes, status, online, advance, first }
+}
+
+async function interrupt(t: TestContext, shift = 0) {
+  const { page, link, routes, status, online, advance, first } = await connected(t)
   online()
   if (shift) advance(shift)
   first.drop()
@@ -75,6 +80,50 @@ async function interrupt(t: TestContext, shift = 0) {
   assert.deepEqual(status, ['open', 'state', 'retry'])
   return { page, link, routes, status, online, advance }
 }
+
+test('only the badge for the selected files leaves the device, and a mode change guards readiness', async t => {
+  const { link, advance, first } = await connected(t)
+  t.after(() => link.close())
+  const report = { type: 'download', gameId: 'example', mapId: 'solo' } as const
+  for (const status of [{ percent: 5.2 }, { percent: 0, other: 'not public' }]) link.send({ ...report, status })
+  const local = { ...report, status: { percent: 6 }, privateFiles: ['not public'] }
+  link.send(local)
+  const chosen = { ...room, modePreference: 'dash', modeId: 'dash', queue: [{ ...room.queue[0], modeId: 'dash' }] }
+  first.receive({ type: 'state', selfId, room: chosen })
+  link.send({ type: 'ready-up', ready: true })
+  advance(500)
+  assert.deepEqual(first.sent, [
+    { ...report, status: { percent: 6 } },
+    { type: 'ready-up', ready: true, expected: room.queue[0].id + '/dash' }
+  ])
+})
+
+test('download reports have a trailing value and never cross a map change or reconnect', async t => {
+  const { link, advance, first } = await connected(t)
+  t.after(() => link.close())
+  const report = { type: 'download', gameId: 'example', mapId: 'solo' } as const
+  for (let percent = 0; percent <= 100; percent++) link.send({ ...report, status: { percent } })
+  link.send({ ...report, status: 'ready' })
+  link.send({ type: 'ready-up', ready: true })
+  advance(249)
+  assert.deepEqual(first.sent, [
+    { ...report, status: { percent: 0 } },
+    { type: 'ready-up', ready: true, expected: room.queue[0].id }
+  ])
+  advance(1)
+  assert.deepEqual(first.sent.at(-1), { ...report, status: 'ready' })
+  link.send({ ...report, status: 'missing' })
+  const changed = { ...room, mapId: 'duel', queue: [{ ...room.queue[0], id: crypto.randomUUID(), mapId: 'duel' }] }
+  first.receive({ type: 'state', selfId, room: changed })
+  link.send({ ...report, status: 'missing' })
+  advance(500)
+  assert.equal(first.sent.length, 3)
+  link.send({ ...report, mapId: 'duel', status: 'missing' })
+  link.send({ ...report, mapId: 'duel', status: 'ready' })
+  first.drop()
+  advance(500)
+  assert.deepEqual(first.sent.at(-1), { ...report, mapId: 'duel', status: 'missing' })
+})
 
 test('online can use the last gap once, without interrupting a resume or joining twice', async t => {
   const { routes, status, online, advance, link } = await interrupt(t, 100)

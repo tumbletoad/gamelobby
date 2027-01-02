@@ -57,13 +57,16 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
   const shuffle = !blocker && room.seats.length > 1 && teamsAreDrawn(room, map) ? ' Teams are shuffled at launch.' : ''
   // Nobody has to wait for a launch that cannot come. Whoever sits out can do nothing about the sides.
   const fits = room.seats.length >= map.minPlayers && room.seats.length <= map.maxPlayers
+  const ready = room.readyUp.includes(selfId), friends = room.seats.filter(id => id !== selfId), others = friends.filter(id => room.readyUp.includes(id)).length
+  const hosts = alone && seated ? 'Ready to launch alone, without bots.' : (!seated ? 'Ready to launch without you.' : 'Ready to launch.') +
+    (!others ? '' : others === friends.length ? ' Everyone is ready.' : ` ${others} of ${friends.length} friends ${others === 1 ? 'is' : 'are'} ready.`)
   const status = coming && online ? startText(room, selfId) : blocker && (isHost || seated || !open || !fits) ? blocker
-    : (isHost ? !seated ? 'Ready to launch without you.' : alone ? 'Ready to launch alone, without bots.' : 'Ready to launch.' : seated ? `Waiting for ${host?.name} to launch.` : full ? 'You are not in this round. All places are taken.' : 'You are not in this round.') + joining + shuffle
+    : (isHost ? hosts : seated ? `${ready ? 'You are ready. ' : ''}Waiting for ${host?.name} to launch.` : full ? 'You are not in this round. All places are taken.' : 'You are not in this round.') + joining + shuffle
   const missing = fallback(catalog, map, room.modePreference)
   // Who wanted this, when it was somebody else than the host, who usually picks.
   const { id: entry, addedById, addedBy } = room.queue[0]!, waiting = room.queue.length - 1, picker = addedById === room.hostId ? '' : addedById === selfId ? 'you' : addedBy
-  // A press on the old round must not activate its replacement when the host lets go.
-  const launchKey = selectionKey(room, { type: 'launch' })
+  // A press on the old round must not count for its replacement when somebody lets go.
+  const launchKey = selectionKey(room, { type: 'launch' }), readyKey = selectionKey(room, { type: 'ready-up', ready })
   const uneven = blocker ? '' : unevenTeams(room, game, map, selfId)
   return (
     <>
@@ -132,6 +135,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
           <Confirm kind="quiet" icon="leave" ask="Leave the party?" onConfirm={lobby.leave}>Leave</Confirm>
           {isHost && !resting && <Confirm icon="stop" ask="End for everyone?" disabled={!online} onConfirm={() => lobby.send({ type: 'return' })}>End match</Confirm>}
           {isHost && coming && <Button id="stop" disabled={!online} onClick={() => lobby.send({ type: 'auto-next', enabled: false })}>Stop</Button>}
+          {!isHost && seated && open && <Button key={`${ready} ${readyKey}`} id="ready" kind={ready ? 'plain' : 'primary'} icon={ready ? undefined : 'check'} disabled={!ready && !!paused} onClick={() => lobby.readyUp(!ready, readyKey)}>{ready ? 'Not ready' : 'Ready'}</Button>}
           {isHost && resting && (
             <Button key={launchKey} id="launch" kind="primary" icon="play" disabled={!!blocker} onClick={() => lobby.launch(launchKey)}>
               {coming ? 'Launch now' : sameSetup(room) ? 'Rematch' : 'Launch'}
@@ -146,7 +150,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
 }
 
 /** What is there to read when one of these buttons is gone. */
-const beside: Record<string, string> = { launch: '#launch-status', stop: '#launch-status', skip: '.stage h2' }
+const beside: Record<string, string> = { launch: '#launch-status', ready: '#launch-status', stop: '#launch-status', skip: '.stage h2' }
 
 /** A button for one round leaves with it. The keyboard goes to the same button for the next round, and after Stop to the words, where a second press starts nothing. Once a round starts App begins at the top. */
 function useFocusAcrossRounds(resting: boolean) {

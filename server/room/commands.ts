@@ -1,4 +1,4 @@
-import { controlLimit, record, tokenPattern, validPercent, validTeamPolicy, type Control, type Value } from '../../shared/protocol'
+import { controlLimit, record, tokenPattern, validDownload, validPercent, validTeamPolicy, type Control, type Value } from '../../shared/protocol'
 
 function scalar(value: unknown): value is Value {
   return typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value)
@@ -44,6 +44,12 @@ export function parseCommand(text: string): Control | null {
         ? { type, id, beforeId } : null
     }
     case 'auto-next': return typeof value.enabled === 'boolean' ? { type, enabled: value.enabled } : null
+    case 'ready-up': return typeof value.ready === 'boolean' ? { type, ready: value.ready, expected } : null
+    case 'download': {
+      const { status } = value
+      return typeof gameId === 'string' && typeof mapId === 'string' && validDownload(status)
+        ? { type, gameId, mapId, status } : null
+    }
     case 'mode': return modeId === null || typeof modeId === 'string' ? { type, modeId } : null
     case 'teams': return validTeamPolicy(policy) ? { type, policy } : null
     case 'setting':

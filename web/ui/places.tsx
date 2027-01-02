@@ -58,6 +58,8 @@ export function Places({ game, ...shared }: Shared & { game: Game }) {
   const lengths = rows(sizes.map(side => side.length), length - players.length)
   return (
     <div ref={box}>
+      {/* The host can move somebody, and a screen reader hears of it here. */}
+      <p class="sr" role="status">{own && teams.length > 0 && `You are in ${teams.find(({ id }) => id === own.team)?.name}.`}</p>
       <div class="sides">
         {teams.length ? teams.map((team, index) => (
           <div key={team.id}>
@@ -101,7 +103,7 @@ function Place({ player, out, lobby, room, map, selfId, open }: Shared & { playe
   }
   return (
     <li class={self ? 'self' : ''} data-player={player.id}>
-      <Avatar id={player.id} name={player.name} />
+      <Avatar id={player.id} name={player.name} tone={!out && room.readyUp.includes(player.id) ? 'ready' : undefined} />
       <span class="name" title={player.name}>{player.name}</span>{self && <span class="tags">you</span>}
       {open && self && (out ? <Button kind="quiet" disabled={full} onClick={() => lobby.send({ type: 'seat', seated: true })}>{full ? 'No place left' : 'Join round'}</Button>
         : <Button kind="quiet" onClick={() => lobby.send({ type: 'seat', seated: false })}>Sit out</Button>)}

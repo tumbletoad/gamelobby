@@ -5,13 +5,21 @@ import { Icon } from './icons'
 
 type Standing = { tone: 'away' | 'out' | 'busy' | 'ready' | 'here'; text: string }
 
+/** Where the files of the next round are for somebody, when that is worth a word. */
+function filesOf({ downloads }: Room, id: string): string {
+  const report = downloads[id]
+  return typeof report === 'object' ? `downloading ${report.percent}%` : report === 'missing' ? 'not downloaded' : ''
+}
+
 /** The one thing worth knowing about a member right now. Nothing is said about somebody who is simply there. */
 export function standing(room: Room, id: string): Standing {
   if (room.disconnected.includes(id)) return { tone: 'away', text: 'Reconnecting' }
   if (!selectedRoom(room)) return { tone: 'here', text: '' }
   if (!room.seats.includes(id)) return { tone: 'out', text: room.phase === 'lobby' ? 'Not in this round' : 'Not playing' }
   if (room.phase === 'loading') return room.ready.includes(id) ? { tone: 'ready', text: 'Ready' } : { tone: 'busy', text: 'Loading' }
-  return room.phase === 'playing' ? { tone: 'busy', text: 'Playing' } : { tone: 'here', text: '' }
+  if (room.phase === 'playing') return { tone: 'busy', text: 'Playing' }
+  const ready = room.readyUp.includes(id), words = [ready && 'ready', filesOf(room, id)].filter(Boolean).join(', ')
+  return { tone: ready ? 'ready' : 'here', text: words.slice(0, 1).toUpperCase() + words.slice(1) }
 }
 
 /** Up to two letters that stand for a name. */

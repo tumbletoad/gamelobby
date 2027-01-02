@@ -7,6 +7,33 @@ import { Host } from '../../server/room/host.ts'
 import { Party, choice, type Member, type Peer } from '../../server/room/party.ts'
 import { catalog } from './support.ts'
 
+test('download percentages share a single slow update and never delay a new choice', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const host = new Host(() => ({ tickRate: 60, tick() {}, input() {} }), catalog.games)
+  const messages: string[] = []
+  const leader = randomUUID()
+  const party = new Party('ABCDEFGH', leader, catalog, choice(catalog, 'example', 'solo')!, host)
+  t.after(() => party.dispose())
+  const ids = [leader, ...Array.from({ length: 7 }, () => randomUUID())]
+  for (const id of ids) party.add({ id, forget() {}, peer: {
+    rtt: 1, close() {}, write(message) { if (id === leader) messages.push(JSON.stringify(message)) }
+  } }, 'Guest')
+  messages.length = 0
+  const report = { type: 'download', gameId: 'example', mapId: 'solo' } as const
+  for (let percent = 1; percent <= 10; percent++) {
+    for (const id of ids) party.act(id, { ...report, status: { percent } })
+    t.mock.timers.tick(100)
+  }
+  assert.equal(messages.length, 1)
+  assert.deepEqual(JSON.parse(messages[0]).room.downloads, Object.fromEntries(ids.map(id => [id, { percent: 10 }])))
+  party.act(leader, { ...report, status: { percent: 11 } })
+  party.act(leader, { type: 'select', gameId: 'example', mapId: 'sides' })
+  assert.equal(messages.length, 2)
+  assert.deepEqual(JSON.parse(messages[1]).room.downloads, {})
+  t.mock.timers.tick(1000)
+  assert.equal(messages.length, 2)
+})
+
 test('loading reports and readiness use absolute seat indices until the roster changes', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const host = new Host(() => ({ tickRate: 60, tick() {}, input() {} }), catalog.games)

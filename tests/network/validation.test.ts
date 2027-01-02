@@ -18,7 +18,7 @@ function fixture() {
   }
   const room: Room = {
     ...structuredClone(match), match: { ...match, id: '29332d97-a356-4e07-9cfd-c77100c856f3' },
-    autoNext: false, queue: [{ id: 'c82eee35-6718-409b-b4f3-6340f96c93da', addedById: selfId, addedBy: 'Guest 0',
+    readyUp: [], downloads: {}, autoNext: false, queue: [{ id: 'c82eee35-6718-409b-b4f3-6340f96c93da', addedById: selfId, addedBy: 'Guest 0',
       gameId: game.id, mapId: map.id }],
     phase: 'playing', code: 'ABCDEFGH', seats: [selfId, otherId], ready: [selfId, otherId], disconnected: [], ping: { [selfId]: 7, [otherId]: 0 },
     scores: { [selfId]: 1 }, teamScores: {}, startedAt: 123, result: null, note: ''
@@ -48,6 +48,32 @@ test('a guest rejects inconsistent queue entries, forged shapes and impossible c
   assert(state(lobby), 'clients may have a different clock')
   for (const patch of [{ result: null }, { advanceAt: -1 }, { advanceAt: 1.5 }, { advanceAt: '1000' }, { autoNext: false }]) {
     assert.equal(state({ ...lobby, ...patch }), null)
+  }
+})
+
+test('a guest accepts only connected members’ lobby reports for a selected map', () => {
+  const playing = fixture()
+  const lobby = { ...playing, phase: 'lobby', ready: [], match: null, startedAt: null, scores: {} }
+  for (const status of ['missing', 'ready', { percent: 0 }, { percent: 100 }]) {
+    assert(state({ ...lobby, readyUp: [otherId], downloads: { [otherId]: status } }))
+  }
+  assert.equal(state({ ...lobby, readyUp: [selfId] }), null)
+  assert.equal(state({ ...lobby, readyUp: [otherId, otherId] }), null)
+  assert.equal(state({ ...lobby, seats: [selfId], readyUp: [otherId] }), null)
+  assert(state({ ...lobby, seats: [selfId], downloads: { [otherId]: 'ready' } }))
+  for (const readyUp of [null, {}, false, [selfId, selfId], [otherId], ['unknown']]) {
+    assert.equal(state({ ...lobby, disconnected: [otherId], readyUp }), null)
+  }
+  for (const downloads of [null, [], false, { unknown: 'ready' }, { [selfId]: 'done' }, { [selfId]: { percent: 0, other: 1 } },
+    { [selfId]: { percent: 0.1 } }, { [selfId]: { percent: 101 } }, { [otherId]: 'ready' }]) {
+    assert.equal(state({ ...lobby, disconnected: [otherId], downloads }), null)
+  }
+  const empty = { ...lobby, queue: [], mapId: undefined, gameId: undefined, gameSettings: {}, mapSettings: {},
+    seats: [], players: lobby.players.map(p => ({ ...p, settings: {} })) }
+  assert(state(empty))
+  for (const room of [empty, playing]) {
+    assert.equal(state({ ...room, readyUp: [selfId] }), null)
+    assert.equal(state({ ...room, downloads: { [otherId]: 'ready' } }), null)
   }
 })
 
