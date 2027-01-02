@@ -4317,6 +4317,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     const page = await open(context), other = await open(context)
     const own = keyboard(page), says = row(page).getByRole('status')
     if (engine === 'chromium') {
+      await page.bringToFront()
       // A window of another size on the same screen, and then the same window on another screen.
       const device = await context.newCDPSession(page)
       const put = (width: number, height: number, screenWidth: number, screenHeight: number, deviceScaleFactor = 1) =>
@@ -4438,7 +4439,14 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     const row = other.getByRole('group', { name: 'Interface size' })
     const choose = async (percent?: number) => {
       if (percent === undefined) await button(row, /^Automatic/).click()
-      for (let now; percent !== undefined && (now = parseInt((await row.getByRole('status').textContent())!)) !== percent;) await button(row, now < percent ? 'Larger' : 'Smaller').click()
+      // The other window stays in the background. Use the keyboard so each
+      // step doesn't wait on animation frames that Chrome throttles there.
+      for (let steps = 0; percent !== undefined; steps++) {
+        const now = parseInt((await row.getByRole('status').textContent())!)
+        if (now === percent) break
+        assert.ok(steps < 25, `Could not change the interface from ${now}% to ${percent}%`)
+        await button(row, now < percent ? 'Larger' : 'Smaller').press('Enter')
+      }
       await at(other, percent ?? 100)
     }
     // The last size that this window heard of.
@@ -8105,6 +8113,11 @@ if (unknown?.length) {
   process.exit(2)
 }
 const chosen = Object.keys(scenarios).filter(name => !only || only.includes(name))
+// Desktop Chrome gives a sandboxed game its own process. Emulating 125%
+// only in the page can shrink even an empty 1280px frame to 1024px there.
+// Run that scenario last, with the same density in the browser and the page.
+const dense = (name: string) => engine === 'chromium' && name === 'scaleGame'
+chosen.sort((a, b) => Number(dense(a)) - Number(dense(b)))
 const lateInventory = process.argv.includes('--late-inventory')
 if (lateInventory && !chosen.includes('modeInventory')) {
   console.error('--late-inventory requires the modeInventory scenario.')
@@ -8130,13 +8143,20 @@ async function check(name: string) {
 let next = 0
 try {
   await prepare()
-  if (!halt) {
-    // The signals are handled above.
-    browser = await launch({ handleSIGHUP: false, handleSIGINT: false, handleSIGTERM: false })
-    // One at a time, so a small computer can run them too. Capturing the mouse needs the focus, which other windows would
-    // take. And when a mouse button goes down in one window while another one opens, Firefox can lose every later click in
-    // the new one.
-    while (next < chosen.length && !halt && browser.isConnected()) await check(chosen[next++]!)
+  // Use one browser at a time. Capturing the mouse needs the focus, and
+  // Firefox can lose clicks when another window opens during a press.
+  while (next < chosen.length && !halt) {
+    const high = dense(chosen[next]!)
+    if (next) {
+      await closeBrowser()
+      closed = undefined
+      if (halt) break
+    }
+    browser = await launch({
+      handleSIGHUP: false, handleSIGINT: false, handleSIGTERM: false,
+      args: high ? ['--force-device-scale-factor=1.25'] : []
+    })
+    while (next < chosen.length && dense(chosen[next]!) === high && !halt && browser.isConnected()) await check(chosen[next++]!)
     if (!browser.isConnected()) halt ||= 'The browser is gone.'
   }
 } catch (error) {
