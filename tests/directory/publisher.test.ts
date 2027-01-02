@@ -7,6 +7,7 @@ import type { Access } from '../../relay/admission/service'
 import { publisherDirectory } from '../../relay/directory/publisher'
 import { listenDirectory, refreshWindowMs } from '../../relay/directory/service'
 import { createHosting } from '../../relay/hosting/service'
+import { handshakeMs } from '../../relay/wire'
 import type { Publication } from '../../shared/directory'
 import { listServers } from '../../web/network/directory'
 import { catalog, play } from '../rooms/support'
@@ -113,6 +114,49 @@ test('a remote reservation is hidden and shares the same approval, lease and exp
   assert.deepEqual(await rows(), [next.current()])
 })
 
+test('a busy directory keeps the last confirmed row without extending its lease', async t => {
+  const now = performance.now()
+  t.mock.method(performance, 'now', () => now)
+  const { connect, tick, rows } = await setup(t, true)
+  const lease = await connect()
+  assert(lease)
+  for (let i = 0; i < 8; i++) assert(await lease.announce(initial))
+  const confirmed = lease.current()
+  assert(confirmed)
+  tick(refreshWindowMs - 1)
+  assert(!await lease.announce({ ...initial, server: { ...initial.server, password: true } }))
+  assert(!lease.signal.aborted)
+  assert.deepEqual(lease.current(), confirmed)
+  assert.deepEqual(await rows(), [confirmed])
+  const ended = once(lease.signal, 'abort', { signal: AbortSignal.timeout(4000) })
+  tick(1)
+  assert.deepEqual(await rows(), [])
+  await ended
+})
+
+test('sixteen publication links leave the directory available to readers', async t => {
+  const approvals = new Map<string, AbortSignal>()
+  const service = await listenDirectory({ catalog, publishers: true, approve: key => approvals.get(key) })
+  t.after(service.close)
+  const { origin } = service
+  async function connect() {
+    const key = randomBytes(32).toString('base64url')
+    const owner = new AbortController()
+    t.after(() => owner.abort())
+    approvals.set(key, owner.signal)
+    const directory = publisherDirectory({ catalog, origin, credential: () => key })
+    return directory.connect(owner.signal, initial, owner.signal)
+  }
+  const first = await connect()
+  assert(first)
+  for (let i = 1; i < 16; i++) assert(await connect())
+  assert(!await connect())
+  assert(await first.announce(initial))
+  const answer = await listServers(origin, catalog, { gameId: 'example' })
+  assert(answer.ok)
+  assert.deepEqual(answer.servers, [first.current()])
+})
+
 async function pending(t: TestContext, rotation = false) {
   const service = new WebSocketServer({ host: '127.0.0.1', port: 0 })
   await once(service, 'listening')
@@ -179,6 +223,33 @@ test('access is fixed before reservation and a busy first update waits for confi
   assert(host?.signal.aborted)
 })
 
+test('a late first confirmation or cancellation during a busy retry closes the dedicated room', async t => {
+  let now = performance.now()
+  t.mock.method(performance, 'now', () => now)
+  for (const reason of ['late', 'cancel']) {
+    const { ws, room, owner, attempt } = await pending(t)
+    const update = once(ws, 'message', { signal: AbortSignal.timeout(4000) })
+    const id = 'a'.repeat(32)
+    ws.send(JSON.stringify({ id, revision: catalog.revision }))
+    await update
+    assert.equal((await room.owner.state('lobby')).publicServer?.id, id)
+    const closed = once(room.owner.socket, 'close', { signal: AbortSignal.timeout(4000) })
+    if (reason === 'late') {
+      now += handshakeMs
+      ws.send('ok')
+    } else {
+      const read = once(ws, 'pong', { signal: AbortSignal.timeout(4000) })
+      ws.send('busy')
+      ws.ping()
+      await read
+      owner.abort()
+    }
+    assert(!await attempt)
+    await closed
+    assert(!room.offer())
+  }
+})
+
 test('a rotation during an update retries with the new map and a late reply cannot revive the lease', async t => {
   const { ws, room, hosting, attempt } = await pending(t, true)
   const frame = () => once(ws, 'message', { signal: AbortSignal.timeout(4000) })
@@ -217,11 +288,11 @@ test('a rotation during an update retries with the new map and a late reply cann
   assert.deepEqual(frames.map(item => item.server.mapId), ['solo', 'solo', 'coop'])
   await reply('ok')
   const next = frame()
-  now += 10_000
+  now += refreshWindowMs - 1_000
   hosting.check()
   await next
   const ended = once(host.signal, 'abort', { signal: AbortSignal.timeout(4000) })
-  now += refreshWindowMs - 10_000
+  now += 1_000
   ws.send('ok')
   await ended
   assert(!host.refresh())

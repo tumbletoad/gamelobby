@@ -124,7 +124,9 @@ The same browser choices apply. This check stays in the lobby throughout.
 2. Authenticate the owner. Pass their stable approval signal, a dedicated room's `publicOffer`
    and `{ accountsOnly, password? }` to `await hosting.publish(owner, offer, access)`.
    Refusal returns `undefined`. A private reservation keeps the server out of queries during setup.
-   A changed selection or withdrawn approval cancels publication.
+   A changed selection or withdrawn approval cancels publication. With a separate directory, the host
+   dedicates the room before the first confirmation. Cancellation or link loss after that point closes
+   the room even while `publish` is pending.
 3. On success, `host.id` names the listing. The operator renews the 30-second lease every ten seconds
    and whenever a rotation changes the game, map or mode. A repeated map with the same rules needs no extra write.
    Use `host.refresh()` to request an early update of the counts. It returns the latest confirmed
