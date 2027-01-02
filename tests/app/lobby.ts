@@ -97,8 +97,8 @@ function end(handle: object, work: () => Promise<void>) {
   endings.set(handle, ending)
   return ending
 }
-let closed: Promise<void> | undefined
-const closeBrowser = () => closed ??= browser?.close()
+// A signal during launch may still see the previous browser.
+const closeBrowser = (current = browser) => current && end(current, () => current.close())
 
 /** Every window belongs to the scenario that opened it. */
 function newContext(options?: BrowserContextOptions) {
@@ -228,6 +228,19 @@ const button = (page: Page | Locator, name: string | RegExp) => page.getByRole('
 /** In a tab of the lobby, or beside a round. */
 const guideOf = (page: Page) => page.locator('.guide-panel, .documents:has(.guide)')
 const heading = (page: Page, name: string | RegExp) => page.getByRole('heading', { name, exact: true })
+async function atScale(page: Page, percent: number) {
+  try {
+    await page.waitForFunction(size => Math.abs(parseFloat(getComputedStyle(document.documentElement).fontSize) - size) < 0.01, 16 * percent / 100)
+  } catch (error) {
+    const seen = await page.evaluate(() => ({
+      screen: [screen.width, screen.height], viewport: [innerWidth, innerHeight], density: devicePixelRatio,
+      visibility: document.visibilityState, font: getComputedStyle(document.documentElement).fontSize,
+      matches: matchMedia(`(device-width: ${screen.width}px)`).matches
+    })).catch(() => undefined)
+    console.error('Expected scale', percent, 'but saw', seen)
+    throw error
+  }
+}
 /** Opens a part of Settings, and there the page of one game or kind of game. */
 async function toPart(page: Page, part: string, place?: string) {
   await toPage(page, 'settings')
@@ -4278,7 +4291,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
   /** The interface suits the screen by itself. Whoever wants it smaller or larger says so once on this device. */
   async scale({ base }) {
     const rem = (page: Page) => page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize))
-    const at = (page: Page, percent: number) => page.waitForFunction(size => Math.abs(parseFloat(getComputedStyle(document.documentElement).fontSize) - size) < 0.01, 16 * percent / 100)
+    const at = atScale
     const row = (page: Page) => page.getByRole('group', { name: 'Interface size' })
     const settings = async (page: Page) => {
       await page.locator('.rail .settings').click()
@@ -4433,7 +4446,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await one.goto(base)
       await one.locator('h1').waitFor()
     }
-    const at = (one: Page, percent: number) => one.waitForFunction(size => Math.abs(parseFloat(getComputedStyle(document.documentElement).fontSize) - size) < 0.01, 16 * percent / 100)
+    const at = atScale
     // Somebody changes it in another window, which shows its new size at once.
     await other.locator('.rail .settings').click()
     const row = other.getByRole('group', { name: 'Interface size' })
@@ -4537,6 +4550,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await page.locator('iframe').waitFor({ state: 'detached' })
       await at(page, next ?? 100)
       if (device && next === undefined) {
+        await page.bringToFront()
         await onScreen(3840, 1600)
         await at(page, 135)
         await onScreen(1536, 864)
@@ -8157,8 +8171,7 @@ try {
   while (next < chosen.length && !halt) {
     const high = dense(chosen[next]!)
     if (next) {
-      await closeBrowser()
-      closed = undefined
+      await attempt('Closing the browser', async () => closeBrowser())
       if (halt) break
     }
     browser = await launch({

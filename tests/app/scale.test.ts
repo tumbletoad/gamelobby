@@ -53,6 +53,7 @@ function screen(answers: Record<string, boolean> = { '(any-pointer: coarse)': tr
   const style = { fontSize: '', setProperty() {} }, root = Object.assign(new EventTarget(), { style, dataset: {} as DOMStringMap }), queries = new Map<string, EventTarget>()
   const page = Object.assign(new EventTarget(), {
     innerWidth: 1280, innerHeight: 800, devicePixelRatio: 1, screen: { width: 1536, height: 864 },
+    setInterval, clearInterval,
     getComputedStyle: () => ({ fontSize: `${16 * (parseFloat(style.fontSize) || 100) / 100}px` }),
     matchMedia(query: string) {
       if (!queries.has(query)) queries.set(query, Object.defineProperty(new EventTarget(), 'matches', { get: () => !!answers[query] }))
@@ -65,6 +66,42 @@ function screen(answers: Record<string, boolean> = { '(any-pointer: coarse)': tr
   const turn = (query: string, on: boolean) => { answers[query] = on; queries.get(query)!.dispatchEvent(new Event('change')) }
   return { page: page as unknown as Window, root, point, turn }
 }
+
+test('a move to another screen without a resize or any other event reaches the lobby and its guide', t => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const { page, root } = screen(), guide = screen()
+  Object.assign(globalThis, { window: page })
+  const views: number[] = []
+  const stops = [followScale(page, undefined), watchScreen(page, () => views.push(remOf(page.document))), followScale(guide.page, undefined)]
+  t.after(() => { stops.forEach(stop => stop()); Reflect.deleteProperty(globalThis, 'window') })
+
+  Object.assign(page.screen, { width: 3840, height: 1600 })
+  t.mock.timers.tick(1000)
+  assert.equal(root.style.fontSize, '135%')
+  assert.deepEqual(views, [21.6])
+  const release = holdScale()
+  try {
+    Object.assign(guide.page.screen, { width: 1200, height: 1600 })
+    Object.assign(page.screen, { width: 1920, height: 1080 })
+    t.mock.timers.tick(2000)
+    assert.equal(guide.root.style.fontSize, '115%')
+    assert.equal(root.style.fontSize, '135%')
+    assert.equal(views.length, 1)
+  } finally { release() }
+  assert.equal(root.style.fontSize, '110%')
+  Object.assign(page.document, { hidden: true })
+  Object.assign(page.screen, { width: 1536, height: 864 })
+  t.mock.timers.tick(2000)
+  assert.equal(views.length, 2)
+  Object.assign(page.document, { hidden: false })
+  t.mock.timers.tick(3000)
+  assert.deepEqual(views, [21.6, 17.6, 16])
+  stops.splice(0).forEach(stop => stop())
+  Object.assign(page.screen, { width: 3840, height: 1600 })
+  t.mock.timers.tick(2000)
+  assert.equal(root.style.fontSize, '100%')
+  assert.equal(views.length, 3)
+})
 
 test('a scale chosen elsewhere during a game counts for everyone who measures the window after it', t => {
   const { page } = screen()

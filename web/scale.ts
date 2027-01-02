@@ -78,8 +78,11 @@ function inSight(part: Element): boolean {
 /** Keeps a window at the chosen scale, or at what suits its screen. `bar` hears the height of the bar at the top. Returns how to stop. */
 export function followScale(page: Window, chosen: number | undefined, bar?: (height: number) => void): () => void {
   const { style, dataset } = page.document.documentElement
+  let screenWidth: number, screenHeight: number
   function fit() {
     if (held && page === window) return
+    screenWidth = page.screen.width
+    screenHeight = page.screen.height
     const { shown } = scaleIn(page, chosen), touch = page.matchMedia(touchable).matches
     const height = Math.max(barHeight(shown, textSize(page)), touch ? fingerBar : 0)
     const at = page.document.activeElement, focused = at?.closest('label') ?? at
@@ -96,6 +99,16 @@ export function followScale(page: Window, chosen: number | undefined, bar?: (hei
   }
   fit()
   const stops = [watchScreen(page, fit), followFinger(page)]
+  // A move between monitors can leave the viewport unchanged and deliver no
+  // screen or media query event. Only remeasure the page if its screen moved.
+  const timer = page.setInterval(() => {
+    if (page.document.hidden || (held && page === window)) return
+    if (page.screen.width === screenWidth && page.screen.height === screenHeight) return
+    if (page === window) {
+      for (const look of [...watching]) look()
+    } else fit()
+  }, 1000)
+  stops.push(page.clearInterval.bind(page, timer))
   return () => stops.forEach(stop => stop())
 }
 
