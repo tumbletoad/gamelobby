@@ -4070,6 +4070,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(page.locator('.documents'), 'Panel').click()
     await toPage(page, 'party')
     await page.locator('.documents .game-page').waitFor()
+    await button(page.locator('.documents'), 'Panel').focus()
 
     // The host stops sharing. The guest learns why, the party goes on.
     void line!.close({ code: 4004 })

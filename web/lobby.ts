@@ -462,6 +462,8 @@ export class Lobby {
   private turnGuide(before: Room | null, room: Room): Guide | null {
     const { guide, selfId } = this.state, { gameId, mapId, phase, seats } = room
     if (!guide || !guide.page && (!playsIn(before, selfId) || phase === 'playing' && before.phase === 'loading' && seats.includes(selfId))) return null
+    // Whoever lost the connection can come back to a later round without having seen the lobby between the two.
+    if (!guide.page && playsIn(before, selfId) && playsIn(room, selfId) && before.match.id !== room.match.id) return null
     if (!gameId) return guide
     const same = !!before && before.gameId === gameId && before.mapId === mapId && (before.phase !== 'lobby' || phase === 'lobby')
     return same ? guide : { ...guide, gameId, mapId }

@@ -82,10 +82,10 @@ const told = (route: Route, from = 0) => route.sent.slice(from)
   .filter(({ type }) => type === 'answer' || type === 'back').map(({ request, ...choice }) => choice)
 
 test('whoever watches keeps the guide beside the round, and whoever waits has it in the lobby', async t => {
-  const { lobby } = await party(t)
+  const { lobby } = await party(t), first = uuid()
   /** The news of a round without the game itself, which needs a page. */
-  const round = (phase: 'loading' | 'playing', watches: boolean) => {
-    const { players, ...own } = room([me, friend]), match = { ...own, id: uuid(), players: players.slice(1) } as unknown as Room['match']
+  const round = (phase: 'loading' | 'playing', watches: boolean, id = first) => {
+    const { players, ...own } = room([me, friend]), match = { ...own, id, players: players.slice(1) } as unknown as Room['match']
     const next = { ...own, players, phase, match, seats: [friend], sittingOut: [me], spectators: watches ? [me] : [] }
     Object.assign(lobby.state, lobby['turnDocuments'](lobby.state.room, next), { room: next })
   }
@@ -95,6 +95,10 @@ test('whoever watches keeps the guide beside the round, and whoever waits has it
   assert.deepEqual(reads(), [true, false])
   round('playing', true)
   assert.deepEqual(reads(), [true, false], 'nobody needs the keys who only looks')
+  round('loading', true, uuid())
+  assert.deepEqual(reads(), [false, false], 'a later round starts without it, also for who missed the lobby between the two')
+  round('playing', true)
+  lobby.openGuide('example', 'solo')
   lobby.closeGuide()
   round('playing', false)
   lobby.openGuide('example', 'solo')
