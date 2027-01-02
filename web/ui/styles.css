@@ -3029,6 +3029,38 @@ kbd {
     width: auto;
     height: calc(var(--unit) * 0.25);
   }
+
+  /* A name stands above its score, so large buttons leave room for two of them. The scores and the mark of a bot come first, and the names share what is left. */
+  .matchbar .report:has(> .tally > .name) {
+    flex: 1 1 0;
+    container-type: inline-size;
+    gap: calc(var(--unit) * 0.5);
+  }
+
+  .tally:not(.extra):has(> .name) {
+    display: grid;
+    flex: 1 1 calc(var(--unit) * 2.5);
+    grid-template-columns: auto minmax(max-content, 1fr);
+    gap: 0 calc(var(--unit) * 0.25);
+    min-width: max-content;
+    line-height: calc(var(--unit) * 1.125);
+  }
+
+  .tally > .name {
+    grid-column: 1 / -1;
+    width: 0;
+    min-width: 100%;
+    font-size: calc(var(--unit) * 0.75);
+  }
+
+  .tally:has(> .name) small {
+    font-size: calc(var(--unit) * 0.8125);
+    line-height: inherit;
+  }
+
+  .tally:has(> .name) b {
+    font-size: min(var(--unit), (100cqw - var(--unit) * 2.5) / var(--digits) / 0.7);
+  }
 }
 
 @container app (max-width: 32.5rem) {
@@ -3138,38 +3170,6 @@ kbd {
   /* The question takes the room of the scores. */
   .matchbar:has(.asking) .report {
     visibility: hidden;
-  }
-
-  /* A name stands above its score, so large buttons leave room for two of them. The scores and the mark of a bot come first, and the names share what is left. */
-  .matchbar .report:has(> .tally > .name) {
-    flex: 1 1 0;
-    container-type: inline-size;
-    gap: calc(var(--unit) * 0.5);
-  }
-
-  .tally:not(.extra):has(> .name) {
-    display: grid;
-    flex: 1 1 calc(var(--unit) * 2.5);
-    grid-template-columns: auto minmax(max-content, 1fr);
-    gap: 0 calc(var(--unit) * 0.25);
-    min-width: max-content;
-    line-height: calc(var(--unit) * 1.125);
-  }
-
-  .tally > .name {
-    grid-column: 1 / -1;
-    width: 0;
-    min-width: 100%;
-    font-size: calc(var(--unit) * 0.75);
-  }
-
-  .tally:has(> .name) small {
-    font-size: calc(var(--unit) * 0.8125);
-    line-height: inherit;
-  }
-
-  .tally:has(> .name) b {
-    font-size: min(var(--unit), (100cqw - var(--unit) * 2.5) / var(--digits) / 0.7);
   }
 
   .launch > .row {
