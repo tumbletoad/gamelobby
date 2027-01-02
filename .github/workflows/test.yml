@@ -27,6 +27,7 @@ jobs:
       - run: npm run test:app
       - run: npm run test:network
       - run: npm run test:relay
+      - run: npm run test:accounts
       - name: Check the optional SDK example
         run: |
           npm --prefix examples/first-touch ci --ignore-scripts --include=dev --include=optional

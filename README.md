@@ -134,6 +134,7 @@ The automated Chromium checks use this shell on Windows so a game can capture an
 | `npm run test:app` | Live lobby flows, settings, invitations, recovery, local history, confirmations and slow loading |
 | `npm run test:network` | Browser transport interruption, resumption, host transfer and a background tab |
 | `npm run test:relay` | Two guests, release changes and reconnection over a temporary local HTTPS relay |
+| `npm run test:accounts` | [Optional local accounts](relay/accounts/README.md), preference sync between two browser contexts, stale writes and sign-out |
 | `npm run test:internet -- --fixture` | Desktop and Chrome through the relay, including a guest who waits for a round to finish, renewal, rematch, release change and stop |
 | `npm run test:internet` | Invitation, full Arena round, renewal and recovery with the staged build |
 | `npm run test:packages` | Two games, separate maps, interrupted downloads, a browser restart and a map update that keeps the rest cached |
