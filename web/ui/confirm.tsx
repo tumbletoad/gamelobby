@@ -6,8 +6,8 @@ import type { IconName } from './icons'
 let withdraw = () => {}
 
 /** The first press asks, the second acts. Escape, a press or focus elsewhere, another question or a moment of rest withdraws it. */
-export function Confirm({ ask, onConfirm, children, icon, kind, label, disabled }: {
-  ask: string; onConfirm: () => void; children?: ComponentChildren; icon?: IconName; kind?: 'plain' | 'quiet'; label?: string; disabled?: boolean
+export function Confirm({ ask, onConfirm, children, icon, kind, label, hint, disabled }: {
+  ask: string; onConfirm: () => void; children?: ComponentChildren; icon?: IconName; kind?: 'plain' | 'quiet'; label?: string; hint?: string; disabled?: boolean
 }) {
   const [asking, setAsking] = useState(false)
   const button = useRef<HTMLElement | null>(null)
@@ -61,6 +61,8 @@ export function Confirm({ ask, onConfirm, children, icon, kind, label, disabled 
       }, 100)
     }
     const listeners = new AbortController(), options = { capture: true, signal: listeners.signal }
+    // What was measured for it belongs to the old window.
+    window.addEventListener('resize', () => { node.style.minWidth = '' }, options)
     window.addEventListener('pointerdown', event => {
       rushed.current = event.pointerType === 'touch' && performance.now() - began < 500
       press(event.pointerId, event.target)
@@ -87,7 +89,7 @@ export function Confirm({ ask, onConfirm, children, icon, kind, label, disabled 
     }
   }, [asking])
   return (
-    <Button kind={kind} icon={icon} disabled={disabled} label={asking ? undefined : label} class={asking ? 'asking' : ''}
+    <Button kind={kind} icon={icon} disabled={disabled} label={asking ? undefined : label} hint={asking ? undefined : hint} class={asking ? 'asking' : ''}
       onClick={event => {
         // Nobody read the question between the two clicks of a double-click, two quick taps, or while holding Enter.
         if (event.detail > 1) return

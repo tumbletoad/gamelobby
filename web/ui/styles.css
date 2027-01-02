@@ -2828,6 +2828,10 @@ kbd {
     .to-invite {
       display: inline-flex;
     }
+
+    .launch > .row:has(.asking) .to-invite {
+      display: none;
+    }
   }
 }
 

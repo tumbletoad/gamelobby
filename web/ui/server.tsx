@@ -78,8 +78,10 @@ export function ServerRoom({ lobby, state, room, server }: { lobby: Lobby; state
 }
 
 /** A server ends with its owner. A party waits for whoever came with one. */
-export const LeaveServer = ({ lobby, own, home }: { lobby: Lobby; own: boolean; home: boolean }) =>
-  <Confirm kind="quiet" icon="leave" ask={own ? 'Close it for everyone?' : 'Leave the server?'} onConfirm={lobby.leave}>{own ? 'Close server' : home ? 'Back to party' : 'Leave'}</Confirm>
+export function LeaveServer({ lobby, own, home }: { lobby: Lobby; own: boolean; home: boolean }) {
+  const words = own ? 'Close server' : home ? 'Back to party' : 'Leave'
+  return <Confirm kind="quiet" icon="leave" hint={words} ask={own ? 'Close it for everyone?' : 'Leave the server?'} onConfirm={lobby.leave}>{words}</Confirm>
+}
 
 /** Every round the server plays, over and over. */
 function Rotation({ state: { catalog, ahead }, room }: { state: State; room: SelectedRoom }) {

@@ -254,16 +254,25 @@ try {
         if (size === 'desktop' && theme !== 'dark' && /^(visit-ready|visit-asked|party-countdown|party-loading-out)$/.test(name)) {
           const bar = () => page.evaluate(() => [document.querySelector('.launch'), document.querySelector('.launch .state')].map(node => { const { x, y, height } = node.getBoundingClientRect(); return [x, y, height].map(Math.round).join() }).join(' and '))
           const leave = page.getByRole('button', { name: 'Leave', exact: true })
-          for (let width = 430; width <= 1150; width += 24) {
-            await page.setViewportSize({ width, height: 720 })
+          // A low window has Invite in this bar at more widths.
+          for (const height of [720, 420]) for (let width = 430; width <= 1150; width += 24) {
+            await page.setViewportSize({ width, height })
             const before = await bar()
             await leave.click()
             await page.getByRole('button', { name: 'Leave the party?' }).waitFor()
             const asked = await bar()
-            if (before !== asked) faults.push(`${label}: the question moves the bar at ${width} from ${before} to ${asked}`)
+            if (before !== asked) faults.push(`${label}: the question moves the bar at ${width} x ${height} from ${before} to ${asked}`)
             await page.keyboard.press('Escape')
             await leave.waitFor()
           }
+          // The window can change while the question is open. What was measured for it then counts no more.
+          await page.setViewportSize({ width: 740, height: 720 })
+          await leave.click()
+          await page.setViewportSize({ width: 320, height: 640 })
+          const question = page.getByRole('button', { name: 'Leave the party?' })
+          if (await question.evaluate(node => node.style.minWidth || node.getBoundingClientRect().right > innerWidth)) faults.push(`${label}: the question keeps the width of the old window`)
+          await page.keyboard.press('Escape')
+          await leave.waitFor()
           await page.setViewportSize({ width, height })
         }
         // Only the leader can bring the party back. A friend at home reads who to wait for, also without a place in the round.
@@ -272,6 +281,7 @@ try {
           const said = await page.locator('#launch-status').innerText()
           if (!said.startsWith(back)) faults.push(`${label}: says ${said}`)
         }
+        for (const bare of await page.locator('.matchbar button').evaluateAll(all => all.filter(node => !node.title && !node.matches('.asking') && ![...node.querySelectorAll('span')].some(words => words.getBoundingClientRect().width > 2)).map(node => node.textContent))) faults.push(`${label}: no hint at ${bare}`)
         // The weapons, and what only one game has, stand at the end of its page.
         if (/^controls-(game|defaults)$/.test(name)) {
           await page.locator('.table').evaluate(group => group.scrollIntoView({ block: 'end' }))
