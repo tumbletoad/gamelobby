@@ -31,11 +31,13 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
   /** The keys belong to a running game. Before that, focus returns to where it came from. */
   function close() {
     setOpen('')
-    const next = room.phase === 'playing' ? document.querySelector('iframe') : document.getElementById('open-' + open)
+    // In a narrow window the players have no button of their own.
+    const opener = ['open-' + open, 'open-preferences'].map(id => document.getElementById(id)).find(button => button?.checkVisibility())
+    const next = room.phase === 'playing' ? document.querySelector('iframe') : opener
     // Firefox refuses to focus a sandboxed frame while it handles a key. Whatever took the focus since then keeps it.
     setTimeout(() => {
       const now = document.activeElement
-      if (now === document.body || now?.id === 'open-' + open) next?.focus({ preventScroll: true })
+      if (now === document.body || now === opener) next?.focus({ preventScroll: true })
     })
   }
   const toggle = (sheet: 'preferences' | 'players') => {
@@ -43,6 +45,17 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
     if (reading) lobby.closeGuide()
     setOpen(sheet)
   }
+  /** A host can send somebody away at any moment. The panel stays when the last one goes. */
+  const sends = isHost && (!!room.publicServer || room.players.length > 1)
+  const people = (
+    <>
+      {/* A block can fail, and then the player is still there. */}
+      {state.problem && <Notice text={state.problem} onClose={lobby.dismiss} />}
+      <Members lobby={lobby} state={state} room={room} />
+      {isHost && room.players.length > 1 && <p class="note">{room.publicServer ? 'A blocked player stays out until the server closes, but a guest without an account can come back as somebody new.'
+        : 'Somebody you remove can come back with an invitation that still works.'}</p>}
+    </>
+  )
   return (
     <>
       <header class="matchbar">
@@ -58,8 +71,7 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
               <Scoreline state={state} room={room} match={match} />
             </>}
         </div>
-        {/* Whoever runs an open server can block a stranger at any moment. */}
-        {isHost && room.publicServer && !interrupted && <Button id="open-players" kind="quiet" icon="party" hint="Players" expanded={open === 'players'} onClick={() => toggle('players')}>Players</Button>}
+        {(sends || isHost && open === 'players') && !interrupted && <Button id="open-players" kind="quiet" icon="party" hint="Players" expanded={open === 'players'} onClick={() => toggle('players')}>Players</Button>}
         {(fields.length > 0 || sharing || !state.desktop) && !interrupted && <Button id="open-preferences" kind="quiet" icon="settings" hint="Preferences" expanded={open === 'preferences'} onClick={() => toggle('preferences')}>Preferences</Button>}
         {game && map && <GuideButton lobby={lobby} state={state} game={game} map={map} />}
         {isHost && <Confirm kind="quiet" icon="stop" hint="End match" ask="End for everyone?" disabled={link !== 'online'} onConfirm={() => lobby.send({ type: 'return' })}>End match</Confirm>}
@@ -72,7 +84,9 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
         <main class="loading"><Notice text={stoppedAdvice(game?.name ?? 'The game', interrupted, watching)} /></main>
       )}
       {open === 'preferences' && !interrupted && (
-        <Sheet key="preferences" title="Preferences" lobby={lobby} state={state} steady={!sharing} onClose={close}>
+        <Sheet key="preferences" title="Preferences" lobby={lobby} state={state} steady={`${!sharing} ${room.players.length}`} onClose={close}>
+          {/* A phone has no room for a button of its own beside the scores. */}
+          {sends && <div class="folded">{people}</div>}
           {sharing && <InternetSharing lobby={lobby} internet={sharing} />}
           {!state.desktop && (
             <section class="fields" aria-label="Downloads">
@@ -84,9 +98,7 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
         </Sheet>
       )}
       {open === 'players' && !interrupted && <Sheet key="players" title="Players" lobby={lobby} state={state} steady={room.players.length} onClose={close}>
-        {/* A block can fail, and then the player is still there. */}
-        {state.problem && <Notice text={state.problem} onClose={lobby.dismiss} />}
-        <Members lobby={lobby} state={state} room={room} />
+        {people}
       </Sheet>}
     </>
   )
@@ -108,6 +120,15 @@ function Sheet({ title, lobby, state, steady, onClose, children }: { title: stri
   useLayoutEffect(() => sheet.current?.focus(), [])
   // Controls leave when sharing ends or a player goes. Whoever was on them stays in this panel.
   useLayoutEffect(() => { if (document.activeElement === document.body) sheet.current?.focus() }, [steady])
+  // So do some when the window or the scale changes.
+  useLayoutEffect(() => {
+    const watch = new ResizeObserver(() => {
+      const at = document.activeElement
+      if (!at || at === document.body || !at.checkVisibility()) sheet.current?.focus()
+    })
+    for (const node of [document.body, sheet.current!]) watch.observe(node)
+    return () => watch.disconnect()
+  }, [])
   return (
     <aside ref={sheet} class="sheet" aria-label={title} tabIndex={-1} onKeyDown={event => event.key === 'Escape' && onClose()}>
       {state.unsaved && <Unsaved lobby={lobby} />}

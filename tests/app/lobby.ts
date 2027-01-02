@@ -577,6 +577,48 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     assert.equal(await guest.locator('iframe').count(), 0)
   },
 
+  async removes({ create }) {
+    const host = await create('Morgan', 'Orbit'), guest = await invite(host, 'River'), third = await invite(host, 'Kit')
+    const players = button(host, 'Players'), panel = host.getByRole('complementary', { name: 'Players' })
+    const remove = async (name: string) => {
+      await button(host, 'Remove ' + name).click()
+      await button(host, `Remove ${name}?`).click()
+    }
+    await chooseMap(host, 'Double', 1)
+    await third.locator('.stage', { hasText: 'Orbit' }).getByText('Double', { exact: true }).waitFor()
+    await button(host, 'Launch').click()
+    await Promise.all([host, guest, third].map(playing))
+    assert.equal(await button(guest, 'Players').count(), 0, 'only the host removes somebody')
+    await game(third).locator('body').evaluate(body => { body.dataset.same = 'yes' })
+    await players.click()
+    await panel.getByText('Somebody you remove can come back with an invitation that still works.').waitFor()
+    assert.equal(await panel.getByText('This round needs everyone who plays').count(), 0, 'two can go on')
+    assert.equal(await panel.getByRole('button', { name: /^Remove/ }).count(), 2, 'nobody removes themselves')
+    await remove('River')
+    await guest.getByText('The host removed you from the room.').waitFor()
+    assert.equal(await guest.locator('iframe').count(), 0)
+    await panel.locator('.members li', { hasText: 'River' }).waitFor({ state: 'detached' })
+    assert.equal(await host.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Players', 'the keyboard stays in the panel')
+    await panel.getByText('This round needs everyone who plays, so it ends when one of them goes.').waitFor()
+    assert.equal(await game(third).locator('body').getAttribute('data-same'), 'yes', 'the round of the others goes on')
+    await remove('Kit')
+    await third.getByText('The host removed you from the room.').waitFor()
+    await heading(host, 'Your party').waitFor()
+    await host.getByText('Too few players remain to continue.').waitFor()
+    await invite(host, 'River')
+    await invite(host, 'Kit')
+    // A leader who sits out removes from the party page, and reads the same there.
+    await button(host, 'Sit out').click()
+    const ends = host.locator('.members').getByText('This round needs everyone who plays, so it ends when one of them goes.')
+    assert.equal(await ends.count(), 0, 'no round runs yet')
+    await button(host, 'Launch').click()
+    await heading(host, 'Playing now').waitFor()
+    await ends.waitFor()
+    await remove('Kit')
+    await host.getByText('Too few players remain to continue.').waitFor()
+    await ends.waitFor({ state: 'detached' })
+  },
+
   async places({ open }) {
     // Friends gather first. Nobody needs to know yet what they will play.
     const host = await open('Morgan')

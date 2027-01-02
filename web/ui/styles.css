@@ -1331,6 +1331,10 @@ img {
   padding-right: 3.0625rem;
 }
 
+.members > .note {
+  padding: 0 1rem 0.75rem;
+}
+
 .members .who {
   display: flex;
   flex: 1;
@@ -2216,6 +2220,11 @@ progress:indeterminate::-moz-progress-bar {
   margin-top: 0.75rem;
 }
 
+/* Only for a window without a button for the players. */
+.sheet .folded {
+  display: none;
+}
+
 /* The panel is its frame already. */
 .sheet .members {
   margin-inline: -1rem;
@@ -3023,6 +3032,15 @@ kbd {
     --start: 0.625rem;
   }
 
+  /* The scores need the room. Preferences has the players then. */
+  .matchbar:has(#open-preferences) #open-players {
+    display: none;
+  }
+
+  .sheet .folded {
+    display: block;
+  }
+
   /* Many teams on a phone: an initial over a bar of the team's color. */
   .report:has(.tally:nth-child(3) .initial) {
     gap: 0.625rem;
@@ -3057,8 +3075,41 @@ kbd {
   }
 }
 
+/* Four large buttons and two names with their scores take all of the smallest phone. */
+@container app (max-width: 22rem) {
+  .matchbar > .mark {
+    display: none;
+  }
+}
+
 /* Keep the words and their focus rings inside the party on narrow screens. */
 @container app (max-width: 26.875rem) {
+  /* The other buttons stay beside a question, which can take two lines. */
+  .matchbar .asking {
+    flex: 0 1 auto;
+    padding-inline: 0.5rem;
+    line-height: 1.125rem;
+    white-space: normal;
+  }
+
+  .matchbar .asking .icon {
+    display: none;
+  }
+
+  /* A name stands above its score, so large buttons leave room for two of them. */
+  .tally:not(.extra):has(> .name) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 0.3125rem;
+    min-width: 2.75rem;
+    line-height: 1.125rem;
+  }
+
+  .tally > .name {
+    grid-column: 1 / -1;
+    font-size: 0.75rem;
+  }
+
   .launch > .row {
     flex-basis: 12em;
     min-width: 0;
@@ -3076,6 +3127,123 @@ kbd {
 
   .launch > .row .icon {
     display: none;
+  }
+}
+
+/* A window that became smaller during a round keeps the scale it had, and its bar keeps its height. What is in the bar then has the sizes of a small phone, in pixels, so it fits at any scale. */
+@container app (max-width: 19.9375rem) {
+  .matchbar {
+    --control: 36px;
+    --start: 10px;
+    gap: 4px;
+    padding-right: calc(var(--right) + 8px);
+  }
+
+  [data-touch] .matchbar {
+    --control: 44px;
+  }
+
+  .matchbar .button {
+    padding-inline: 0;
+    font-size: 15px;
+  }
+
+  .matchbar .button:not(.asking) {
+    width: var(--control);
+  }
+
+  .matchbar .asking {
+    padding-inline: 8px;
+    line-height: 18px;
+  }
+
+  .matchbar .icon {
+    width: 20px;
+    height: 20px;
+  }
+
+  .report {
+    font-size: 15px;
+    line-height: 22px;
+  }
+
+  :is(.report, .report:has(.tally:nth-child(3)), .report:has(.tally:nth-child(3) .initial)) {
+    gap: 10px;
+  }
+
+  .tally {
+    gap: 5px;
+  }
+
+  .tally:not(.extra):has(> .name) {
+    flex: 1 1 0;
+    gap: 0 5px;
+    min-width: 44px;
+    line-height: 18px;
+  }
+
+  .tally > .name {
+    min-width: 40px;
+    font-size: 12px;
+  }
+
+  .tally small {
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  .tally b {
+    font-size: 16px;
+  }
+
+  /* A name, what somebody is and what they do stand below each other. */
+  .members li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0 0.625rem;
+    height: auto;
+    min-height: calc(var(--control) + 0.25rem);
+    padding-block: 0.25rem;
+  }
+
+  .members ul:has(.button) li:not(:has(.button)) {
+    padding-right: 0.25rem;
+  }
+
+  .members li > * {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+
+  .members li > .who {
+    flex-wrap: wrap;
+    grid-column: 2;
+    grid-row: 1;
+    gap: 0 0.5rem;
+  }
+
+  .members li > .state {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .members li > .button {
+    grid-column: 3;
+  }
+
+  .members li > .asking {
+    grid-column: 1 / -1;
+  }
+
+  .setting:has(> .field) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .setting > .field,
+  .sheet #ahead {
+    justify-self: start;
+    width: auto;
+    max-width: 100%;
   }
 }
 

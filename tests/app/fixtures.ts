@@ -31,7 +31,12 @@ const guide: GuideSection[] = [
       { key: 'fire', text: 'A gust that throws people back.' }, { key: 'alternate', text: 'Pulls a pickup towards you, from up to ten steps away.' }] },
     { name: 'Long glass', image: tool('#c08a2c', '<path d="M50 290 380 170l30 70L80 360z"/><path d="M370 140l70-20 40 110-70 25z" fill="#7d5615"/>'), text: 'One slow, exact shot along a clear line. Move after it, because everyone sees where it came from.', uses: [
       { key: 'fire', text: 'The shot. The next one takes two seconds.' }, { key: 'alternate', text: 'Keep it down to look closer.' }] },
-    { name: 'Satchel', text: 'You start with one. Everyone near it gets a warning.', uses: [{ key: 'ram', text: 'Drops it at your feet, or throws it while you run.' }] }] },
+    { name: 'Satchel', text: 'You start with one. Everyone near it gets a warning.', uses: [{ key: 'ram', text: 'Drops it at your feet, or throws it while you run.' }] },
+      // One key that does three things, with the longest text in the middle.
+      { name: 'Paddle', text: 'In your other hand, always there. The longer you hold, for up to a second, the harder it swings, and the longer until the next one. It turns the painted wheels of a map.', uses: [
+        { key: 'ram', text: 'Tap to swat.' },
+        { key: 'ram', text: 'Hold and let go to swing. The ground lifts you up, a wall pushes you back, a rival slides, a ball returns where you look, a painted wheel turns.' },
+        { key: 'ram', text: 'Hold it beside a gate to close it, even while someone else turns it.' }] }] },
   { title: 'Getting around', entries: [
     { name: 'Hop', text: 'A second hop in the air works once, also off a wall.', uses: [{ key: 'jump', text: 'Hop, and hop again.' }] },
     { name: 'Dash', text: 'Short and quick. It carries you over a gap of five steps.', uses: [{ key: 'dash', text: 'Goes where you move, not where you look.' }] },
@@ -299,6 +304,7 @@ export const states: Record<string, State> = {
   'modes-result': inParty({ ...versus, result: { match: matchOf(versus), scores, teamScores: { ebb: 21, flood: 30 }, winner: 'flood', stats: Object.fromEntries(Object.entries(stats).map(([id, { turns, held, ...own }]) => [id, own])) } }, { catalog: moded }),
   'match-duel': inParty({ ...room(1, 'heliostat', { phase: 'playing', scores: { p0: 14, 'bot-0': 31 }, startedAt: 0, computerPlayers: bots.slice(0, 1) }),
     match: matchOf(room(1, 'heliostat')) }),
+  'match-ahead': inParty({ ...solo, phase: 'playing', match: matchOf(solo), scores: { p0: 14, p1: 3, p2: 2, p3: 1, ...Object.fromEntries(Object.keys(botScores).map((id, n) => [id, 9 - n])) }, startedAt: 0, computerPlayers: bots }),
   'match-bots': inParty({ ...solo, phase: 'playing', match: matchOf(solo), scores: { ...scores, ...botScores }, startedAt: 0, computerPlayers: bots }),
   'results-names': inParty({ ...solo, result: { match: matchOf(solo), scores: { ...scores, ...botScores }, teamScores: {}, winner: 'bot-0', computerPlayers: bots,
     stats: { ...stats, 'bot-0': { kills: 31, deaths: 4, accuracy: 41 } } } }),
@@ -383,7 +389,7 @@ export const states: Record<string, State> = {
   'visit-ready': proposed('p0', 3, { p0: answers.p0!, p1: answers.p1!, p2: answers.p0!, p3: answers.p0!, p4: { choice: 'watch', access: 'approved' } }),
   // The server did not let this player in.
   // Friends without a place wait for the leader as well.
-  'visit-asked-out': { ...proposed('p4', 3, {}), room: { ...room(5, 'heliostat'), seats: ['p0', 'p1', 'p2'], sittingOut: ['p4'], spectators: ['p3'], proposal: { id: 'plan', server: listed[3]!, expiresAt: 0, answers: {} } } },
+  'visit-asked-out': { ...proposed('p4', 3, {}), room: { ...room(5, 'heliostat'), seats: ['p0', 'p1', 'p2'], sittingOut: ['p3', 'p4'], spectators: ['p3'], proposal: { id: 'plan', server: listed[3]!, expiresAt: 0, answers: {} } } },
   'visit-asked-watching': { ...proposed('p3', 3, {}), room: { ...room(5, 'heliostat'), seats: ['p0', 'p1', 'p2'], sittingOut: ['p3', 'p4'], spectators: ['p3'], proposal: { id: 'plan', server: listed[3]!, expiresAt: 0, answers: {} } } },
   // The leader has no place in the next round, so their bar holds the most buttons.
   'visit-crowded': { ...proposed('p0', 3, { p0: { choice: 'play', access: 'approved' } }), room: { ...room(9, 'sluice'), seats: people(9).slice(1).map(({ id }) => id), sittingOut: ['p0'], proposal: { id: 'plan', server: listed[3]!, expiresAt: 0, answers: { p0: { choice: 'play', access: 'approved' } } } } },
@@ -393,6 +399,7 @@ export const states: Record<string, State> = {
   'visit-pass': proposed('p1', 3, { p0: answers.p0!, p1: answers.p1!, p2: answers.p0!, p3: answers.p0!, p4: answers.p0! }),
   'visit-away': inParty({ ...room(5, 'heliostat'), visiting: { id: '', server: listed[3]!, members: ['p0', 'p1', 'p2', 'p3'] } }, { selfId: 'p4', catalog: moded }),
   'visit-away-out': inParty({ ...room(5, 'heliostat'), seats: ['p0', 'p1', 'p2', 'p3'], sittingOut: ['p4'], visiting: { id: '', server: listed[3]!, members: ['p0', 'p1', 'p2', 'p3'] } }, { selfId: 'p4', catalog: moded }),
+  'visit-away-empty': inParty({ ...gathering(5), visiting: { id: '', server: listed[3]!, members: ['p0', 'p1', 'p2', 'p3'] } }, { selfId: 'p4', catalog: moded }),
   'visit-away-leader': inParty({ ...room(5, 'heliostat'), visiting: { id: '', server: listed[0]!, members: ['p1'] } }, { ...hosting, catalog: moded }),
   'visit-sign-in': proposed('p2', listed.findIndex(({ password }) => password), answers, { going: { server: listed.find(({ password }) => password)!, access: 'http://127.0.0.1:1/' } }),
   // Who came along to watch goes back with the others, or alone.

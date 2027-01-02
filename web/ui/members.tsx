@@ -1,6 +1,8 @@
+import type { Game } from '../../sdk/index'
 import type { Proposal } from '../../shared/proposal'
 import { selectedRoom, type Room } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
+import { findMap } from '../rules'
 import { Confirm } from './confirm'
 import { Icon } from './icons'
 
@@ -69,9 +71,17 @@ export function Crew({ lobby, room }: { lobby: Lobby; room: Room }) {
   )
 }
 
+/** What the round does when one of the others who play has to go. */
+function without({ seats, hostId, phase }: Room, map?: Game['maps'][number]): string {
+  if (phase === 'lobby' || !seats.some(id => id !== hostId)) return ''
+  if (phase === 'loading') return 'The round stops when a player goes while it loads.'
+  return map && seats.length <= map.minPlayers ? 'This round needs everyone who plays, so it ends when one of them goes.' : ''
+}
+
 /** Everyone in the party, whatever they do in the next round. */
-export function Members({ lobby, state: { selfId, link, internet }, room }: { lobby: Lobby; state: State; room: Room }) {
+export function Members({ lobby, state: { catalog, selfId, link, internet }, room }: { lobby: Lobby; state: State; room: Room }) {
   const isHost = room.hostId === selfId, open = !!room.publicServer, title = open ? 'On this server' : 'Members'
+  const cost = isHost && room.match ? without(room, findMap(catalog, room.match)) : ''
   return (
     <section class="members" aria-label={title}>
       <header><h2>{title}</h2><span>{room.players.length}</span></header>
@@ -85,7 +95,7 @@ export function Members({ lobby, state: { selfId, link, internet }, room }: { lo
               <Avatar id={id} name={name} tone={tone} />
               <span class="who"><span class="name" title={name}>{name}</span>{tags && <span class="tags">{tags}</span>}</span>
               <span class={tone === 'away' ? 'state mistake' : 'state'}>{text || (ping == null ? '' : `${Math.round(ping)} ms`)}</span>
-              {isHost && id !== selfId && link === 'online' && (open || room.phase === 'lobby') && (
+              {isHost && id !== selfId && link === 'online' && (
                 <Confirm kind="quiet" icon="close" label={`${open ? 'Block' : 'Remove'} ${name}`} ask={`${open ? 'Block' : 'Remove'} ${name}?`}
                   onConfirm={() => {
                     lobby.dismiss()
@@ -96,6 +106,7 @@ export function Members({ lobby, state: { selfId, link, internet }, room }: { lo
           )
         })}
       </ul>
+      {cost && <p class="note">{cost}</p>}
     </section>
   )
 }

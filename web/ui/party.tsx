@@ -51,7 +51,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
   const asked = resting ? room.proposal : undefined
   const blocker = !online ? (seated ? lost : reconnecting) : !resting ? room.phase === 'loading' ? 'The round is loading.' : `A round is running. ${next}`
     : asked ? isHost ? 'Cancel the visit before starting a round.' : `Waiting for ${host?.name} to decide about the server.`
-    : room.visiting && !isHost ? `Waiting for ${host?.name} to bring the party back from the server.` : launchBlocker(room, map)
+    : room.visiting && !isHost ? awaited(room) : launchBlocker(room, map)
   const watchHint = online && game.spectators && !seated && !out && !watching ? ' Watching takes you off the waiting list.' : ''
   const { bots, alone } = company(room, game, map)
   const coming = room.advanceAt !== undefined
@@ -127,6 +127,9 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
     </>
   )
 }
+
+/** Only the leader can bring the party back from a server. */
+const awaited = (room: Room) => `Waiting for ${room.players.find(({ id }) => id === room.hostId)?.name} to bring the party back from the server.`
 
 /** What is there to read when one of these buttons is gone. */
 const beside: Record<string, string> = { launch: '#launch-status', ready: '#launch-status', stop: '#launch-status', 'cancel-visit': '#launch-status', 'cancel-proposal': '#launch-status', skip: '.stage h2' }
@@ -281,7 +284,7 @@ function Gathering({ lobby, state, room }: { lobby: Lobby; state: State; room: R
     </div></div>
       <footer class="launch">
         <div class="state">
-          {problem ? <Notice text={problem} onClose={lobby.dismiss} /> : <p role="status">{!online ? reconnecting : 'Choose a game to start.'}</p>}
+          {problem ? <Notice text={problem} onClose={lobby.dismiss} /> : <p role="status">{!online ? reconnecting : room.visiting && room.hostId !== state.selfId ? awaited(room) : 'Choose a game to start.'}</p>}
         </div>
         <Ending lobby={lobby} state={state} />
         <div class="row">
