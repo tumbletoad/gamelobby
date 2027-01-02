@@ -132,6 +132,37 @@ changing membership, reconnecting or losing the server also cancels a pending pr
 after 90 seconds. After confirmation, a private reconnect keeps the visit. A new leader inherits
 recall for the remaining members. Leaving the private party does not end a public game.
 
+### Open a visitor connection
+
+The [local operator](../relay/hosting/README.md#connect-a-local-lobby) serves one trusted release.
+Read listings at the lobby's own `GET /servers?gameId=…`, optionally with `&modeId=…`.
+Keep the operator origin from trusted configuration for opening a protected visit. A server row
+contains no address. Keep the private party connection open for invitations and recall.
+
+1. Open a separate same-origin WebSocket at `/visit?revision=…`. Send a [visit request](../shared/visit.ts)
+   within eight seconds, in one text frame of at most 4,096 bytes. Include `type: "visit"`, the
+   configured `operator`, the selected `server` row, `name` and `choice` of `play` or `watch`.
+   Only a party visitor adds `party` with the proposal `id` and the member's one-use `ticket`.
+2. Save the `key` in the `route` reply in memory. A protected server also requires a `challenge`.
+   Open the operator's `/access#<challenge>` in a separate tab with `noopener,noreferrer`.
+   Never forward a link, put credentials in the socket URL or copy them into the party.
+   The operator sends a `pulse` every 3.5 seconds while awaiting approval or confirmation.
+   A pending visit expires after 90 seconds or when its proposal ends, whichever comes first.
+3. A party visitor receives `waiting` once after approval. The leader then confirms the group.
+   A solo visitor proceeds directly. The public room sends `session` followed by a full `state`.
+   Acknowledge the token with `session-ack`. The host assigns the public identity, name and
+   initial role. A watcher remains in `watchOnly` even after turning off the view.
+4. To reconnect, send `recover` with the saved `key` on a new visitor socket. Wait for `paired`,
+   then send `resume` with the latest public room token. Require a replacement token, acknowledge
+   it and check the new state against the same public identity and server. The key alone cannot
+   recover a seat. Discard both credentials when leaving.
+
+The [Example game tests](../tests/hosting/operator.test.ts) cover recovery and denial.
+Close code 4002 ends the visit deliberately. Codes 4010 through 4016 mean, in order, unavailable
+server, changed selection, full room, refused access, cancelled or expired request, busy operator
+and reconnecting owner. Retry a busy operator within the recovery window. A group can retry confirmation
+with its existing approvals while the room is full or the owner is reconnecting.
+
 ### Show who is ready
 
 Every connected member can report on the current choice, even while sitting out. The host can still launch at any time the map allows. Neither signal counts as a loaded game.

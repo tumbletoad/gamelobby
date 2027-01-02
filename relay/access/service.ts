@@ -17,6 +17,8 @@ interface Request {
   server: ServerListing
   choice: 'play' | 'watch'
   signal: AbortSignal
+  /** Called once. Only a successful handoff transfers the account session to the operator. */
+  settled?(approved: boolean): void
   approve(account: string | undefined, password: string | undefined,
     check: { signal: AbortSignal; current(): boolean }): Promise<boolean>
 }
@@ -78,7 +80,7 @@ export function createAccessPages({ origin, accounts }: Options) {
   let active = 0
   let closed = false
 
-  function issue({ server, choice, signal, approve }: Request): string | undefined {
+  function issue({ server, choice, signal, approve, settled }: Request): string | undefined {
     if (closed || signal.aborted || visits.size >= 64 || !issueBudget() ||
         (choice !== 'play' && choice !== 'watch') || typeof server.id !== 'string' ||
         !listingId.test(server.id) || server.name !== serverName(server.id) ||
@@ -93,9 +95,10 @@ export function createAccessPages({ origin, accounts }: Options) {
       signal: controller.signal, step: 'open', turn: 0, tries: 0,
       remaining: () => signal.aborted || closed ? 0 : Math.min(elapsed - performance.now(), wall - Date.now()),
       stop() {
+        if (visits.get(visit.key) !== visit) return
         clearTimeout(timer)
         listener[Symbol.dispose]()
-        if (visits.get(visit.key) === visit) visits.delete(visit.key)
+        visits.delete(visit.key)
         if (visit.step !== 'approved') controller.abort()
         if (visit.checking) reply(visit.checking, 410)
         if (visit.account) {
@@ -103,6 +106,7 @@ export function createAccessPages({ origin, accounts }: Options) {
           delete visit.account
           try { accounts?.handle({ type: 'revoke' }, token) } catch { /* Never expose adapter errors. */ }
         }
+        settled?.(visit.step === 'approved')
       }
     }
     visits.set(challenge, visit)

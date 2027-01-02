@@ -5,6 +5,38 @@ The [operator](service.ts) connects a [player-hosted room](../../server/room/pub
 This integration opens no additional listener. The player runs the game and serves its files.
 The operator never dials an address from a listing or uses a private invitation to admit a visitor.
 
+## Connect a local lobby
+
+The optional [community service](operator.ts) combines these interfaces for local testing.
+The normal lobby can still run by itself. Use a single trusted installation and synthetic credentials.
+
+1. Call `await listenCommunity({ catalog, accounts })` in the trusted process. Omit `accounts`
+   to allow guest and password checks only. The service opens its own loopback port for listings and
+   the [access page](../access/README.md). It accepts no HTTP publication credentials.
+2. Pass the returned `community` to both `await serveSite(root, names, community)` and
+   `attachRooms(server, catalog, source, names, community)`. Bind the lobby to `127.0.0.1`
+   on a separate port. Use the same release throughout. Every party member needs an original connection
+   or a resume from this lobby origin. Wildcard and LAN listeners cannot start or proxy visits.
+   Keep this listener separate from raw port forwarders, including the desktop LAN forwarder.
+   A forwarded connection can look local to the lobby.
+3. Use `community.publish(owner, offer, access)` as described below. Keep the owner approval signal
+   and local owner key in the trusted host. Supply `community.origin` to the lobby from trusted
+   configuration. Listings cannot direct the browser to a different operator.
+4. The lobby handles [visitor connections](../../docs/networking.md#open-a-visitor-connection)
+   and reads the directory on behalf of the browser. The socket goes directly to the in-process
+   operator without forwarding the HTTP request. Cookies can span local ports. The access page
+   ignores them and accepts only its own origin for submissions.
+5. On shutdown call `await community.close()` before closing the lobby and the optional account
+   service. The operator ends proposals and publications, closes pending routes and releases grants.
+
+The operator limits each lobby to 256 visitor sockets with 24 upgrades per second and an initial
+burst of 128. Up to 128 sockets across lobbies can wait for admission. All lobbies share one
+loopback source with a separate limit of 128 visitor sessions, including held approvals.
+Each access page calls
+`settled(approved)` once. The page revokes abandoned sessions. After approval, the operator
+revokes the account session when the visit ends or a pending party approval is withdrawn.
+The [operator tests](../../tests/hosting/operator.test.ts) exercise these paths with the Example game.
+
 ## Publish
 
 1. Create one `createHosting({ catalog, directory, resolve? })` per operator. Supply a directory
@@ -28,6 +60,8 @@ against the selection. Counts may change. The map, mode, version, capacity and a
 Everyone joining needs one unit of `space`, including each spectator. Those who want to play also
 need a place in `places - players`. A returning visitor resumes an existing membership. Always
 check the room again at admission, even if the directory just returned a listing.
+For a solo visitor, pass `'play'` or `'watch'` as the second argument to `hosting.inspect`.
+It checks the owner's connection and those limits before asking the visitor to sign in.
 Do not pass a listing from another release. Validate the revision when reading the directory.
 
 Each member needs an authenticated operator session and a separate fresh WebSocket to the public room.
@@ -72,8 +106,9 @@ before admission. The operator must keep credentials, tickets and socket handles
 The leader confirms the whole group. The synchronous `joined(guest)` callback binds each public
 session. It must not throw, enter the room again or run third-party code. Call `guest.resume`
 on recovery and watch `guest.signal` for the end of the visit. The operator's admission check is
-authoritative even when the party displays an earlier approval. Losing capacity lets the group
-retry. Invalid credentials or a change of destination end the proposal on confirmation.
+authoritative even when the party displays an earlier approval. When the server fills up or its
+host is reconnecting, the group can retry with the same approvals until the proposal expires.
+Invalid credentials or a change of destination end the proposal on confirmation.
 
 At most 128 groups can be active. Each party can propose once per second with a burst of eight.
 All parties share a budget of eight per second with a burst of 64. On shutdown call `groups.close()`

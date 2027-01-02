@@ -328,6 +328,9 @@ test('sitting out uses room capacity and a freed place admits the unchanged grou
   leader.send({ type: 'confirm', id })
   assert.equal((await home()).visiting?.members.length, 2)
   assert.equal((await state([owner, a.guest, b.guest], 'lobby')).players.length, 64)
+  // The old row still shows room, but people sitting out also use a connection.
+  assert.deepEqual(hosting.inspect(server, 'watch'), { ok: false, reason: 'full' })
+  assert.deepEqual(hosting.inspect(server, 'play'), { ok: false, reason: 'full' })
 })
 
 test('replacing a choice waits for the discarded access check without counting a failed attempt', async t => {
