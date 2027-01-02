@@ -3,7 +3,7 @@ import { lstat, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Script } from 'node:vm'
 import { matchesGameBuild } from '../sdk/build.mjs'
-import { packageLimit, type Game, type GameDefinition, type GuideSection } from '../sdk/catalog'
+import type { Game, GameDefinition, GuideSection } from '../sdk/catalog'
 import { fileURL, groupFiles, playURL, type PackageGroups, type Resource } from '../shared/package'
 import { ManifestError, validateGame } from './manifest'
 import { digest, Site } from './site'
@@ -12,10 +12,10 @@ const text = new TextDecoder('utf-8', { fatal: true })
 const marker = '<!--gamelobby-->'
 const imageTypes = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' } as const
 
-async function file(path: string, available = packageLimit, error = 'Package exceeds 100 MB'): Promise<Buffer> {
+async function file(path: string, receiptLimit?: number): Promise<Buffer> {
   const stat = await lstat(path)
-  if (!stat.isFile()) throw new Error('Expected a regular file: ' + path)
-  if (stat.size > available) throw new Error(error + ' at ' + path)
+  if (!stat.isFile() || !Number.isSafeInteger(stat.size)) throw new Error('Expected a regular file: ' + path)
+  if (receiptLimit !== undefined && stat.size > receiptLimit) throw new Error('Unexpected SDK receipt size at ' + path)
   const data = await readFile(path)
   if (data.length !== stat.size) throw new Error('File changed during packaging: ' + path)
   return data
@@ -50,14 +50,17 @@ async function* paths(folder: string, prefix = ''): AsyncGenerator<string> {
   }
 }
 
-/** A package contains one entry point and any binary sidecars. Count decoded bytes once. */
+function addBytes(total: number, size: number) {
+  if (!Number.isSafeInteger(total + size)) throw new Error('Inexact package byte count')
+  return total + size
+}
+
+/** Source sizes include every path. The catalog counts each distinct digest once. */
 async function pack(site: Site, base: string, loadLast: Map<string, boolean>, bytes = 0) {
   const files: Resource[] = []
-  async function add(path: string, data: Buffer) {
-    bytes += data.length
-    const hash = digest(data)
-    await site.write(fileURL(hash), 'application/octet-stream', data)
-    const item: Resource = { path, bytes: data.length, digest: hash }
+  function add(path: string, size: number, hash: string) {
+    bytes = addBytes(bytes, size)
+    const item: Resource = { path, bytes: size, digest: hash }
     const slash = path.indexOf('/')
     if (slash > 0) {
       const folder = path.slice(0, slash)
@@ -68,7 +71,7 @@ async function pack(site: Site, base: string, loadLast: Map<string, boolean>, by
     }
     files.push(item)
   }
-  const script = await file(base + '.js', packageLimit - bytes)
+  const script = await file(base + '.js')
   const source = text.decode(script)
   if (!script.length || !Buffer.from(source).equals(script)) {
     throw new Error('Expected a non-empty UTF-8 entry point without a byte order mark: ' + base)
@@ -79,9 +82,12 @@ async function pack(site: Site, base: string, loadLast: Map<string, boolean>, by
   } catch (error) {
     throw new Error('Expected a classic script in ' + base + '.js: ' + (error as Error).message)
   }
-  await add('', script)
+  const hash = digest(script)
+  await site.write(fileURL(hash), 'application/octet-stream', script)
+  add('', script.length, hash)
   for await (const path of paths(base)) {
-    await add(path, await file(join(base, path), packageLimit - bytes))
+    const resource = await site.asset(join(base, path))
+    add(path, resource.bytes, resource.digest)
   }
   return { files, bytes }
 }
@@ -92,7 +98,7 @@ async function verifyReceipt(dir: string, source: GameDefinition, required: bool
   const hint = 'Rebuild ' + source.id + ' with the current GameLobby SDK.'
   let stamp: Buffer
   try {
-    stamp = await file(join(dir, 'gamelobby.json'), 128_000, 'Unexpected SDK receipt size')
+    stamp = await file(join(dir, 'gamelobby.json'), 128_000)
   } catch (error) {
     if (!required && (error as NodeJS.ErrnoException).code === 'ENOENT') return
     throw new Error(hint, { cause: error })
@@ -114,11 +120,8 @@ export async function packageGame(site: Site, root: string, expectedId: string, 
   const bootstrap = (await readFile(new URL('bootstrap.js', import.meta.url), 'utf8')).replaceAll('\r\n', '\n')
   const shell = markup.replace(marker, () => '<script>' + bootstrap + '</script>')
   async function artwork(name: string) {
-    const image = await file(join(dir, 'art', name), 2_000_000, 'Lobby artwork exceeds 2 MB')
     const format = name.split('.').at(-1) as keyof typeof imageTypes
-    const url = '/art/' + fileURL(digest(image)).slice('/files/'.length) + '.' + format
-    await site.write(url, imageTypes[format], image)
-    return url
+    return (await site.asset(join(dir, 'art', name), imageTypes[format], format)).path
   }
   // One after the other, because the order of the files is part of the release ID.
   async function illustrated(guide: GuideSection[]) {
@@ -130,7 +133,7 @@ export async function packageGame(site: Site, root: string, expectedId: string, 
   const core = await pack(site, join(dir, 'core'), loadLast, template.length)
   const files: PackageGroups = { '': groupFiles(core.files) }
   const scripts: Record<string, string> = { 'core.js': core.files[0].digest }
-  const count = (files: PackageGroups[string]) => files.reduce((sum, [, bytes]) => sum + bytes, 0)
+  const count = (files: PackageGroups[string]) => files.reduce((sum, [, bytes]) => addBytes(sum, bytes), 0)
   const inCore = new Set(files[''].map(([hash]) => hash)), added: PackageGroups[string] = []
   const game: Game = { ...source, image: await artwork(source.image), coreBytes: template.length + count(files['']), maps: [],
     ...(source.guide && { guide: await illustrated(source.guide) }) }
@@ -143,12 +146,14 @@ export async function packageGame(site: Site, root: string, expectedId: string, 
     await site.write(route, 'text/html', shell, [digest(bootstrap), core.files[0].digest, active.files[0].digest])
     await site.write(route + 'package.json', 'application/json', JSON.stringify({ core: core.files, map: active.files }))
     const own = files[map.id].filter(([hash]) => !inCore.has(hash))
-    added.push(...own)
+    for (const entry of own) added.push(entry)
     game.maps.push({ ...map, image: await artwork(map.image), bytes: count(own),
       ...(map.guide && { guide: await illustrated(map.guide) }) })
     revision.push(digest(JSON.stringify(active.files)))
   }
-  const sharedBytes = count(added) - count([...new Map(added)])
+  const unique = count([...new Map(added)])
+  addBytes(game.coreBytes, unique) // The whole install must have an exact size too.
+  const sharedBytes = count(added) - unique
   if (sharedBytes) game.sharedBytes = sharedBytes
   for (const [i, folder] of (source.loadLast ?? []).entries()) {
     if (!loadLast.get(folder)) {
@@ -156,7 +161,7 @@ export async function packageGame(site: Site, root: string, expectedId: string, 
     }
   }
   // The host imports only this explicitly registered module. No manifest field selects executable code.
-  const authority = await file(join(dir, 'authority.mjs'), Infinity)
+  const authority = await file(join(dir, 'authority.mjs'))
   await validateAuthority(authority, game.id)
   scripts['authority.mjs'] = digest(authority)
   await verifyReceipt(dir, source, sdk || !!source.loadLast, scripts)

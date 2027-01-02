@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { gunzipSync } from 'node:zlib'
-import { packageLimit } from '../sdk/catalog.ts'
 import { fileURL, playURL } from '../shared/package.ts'
 import { ManifestError, validateGame } from './manifest.ts'
 import { packageGame } from './package.ts'
@@ -24,7 +23,7 @@ async function measure(out, game, from) {
     const keys = group => group.map(f => fileURL(f.digest))
     files.set(map.id, {
       core: keys(entry.core), map: keys(entry.map),
-      // The whole package, because that is what the limit is about.
+      // Include every source path here. Transfer sizes below count shared files once.
       mapBytes: entry.map.reduce((sum, { bytes }) => sum + bytes, 0),
       documentBytes: index.stored + routes[url].stored
     })
@@ -76,7 +75,7 @@ async function check() {
   const root = resolve(positionals[0])
   const path = join(root, 'game.json')
   const stat = await lstat(path)
-  if (!stat.isFile() || stat.size > packageLimit) throw new Error('Expected game.json to be a regular file of at most 100 MB')
+  if (!stat.isFile()) throw new Error('Expected game.json to be a regular file')
   const manifest = validateGame(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await readFile(path))))
   const { protocolVersion, id } = manifest
   const title = game => id + ' ' + game.version + ' · GameLobby protocol ' + protocolVersion
@@ -100,11 +99,11 @@ async function check() {
     }
     const maps = await measure(out, game, from)
     if (values.json) return console.log(JSON.stringify({
-      protocolVersion, id, version: game.version, coreBytes: packageBytes, packageLimit, from: from ?? null, maps, warnings
+      protocolVersion, id, version: game.version, coreBytes: packageBytes, packageLimit: null, from: from ?? null, maps, warnings
     }))
     const bytes = n => n.toLocaleString('en-US') + ' B'
     console.log(title(game))
-    console.log('Core', bytes(packageBytes), '· limit per package', bytes(packageLimit), 'before compression')
+    console.log('Core', bytes(packageBytes), 'before compression')
     console.log('First and additional downloads count unique game files with gzip where available.')
     console.log('Additional assumes a cached core' + (from ? ' and ' + from : '') + '. Document and index are separate.')
     for (const map of maps) {

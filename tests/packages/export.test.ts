@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { appendFile, copyFile, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { appendFile, copyFile, mkdtemp, readFile, readdir, realpath, rm, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -10,6 +10,31 @@ import { digest } from '../../scripts/site'
 import { releaseId, stage } from '../../scripts/stage'
 import type { Route } from '../../server/assets'
 import { makeFixture } from './fixture'
+
+test('large core and map assets survive both exports with exact counts and integrity checks', async t => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'gamelobby-large-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const game = await makeFixture(join(root, 'game'))
+  const dist = join(root, 'dist')
+  // Sparse files exercise real decoded sizes without committing large fixtures.
+  await truncate(join(game.root, 'dist/core/media/fixture.bin'), 100_000_001)
+  await truncate(join(game.root, 'dist/maps/relay/fixture.bin'), 100_000_002)
+  const catalog = await stage(dist, [game])
+  assert.ok(catalog.games[0].coreBytes > 100_000_001)
+  assert.ok(catalog.games[0].maps[0].bytes > 100_000_002)
+  const routes: Record<string, Route> = JSON.parse(await readFile(join(dist, 'routes.json'), 'utf8'))
+  const large = Object.values(routes).filter(r => r.bytes > 100_000_000)
+  assert.deepEqual(large.map(r => r.bytes).sort(), [100_000_001, 100_000_002])
+  assert.ok(large.every(r => r.gzip && r.stored < r.bytes))
+  for (const [folder, exportTo] of [['desktop', stageDesktop], ['relay', stageRelay]] as const) {
+    const out = join(root, folder)
+    assert.deepEqual(await exportTo(out, dist), catalog)
+    for (const { file } of large) assert.deepEqual(await readFile(join(out, file)), await readFile(join(dist, file)))
+  }
+  large[0].bytes--
+  await writeFile(join(dist, 'routes.json'), JSON.stringify(routes))
+  await assert.rejects(verifyRelease(dist), /Damaged release file/)
+})
 
 test('a damaged worker cannot replace a working host', async t => {
   const root = await mkdtemp(join(await realpath(tmpdir()), 'gamelobby-publish-'))

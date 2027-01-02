@@ -2,7 +2,7 @@ import { build } from 'esbuild'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { protocolVersion, type Catalog, type Game } from '../sdk/catalog'
-import type { PackageGroups, Resource } from '../shared/package'
+import { fileKey, type PackageGroups, type Resource } from '../shared/package'
 import { derivedTypes, digest, Site } from './site'
 import { packageGame } from './package'
 
@@ -36,7 +36,7 @@ export function processDigests({ server, worker, relay }: Awaited<ReturnType<typ
   return { server: digest(server), worker: digest(worker), relay: digest(relay) }
 }
 
-export const releaseId = (manifest: string | Buffer) => digest(manifest).replaceAll('+', '-').replaceAll('/', '_')
+export const releaseId = (manifest: string | Buffer) => fileKey(digest(manifest))
 
 /** Inputs that can change the game package without changing any lobby executable.
  * Paths and line endings are the same in a Windows checkout and a Unix archive.

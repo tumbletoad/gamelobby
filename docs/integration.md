@@ -237,13 +237,17 @@ dist/
 
 Include exactly one `<!--gamelobby-->` inside the body of `index.html`. The loader runs there. Use inline styles and create the game canvas or other elements in the document. Do not include scripts, frames, base URLs, plug-ins or third-party requests.
 
-| Package | Files counted before HTTP compression | Ceiling |
-| --- | --- | --- |
-| Game core | Original HTML, `core.js` and all files under `core/` | 100,000,000 bytes |
-| Each map | `maps/<id>.js` and all files under `maps/<id>/` | 100,000,000 bytes |
-| Each lobby preview or guide picture | One JPG, WebP or PNG in `art/` | 2,000,000 bytes |
+GameLobby reports download and storage sizes so players can choose what fits. There is no fixed byte limit for a game, a map or its pictures. The JSON report from `check:game` returns `null` for `packageLimit`.
 
-Keep files well below these ceilings. The time to first play includes verification, decoding and GPU preparation. Shared assets should earn their place in every first launch. Choose filenames with letters, digits, dots, underscores or hyphens, beginning with a letter or digit. Keep previews useful at thumbnail size. A guest may see them before selecting anything.
+| Part | Files counted before HTTP compression |
+| --- | --- |
+| Game core | Original HTML, `core.js` and all files under `core/` |
+| Each map | `maps/<id>.js` and all files under `maps/<id>/` |
+| Each lobby preview or guide picture | One JPG, WebP or PNG in `art/`, separate from the playable download |
+
+Keep the first download small where you can. Check transfer sizes, time to first play and the memory needed to verify, decode and display the assets on your target devices. Move map-specific files out of the core. Split large assets into useful parts so a browser can handle each file and players can reuse the parts that stay the same between releases.
+
+Choose filenames with letters, digits, dots, underscores or hyphens, beginning with a letter or digit. Keep previews useful at thumbnail size. A guest may see them before selecting anything.
 
 Group files that change together. For example, put the sounds for a new weapon in a file of their own if the rest of the sound library rarely changes. The lobby can reuse each unchanged file. It counts a file that several packages use once. If a download breaks, it retries that file once. It can [resume from the last received byte](https://www.rfc-editor.org/rfc/rfc9110#section-14) when the host serves the original bytes. A file served with gzip starts again. The lobby checks the length and digest of the complete file before storing it or passing it to the game.
 
@@ -327,7 +331,7 @@ The host sends the index digest in the `GameLobby-Files` header on `/cores.json`
 
 **Settings → Downloads** shows the amount saved and lets players clear it, or remove one game or map. Saving a game here uses the core inventory at `/cores.json` and requests no map files. Each map in its row can be saved on its own. In the party, **Download now** also saves the selected map. The browser reads the same package descriptor as a launch to count the missing bytes. Neither action runs game code. A player who changes browser or host address may have to download again.
 
-If the party launches during a matching manual download, the lobby reuses completed files and shares outstanding requests. Stopping either operation leaves the other running. When the party changes maps in the same game, the browser drops the old map and finishes the requested core. It waits for a new request before starting the new map. A core download from Settings can serve any map in the game. Launching another game cancels it. Two assets with the same digest and length travel once, even if they have different names in the core and map. The two package limits still apply independently.
+If the party launches during a matching manual download, the lobby reuses completed files and shares outstanding requests. Stopping either operation leaves the other running. When the party changes maps in the same game, the browser drops the old map and finishes the requested core. It waits for a new request before starting the new map. A core download from Settings can serve any map in the game. Launching another game cancels it. Two assets with the same digest and length travel once, even if they have different names in the core and map.
 
 ### Preload the next map during play
 
