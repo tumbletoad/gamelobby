@@ -2413,6 +2413,20 @@ kbd {
   }
 }
 
+/* In a wide font four scores and the words of every button do not fit a small window. The words come back with a question. */
+@container app (max-width: 47.5rem) {
+  .matchbar:has(.tally:nth-child(3) .initial) .button:not(.asking) {
+    gap: 0;
+  }
+
+  .matchbar:has(.tally:nth-child(3) .initial) .button:not(.asking) span {
+    position: absolute;
+    width: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
 /* Whoever just played this map knows it, and wants to see the result. */
 @container app (max-height: 47.5rem) {
   .played .stage .art {
