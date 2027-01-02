@@ -11,6 +11,13 @@ export interface LaunchFiles {
   map: Resource[]
 }
 
+/** The empty group ID identifies the core. A digest counts once per group. */
+export type PackageGroups = Record<string, [digest: string, bytes: number][]>
+
+export function groupFiles(files: Resource[]): [string, number][] {
+  return [...new Map(files.filter(file => file.bytes).map(file => [file.digest, file.bytes]))]
+}
+
 export function fileURL(digest: string): string {
   return '/files/' + digest.replaceAll('+', '-').replaceAll('/', '_')
 }

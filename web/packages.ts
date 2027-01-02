@@ -2,7 +2,9 @@ import type { Assets } from '../sdk/connect'
 import { packageLimit } from '../sdk/catalog'
 import { loadingLimitMs } from '../shared/protocol'
 import { fileURL, playURL, type LaunchFiles, type Resource } from '../shared/package'
-import { clearPackageCache as clearFiles, inventory, remember, removeObsolete, saved } from './storage'
+import { fileIndexDigest } from './release'
+import { beginWrite, claim, clearPackageCache as clearFiles, inventory, packageInventory as list,
+  remember, removeObsolete, removePackage as remove, saved, type CacheWrite } from './storage'
 
 /** The host supplied bytes that cannot be used as described. */
 export class VerificationError extends Error {}
@@ -24,7 +26,15 @@ function validate(files: Resource[]) {
 }
 
 const request = { mode: 'same-origin', redirect: 'error' } as const
-let pruned = false
+let pruning: Promise<void> | undefined
+
+function refresh() {
+  if (pruning) return pruning
+  const pending = removeObsolete().catch(() => { /* Keep local bytes available offline. */ })
+  pruning = pending
+  void pending.then(() => { if (pruning === pending) pruning = undefined })
+  return pending
+}
 
 class IncompleteFile extends Error {}
 
@@ -65,7 +75,7 @@ async function matches(bytes: ArrayBuffer, file: Resource) {
   }
 }
 
-async function verified(file: Resource, signal: AbortSignal, progress: (n: number) => void) {
+async function verified(file: Resource, signal: AbortSignal, progress: (n: number) => void, write: CacheWrite) {
   signal.throwIfAborted()
   // An empty sidecar needs no request or cache entry. Its digest still has to match.
   const cached = file.bytes ? await saved(file) : new ArrayBuffer(0)
@@ -114,7 +124,7 @@ async function verified(file: Resource, signal: AbortSignal, progress: (n: numbe
     if (written !== file.bytes) throw new IncompleteFile('Incomplete file')
   })
   if (!await matches(buffer.buffer, file)) throw new VerificationError('File did not pass verification')
-  if (!signal.aborted) await remember(file, buffer.buffer)
+  if (!signal.aborted) await remember(file, buffer.buffer, write, signal)
   return buffer.buffer
 }
 
@@ -123,14 +133,14 @@ type Name = { index: number; path: string }
 
 // A launch can catch up with a download the player already started. Share the
 // unfinished read, even on a connection too slow to finish a single large file.
-function startRead(file: Resource) {
+function startRead(file: Resource, write: CacheWrite) {
   const controller = new AbortController()
   const readers = new Set<Progress>()
   let received = 0
   const content = verified(file, controller.signal, bytes => {
     received += bytes
     for (const show of readers) show(bytes)
-  })
+  }, write)
 
   return function read(signal: AbortSignal, progress: Progress) {
     return new Promise<ArrayBuffer>((resolve, reject) => {
@@ -156,11 +166,11 @@ function startRead(file: Resource) {
 
 const pending = new Map<string, { bytes: number; read: ReturnType<typeof startRead> }>()
 
-function sharedRead(file: Resource, signal: AbortSignal, progress: Progress) {
+function sharedRead(file: Resource, signal: AbortSignal, progress: Progress, write: CacheWrite) {
   signal.throwIfAborted()
   let active = pending.get(file.digest)
   if (!active) {
-    active = { bytes: file.bytes, read: startRead(file) }
+    active = { bytes: file.bytes, read: startRead(file, write) }
     pending.set(file.digest, active)
   }
   if (active.bytes !== file.bytes) throw new VerificationError('Conflicting file lengths')
@@ -188,7 +198,8 @@ function filesToRead(groups: Resource[][]) {
 }
 
 /** Download in the lobby's cache partition. A sandbox gets a new opaque origin every round. */
-async function transfer(groups: Resource[][], cancel: AbortSignal, onProgress?: (fraction: number) => void,
+async function transfer(write: CacheWrite, groups: Resource[][],
+    cancel: AbortSignal, onProgress?: (fraction: number) => void,
     collect?: (names: Name[], bytes: ArrayBuffer) => void, prepare?: () => void) {
   const queue = filesToRead(groups)
   let needed = queue.filter(entry => !entry.later).length
@@ -197,10 +208,9 @@ async function transfer(groups: Resource[][], cancel: AbortSignal, onProgress?: 
     queue.sort((a, b) => Number(a.later) - Number(b.later) || b.file.bytes - a.file.bytes)
   } else prepare = undefined
   const total = queue.reduce((bytes, { file }) => bytes + file.bytes, 0)
-  if (!pruned) {
-    pruned = true
-    void removeObsolete().catch(() => { /* Storage is optional. */ })
-  }
+  // A launch still needs the bytes even when removal revoked its cache write.
+  const claimed = await claim(write, groups, cancel)
+  if (!claimed && !collect) throw new DOMException('Download removed', 'AbortError')
   let received = 0
   let percent = 0
   function progress(bytes: number) {
@@ -218,7 +228,10 @@ async function transfer(groups: Resource[][], cancel: AbortSignal, onProgress?: 
   async function load() {
     while (cursor < queue.length) {
       const { names, file, later } = queue[cursor++]
-      const bytes = await sharedRead(file, signal, progress)
+      const bytes = await sharedRead(file, signal, progress, write)
+      // A fallback reader cannot rely on another selection's disk copy,
+      // even on a cache hit or when a different reader started the transfer.
+      if (claimed && !write.token && file.bytes) await remember(file, bytes, write, signal)
       signal.throwIfAborted()
       collect?.(names, bytes)
       if (!later && --needed === 0) prepare?.()
@@ -255,11 +268,18 @@ function replaceSave(gameId: string, signal: AbortSignal) {
   return { core, release: () => hold.abort() }
 }
 
+function checkRelease(response: Response) {
+  if (fileIndexDigest && response.headers.get('GameLobby-Files') !== fileIndexDigest) {
+    throw new VerificationError('Game files changed. Reload the lobby.')
+  }
+}
+
 async function launchFiles({ gameId, mapId }: Selection, signal: AbortSignal) {
   const route = playURL(gameId, mapId)
   const files: LaunchFiles = await retryDrop(signal, async () => {
     const descriptor = await fetch(route + 'package.json', { ...request, signal, cache: 'no-store' })
     if (!descriptor.ok) throw new Error('Game package not found')
+    checkRelease(descriptor)
     try { return await descriptor.json() }
     catch (error) {
       if (error instanceof SyntaxError) throw new VerificationError('Invalid file list')
@@ -271,6 +291,20 @@ async function launchFiles({ gameId, mapId }: Selection, signal: AbortSignal) {
 }
 
 type Preparation = (scripts: string[], assets: Assets) => void
+
+async function selectionFiles({ gameId, mapId }: Pick<Save, 'gameId' | 'mapId'>, signal: AbortSignal) {
+  const write = await beginWrite(gameId, mapId)
+  signal.throwIfAborted()
+  // Start migration alongside the descriptor request. A delayed response
+  // must not start a second migration back to this tab's old release.
+  const ready = refresh()
+  const groups = mapId === undefined
+    ? await coreOnly(gameId, signal)
+    : await launchFiles({ gameId, mapId }, signal)
+  if (write.stale) await ready
+  signal.throwIfAborted()
+  return { write, groups }
+}
 
 export async function download(selection: Selection, signal: AbortSignal, onProgress?: (fraction: number) => void,
     open?: Preparation) {
@@ -288,13 +322,13 @@ export async function download(selection: Selection, signal: AbortSignal, onProg
 
 async function prepare(selection: Selection, signal: AbortSignal, onProgress?: (fraction: number) => void,
     open?: Preparation) {
-  const groups = await launchFiles(selection, signal)
+  const { write, groups } = await selectionFiles(selection, signal)
   const assets: Assets = { core: new Map(), map: new Map() }
   const scripts: string[] = []
   // A slow frame gets the complete set on its first message. For an early
   // handshake, also keep the new handles that can arrive after it opens.
   let extra: Assets | undefined
-  await transfer(groups, signal, onProgress, (names, bytes) => {
+  await transfer(write, groups, signal, onProgress, (names, bytes) => {
     let asset: Blob | undefined
     for (const { index, path } of names) {
       if (!path) {
@@ -319,6 +353,7 @@ async function prepare(selection: Selection, signal: AbortSignal, onProgress?: (
 async function coreFiles(signal: AbortSignal): Promise<Record<string, Resource[]>> {
   const response = await fetch('/cores.json', { ...request, signal, cache: 'no-store' })
   if (!response.ok) throw new Error('Game list unavailable')
+  checkRelease(response)
   const cores = await response.json()
   if (!cores || typeof cores !== 'object' || Array.isArray(cores)) throw new Error('Invalid game list')
   for (const files of Object.values(cores)) validate(files as Resource[])
@@ -341,16 +376,13 @@ export async function saveCore(gameId: string, cancel: AbortSignal, onProgress?:
   const current: Save = { gameId, mapId, controller, core: previous.core }
   saving = current
   try {
-    const groups = mapId === undefined
-      ? await coreOnly(gameId, signal)
-      : await launchFiles({ gameId, mapId }, signal)
-    signal.throwIfAborted()
+    const { write, groups } = await selectionFiles(current, signal)
     validate(groups[0])
     current.core = groups[0]
-    await transfer(groups, signal, onProgress)
+    await transfer(write, groups, signal, onProgress)
     const { has } = await inventory()
-    if (!groups.every(files => files.every(file => !file.bytes || has(file)))) throw new Error('Could not retain all files')
     signal.throwIfAborted()
+    if (!groups.every(files => files.every(file => !file.bytes || has(file)))) throw new Error('Could not retain all files')
   } finally {
     controller.abort()
     if (saving === current) saving = undefined
@@ -372,8 +404,24 @@ export async function packageStorage(selection?: Selection) {
   return { bytes, persistent, cores, remaining }
 }
 
+/**
+ * Held bytes per game, core and map, including incomplete downloads.
+ * Shared files can count toward several rows. Use packageStorage for the total.
+ * A map needs its full core to appear in maps. The cache keeps no play times.
+ */
+export async function packageInventory() {
+  await refresh()
+  return list()
+}
+
+export async function removePackage(gameId: string, mapId?: string) {
+  if (saving?.gameId === gameId && (mapId === undefined || saving.mapId === mapId)) saving.controller.abort()
+  await refresh()
+  await remove(gameId, mapId)
+}
+
 export async function clearPackageCache() {
   saving?.controller.abort()
-  pruned = false
+  pruning = undefined
   await clearFiles()
 }

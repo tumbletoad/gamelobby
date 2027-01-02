@@ -15,7 +15,7 @@ import { preparation } from './preparation.mjs'
 import { authorChecks } from './verify.mjs'
 import { makeFixture } from './fixture.ts'
 import { restart } from './restart.mjs'
-import { overlappingReleases } from './storage.mjs'
+import { cacheInventory, overlappingReleases } from './storage.mjs'
 
 const scratch = await realpath(tmpdir())
 const temp = await mkdtemp(join(scratch, 'gamelobby-test-'))
@@ -388,6 +388,9 @@ async function upgrade(signal, orbit) {
   assert.equal(await round(false), 'relay')
   const onlyOrbit = (await packages('orbit')).core[1].digest
   assert.deepEqual(visited.splice(0), [fileURL(onlyOrbit)], 'only the other game’s unique file should transfer')
+  await changeMap(1)
+  assert.equal(await round(false), 'double')
+  assert.deepEqual(visited.splice(0), [], 'Orbit can save Double using the files already held for Signal')
   await waitForFile(original.core[1].digest, true)
 
   const finish = await beginGameBuild(signal.root)
@@ -602,6 +605,7 @@ try {
   if (engine === 'webkit') pointerAvailable = await checkWebKitPointer(browser)
   await preparation(browser, service.base)
   await overlappingReleases(browser, service.base)
+  await cacheInventory(browser, service.base)
   await overlap()
   await delayedStart()
   await preferencesDuringLoad()
