@@ -77,7 +77,8 @@ function inSight(part: Element): boolean {
 
 /** Keeps a window at the chosen scale, or at what suits its screen. `bar` hears the height of the bar at the top. Returns how to stop. */
 export function followScale(page: Window, chosen: number | undefined, bar?: (height: number) => void): () => void {
-  const { style, dataset } = page.document.documentElement
+  const doc = page.document
+  const { style, dataset } = doc.documentElement
   let screenWidth: number, screenHeight: number
   function fit() {
     if (held && page === window) return
@@ -102,13 +103,15 @@ export function followScale(page: Window, chosen: number | undefined, bar?: (hei
   // A move between monitors can leave the viewport unchanged and deliver no
   // screen or media query event. Only remeasure the page if its screen moved.
   const timer = page.setInterval(() => {
-    if (page.document.hidden || (held && page === window)) return
+    if (doc.defaultView !== page || doc.hidden || (held && page === window)) return
     if (page.screen.width === screenWidth && page.screen.height === screenHeight) return
     if (page === window) {
       for (const look of [...watching]) look()
     } else fit()
   }, 1000)
-  stops.push(page.clearInterval.bind(page, timer))
+  // After a guide navigates, the same WindowProxy can point at another site
+  // with its own timers. The old document owns this one.
+  stops.push(() => { if (doc.defaultView === page) page.clearInterval(timer) })
   return () => stops.forEach(stop => stop())
 }
 
