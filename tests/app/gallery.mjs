@@ -303,10 +303,12 @@ try {
           const words = await page.locator('.visit .server .title').innerText()
           if (cut.length || !/Arena/.test(words) || !/Server /.test(words)) faults.push(`${label}: does not say which server, ${cut.join(', ') || words.replaceAll('\n', ' ')}`)
         }
+        if (name === 'servers-party' && !await page.getByText('1 free, party of 4', { exact: true }).count()) faults.push(`${label}: cannot compare free places with party size`)
         if (/^server-|-visiting$/.test(name)) {
           if (name === 'server-watcher-lost' && !await page.getByText('Reconnecting to the server.').count()) faults.push(`${label}: reserves a place for a spectator`)
-          if (name === 'server-watcher' && !await page.getByText('Join again to play.').count()) faults.push(`${label}: visitor cannot tell how to play`)
+          if (name === 'server-watcher' && !await page.getByText('Leave and rejoin as a player.').count()) faults.push(`${label}: visitor cannot tell how to play`)
           if (name === 'server-reserve') {
+            if (await page.locator('.launch .primary').count() !== 1 || !await page.locator('.launch #place.primary').count()) faults.push(`${label}: joining the next round should stand out`)
             await page.getByRole('button', { name: 'Join next round' }).click()
             const [, command] = await page.evaluate(() => window.calls.at(-1))
             if (command.type !== 'seat' || !command.seated || !command.wait || !command.expected) faults.push(`${label}: does not ask for a place`)

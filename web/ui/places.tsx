@@ -12,6 +12,13 @@ export const seatsOn = ({ publicServer }: SelectedRoom, map: GameMap) => publicS
 /** Whether somebody came to an open server only to watch. Its host gives them no place. */
 export const onlyWatches = ({ publicServer }: SelectedRoom, id: string) => !!publicServer?.watchOnly.includes(id)
 
+/** When somebody can reserve a place, watching this round is the secondary action. */
+export function canReserve(room: SelectedRoom, id: string) {
+  const server = room.publicServer
+  return !!server && room.phase !== 'lobby' && room.sittingOut.includes(id) && !onlyWatches(room, id)
+    && !room.spectators.includes(id) && room.seats.length + server.waiting.length < server.places
+}
+
 type Shared = { lobby: Lobby; room: SelectedRoom; map: GameMap; selfId: string; open: boolean }
 
 /** How many rows each team shows. Open places go to the smallest team first and never exceed the map. */
@@ -146,10 +153,6 @@ export function PlaceAction({ lobby, room, map, selfId, online }: { lobby: Lobby
   const act = (kind: 'plain' | 'primary', seated: boolean, words: string, wait?: true) => <Button key={`${words} ${expected}`} id="place" kind={kind} disabled={!online} onClick={clickOnce(() => lobby.send({ type: 'seat', seated, wait, expected }))}>{words}</Button>
   if (room.phase === 'lobby' && free) return act(room.hostId === selfId ? 'plain' : 'primary', true, 'Join round')
   if (room.spectators.includes(selfId)) return null
-  if (room.publicServer) {
-    const { places, waiting } = room.publicServer
-    return out && room.phase !== 'lobby' && room.seats.length + waiting.length < places
-      ? act('primary', true, 'Join next round', true) : null
-  }
+  if (room.publicServer) return canReserve(room, selfId) ? act('primary', true, 'Join next round', true) : null
   return out ? act('plain', true, 'Wait for a place', true) : act('plain', false, 'Sit out')
 }

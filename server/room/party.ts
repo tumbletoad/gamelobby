@@ -986,7 +986,7 @@ export class Party {
           return
         }
         if (!seated && command.type === 'team') return error(target === player ? 'Take a seat first.' : 'That player is sitting out.')
-        if (room.publicServer?.watchOnly.includes(member.id)) return error('This visit is for watching only. Join again to play.')
+        if (room.publicServer?.watchOnly.includes(member.id)) return error('This visit is for watching only. Leave and rejoin as a player.')
         if (id !== target.id && room.spectators.includes(target.id)) return error('Ask the spectator to take a seat first.')
         if (!seated && room.publicServer && room.seats.length + room.publicServer.waiting.length >= room.publicServer.places) return error('This rotation has no open seats.')
         if (!seated && (phase !== 'lobby' || room.seats.length >= map.maxPlayers)) {

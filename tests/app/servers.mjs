@@ -78,6 +78,30 @@ try {
     await page.locator('.rail .servers').click()
     await page.locator('.server').first().waitFor()
     assert.equal(await page.locator('.return').count(), 0, 'the rail has no way back')
+    // Keep the keyboard in the list while a refresh is pending and after a filter is cleared.
+    const refresh = button(page, 'Refresh'), status = page.locator('.browse [role=status]')
+    await status.filter({ hasText: '5 servers' }).waitFor()
+    let resume
+    const held = new Promise(done => { resume = done })
+    await page.route(/\/servers\?/, async route => {
+      const response = await route.fetch(), data = await response.json()
+      data.servers = data.servers.filter(server => server.password)
+      await held
+      await route.fulfill({ response, json: data })
+    }, { times: 1 })
+    try {
+      await Promise.all([page.waitForRequest(/\/servers\?/), refresh.press('Enter')])
+      assert.equal(await refresh.evaluate(button => button === document.activeElement), true, 'Refresh keeps focus while busy')
+      assert.equal(await status.innerText(), 'Refreshing servers')
+      assert.equal(await refresh.getAttribute('aria-disabled'), 'true')
+    } finally { resume() }
+    await page.locator('.server').nth(1).waitFor({ state: 'detached' })
+    assert.equal(await at(page), 'Refresh')
+    assert.equal(await status.innerText(), '1 server')
+    await page.getByRole('checkbox', { name: 'No password' }).check()
+    await button(page, 'Show all servers').press('Enter')
+    await page.locator('.server').waitFor()
+    assert.equal(await at(page), 'Open servers', 'clearing filters returns focus to the list')
     await page.context().close()
   }
   // Rows stay low in any window with room, and nothing in them runs into each other.

@@ -5,7 +5,7 @@ import { validName } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
 import { findGame, findMap, modeName, partySize } from '../rules'
 import { anyServer, choose, fitsParty, freePlaces, gameModes, type ServerFilters } from '../servers'
-import { Button, Notice } from './controls'
+import { Button, follow, Notice } from './controls'
 import { Icon } from './icons'
 import { Return } from './shell'
 import { useName } from './start'
@@ -17,8 +17,8 @@ const troubles = {
   incompatible: `The server list is for another version of GameLobby. ${own}`,
   busy: 'The server list is busy. Try again in a moment.'
 }
-/** For whoever comes from the tab of a game, which can stay beside the page. */
-export const focusServers = () => queueMicrotask(() => document.getElementById('servers-title')?.focus({ preventScroll: true }))
+/** Return the keyboard to the list after leaving a game page or clearing filters. */
+export const focusServers = () => queueMicrotask(() => follow(document.getElementById('servers-title')))
 const count = (n: number, one: string) => `${n} ${n === 1 ? one : one + 's'}`
 
 /** Open servers of one game, for a player alone or for a whole party. */
@@ -34,8 +34,8 @@ export function ServerList({ lobby, state }: { lobby: Lobby; state: State }) {
       <Return lobby={lobby} state={state} />
       <header class="browse">
         <h1 id="servers-title" tabIndex={-1}>Open servers</h1>
-        <p role="status">{looking && !list ? 'Looking for servers' : list && (shown.length === list.length ? count(list.length, 'server') : `${shown.length} of ${count(list.length, 'server')}`)}</p>
-        <Button icon="refresh" disabled={looking} onClick={() => void lobby.findServers(gameId)}>Refresh</Button>
+        <p role="status">{looking ? (list ? 'Refreshing servers' : 'Looking for servers') : list && (shown.length === list.length ? count(list.length, 'server') : `${shown.length} of ${count(list.length, 'server')}`)}</p>
+        <Button icon="refresh" disabled={looking} keepFocus onClick={() => void lobby.findServers(gameId)}>Refresh</Button>
       </header>
       <div class="wishes" role="group" aria-label="Filters">
         <label><span>Game</span><select class="field" value={gameId} onChange={event => void lobby.findServers(event.currentTarget.value)}>
@@ -57,7 +57,7 @@ export function ServerList({ lobby, state }: { lobby: Lobby; state: State }) {
           <div class="empty">
             <Icon name="servers" />
             <h2>{list.length ? 'No server fits all of this' : `Nobody runs an open server for ${game?.name ?? 'this game'} now`}</h2>
-            {list.length ? <Button onClick={() => lobby.filterServers(anyServer)}>Show all servers</Button>
+            {list.length ? <Button onClick={() => { lobby.filterServers(anyServer); focusServers() }}>Show all servers</Button>
               : <Button onClick={() => lobby.show('games')}>Browse games</Button>}
           </div>
         )}
@@ -106,7 +106,7 @@ export function ServerFacts({ server, catalog, party = 1, past, named }: { serve
         <p><b>{players} of {places}</b> players{spectators > 0 && `, ${spectators} watching`}</p>
         <progress value={players} max={places} aria-hidden="true" />
       </div>}
-      {!past && <p class="free">{!free ? 'Full' : fitsParty(server, party) ? `${free} free` : `${free} free, you are ${party}`}</p>}
+      {!past && <p class="free">{!free ? 'Full' : fitsParty(server, party) ? `${free} free` : `${free} free, party of ${party}`}</p>}
     </>
   )
 }
