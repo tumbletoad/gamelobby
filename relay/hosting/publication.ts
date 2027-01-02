@@ -53,6 +53,7 @@ function publication(lease: DirectoryLease, offer: PublicOffer, initial: Publica
   let server: PublicServer | undefined
   let closed = false
   let next = 0
+  let retrying = false
 
   function close() {
     if (closed) return
@@ -84,7 +85,7 @@ function publication(lease: DirectoryLease, offer: PublicOffer, initial: Publica
         const visitor = visitors.get(player)
         return !!visitor && gate.ban(visitor.alias)
       },
-      departed, ended: close
+      departed, rotated: () => refresh(true), ended: close
     })
     if (!server || closed) {
       close()
@@ -100,11 +101,19 @@ function publication(lease: DirectoryLease, offer: PublicOffer, initial: Publica
     if (row && counts && !closed) return { id, name: row.name, ...report(counts).server }
   }
 
-  function refresh() {
+  function refresh(rotation = false) {
+    if (closed) return
+    if (retrying && performance.now() < next) return lease.current()
     const counts = server?.current()
-    if (!counts || closed) return
+    if (!counts) return
+    const update = report(counts)
+    if (rotation) {
+      const row = lease.current()
+      if (!row || sameDestination(row, update.server)) return row
+    }
     // If the shared directory budget is busy, retry until the original lease expires.
-    next = performance.now() + (lease.renew(report(counts)) ? 10_000 : 1_000)
+    retrying = !lease.renew(update)
+    next = performance.now() + (retrying ? 1_000 : 10_000)
     return lease.current()
   }
 

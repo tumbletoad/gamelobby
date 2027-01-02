@@ -92,10 +92,11 @@ The same browser choices apply. This check stays in the lobby throughout.
    and `{ accountsOnly, password? }` to `await hosting.publish(owner, offer, access)`.
    Refusal returns `undefined`. A private reservation keeps the server out of queries during setup.
    A changed selection or withdrawn approval cancels publication.
-3. On success, `host.id` names the listing. Every ten seconds the operator renews its 30-second
-   lease from the room. When the directory is busy it retries on the first sweep after a second,
-   usually within one to two seconds, until expiry.
-   Use `host.refresh()` to request an immediate update. A read may still show the last published counts.
+3. On success, `host.id` names the listing. The operator renews the 30-second lease every ten seconds
+   and whenever a rotation changes the game, map or mode. A repeated map with the same rules needs no extra write.
+   Use `host.refresh()` to request an early update of the counts. If the directory is busy, all updates
+   wait at least a second. The next sweep retries with the current room until the lease expires.
+   A read can still show the previous listing during that delay. An old selection cannot admit a visitor.
 4. `host.close()`, owner departure, approval revocation or lease expiry ends the dedicated room
    and aborts `host.signal`. To change access, host a new rotation.
 

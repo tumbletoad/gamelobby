@@ -81,6 +81,7 @@ export class Party {
   private loadingNotice?: NodeJS.Timeout
   private downloadNotice?: NodeJS.Timeout
   private advanceTimer?: NodeJS.Timeout
+  private rotated?: () => void
   private readonly deferred = new WeakMap<QueueEntry, { game: Settings; map: Settings; modeId?: string }>()
   private readonly playedGames = new Map<Game, Settings>()
   private readonly playedMaps = new Map<string, Settings>()
@@ -194,7 +195,8 @@ export class Party {
     return this.selected?.game.spectators === true
   }
 
-  startServer(id: string, places: number) {
+  startServer(id: string, places: number, rotated?: () => void) {
+    this.rotated = rotated
     // The owner may have changed their private nickname before publishing.
     for (const item of this.room.queue) item.addedBy = this.room.players[0].name
     this.room.publicServer = { id, places, waiting: [], watchOnly: [], rotating: false }
@@ -210,6 +212,7 @@ export class Party {
 
   closeServer() {
     // Drop the entire dedicated room without promoting a visitor or advertising a private invitation.
+    this.rotated = undefined
     this.dispose()
     const members = [...this.members.values()]
     this.members.clear()
@@ -526,6 +529,8 @@ export class Party {
       room.queue.push(again)
       room.publicServer.rotating = true
       this.applyHead()
+      // Checking the directory lease can close this room. Finish resetting it first.
+      if (this.rotated) queueMicrotask(this.rotated)
     } else {
       // Keep a final choice available for a rematch. Never silently loop.
       const advance = room.queue.length > 1

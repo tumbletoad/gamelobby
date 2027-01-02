@@ -290,7 +290,8 @@ test('a busy directory delays rotation without letting old selections force more
   owner.send({ type: 'queue-add', gameId: 'example', mapId: 'coop', position: 'end' })
   await owner.state('lobby')
   const { hosting, attempts } = busyDirectory(t, directory)
-  assert(await hosting.publish(publisher.signal, offer()!, { accountsOnly: false }))
+  const host = await hosting.publish(publisher.signal, offer()!, { accountsOnly: false })
+  assert(host)
   await owner.state('lobby')
   const [first] = await lists()
   await play([owner])
@@ -303,6 +304,7 @@ test('a busy directory delays rotation without letting old selections force more
   now += 999
   for (let i = 0; i < 10; i++) {
     assert.deepEqual(hosting.inspect(first), { ok: false, reason: 'changed' })
+    assert.deepEqual(host.refresh(), first)
     hosting.check()
   }
   assert.equal(attempts(), 2)
