@@ -1,5 +1,5 @@
 import type { Catalog, Settings, Value } from '../sdk/index'
-import { advanceDelay, selectedRoom, selectionKey, validName, type Command, type DownloadStatus, type Event, type Room } from '../shared/protocol'
+import { advanceDelay, selectionKey, validName, type Command, type DownloadStatus, type Event, type Room } from '../shared/protocol'
 import type { DesktopBridge, Internet, Sharing } from '../desktop/bridge'
 import { fetchCatalog } from './catalog'
 import { openGuidePage, type Guide } from './guide'
@@ -158,8 +158,10 @@ interface Pace {
   strained: boolean
   /** Failures and successes the inventory has yet to confirm. */
   tried: Set<string>
+  /** Loading this game, even a second time to watch it, can displace a saved map. */
+  loads: boolean
   /** Check after launch and after a download displaces other files. */
-  checking?: boolean
+  checking: boolean
 }
 /** Whether what somebody removed, a map, a game or everything, holds this choice. */
 const takes = (removed: string, chosen: string) => !!removed && (removed === '*' || `${chosen}/`.startsWith(`${removed}/`))
@@ -487,7 +489,7 @@ export class Lobby {
       const next = this.pace?.next
       this.stopBehind()
       // The round ended while its game still loaded here. Those files can have displaced others too.
-      if (room?.phase === 'lobby' && this.pace && this.pace.checking === undefined && Object.keys(kept).length) this.recheck(this.pace)
+      if (room?.phase === 'lobby' && this.pace?.loads && Object.keys(kept).length) this.recheck(this.pace, true)
       // The room needs a fresh answer even if this player will not download the map.
       if (room?.phase === 'lobby' && this.pace?.checking) return
       if (along && room.phase === 'lobby' && next && next === queue[0] && profile.ahead && !this.gone.has(next)) {
@@ -497,11 +499,12 @@ export class Lobby {
       return
     }
     const { id } = room.match, next = room.queue[1], wanted = queue[1] ?? ''
-    const pace: Pace = this.pace = this.pace?.round === id ? this.pace : { round: id, next: '', strained: false, tried: new Set<string>() }
+    const pace: Pace = this.pace = this.pace?.round === id ? this.pace : { round: id, next: '', strained: false, tried: new Set<string>(), loads: along, checking: false }
     pace.next = wanted
     // The game of this round goes first, also for somebody who watches or comes back.
     const running = this.frame?.matchId === id && this.state.started && !this.state.interrupted
-    if (along && running && pace.checking === undefined && Object.keys(kept).length) this.recheck(pace)
+    if (along && !running) pace.loads = true
+    if (along && running && pace.loads && Object.keys(kept).length) this.recheck(pace, true)
     const eligible = along && running && !pace.checking && !!next && !!profile.ahead && saving?.state !== 'busy' &&
       !pace.tried.has(wanted) && !this.gone.has(wanted) && !kept[next.gameId]?.maps.includes(next.mapId)
     if (!pace.strained && ((this.behind && link !== 'online') || (eligible && ping !== null && ping >= this.bestPing + 60))) {
@@ -531,7 +534,8 @@ export class Lobby {
     this.set({ ahead: null })
     if (displaced && this.pace) this.recheck(this.pace)
   }
-  private recheck(pace: Pace) {
+  private recheck(pace: Pace, loaded = false) {
+    if (loaded) pace.loads = false
     pace.checking = true
     if (this.state.ready) this.set({ ready: '' })
     void this.look(++this.stock).catch(() => { /* Keep the last known inventory. */ })
@@ -962,7 +966,7 @@ export class Lobby {
     }
     const { room, selfId } = event
     const before = this.confirmed
-    const entered = !before, late = this.entry?.spectator && room.phase === 'lobby'
+    const entered = !before
     this.confirmed = room
     this.entry = undefined
     if (!before || !sameRound(before, room) || room.phase !== 'lobby') this.edits.clear()
@@ -980,8 +984,6 @@ export class Lobby {
         this.failure !== 'graphics' && before.mapId === room.mapId && before.gameId === room.gameId ? this.whyUnable(before.gameId, this.failure)
         : entered || before.phase !== room.phase ? '' : this.state.problem
     })
-    // The round ended on the way, and that is what this friend was waiting for.
-    if (late && selectedRoom(room) && !room.seats.includes(selfId) && room.seats.length < (findMap(this.state.catalog, room)?.maxPlayers ?? 0)) this.send({ type: 'seat', seated: true })
     this.keepSaving(room)
     this.prepare(room)
     this.report()

@@ -257,6 +257,16 @@ test('loading a round can push its successor out of memory', async t => {
   lobby.cancelSaving()
   await settle()
 
+  // This time it ends while its game still loads here, as for somebody who came late to watch.
+  Object.assign(lobby.state, { kept: stale, ready: 'big/map-0' })
+  play('late', false)
+  back()
+  assert.notEqual(lobby.state.room!.downloads.p0, 'ready')
+  await lobby.takeStock()
+  assert.equal(lobby.state.saving?.mapId, 'map-0', 'also when the game of the round never ran here')
+  lobby.cancelSaving()
+  await settle()
+
   // With automatic downloads off the party still needs an accurate answer.
   lobby.remember({ ahead: 0 })
   Object.assign(lobby.state, { kept: stale, ready: 'big/map-0' })
@@ -268,16 +278,6 @@ test('loading a round can push its successor out of memory', async t => {
   assert.equal(lobby.state.saving, null)
   lobby.remember({ ahead: 256 })
 
-  // And this time it ends while its game still loads here, as for somebody who came late to watch.
-  Object.assign(lobby.state, { kept: stale, ready: 'big/map-0' })
-  play('late', false)
-  back()
-  assert.notEqual(lobby.state.room!.downloads.p0, 'ready')
-  await lobby.takeStock()
-  assert.equal(lobby.state.saving?.mapId, 'map-0', 'also when the game of the round never ran here')
-  lobby.cancelSaving()
-  await settle()
-
   // A late spectator can end up back in the party without a seat or a running frame.
   Object.assign(lobby.state, { kept: stale, ready: 'big/map-0' })
   tell(round(2, { phase: 'playing', match: { id: 'watch' } as Room['match'],
@@ -287,6 +287,20 @@ test('loading a round can push its successor out of memory', async t => {
   await lobby.takeStock()
   assert.equal(lobby.state.room!.downloads.p0, 'missing')
   assert.equal(lobby.state.saving, null)
+
+  // Someone who stops watching and returns can load the same game a second time.
+  const same = round(2, { phase: 'playing', match: { id: 'again' } as Room['match'],
+    spectators: ['p0'], ping: { p0: 12 }, queue: [queued(2), queued(0)] })
+  tell(same)
+  await lobby.takeStock()
+  tell({ ...same, spectators: [] }, false)
+  Object.assign(lobby.state, { kept: stale, ready: 'big/map-0' })
+  tell(same, false)
+  tell(same)
+  tell(round(0, { queue: [queued(0)] }))
+  assert.notEqual(lobby.state.room!.downloads.p0, 'ready', 'returning to watch can displace a saved map again')
+  await lobby.takeStock()
+  assert.equal(lobby.state.room!.downloads.p0, 'missing')
 })
 
 test('changing the queue after one file evicts a previously preloaded map brings it back', async t => {

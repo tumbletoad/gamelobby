@@ -47,6 +47,31 @@ test('a waiting organizer sends profile edits once on return and keeps device se
   ])
 })
 
+test('a first party state after Watch never takes a seat or stops a countdown', t => {
+  const { room, selfId } = states['party-countdown-out']!
+  assert.ok(room?.advanceAt && !room.seats.includes(selfId))
+  Object.assign(globalThis, { window: new EventTarget(), location: new URL('http://localhost/#join=' + room.code) })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'window')
+    Reflect.deleteProperty(globalThis, 'location')
+  })
+  for (const link of ['connecting', 'reconnecting'] as const) {
+    const lobby = new Lobby(catalog, () => {})
+    t.after(() => lobby['windows'].close())
+    const sent: Command[] = []
+    t.mock.method(lobby, 'send', (command: Command) => { sent.push(command) })
+    lobby['entry'] = { text: room.code, name: 'River', edited: false, tries: 1 }
+    Object.assign(lobby.state, { link, waiting: true })
+    lobby.watchRound()
+    assert.equal(lobby['entry'].spectator, true)
+    // The round finished before the first reply, possibly during a reconnect.
+    lobby['receive']({ type: 'state', selfId, room: { ...room, spectators: [selfId] } })
+    assert.deepEqual(sent.filter(command => command.type === 'seat'), [], link)
+    assert.equal(lobby.state.room?.advanceAt, room.advanceAt)
+    assert.deepEqual(lobby.state.room?.spectators, [selfId])
+  }
+})
+
 test('a late host edit cannot carry over to another copy of the same map', t => {
   const { room, selfId } = states['party-solo']!
   assert.ok(room)
