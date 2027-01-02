@@ -1,7 +1,7 @@
 import type { Assets } from '../sdk/connect'
 import { packageLimit } from '../sdk/catalog'
 import { loadingLimitMs } from '../shared/protocol'
-import { fileURL, playURL, type LaunchFiles, type Resource } from '../shared/package'
+import { fileURL, playURL, preloadHeader, validPreloadRate, type LaunchFiles, type Resource } from '../shared/package'
 import { fileIndexDigest } from './release'
 import { beginWrite, claim, clearPackageCache as clearFiles, inventory, packageInventory as list,
   remember, removeObsolete, removePackage as remove, saved, type CacheWrite } from './storage'
@@ -38,6 +38,28 @@ function refresh() {
 
 class IncompleteFile extends Error {}
 
+function wait(ms: number, signal: AbortSignal) {
+  signal.throwIfAborted()
+  return new Promise<void>((resolve, reject) => {
+    const cancel = () => { clearTimeout(timer); reject(signal.reason) }
+    const timer = setTimeout(() => { signal.removeEventListener('abort', cancel); resolve() }, ms)
+    signal.addEventListener('abort', cancel, { once: true })
+  })
+}
+
+async function backgroundFetch(url: string, rate: number, signal: AbortSignal) {
+  // Budget another KiB per request for overhead, even across tiny files.
+  await wait(Math.ceil(1000 / rate), signal)
+  signal.throwIfAborted()
+  const response = await fetch(url, { ...request, signal, priority: 'low', cache: 'no-store',
+    headers: { [preloadHeader]: String(rate) } })
+  if (response.headers.get(preloadHeader) !== String(rate)) {
+    void response.body?.cancel().catch(() => {})
+    throw new VerificationError('Host did not confirm the preload rate')
+  }
+  return response
+}
+
 // A brief network break during loading should not send the whole party back.
 // Retry a dropped GET once. A rejected HTTP response or bad digest is final.
 async function retryDrop<T>(signal: AbortSignal, read: () => Promise<T>): Promise<T> {
@@ -46,11 +68,7 @@ async function retryDrop<T>(signal: AbortSignal, read: () => Promise<T>): Promis
     signal.throwIfAborted()
     const network = error instanceof TypeError || (error instanceof DOMException && error.name === 'NetworkError')
     if (!network && !(error instanceof IncompleteFile)) throw error
-    await new Promise<void>((resolve, reject) => {
-      const cancel = () => { clearTimeout(timer); reject(signal.reason) }
-      const timer = setTimeout(() => { signal.removeEventListener('abort', cancel); resolve() }, 750)
-      signal.addEventListener('abort', cancel, { once: true })
-    })
+    await wait(750, signal)
     signal.throwIfAborted()
     return read()
   }
@@ -75,7 +93,7 @@ async function matches(bytes: ArrayBuffer, file: Resource) {
   }
 }
 
-async function verified(file: Resource, signal: AbortSignal, progress: (n: number) => void, write: CacheWrite) {
+async function verified(file: Resource, signal: AbortSignal, progress: (n: number) => void, write: CacheWrite, rate?: number) {
   signal.throwIfAborted()
   // An empty sidecar needs no request or cache entry. Its digest still has to match.
   const cached = file.bytes ? await saved(file) : new ArrayBuffer(0)
@@ -91,7 +109,9 @@ async function verified(file: Resource, signal: AbortSignal, progress: (n: numbe
   await retryDrop(signal, async () => {
     const offset = canResume && reported < file.bytes ? reported : 0
     const headers = offset ? { Range: 'bytes=' + offset + '-' } : undefined
-    const response = await fetch(fileURL(file.digest), { ...request, signal, cache: 'no-store', headers })
+    const url = fileURL(file.digest)
+    const response = rate ? await backgroundFetch(url, rate, signal)
+      : await fetch(url, { ...request, signal, cache: 'no-store', headers })
     const partial = response.status === 206
     if (!response.body || (!partial && response.status !== 200)) throw new Error('Download failed')
     // A server can ignore Range and send the full file. Replace the old
@@ -102,7 +122,7 @@ async function verified(file: Resource, signal: AbortSignal, progress: (n: numbe
       void response.body.cancel().catch(() => {})
       throw new VerificationError('Unexpected file range')
     }
-    canResume = plain && response.headers.get('accept-ranges') === 'bytes'
+    canResume = !rate && plain && response.headers.get('accept-ranges') === 'bytes'
     const reader = response.body.getReader()
     let written = partial ? offset : 0
     for (;;) {
@@ -198,7 +218,7 @@ function filesToRead(groups: Resource[][]) {
 }
 
 /** Download in the lobby's cache partition. A sandbox gets a new opaque origin every round. */
-async function transfer(write: CacheWrite, groups: Resource[][],
+async function transfer({ write, groups, rate }: { write: CacheWrite; groups: Resource[][]; rate?: number },
     cancel: AbortSignal, onProgress?: (fraction: number) => void,
     collect?: (names: Name[], bytes: ArrayBuffer) => void, prepare?: () => void) {
   const queue = filesToRead(groups)
@@ -214,6 +234,7 @@ async function transfer(write: CacheWrite, groups: Resource[][],
   let received = 0
   let percent = 0
   function progress(bytes: number) {
+    if (cancel.aborted) return
     received += bytes
     const next = Math.floor(received * 100 / total)
     if (next > percent && next < 100) {
@@ -228,7 +249,9 @@ async function transfer(write: CacheWrite, groups: Resource[][],
   async function load() {
     while (cursor < queue.length) {
       const { names, file, later } = queue[cursor++]
-      const bytes = await sharedRead(file, signal, progress, write)
+      // Foreground readers must never join a throttled request.
+      const bytes = rate ? await verified(file, signal, progress, write, rate)
+        : await sharedRead(file, signal, progress, write)
       // A fallback reader cannot rely on another selection's disk copy,
       // even on a cache hit or when a different reader started the transfer.
       if (claimed && !write.token && file.bytes) await remember(file, bytes, write, signal)
@@ -238,24 +261,25 @@ async function transfer(write: CacheWrite, groups: Resource[][],
     }
   }
   try {
-    await Promise.all(Array.from({ length: Math.min(queue.length, 6) }, load))
+    await Promise.all(Array.from({ length: rate ? 1 : Math.min(queue.length, 6) }, load))
     signal.throwIfAborted()
-    onProgress?.(1)
+    if (!rate) onProgress?.(1)
   } finally {
     stop.abort()
   }
 }
 
 type Selection = { gameId: string; mapId: string }
-type Save = { gameId: string; mapId?: string; controller: AbortController; core?: Resource[] }
+type Save = { gameId: string; mapId?: string; controller: AbortController; core?: Resource[]; rate?: number }
 let saving: Save | undefined
+let launches = 0
 
 // When a party changes maps, the old map must stop now. Keep readers on the
 // common core until the replacement reaches those files, even in a later batch.
 // These readers never start requests, hold bytes or report progress themselves.
 function replaceSave(gameId: string, signal: AbortSignal) {
   const prior = saving
-  const core = prior?.gameId === gameId ? prior.core : undefined
+  const core = prior?.gameId === gameId && !prior.rate ? prior.core : undefined
   const hold = new AbortController()
   if (core) {
     const until = AbortSignal.any([signal, hold.signal])
@@ -274,10 +298,12 @@ function checkRelease(response: Response) {
   }
 }
 
-async function launchFiles({ gameId, mapId }: Selection, signal: AbortSignal) {
+async function launchFiles({ gameId, mapId }: Selection, signal: AbortSignal, rate?: number) {
   const route = playURL(gameId, mapId)
   const files: LaunchFiles = await retryDrop(signal, async () => {
-    const descriptor = await fetch(route + 'package.json', { ...request, signal, cache: 'no-store' })
+    const url = route + 'package.json'
+    const descriptor = rate ? await backgroundFetch(url, rate, signal)
+      : await fetch(url, { ...request, signal, cache: 'no-store' })
     if (!descriptor.ok) throw new Error('Game package not found')
     checkRelease(descriptor)
     try { return await descriptor.json() }
@@ -292,43 +318,47 @@ async function launchFiles({ gameId, mapId }: Selection, signal: AbortSignal) {
 
 type Preparation = (scripts: string[], assets: Assets) => void
 
-async function selectionFiles({ gameId, mapId }: Pick<Save, 'gameId' | 'mapId'>, signal: AbortSignal) {
+async function selectionFiles({ gameId, mapId }: Pick<Save, 'gameId' | 'mapId'>, signal: AbortSignal, rate?: number) {
   const write = await beginWrite(gameId, mapId)
   signal.throwIfAborted()
   // Start migration alongside the descriptor request. A delayed response
   // must not start a second migration back to this tab's old release.
-  const ready = refresh()
+  // A preload never starts an unpaced index fetch. A stale release can
+  // still keep its verified selection in memory until the next refresh.
+  const ready = rate ? undefined : refresh()
   const groups = mapId === undefined
     ? await coreOnly(gameId, signal)
-    : await launchFiles({ gameId, mapId }, signal)
+    : await launchFiles({ gameId, mapId }, signal, rate)
   if (write.stale) await ready
   signal.throwIfAborted()
-  return { write, groups }
+  return { write, groups, rate }
 }
 
 export async function download(selection: Selection, signal: AbortSignal, onProgress?: (fraction: number) => void,
     open?: Preparation) {
   // A core save can serve any map in this game. A party save serves exactly one.
   signal.throwIfAborted()
-  const replace = saving && (saving.gameId !== selection.gameId ||
+  const replace = saving && (saving.rate || saving.gameId !== selection.gameId ||
     (saving.mapId !== undefined && saving.mapId !== selection.mapId))
   const previous = replace && replaceSave(selection.gameId, signal)
+  launches++
   try {
     return await prepare(selection, signal, onProgress, open)
   } finally {
+    launches--
     if (previous) previous.release()
   }
 }
 
 async function prepare(selection: Selection, signal: AbortSignal, onProgress?: (fraction: number) => void,
     open?: Preparation) {
-  const { write, groups } = await selectionFiles(selection, signal)
+  const selectionData = await selectionFiles(selection, signal)
   const assets: Assets = { core: new Map(), map: new Map() }
   const scripts: string[] = []
   // A slow frame gets the complete set on its first message. For an early
   // handshake, also keep the new handles that can arrive after it opens.
   let extra: Assets | undefined
-  await transfer(write, groups, signal, onProgress, (names, bytes) => {
+  await transfer(selectionData, signal, onProgress, (names, bytes) => {
     let asset: Blob | undefined
     for (const { index, path } of names) {
       if (!path) {
@@ -369,20 +399,37 @@ async function coreOnly(gameId: string, signal: AbortSignal) {
 /** Preferences saves a core. A party also saves its chosen map, without running either script. */
 export async function saveCore(gameId: string, cancel: AbortSignal, onProgress?: (fraction: number) => void,
     mapId?: string) {
+  return save({ gameId, mapId, controller: new AbortController() }, cancel, onProgress)
+}
+
+/** Optionally save the next selection during play. Foreground transfers always win. */
+export async function preload({ gameId, mapId }: Selection, kibPerSecond: number, signal: AbortSignal,
+    onProgress?: (fraction: number) => void): Promise<void> {
+  if (!validPreloadRate(kibPerSecond)) throw new RangeError('Expected an integer rate of 32 to 2048 KiB/s')
+  if (typeof gameId !== 'string' || typeof mapId !== 'string') throw new Error('Expected a game and map')
+  signal.throwIfAborted()
+  if (launches || (saving && !saving.rate)) throw new DOMException('Foreground transfer active', 'AbortError')
+  return save({ gameId, mapId, controller: new AbortController(), rate: kibPerSecond }, signal, onProgress)
+}
+
+async function save(current: Save, cancel: AbortSignal, onProgress?: (fraction: number) => void) {
   cancel.throwIfAborted()
-  const controller = new AbortController()
-  const signal = AbortSignal.any([controller.signal, cancel, AbortSignal.timeout(loadingLimitMs)])
+  const { controller, gameId, rate } = current
+  const signals = [controller.signal, cancel]
+  if (!rate) signals.push(AbortSignal.timeout(loadingLimitMs))
+  const signal = AbortSignal.any(signals)
   const previous = replaceSave(gameId, signal)
-  const current: Save = { gameId, mapId, controller, core: previous.core }
+  current.core = previous.core
   saving = current
   try {
-    const { write, groups } = await selectionFiles(current, signal)
-    validate(groups[0])
-    current.core = groups[0]
-    await transfer(write, groups, signal, onProgress)
+    const selection = await selectionFiles(current, signal, rate)
+    validate(selection.groups[0])
+    current.core = selection.groups[0]
+    await transfer(selection, signal, onProgress)
     const { has } = await inventory()
     signal.throwIfAborted()
-    if (!groups.every(files => files.every(file => !file.bytes || has(file)))) throw new Error('Could not retain all files')
+    if (!selection.groups.every(files => files.every(file => !file.bytes || has(file)))) throw new Error('Could not retain all files')
+    if (rate) onProgress?.(1)
   } finally {
     controller.abort()
     if (saving === current) saving = undefined

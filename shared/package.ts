@@ -11,6 +11,9 @@ export interface LaunchFiles {
   map: Resource[]
 }
 
+export const preloadHeader = 'gamelobby-preload'
+export const validPreloadRate = (kib: number) => Number.isInteger(kib) && kib >= 32 && kib <= 2048
+
 /** The empty group ID identifies the core. A digest counts once per group. */
 export type PackageGroups = Record<string, [digest: string, bytes: number][]>
 
