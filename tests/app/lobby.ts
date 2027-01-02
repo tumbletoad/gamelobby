@@ -1189,6 +1189,19 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await Promise.all(all.map(page => member(page, 'River', /^Ready$/)))
     assert.deepEqual(files, [])
 
+    // The second half of a double click is about the same wish, and not about the button that came in its place.
+    const { x, y, width, height } = (await button(guest, 'Not ready').boundingBox())!
+    await button(guest, 'Not ready').click()
+    await button(guest, 'Ready').waitFor()
+    for (const clickCount of [1, 2]) {
+      await guest.mouse.move(x + width / 2, y + height / 2)
+      await guest.mouse.down({ clickCount })
+      await guest.mouse.up({ clickCount })
+      await guest.waitForTimeout(150)
+    }
+    await guest.waitForTimeout(350)
+    assert.equal(await button(guest, 'Not ready').count(), 1, 'a double click is one yes')
+
     // Who becomes the host launches instead, and a key meant for Ready must not do that.
     await button(guest, 'Not ready').focus()
     await button(host, 'Leave').click()
