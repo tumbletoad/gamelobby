@@ -47,17 +47,63 @@ function wait(ms: number, signal: AbortSignal) {
   })
 }
 
-async function backgroundFetch(url: string, rate: number, signal: AbortSignal) {
+async function readBody(body: ReadableStream<Uint8Array>, signal: AbortSignal, receive: (chunk: Uint8Array) => void) {
+  const reader = body.getReader()
+  const cancel = () => { void reader.cancel().catch(() => {}) }
+  signal.addEventListener('abort', cancel, { once: true })
+  try {
+    signal.throwIfAborted()
+    for (;;) {
+      const { done, value } = await reader.read()
+      signal.throwIfAborted()
+      if (done) return
+      if (value.byteLength) receive(value)
+    }
+  } catch (error) {
+    cancel()
+    throw error
+  } finally {
+    signal.removeEventListener('abort', cancel)
+    reader.releaseLock()
+  }
+}
+
+async function backgroundFetch(url: string, rate: number, signal: AbortSignal,
+    receive: (chunk: Uint8Array) => void, check?: (response: Response) => void) {
   // Budget another KiB per request for overhead, even across tiny files.
   await wait(Math.ceil(1000 / rate), signal)
   signal.throwIfAborted()
-  const response = await fetch(url, { ...request, signal, priority: 'low', cache: 'no-store',
-    headers: { [preloadHeader]: String(rate) } })
-  if (response.headers.get(preloadHeader) !== String(rate)) {
-    void response.body?.cancel().catch(() => {})
-    throw new VerificationError('Host did not confirm the preload rate')
+  // A large file at the lowest rate can take nearly an hour. Bound each
+  // silence instead, starting before headers and including the last read.
+  const idle = new AbortController()
+  const attempt = AbortSignal.any([signal, idle.signal])
+  const deadline = () => setTimeout(() => idle.abort(new IncompleteFile('Preload timed out')), 30_000)
+  let timer = deadline()
+  try {
+    const response = await fetch(url, { ...request, signal: attempt, priority: 'low', cache: 'no-store',
+      headers: { [preloadHeader]: String(rate) } })
+    try {
+      attempt.throwIfAborted()
+      if (response.status !== 200) throw new Error('Preload failed (HTTP ' + response.status + ')')
+      if (response.headers.get(preloadHeader) !== String(rate)) throw new VerificationError('Host did not confirm the preload rate')
+      if (!response.body) throw new IncompleteFile('Missing preload body')
+      check?.(response)
+    } catch (error) {
+      void response.body?.cancel().catch(() => {})
+      throw error
+    }
+    await readBody(response.body, attempt, chunk => {
+      clearTimeout(timer)
+      timer = deadline()
+      receive(chunk)
+    })
+  } catch (error) {
+    signal.throwIfAborted()
+    idle.signal.throwIfAborted()
+    throw error
+  } finally {
+    clearTimeout(timer)
   }
-  return response
 }
 
 // A brief network break during loading should not send the whole party back.
@@ -98,9 +144,13 @@ async function verified(file: Resource, signal: AbortSignal, progress: (n: numbe
   // An empty sidecar needs no request or cache entry. Its digest still has to match.
   const cached = file.bytes ? await saved(file) : new ArrayBuffer(0)
   signal.throwIfAborted()
-  if (cached && await matches(cached, file).catch(() => false)) {
-    progress(file.bytes)
-    return cached
+  if (cached) {
+    const valid = await matches(cached, file).catch(() => false)
+    signal.throwIfAborted()
+    if (valid) {
+      progress(file.bytes)
+      return cached
+    }
   }
   if (!file.bytes) throw new VerificationError('File did not pass verification')
   const buffer = new Uint8Array(file.bytes)
@@ -108,30 +158,10 @@ async function verified(file: Resource, signal: AbortSignal, progress: (n: numbe
   let canResume = false
   await retryDrop(signal, async () => {
     const offset = canResume && reported < file.bytes ? reported : 0
-    const headers = offset ? { Range: 'bytes=' + offset + '-' } : undefined
     const url = fileURL(file.digest)
-    const response = rate ? await backgroundFetch(url, rate, signal)
-      : await fetch(url, { ...request, signal, cache: 'no-store', headers })
-    const partial = response.status === 206
-    if (!response.body || (!partial && response.status !== 200)) throw new Error('Download failed')
-    // A server can ignore Range and send the full file. Replace the old
-    // prefix in that case, without counting its progress twice.
-    const plain = !response.headers.has('content-encoding')
-    if (partial && (!offset || !plain ||
-        response.headers.get('content-range') !== `bytes ${offset}-${file.bytes - 1}/${file.bytes}`)) {
-      void response.body.cancel().catch(() => {})
-      throw new VerificationError('Unexpected file range')
-    }
-    canResume = !rate && plain && response.headers.get('accept-ranges') === 'bytes'
-    const reader = response.body.getReader()
-    let written = partial ? offset : 0
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      if (written + value.byteLength > file.bytes) {
-        void reader.cancel().catch(() => {})
-        throw new VerificationError('Oversized file')
-      }
+    let written = 0
+    function append(value: Uint8Array) {
+      if (written + value.byteLength > file.bytes) throw new VerificationError('Oversized file')
       buffer.set(value, written)
       written += value.byteLength
       if (written > reported) {
@@ -139,10 +169,29 @@ async function verified(file: Resource, signal: AbortSignal, progress: (n: numbe
         reported = written
       }
     }
+    if (rate) await backgroundFetch(url, rate, signal, append)
+    else {
+      const headers = offset ? { Range: 'bytes=' + offset + '-' } : undefined
+      const response = await fetch(url, { ...request, signal, cache: 'no-store', headers })
+      const partial = response.status === 206
+      if (!response.body || (!partial && response.status !== 200)) throw new Error('Download failed')
+      // A server can ignore Range and send the full file. Replace the old
+      // prefix in that case, without counting its progress twice.
+      const plain = !response.headers.has('content-encoding')
+      if (partial && (!offset || !plain ||
+          response.headers.get('content-range') !== `bytes ${offset}-${file.bytes - 1}/${file.bytes}`)) {
+        void response.body.cancel().catch(() => {})
+        throw new VerificationError('Unexpected file range')
+      }
+      canResume = plain && response.headers.get('accept-ranges') === 'bytes'
+      written = partial ? offset : 0
+      await readBody(response.body, signal, append)
+    }
     // Firefox can finish a truncated gzip stream with done: true. We still
     // know how many decoded bytes a complete file must contain.
     if (written !== file.bytes) throw new IncompleteFile('Incomplete file')
   })
+  signal.throwIfAborted()
   if (!await matches(buffer.buffer, file)) throw new VerificationError('File did not pass verification')
   if (!signal.aborted) await remember(file, buffer.buffer, write, signal)
   return buffer.buffer
@@ -302,12 +351,19 @@ async function launchFiles({ gameId, mapId }: Selection, signal: AbortSignal, ra
   const route = playURL(gameId, mapId)
   const files: LaunchFiles = await retryDrop(signal, async () => {
     const url = route + 'package.json'
-    const descriptor = rate ? await backgroundFetch(url, rate, signal)
-      : await fetch(url, { ...request, signal, cache: 'no-store' })
-    if (!descriptor.ok) throw new Error('Game package not found')
-    checkRelease(descriptor)
-    try { return await descriptor.json() }
-    catch (error) {
+    try {
+      if (rate) {
+        const decoder = new TextDecoder()
+        let text = ''
+        await backgroundFetch(url, rate, signal, chunk => { text += decoder.decode(chunk, { stream: true }) }, checkRelease)
+        return JSON.parse(text + decoder.decode())
+      }
+      const descriptor = await fetch(url, { ...request, signal, cache: 'no-store' })
+      if (!descriptor.ok) throw new Error('Game package not found')
+      checkRelease(descriptor)
+      return await descriptor.json()
+    } catch (error) {
+      signal.throwIfAborted()
       if (error instanceof SyntaxError) throw new VerificationError('Invalid file list')
       throw error
     }

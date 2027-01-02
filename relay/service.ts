@@ -6,6 +6,7 @@ import { isIP, type Socket } from 'node:net'
 import type { Duplex } from 'node:stream'
 import type { Catalog } from '../sdk/catalog'
 import { serveSite, type Route } from '../server/assets'
+import { preloadHeader } from '../shared/package'
 import { partyLimit } from '../shared/protocol'
 import { createOperator, same, type Slot } from './operator'
 import { budget, trackSources, type Source } from './operator-limits'
@@ -115,7 +116,8 @@ export async function listenRelay(root: URL, { origin, bind, key, certificate, p
       // Tabs share cookies. Charge one live seat that can cover the entire request.
       const active = new Map<Slot, number>()
       for (const { slot } of downloads.values()) active.set(slot, (active.get(slot) ?? 0) + 1)
-      const slot = guests.find(guest => (active.get(guest) ?? 0) < 12 && guest.assets(cost))
+      const preload = headers[preloadHeader] !== undefined
+      const slot = guests.find(guest => (active.get(guest) ?? 0) < 12 && guest.assets(cost, preload))
       if (!slot) return deny(res, 429)
       downloads.set(res, { cookies: headers.cookie!, slot })
       res.once('close', () => downloads.delete(res))

@@ -11,6 +11,7 @@ import { digest, Site } from '../../scripts/site'
 import { serveSite } from '../../server/assets'
 import { fileURL, preloadHeader } from '../../shared/package'
 import { clearPackageCache, download, packageInventory, preload, removePackage, saveCore } from '../../web/packages'
+import { saved } from '../../web/storage'
 
 const choice = { gameId: 'sample', mapId: 'river' }
 const manifest = '/play/sample/river/package.json'
@@ -29,7 +30,10 @@ function gate<T = void>() {
 function fixture(t: TestContext, intercept?: (url: string, init: RequestInit, rate: string | null) => Promise<Response> | undefined) {
   t.after(clearPackageCache)
   const waits: number[] = []
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const schedule = globalThis.setTimeout
   t.mock.method(globalThis, 'setTimeout', (resume: () => void, ms: number) => {
+    if (ms > 750) return schedule(resume, ms)
     waits.push(ms)
     queueMicrotask(resume)
   })
@@ -82,6 +86,40 @@ test('preload budgets serial requests, verifies shared files once and reuses a c
   assert.deepEqual(requests, [manifest])
 })
 
+test('a stalled map restarts without rereading the core or counting the prefix twice', async t => {
+  const started = gate()
+  let stall = true
+  const target = fileURL(map[0].digest)
+  const { requests } = fixture(t, (url, init) => {
+    if (url !== target || !stall) return
+    stall = false
+    return Promise.resolve(new Response(new ReadableStream({
+      start(source) { source.enqueue(new TextEncoder().encode('ma')) }
+    }), { headers: init.headers }))
+  })
+  await saveCore('sample', signal)
+  requests.length = 0
+  const hashes = t.mock.method(crypto.subtle, 'digest')
+  const progress: number[] = []
+  const loading = preload(choice, 32, signal, fraction => {
+    progress.push(fraction)
+    if (fraction === 0.9) started.resolve()
+  })
+  await Promise.race([started.promise, loading])
+  t.mock.timers.tick(30_000)
+  await loading
+  assert.deepEqual(requests.splice(0), [manifest, target, target])
+  assert.deepEqual(progress, [0.4, 0.7, 0.9, 1])
+  assert.equal(hashes.mock.callCount(), 3, 'verify one copy per digest, including the shared asset')
+
+  const bytes = await saved(core[0])
+  assert.ok(bytes)
+  new Uint8Array(bytes).fill(0)
+  await preload(choice, 32, signal)
+  assert.deepEqual(requests, [manifest, fileURL(core[0].digest)], 'a cached core can still be corrupt')
+  assert.equal(hashes.mock.callCount(), 7)
+})
+
 test('cancelling the request allowance sends no descriptor', async t => {
   const cancel = new AbortController()
   t.mock.method(globalThis, 'fetch', () => assert.fail('request started after cancellation'))
@@ -92,6 +130,90 @@ test('cancelling the request allowance sends no descriptor', async t => {
   cancel.abort()
   await stopped
   t.mock.timers.tick(1)
+})
+
+for (const stage of ['headers', 'descriptor', 'file']) {
+  test('a stalled preload retries once and releases both attempts at ' + stage, async t => {
+    const target = stage === 'file' ? fileURL(core[0].digest) : manifest
+    const attempts: AbortSignal[] = []
+    const streams: ReadableStream[] = []
+    let cancelled = 0
+    const { waits, requests } = fixture(t, (url, init) => {
+      if (url !== target) return
+      const current = init.signal!
+      attempts.push(current)
+      if (stage === 'headers') return new Promise((_resolve, reject) => {
+        current.addEventListener('abort', () => reject(new DOMException('Stopped', 'AbortError')), { once: true })
+      })
+      const body = new ReadableStream({
+        start(source) { source.enqueue(new Uint8Array([99])) },
+        cancel() { cancelled++ }
+      })
+      streams.push(body)
+      return Promise.resolve(new Response(body, { headers: init.headers }))
+    })
+    const failed = assert.rejects(preload(choice, 32, signal), /timed out/)
+    for (let i = 0; i < 2; i++) {
+      await timers.setImmediate()
+      assert.equal(attempts.length, i + 1)
+      t.mock.timers.tick(29_999)
+      assert.equal(attempts[i].aborted, false)
+      t.mock.timers.tick(1)
+      assert.equal(attempts[i].aborted, true)
+    }
+    await failed
+    assert.equal(cancelled, streams.length)
+    assert.ok(streams.every(body => !body.locked))
+    assert.equal(waits.filter(ms => ms === 750).length, 1)
+    assert.equal(requests.filter(path => path === target).length, 2)
+    assert.deepEqual((await packageInventory()).sample?.maps ?? [], [])
+  })
+}
+
+test('only nonempty chunks renew the deadline and an external abort keeps its reason', async t => {
+  let stream!: ReadableStreamDefaultController<Uint8Array>
+  let cancelled = 0
+  const { requests } = fixture(t, (url, init) => {
+    if (url !== manifest) return
+    return Promise.resolve(new Response(new ReadableStream({
+      start(source) { stream = source },
+      cancel() { cancelled++ }
+    }), { headers: init.headers }))
+  })
+  const cancel = new AbortController()
+  const reason = new Error('Queue changed')
+  const stopped = assert.rejects(preload(choice, 32, cancel.signal), error => error === reason)
+  await timers.setImmediate()
+  for (const character of '{ "') {
+    t.mock.timers.tick(20_000)
+    stream.enqueue(new TextEncoder().encode(character))
+    await timers.setImmediate()
+  }
+  assert.equal(cancelled, 0)
+  t.mock.timers.tick(20_000)
+  stream.enqueue(new Uint8Array())
+  await timers.setImmediate()
+  t.mock.timers.tick(10_000)
+  await timers.setImmediate()
+  assert.equal(cancelled, 1)
+  cancel.abort(reason)
+  await stopped
+  t.mock.timers.tick(60_000)
+  assert.equal(cancelled, 2)
+  assert.deepEqual(requests, [manifest, manifest])
+})
+
+test('a refusal reports its HTTP status even without a preload echo and cancels the body', async t => {
+  let cancelled = 0
+  const { requests } = fixture(t, url => {
+    if (url === manifest && cancelled) return
+    const status = url === manifest ? 403 : 429
+    return Promise.resolve(new Response(new ReadableStream({ cancel() { cancelled++ } }), { status }))
+  })
+  await assert.rejects(preload(choice, 32, signal), /HTTP 403/)
+  await assert.rejects(preload(choice, 32, signal), /HTTP 429/)
+  assert.deepEqual(requests, [manifest, manifest, fileURL(core[0].digest)])
+  assert.equal(cancelled, 2)
 })
 
 test('missing rate confirmation and corrupt files fail without marking a map ready', async t => {
