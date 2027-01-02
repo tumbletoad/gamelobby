@@ -200,13 +200,17 @@ const sizes = { desktop: [1280, 800], minimum: [720, 540], wide: [2560, 1300], f
   // Two columns with little room, only for tables, the library and controls.
   laptop: [960, 640], window: [1080, 690], beside: [1124, 800], narrow: [320, 640],
   // The smallest window of the guide at 200% zoom.
-  least: [180, 200] }
+  least: [180, 200],
+  // Just too wide for the smallest buttons.
+  between: [432, 844],
+  // And the first one with the tabs beside the page, where the page is narrower than the window.
+  above: [641, 480] }
 /** Who won, as the page says it. In the narrowest window that is all there is room for, so a heading about something else would hide it. */
 const winners = { 'visit-playing': 'River wins', 'results-teams': 'Flood wins', 'results-solo': 'You win', 'results-bot': 'Vesper (bot) wins' }
 /** What somebody on an open server never sees, because its host refuses it. */
 const refused = 'Create party, Play next, Add to queue, Change map, Change game or map, Change mode, Skip, Invite, Ready, Sit out, Wait for a place'.split(', ')
 /** Presses that an open server takes in its own way, and the last thing the lobby hears. */
-const presses = { 'server-seated': [['Watch'], { type: 'spectate', spectating: true, expected: 'q0' }], 'library-visiting': [['Stop'], { type: 'return' }], 'server-playing-players': [['Block River', 'Block River?'], { type: 'remove', playerId: 'p1' }] }
+const presses = { 'visit-ready': [['Cancel visit'], { type: 'cancel-proposal', id: 'plan' }], 'server-seated': [['Watch'], { type: 'spectate', spectating: true, expected: 'q0' }], 'library-visiting': [['Stop'], { type: 'return' }], 'server-playing-players': [['Block River', 'Block River?'], { type: 'remove', playerId: 'p1' }] }
 const browser = await launch()
 const faults = []
 try {
@@ -226,7 +230,7 @@ try {
     page.on('pageerror', error => faults.push(`${size}: ${error.message}`))
     for (const name of names) {
       if (['full', 'widest'].includes(size) && !/^(party-(teams|queue|empty|watch-running)|results-teams|server-(own|next)|servers|visit-(asked|away))$/.test(name)) continue
-      if (['laptop', 'window'].includes(size) && !/^(results|library|guide|documents|settings|controls|servers|visit)/.test(name) || size === 'least' && !name.startsWith('guide-page') || size === 'beside' && !/^(library|documents)/.test(name) || size === 'narrow' && !winners[name] && !/^(library|documents|settings|controls|match-controls|servers|visit)/.test(name)) continue
+      if (['laptop', 'window'].includes(size) && !/^(results|library|guide|documents|settings|controls|servers|visit)/.test(name) || size === 'least' && !name.startsWith('guide-page') || ['between', 'above'].includes(size) && !/^(visit|party)/.test(name) || size === 'beside' && !/^(library|documents)/.test(name) || size === 'narrow' && !winners[name] && !/^(library|documents|settings|controls|match-controls|servers|visit)/.test(name)) continue
       // Some states have a second view behind a button.
       const second = { 'modes-default': 'Change map', 'modes-fallback': 'Change map', 'party-teams': 'Change map', 'party-alone': 'Change map', 'party-shelf': 'Change game or map', 'match-names': 'Leave', 'match-four': 'Leave', 'match-bots': 'End match', 'match-duel': 'End match', 'match-unsaved': 'Preferences', 'match-controls': 'Preferences', 'settings-downloads': 'Maps in Arena', 'match-internet': 'Preferences', 'server-playing': 'Players', 'server-refused': 'Players' }[name]
       for (const press of second ? ['', second] : ['']) {
@@ -304,6 +308,15 @@ try {
           if (cut.length || !/Arena/.test(words) || !/Server /.test(words)) faults.push(`${label}: does not say which server, ${cut.join(', ') || words.replaceAll('\n', ' ')}`)
         }
         if (name === 'servers-party' && !await page.getByText('1 free, party of 4', { exact: true }).count()) faults.push(`${label}: cannot compare free places with party size`)
+        // Nothing starts while the party still answers. The leader can end that from the bar, and the others hear whom they wait for.
+        if (/^visit-(asked|asked-out|asked-watching|password|full|ready|crowded|failed|failed-leader|pass|sign-in)$/.test(name)) {
+          const leads = /^visit-(password|full|ready|crowded|failed-leader)$/.test(name), cancel = page.locator('.launch').getByRole('button', { name: 'Cancel visit', exact: true })
+          const launch = page.locator('#launch')
+          if (await cancel.count() !== Number(leads) || leads && (!await cancel.isEnabled() || await launch.isEnabled())) faults.push(`${label}: does not keep the round waiting for the visit`)
+          const out = await page.locator('.launch .row').getByRole('button').evaluateAll(all => all.filter(node => { const { left, right } = node.getBoundingClientRect(), page = node.closest('.content').getBoundingClientRect(); return left < page.left - 1 || right > page.right + 1 }).map(node => node.textContent))
+          if (out.length) faults.push(`${label}: cannot reach ${out} beside Launch`)
+          if (!/failed$/.test(name) && !await page.getByText(leads ? 'Cancel the visit before starting a round.' : /^Waiting for .+ to decide about the server\./).count()) faults.push(`${label}: does not say why no round starts`)
+        }
         if (/^server-|-visiting$/.test(name)) {
           if (name === 'server-watcher-lost' && !await page.getByText('Reconnecting to the server.').count()) faults.push(`${label}: reserves a place for a spectator`)
           if (name === 'server-watcher' && !await page.getByText('Leave and rejoin as a player.').count()) faults.push(`${label}: visitor cannot tell how to play`)

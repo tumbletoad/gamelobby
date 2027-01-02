@@ -201,6 +201,12 @@ b {
   gap: 0.25rem;
   padding: 0.5rem 0.375rem;
   overflow: hidden auto;
+  /* A bar would take the room of the words. A wheel, a finger and the keyboard all scroll without it. */
+  scrollbar-width: none;
+}
+
+.rail::-webkit-scrollbar {
+  display: none;
 }
 
 /* In a low window the tabs give up their air before they scroll. */
@@ -1744,6 +1750,13 @@ progress:indeterminate::-moz-progress-bar {
   border-top: 1px solid var(--line);
 }
 
+/* One button more than usual. */
+.launch > .row:has(#cancel-visit) {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 100%;
+}
+
 .launch > .state {
   flex: 1 1 10.625rem;
   min-width: 0;
@@ -2562,6 +2575,10 @@ kbd {
 
 /* With their names alone all tabs fit. */
 @container app (height <= 20rem) or ((width > 32.5rem) and (height < 22.5rem)) {
+  .rail {
+    gap: 0.125rem;
+  }
+
   .rail .icon {
     display: none;
   }

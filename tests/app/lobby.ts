@@ -4786,6 +4786,29 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         assert.ok(await inView(last), `and is in view, ${how}`)
       }
       assert.ok(await button(page, 'Show fewer').isVisible(), `the controls stay open, ${how}`)
+
+      // A key that somebody is about to choose, and a slider in the middle of a drag.
+      const key = page.locator('.binding .key').first()
+      await key.click()
+      for (const wide of [true, false]) {
+        await cross(wide)
+        assert.equal(await key.textContent(), 'Press a key', `it still waits for the key, ${how}`)
+      }
+      await page.keyboard.press('k')
+      await page.waitForFunction(() => document.querySelector('.binding .key')!.textContent === 'K')
+      const slider = page.locator('.setup .number input[type=range]').first(), number = page.locator('.setup .number').first().getByRole('spinbutton')
+      await slider.scrollIntoViewIfNeeded()
+      const was = await number.getAttribute('aria-valuenow'), bar = (await slider.boundingBox())!
+      await page.mouse.move(bar.x + bar.width / 2, bar.y + bar.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(bar.x + bar.width * 0.8, bar.y + bar.height / 2, { steps: 4 })
+      const chosen = await slider.inputValue()
+      assert.notEqual(chosen, was)
+      await cross(true)
+      await page.mouse.up()
+      await page.waitForFunction(chosen => document.querySelector('.setup .number [role=spinbutton]')!.getAttribute('aria-valuenow') === chosen, chosen, { timeout: 3000 })
+        .catch(async () => assert.fail(`the slider keeps its value, ${how}: ${await number.getAttribute('aria-valuenow')} instead of ${chosen}, was ${was}`))
+      assert.equal(await slider.inputValue(), chosen)
       await page.context().close()
     }
   },

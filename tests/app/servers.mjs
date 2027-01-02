@@ -128,28 +128,38 @@ try {
   }
   // The five tabs beside the page stay whole in every low window, whatever the scale. They scroll only where a finger needs more height than there is.
   let scrolled = 0
-  for (const [scale, kind] of [[75, 'mouse'], [100, 'mouse'], [125, 'mouse'], [75, 'laptop'], ...engine === 'firefox' ? [] : [[75, 'finger'], [100, 'finger']]]) {
+  for (const [scale, kind, text = 16] of [[75, 'mouse'], [100, 'mouse'], [125, 'mouse'], [75, 'laptop'], ...engine === 'chromium' ? [[75, 'mouse', 14], [75, 'laptop', 12]] : [], ...engine === 'firefox' ? [] : [[75, 'finger'], [100, 'finger']]]) {
     const page = await open({ viewport: { width: 680, height: 480 }, ...kind === 'finger' && { hasTouch: true, isMobile: true } }, scale, kind === 'laptop')
-    for (let height = 480; height >= 180; height -= 5) {
+    // The size that somebody gave all text in their browser.
+    if (text !== 16) await (await page.context().newCDPSession(page)).send('Page.setFontSizes', { fontSizes: { standard: text, fixed: text } })
+    // As on a server with company, where the words of this tab are the longest.
+    await page.locator('.rail .party').evaluate(tab => { tab.querySelector('span').textContent = 'Joined'; tab.insertAdjacentHTML('beforeend', '<b>5</b>') })
+    for (let height = 480; height >= 130; height -= 5) {
       await page.setViewportSize({ width: 680, height })
       const seen = await page.locator('.rail').evaluate(async rail => {
         await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
-        const unit = parseFloat(getComputedStyle(document.documentElement).fontSize), lost = [], frame = rail.getBoundingClientRect(), tabs = [...rail.querySelectorAll('button')]
+        const unit = parseFloat(getComputedStyle(document.documentElement).fontSize), lost = [], { left, top: edge } = rail.getBoundingClientRect(), frame = { left, top: edge, right: left + rail.clientWidth, bottom: edge + rail.clientHeight }, tabs = [...rail.querySelectorAll('button')]
         const scrolls = rail.scrollHeight - rail.clientHeight > 1
         let before = -Infinity
         for (const tab of tabs) {
           tab.scrollIntoView({ block: 'nearest' })
-          const box = tab.getBoundingClientRect(), word = tab.querySelector('span').getBoundingClientRect(), icon = tab.querySelector('.icon').getBoundingClientRect(), top = box.top + rail.scrollTop
+          const box = tab.getBoundingClientRect(), top = box.top + rail.scrollTop, icon = tab.querySelector('.icon')
           if (box.top < frame.top - 1 || box.bottom > frame.bottom + 1 || box.bottom > innerHeight + 1 || box.left < frame.left - 1 || box.right > frame.right + 1) lost.push(tab.textContent)
-          if (word.top < box.top - 1 || word.bottom > box.bottom + 1 || word.left < box.left - 1 || word.right > box.right + 1 || icon.height && icon.top < box.top - 1) lost.push('the words of ' + tab.textContent)
+          if (icon.checkVisibility() !== innerHeight / unit >= 22.5) lost.push('the icon of ' + tab.textContent)
+          for (const part of tab.querySelectorAll('span, b, .icon')) {
+            const inner = part.getBoundingClientRect()
+            if (part.checkVisibility() && (inner.top < box.top - 1 || inner.bottom > box.bottom + 1 || inner.left < box.left - 1 || inner.right > box.right + 1)) lost.push(`${part.textContent || 'the icon'} in ${tab.textContent}`)
+          }
           if (top < before) lost.push('the place of ' + tab.textContent)
           before = top + box.height
         }
         rail.scrollTop = 0
-        return { tabs: tabs.length, high: innerHeight / unit, lost, scrolls, can: getComputedStyle(rail).overflowY, finger: 'finger' in document.documentElement.dataset, touch: 'touch' in document.documentElement.dataset }
+        return { tabs: tabs.length, unit, high: innerHeight / unit, lost, scrolls, can: getComputedStyle(rail).overflowY, finger: 'finger' in document.documentElement.dataset, touch: 'touch' in document.documentElement.dataset }
       })
-      const what = `680 x ${height} at ${scale}% with a ${kind}, ${seen.high.toFixed(2)} rem high`
+      const what = `680 x ${height} at ${scale}% with a ${kind} and ${text}px text, ${seen.high.toFixed(2)} rem high`
       assert.deepEqual([seen.tabs, seen.finger, seen.touch, seen.lost], [5, kind === 'finger', kind !== 'mouse', []], what)
+      const room = Math.max(100, Math.floor(20 * Math.min(680 / 320, height / 360) * 16 / text) * 5)
+      assert.equal(Math.round(seen.unit / text * 100), Math.min(scale, room), `the scale of ${what}`)
       if (seen.scrolls) {
         assert.ok(kind === 'finger' || seen.high < 15, `the tabs scroll in ${what}`)
         assert.equal(seen.can, 'auto', what)

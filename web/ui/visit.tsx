@@ -6,12 +6,21 @@ import type { Lobby, State } from '../lobby'
 import { findGame } from '../rules'
 import { names, visitCrowd, visitNeeds } from '../servers'
 import { Confirm } from './confirm'
-import { Button, Segments } from './controls'
+import { Button, clickOnce, Segments } from './controls'
 import { Icon } from './icons'
 import { Avatar, standing } from './members'
 import { ServerFacts } from './servers'
 
 const choices = { play: 'Play', watch: 'Watch', pass: 'Not this time' } satisfies Record<ProposalAnswer['choice'], string>
+
+/** For whoever comes from the banner on another page or over a guide. */
+export const focusVisit = () => queueMicrotask(() => {
+  const title = document.getElementById('visit-title')
+  title?.focus({ preventScroll: true })
+  // The page below a guide stays where it was scrolled. All of the question comes into view, or else its beginning.
+  title?.closest('.visit')?.scrollIntoView({ block: 'nearest' })
+  title?.scrollIntoView({ block: 'nearest' })
+})
 
 /** A server the leader wants to visit with the whole party. Everyone answers for themselves, and the leader takes them over together. */
 export function Visit({ lobby, state, room, proposal }: { lobby: Lobby; state: State; room: Room; proposal: Proposal }) {
@@ -22,7 +31,7 @@ export function Visit({ lobby, state, room, proposal }: { lobby: Lobby; state: S
   const ways = (['play', 'watch', 'pass'] as const).filter(way => way !== 'watch' || findGame(catalog, server.gameId)?.spectators)
   return (
     <section class="visit" aria-labelledby="visit-title">
-      <header><h2 id="visit-title">{leads ? 'Visit this server together' : `${leader} wants to visit a server`}</h2></header>
+      <header><h2 id="visit-title" tabIndex={-1}>{leads ? 'Visit this server together' : `${leader} wants to visit a server`}</h2></header>
       <div class="server"><div class="line"><ServerFacts server={server} catalog={catalog} named /></div></div>
       <div class="row">
         <Segments name="visit" legend="Your answer" value={own?.choice ?? ''} options={ways.map(value => ({ value, label: choices[value] }))}
@@ -35,7 +44,7 @@ export function Visit({ lobby, state, room, proposal }: { lobby: Lobby; state: S
             (event.currentTarget as Element).closest('.visit')?.querySelector<HTMLInputElement>('input:checked')?.focus({ preventScroll: true })
             lobby.answer(id, stranded)
           }}>Try again</Button>}
-          {leads && <Button kind="quiet" disabled={!online} onClick={() => lobby.send({ type: 'cancel-proposal', id })}>Cancel</Button>}
+          {leads && <Button id="cancel-proposal" kind="quiet" disabled={!online} onClick={clickOnce(() => lobby.send({ type: 'cancel-proposal', id }))}>Cancel</Button>}
           {leads && <Button kind="primary" disabled={!online || !!needs} onClick={() => lobby.send({ type: 'confirm', id })}>Go together</Button>}
         </div>}
       </div>

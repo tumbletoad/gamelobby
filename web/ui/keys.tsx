@@ -46,7 +46,11 @@ export function KeyInput({ id, value, label, hold, follows, describedBy, onChang
       if (event.deltaY) take(event, event.deltaY < 0 ? 'WheelUp' : 'WheelDown')
       else event.preventDefault()
     }, options)
-    window.addEventListener('blur', () => setWaiting(false), options)
+    window.addEventListener('blur', ({ target }) => {
+      // A part that moves to another column loses the keyboard for a moment and has it back at once.
+      if (target === window) setWaiting(false)
+      else queueMicrotask(() => { if (document.activeElement !== target && !listeners.signal.aborted) setWaiting(false) })
+    }, options)
     return () => listeners.abort()
   }, [waiting])
 

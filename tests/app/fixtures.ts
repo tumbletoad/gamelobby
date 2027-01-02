@@ -380,6 +380,11 @@ export const states: Record<string, State> = {
   'visit-full': proposed('p0', 0, { p0: { choice: 'play', access: 'approved' }, p1: { choice: 'play', access: 'approved' } }),
   'visit-ready': proposed('p0', 3, { p0: answers.p0!, p1: answers.p1!, p2: answers.p0!, p3: answers.p0!, p4: { choice: 'watch', access: 'approved' } }),
   // The server did not let this player in.
+  // Friends without a place wait for the leader as well.
+  'visit-asked-out': { ...proposed('p4', 3, {}), room: { ...room(5, 'heliostat'), seats: ['p0', 'p1', 'p2'], sittingOut: ['p4'], spectators: ['p3'], proposal: { id: 'plan', server: listed[3]!, expiresAt: 0, answers: {} } } },
+  'visit-asked-watching': { ...proposed('p3', 3, {}), room: { ...room(5, 'heliostat'), seats: ['p0', 'p1', 'p2'], sittingOut: ['p3', 'p4'], spectators: ['p3'], proposal: { id: 'plan', server: listed[3]!, expiresAt: 0, answers: {} } } },
+  // The leader has no place in the next round, so their bar holds the most buttons.
+  'visit-crowded': { ...proposed('p0', 3, { p0: { choice: 'play', access: 'approved' } }), room: { ...room(9, 'sluice'), seats: people(9).slice(1).map(({ id }) => id), sittingOut: ['p0'], proposal: { id: 'plan', server: listed[3]!, expiresAt: 0, answers: { p0: { choice: 'play', access: 'approved' } } } } },
   'visit-failed': proposed('p2', 3, answers, { stranded: 'plan', problem: 'This server is full.' }),
   'visit-failed-leader': proposed('p0', 3, { ...answers, p0: { choice: 'play', access: 'needed' } }, { stranded: 'plan', problem: 'The connection to the server was lost.' }),
   'visit-failed-elsewhere': { ...browsing({ tab: 'explore' }), ...pick(proposed('p2', 3, answers)), stranded: 'plan' },

@@ -17,6 +17,8 @@ function put(part: HTMLElement, place: HTMLElement) {
     at?.focus({ preventScroll: true })
     for (const name of quiet) window.removeEventListener(name, hush, true)
     field?.setSelectionRange(selectionStart, selectionEnd)
+    // The move ends the drag of a slider, and nothing says so any more. It counts as far as it came.
+    if (at?.matches('[type=range]')) at.dispatchEvent(new Event('change', { bubbles: true }))
   }
   // With the keyboard it comes into view. A hand on the mouse keeps the page where it is.
   if (keys) at!.scrollIntoView({ block: 'nearest' })
