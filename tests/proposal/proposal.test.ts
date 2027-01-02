@@ -1,0 +1,232 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { getEventListeners } from 'node:events'
+import { test, type TestContext } from 'node:test'
+import { createProposal } from '../../relay/proposal/service.ts'
+import { serverName } from '../../shared/directory.ts'
+import { validProposal } from '../../shared/proposal.ts'
+import { partyLimit } from '../../shared/protocol.ts'
+import { catalog } from '../rooms/support.ts'
+
+const leaderId = randomUUID(), a = randomUUID(), b = randomUUID(), outsider = randomUUID()
+const id = 'a'.repeat(32)
+const listing = {
+  id, name: serverName(id), gameId: 'example', mapId: 'solo', version: '1', players: 2,
+  places: 8, spectators: 3, password: true, accountsOnly: false
+}
+const grant = () => ({ private: randomUUID() })
+const never = () => assert.fail('Unexpected call')
+
+function fixture(t: TestContext, members: readonly string[] = [leaderId]) {
+  const controller = new AbortController()
+  let elapsed = 0, changes = 0
+  const options = {
+    catalog, server: { ...listing }, members, leaderId, signal: controller.signal,
+    changed() { changes++ }, clock: () => elapsed
+  }
+  const proposal = createProposal<ReturnType<typeof grant>>(options)
+  t.after(proposal.end)
+  return { ...proposal, controller, options, advance(ms: number) { elapsed += ms }, changes: () => changes }
+}
+
+test('only canonical party members and catalog listings can form a proposal', t => {
+  const full = [leaderId, ...Array.from({ length: partyLimit - 1 }, () => randomUUID())]
+  const { snapshot, options } = fixture(t, full)
+  const initial = snapshot()!
+  assert.deepEqual(initial.answers, {})
+  assert(validProposal(catalog, initial, full))
+  assert.notEqual(fixture(t).snapshot()!.id, initial.id)
+  for (const members of [[], [leaderId, leaderId], [...full, outsider], [leaderId, 'bad'], [leaderId, ''], Array(1)]) {
+    assert.throws(() => createProposal({ ...options, members }))
+    assert(!validProposal(catalog, initial, members))
+  }
+  assert.throws(() => createProposal({ ...options, leaderId: outsider }))
+  assert.throws(() => createProposal({ ...options, server: { ...listing, version: 'stale' } }))
+})
+
+test('reject malformed JSON, unknown members, private fields and impossible answers', t => {
+  const members = [leaderId, a]
+  const { answer, snapshot } = fixture(t, members)
+  answer(a, 'watch')
+  const valid = snapshot()!
+  assert(validProposal(catalog, JSON.parse(JSON.stringify(valid)), members))
+  for (const invalid of [
+    null, [], {}, { ...valid, extra: true }, { ...valid, id: 'invalid' }, { ...valid, id: [valid.id] },
+    ...[null, -1, 0, 0.1, NaN, Infinity, 2 ** 53, '100'].map(expiresAt => ({ ...valid, expiresAt })),
+    ...[null, { ...listing, modeId: 'missing' }, { ...listing, players: 9 }, { ...listing, password: 'secret' },
+      { ...listing, extra: 1 }].map(server => ({ ...valid, server })),
+    ...[null, [], { [outsider]: { choice: 'pass' } }, JSON.parse('{"__proto__":{"choice":"pass"}}')].map(
+      answers => ({ ...valid, answers })),
+    ...[null, [], {}, { choice: 'pass', access: 'needed' }, { choice: 'play' }, { choice: 'watch', access: 'yes' },
+      { choice: 'other', access: 'approved' }, { choice: 'play', access: 'approved', token: 'secret' },
+      { choice: 'pass', grant: {} }].map(reply => ({ ...valid, answers: { [a]: reply } }))
+  ]) assert(!validProposal(catalog, invalid, members))
+})
+
+test('only the leader commits the whole selected group in roster order, even after passing', async t => {
+  const members = [a, leaderId, b]
+  const p = fixture(t, members)
+  members.pop()
+  p.options.server.players = 8
+  assert.equal(p.answer(outsider, 'play'), false)
+  assert.equal(p.answer(a, 'invalid' as 'play'), false)
+  assert.equal(p.cancel(a), false)
+  assert.equal(p.confirm(a, never), 'leader')
+  assert.equal(p.confirm(leaderId, never), 'waiting')
+  assert.equal(p.changes(), 0)
+  for (const member of [a, b, leaderId]) assert(p.answer(member, 'pass'))
+  assert.equal(p.confirm(leaderId, never), 'empty')
+  p.answer(b, 'watch')
+  p.answer(a, 'play')
+  const first = grant(), second = grant()
+  assert(await p.approve(b, 'watch', async () => second))
+  assert.equal(p.confirm(leaderId, never), 'access')
+  assert(await p.approve(a, 'play', async () => first))
+  assert(p.answer(a, 'play'))
+  assert.equal(p.changes(), 7)
+  const snapshot = p.snapshot()!
+  assert(validProposal(catalog, snapshot, [a, leaderId, b]))
+  const answers = {
+    [a]: { choice: 'play', access: 'approved' }, [b]: { choice: 'watch', access: 'approved' },
+    [leaderId]: { choice: 'pass' }
+  }
+  assert.deepEqual(snapshot, { id: snapshot.id, expiresAt: snapshot.expiresAt, server: listing, answers })
+  snapshot.answers[a].choice = 'pass'
+  snapshot.server.version = 'changed'
+  assert.deepEqual(p.snapshot()!.answers, answers)
+  assert.deepEqual(p.snapshot()!.server, listing)
+  assert.equal(p.confirm(leaderId, () => false), 'refused')
+  assert.equal(p.confirm(leaderId, (grants, ids) => {
+    assert.deepEqual(ids, [a, b])
+    assert.equal(grants.length, 2)
+    assert.equal(grants[0], first)
+    assert.equal(grants[1], second)
+    assert.equal(p.confirm(leaderId, never), 'closed')
+    assert(!p.answer(b, 'pass'))
+    return true
+  }), 'confirmed')
+  assert.equal(p.snapshot(), undefined)
+  assert.equal(p.confirm(leaderId, never), 'closed')
+  assert.equal(p.changes(), 8)
+})
+
+test('one pending check per actor survives changes, but its result cannot follow a new answer', async t => {
+  const p = fixture(t, [leaderId, a])
+  const unused = t.mock.fn(async () => grant())
+  assert(!await p.approve(leaderId, 'play', unused))
+  p.answer(leaderId, 'play')
+  p.answer(a, 'watch')
+  assert(!await p.approve(outsider, 'play', unused))
+  assert(!await p.approve(a, 'play', unused))
+  const pending = p.approve(leaderId, 'play', async () => grant())
+  p.answer(leaderId, 'pass')
+  p.answer(leaderId, 'play')
+  const duplicate = p.approve(leaderId, 'play', unused)
+  assert(await p.approve(a, 'watch', async () => grant()))
+  assert(!await p.approve(a, 'watch', unused))
+  assert(!await duplicate)
+  assert.equal(unused.mock.callCount(), 0)
+  assert(!await pending)
+  assert.deepEqual(p.snapshot()!.answers[leaderId], { choice: 'play', access: 'needed' })
+  assert.equal(p.confirm(leaderId, never), 'access')
+  assert(!await p.approve(leaderId, 'play', async () => { throw new Error('private') }))
+  assert.deepEqual(p.snapshot()!.answers[leaderId], { choice: 'play', access: 'refused' })
+  assert(await p.approve(leaderId, 'play', async () => grant()))
+  p.answer(leaderId, 'watch')
+  assert.equal(p.confirm(leaderId, never), 'access')
+  assert.deepEqual(p.snapshot()!.answers[leaderId], { choice: 'watch', access: 'needed' })
+})
+
+test('a late refusal cannot replace approval for the same actor on a new proposal', async t => {
+  const old = fixture(t)
+  old.answer(leaderId, 'play')
+  let refuse!: () => void
+  const pending = old.approve(leaderId, 'play', () => new Promise(resolve => {
+    refuse = () => resolve(undefined)
+  }))
+  old.end()
+  const next = fixture(t)
+  next.answer(leaderId, 'play')
+  const current = grant()
+  assert(await next.approve(leaderId, 'play', async () => current))
+  refuse()
+  assert(!await pending)
+  assert.equal(next.confirm(leaderId, grants => grants[0] === current), 'confirmed')
+})
+
+test('elapsed time limits pending checks and grants even before timers run', async t => {
+  const p = fixture(t)
+  p.answer(leaderId, 'play')
+  const stale = p.approve(leaderId, 'play', async () => grant())
+  p.advance(30_000)
+  assert(!await stale)
+  assert(await p.approve(leaderId, 'play', async () => grant(), Date.now() + 60_000))
+  p.advance(30_000)
+  assert.equal(p.confirm(leaderId, never), 'access')
+  assert.equal(p.snapshot()!.answers[leaderId].access, 'needed')
+  const unused = t.mock.fn(async () => grant())
+  assert(!await p.approve(leaderId, 'play', unused, Date.now()))
+  assert(!await p.approve(leaderId, 'play', unused, NaN))
+  assert.equal(unused.mock.callCount(), 0)
+  assert(await p.approve(leaderId, 'play', async () => grant(), Date.now() + 500))
+  p.advance(500)
+  assert.equal(p.confirm(leaderId, never), 'access')
+  p.advance(29_500)
+  assert.equal(p.confirm(leaderId, never), 'closed')
+  assert.equal(p.snapshot(), undefined)
+})
+
+test('wall time invalidates one grant without admitting the rest or losing their grants', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000 })
+  const p = fixture(t, [leaderId, a])
+  p.answer(leaderId, 'play')
+  p.answer(a, 'watch')
+  assert(await p.approve(leaderId, 'play', async () => grant()))
+  t.mock.timers.setTime(1_001)
+  const spectator = grant()
+  assert(await p.approve(a, 'watch', async () => spectator))
+  t.mock.timers.setTime(31_000)
+  assert.equal(p.confirm(leaderId, never), 'access')
+  p.answer(leaderId, 'pass')
+  assert.equal(p.confirm(leaderId, grants => grants.length === 1 && grants[0] === spectator), 'confirmed')
+})
+
+test('idle parties receive changes at the earlier grant deadline and proposal expiry', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_000 })
+  const p = fixture(t)
+  assert.equal(p.snapshot()!.expiresAt, 91_000)
+  p.answer(leaderId, 'watch')
+  assert(await p.approve(leaderId, 'watch', async () => grant(), Date.now() + 200))
+  t.mock.timers.tick(199)
+  assert.equal(p.changes(), 2)
+  t.mock.timers.tick(1)
+  assert.equal(p.changes(), 3)
+  assert.equal(p.snapshot()!.answers[leaderId].access, 'needed')
+  t.mock.timers.tick(89_800)
+  assert.equal(p.changes(), 4)
+  assert.equal(p.snapshot(), undefined)
+})
+
+test('cancellation, stop, abort and wall expiry invalidate outstanding checks exactly once', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000 })
+  for (const cause of ['cancel', 'stop', 'abort', 'expiry']) {
+    const p = fixture(t)
+    p.answer(leaderId, 'play')
+    const pending = p.approve(leaderId, 'play', async () => grant())
+    if (cause === 'cancel') assert(p.cancel(leaderId))
+    if (cause === 'stop') p.end()
+    if (cause === 'abort') p.controller.abort()
+    if (cause === 'expiry') t.mock.timers.setTime(Date.now() + 90_000)
+    assert(!await pending)
+    assert.equal(p.snapshot(), undefined)
+    assert(!p.answer(leaderId, 'play'))
+    const unused = t.mock.fn(async () => grant())
+    assert(!await p.approve(leaderId, 'play', unused))
+    assert.equal(unused.mock.callCount(), 0)
+    assert.equal(getEventListeners(p.options.signal, 'abort').length, 0)
+    p.end()
+    assert.equal(p.changes(), 2)
+    p.controller.abort()
+    assert.equal(createProposal(p.options).snapshot(), undefined)
+  }
+})
