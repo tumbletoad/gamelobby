@@ -468,13 +468,16 @@ export class Lobby {
   private prepare(room: Room | null) {
     const { desktop, profile, link, selfId, kept, saving } = this.state, queue = room?.queue.map(item => choice(item.gameId, item.mapId)) ?? []
     for (const chosen of this.gone) if (!queue.includes(chosen)) this.gone.delete(chosen)
-    // A round without this player needs the line for the others.
-    if (room && room.phase !== 'lobby' && saving?.state === 'busy' && saving.auto && !room.seats.includes(selfId)) this.cancelSaving()
+    const along = !!room && room.seats.includes(selfId)
+    if (room && !along) {
+      this.after = ''
+      if (saving?.state === 'busy' && saving.auto) this.cancelSaving()
+    }
     if (room?.phase !== 'playing' || !room.match || desktop) {
       const next = this.pace?.next
       this.stopBehind()
       this.pace = undefined
-      if (room?.phase === 'lobby' && next && next === queue[0] && profile.ahead && !this.gone.has(next)) this.fetchRound()
+      if (along && room.phase === 'lobby' && next && next === queue[0] && profile.ahead && !this.gone.has(next)) this.fetchRound()
       return
     }
     const { id } = room.match, next = room.queue[1], wanted = queue[1] ?? '', ping = room.ping[selfId] ?? null
@@ -482,7 +485,7 @@ export class Lobby {
     pace.next = wanted
     if (this.behind && (link !== 'online' || (ping ?? 0) >= pace.lag! + 60)) pace.strained = true
     // Without a first ping nothing tells whether the download slows the round down.
-    const go = !!next && link === 'online' && !!profile.ahead && !pace.strained && (pace.lag ?? ping) !== null && saving?.state !== 'busy' &&
+    const go = along && !!next && link === 'online' && !!profile.ahead && !pace.strained && (pace.lag ?? ping) !== null && saving?.state !== 'busy' &&
       !pace.tried.has(wanted) && !this.gone.has(wanted) && !kept[next.gameId]?.maps.includes(next.mapId)
     if (go && this.behind?.choice === wanted && this.behind.rate === profile.ahead) return
     this.stopBehind()

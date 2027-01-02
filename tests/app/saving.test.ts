@@ -237,6 +237,11 @@ test('the next round of the queue downloads behind the one that runs, and lets g
   net.hold = () => new Promise(() => {})
   net.seen = path => sent.push(path)
 
+  await tell(room('playing', 'aside', [0, 1], 15, []))
+  assert.deepEqual([ahead(), sent.length], [undefined, 0], 'sitting out uses no bandwidth for the next game')
+  await tell(room('lobby', null, [1], 15, []))
+  assert.deepEqual([saving(), sent.length], [undefined, 0], 'returning to the party does not start it either')
+
   await play('one', [0, 1], null)
   assert.deepEqual([ahead(), sent.length], [undefined, 0], 'without a ping nobody would know what it does to the round')
   await play('one')
@@ -256,6 +261,13 @@ test('the next round of the queue downloads behind the one that runs, and lets g
   await back(1)
   await tell(room('playing', 'next', [1], 15, []))
   assert.equal(saving(), undefined, 'also for somebody who was away when it began')
+  await over()
+
+  await play('changed')
+  await back(1)
+  assert.equal(saving(), 'map-1')
+  await tell(room('lobby', null, [1], 15, []))
+  assert.equal(saving(), undefined, 'sitting out stops an automatic download already in progress')
   await over()
 
   await play('press')
