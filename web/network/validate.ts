@@ -105,7 +105,7 @@ function validRoom(catalog: Catalog, value: unknown, selfId: string): value is R
       !record(ping) || Object.keys(ping).length !== ids.size || !Object.entries(ping).every(([id, n]) =>
         ids.has(id) && (n === null || (typeof n === 'number' && Number.isSafeInteger(n) && n >= 0)))) return false
   const { readyUp, downloads } = value
-  if (!subset(readyUp) || readyUp.some(id => disconnected.includes(id)) ||
+  if (!subset(readyUp) || readyUp.some(id => id === hostId || !seats.includes(id) || disconnected.includes(id)) ||
       !record(downloads) || !Object.entries(downloads).every(([id, status]) =>
         ids.has(id) && !disconnected.includes(id) && validDownload(status))) return false
   if ((!selected || phase !== 'lobby') && (readyUp.length || Object.keys(downloads).length)) return false

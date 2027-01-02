@@ -55,8 +55,12 @@ test('a guest accepts only connected members’ lobby reports for a selected map
   const playing = fixture()
   const lobby = { ...playing, phase: 'lobby', ready: [], match: null, startedAt: null, scores: {} }
   for (const status of ['missing', 'ready', { percent: 0 }, { percent: 100 }]) {
-    assert(state({ ...lobby, readyUp: [selfId], downloads: { [otherId]: status } }))
+    assert(state({ ...lobby, readyUp: [otherId], downloads: { [otherId]: status } }))
   }
+  assert.equal(state({ ...lobby, readyUp: [selfId] }), null)
+  assert.equal(state({ ...lobby, readyUp: [otherId, otherId] }), null)
+  assert.equal(state({ ...lobby, seats: [selfId], readyUp: [otherId] }), null)
+  assert(state({ ...lobby, seats: [selfId], downloads: { [otherId]: 'ready' } }))
   for (const readyUp of [null, {}, false, [selfId, selfId], [otherId], ['unknown']]) {
     assert.equal(state({ ...lobby, disconnected: [otherId], readyUp }), null)
   }

@@ -70,7 +70,7 @@ test('a full party can keep the previous results after changing its game and eve
   for (const [current, previous] of [[one, two], [two, one], [two, two], [one, one]]) {
     const room = lobby(current)
     room.queue = Array.from({ length: 32 }, () => ({ ...room.queue[0], id: randomUUID() }))
-    room.readyUp = room.seats.slice()
+    room.readyUp = room.seats.filter(id => id !== room.hostId)
     room.downloads = Object.fromEntries(room.seats.map(id => [id, { percent: 100 }]))
     const { id, name, settings } = room.players[1]
     const submit = { type: 'create', gameId: current.id, mapId: room.mapId, name, settings }

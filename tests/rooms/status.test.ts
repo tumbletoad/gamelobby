@@ -28,7 +28,7 @@ test('lobby badges belong to their sender, including waiting friends, and never 
   waiting.send(ready(true))
   waiting.send(download('ready'))
   const watchers = await state(clients, 'lobby')
-  assert.deepEqual(watchers.readyUp, [waiting.id])
+  assert.deepEqual(watchers.readyUp, [], 'a waiting friend can report files but cannot signal Ready')
   assert.deepEqual(watchers.downloads, { [guest.id]: 'missing', [waiting.id]: 'ready' })
 
   leader.send({ type: 'launch' })
@@ -102,15 +102,47 @@ test('availability follows the file selection and willingness belongs to one que
   await launch(clients)
 })
 
+test('sitting out or becoming host clears only that guest’s Ready signal and keeps their files', async t => {
+  const { leader, clients } = await lobby(t, 3)
+  const [, guest, friend] = clients
+  guest.send(download('ready'))
+  guest.send(ready(true))
+  await state(clients, 'lobby')
+  friend.send(ready(true))
+  const armed = await state(clients, 'lobby')
+  assert.deepEqual(armed.readyUp, [guest.id, friend.id])
+  guest.send({ type: 'seat', seated: false })
+  const waiting = await state(clients, 'lobby')
+  assert.deepEqual(waiting.readyUp, [friend.id])
+  assert.deepEqual(waiting.downloads, armed.downloads)
+  guest.send(ready(true))
+  guest.send({ type: 'rename', name: 'Waiting' })
+  assert.deepEqual((await state(clients, 'lobby')).readyUp, [friend.id])
+  leader.send({ type: 'seat', playerId: guest.id, seated: true })
+  const back = await state(clients, 'lobby')
+  assert.deepEqual(back.readyUp, [friend.id])
+  assert.deepEqual(back.downloads, armed.downloads)
+  guest.send(ready(true))
+  await state(clients, 'lobby')
+  leader.send({ type: 'leave' })
+  const handover = await state([guest, friend], 'lobby')
+  assert.equal(handover.hostId, guest.id)
+  assert.deepEqual(handover.readyUp, [friend.id])
+  assert.deepEqual(handover.downloads, armed.downloads)
+  guest.send(ready(true))
+  guest.send({ type: 'rename', name: 'New Host' })
+  assert.deepEqual((await state([guest, friend], 'lobby')).readyUp, [friend.id])
+})
+
 test('connection changes and departures remove only the affected reports', async t => {
   const { leader, clients, connect } = await lobby(t)
   const guest = clients[1]
   leader.send(download('ready'))
   leader.send(ready(true))
-  await state(clients, 'lobby')
+  assert.deepEqual((await state(clients, 'lobby')).readyUp, [])
   const check = (room: Awaited<ReturnType<typeof state>>) => {
     assert.deepEqual(room.downloads, { [leader.id]: 'ready' })
-    assert.deepEqual(room.readyUp, [leader.id])
+    assert.deepEqual(room.readyUp, [])
   }
   for (const drop of [false, true]) {
     const current = clients[1]

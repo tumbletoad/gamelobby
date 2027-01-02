@@ -298,8 +298,12 @@ export class Party {
     }
   }
 
-  private clearStatus(id: string) {
+  private clearReady(id: string) {
     this.room.readyUp = this.room.readyUp.filter(p => p !== id)
+  }
+
+  private clearStatus(id: string) {
+    this.clearReady(id)
     delete this.room.downloads[id]
   }
 
@@ -360,6 +364,7 @@ export class Party {
       // When a non-playing organizer leaves, keep the captain everyone is already loading.
       room.hostId = phase === 'loading' && !seated ? room.match!.hostId
         : room.players.find(p => this.members.get(p.id)?.peer)?.id ?? room.players[0].id
+      this.clearReady(room.hostId)
       // The worker can already have the organizer's timer while it starts.
       this.dispatch?.({ type: 'handoff' })
     }
@@ -606,10 +611,11 @@ export class Party {
       // These advisory reports often cross a selection change or a launch.
       if (phase !== 'lobby' || !this.selected) return
       if (command.type === 'ready-up') {
+        if (id === hostId || !room.seats.includes(id)) return
         if (command.expected !== undefined && command.expected !== selectionKey(room, command)) return
         if (room.readyUp.includes(id) === command.ready) return
         if (command.ready) room.readyUp.push(id)
-        else room.readyUp = room.readyUp.filter(p => p !== id)
+        else this.clearReady(id)
       } else {
         if (command.gameId !== room.gameId || command.mapId !== room.mapId) return
         const before = room.downloads[id], next = command.status
@@ -720,6 +726,7 @@ export class Party {
           if (!seated) return
           this.cancelAdvance(playersChanged)
           room.seats = room.seats.filter(p => p !== target.id)
+          this.clearReady(target.id)
           target.team = null
           this.publishChanges()
           return

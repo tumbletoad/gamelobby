@@ -92,7 +92,7 @@ The first of up to 32 entries in `room.queue` is the current selection. Each ent
 
 Every connected member can report on the current choice, even while sitting out. The host can still launch at any time the map allows. Neither signal counts as a loaded game.
 
-- Send `{ "type": "ready-up", "ready": true }` to appear in `room.readyUp`. Send `false` to take it back. The connection adds the first queue entry’s ID and any mode preference as `expected`. A new first entry or a change of mode preference clears the list.
+- A seated guest can send `{ "type": "ready-up", "ready": true }` to appear in `room.readyUp`. Send `false` to take it back. Sitting out or becoming host clears that guest’s Ready signal and keeps their download status. The connection adds the first queue entry’s ID and any mode preference as `expected`. A new first entry or a change of mode preference clears the list.
 - Send `{ "type": "download", "gameId": "arena", "mapId": "sluice", "status": { "percent": 47 } }` to update your own entry in `room.downloads`. Use a whole number from 0 to 100. Report `"ready"` after verification, or `"missing"` if the device needs files. An absent report means the device has yet to check. Report again after changing the game or map. Repeating the same map keeps its file status.
 - The connection keeps the latest download update and sends at most four per second while the map stays selected. The service groups percentage changes into one update per second. Other room changes and completions can show them sooner. Report only on change or when asked by a new lobby state with no entry for this device. Never send the rest of the library.
 
