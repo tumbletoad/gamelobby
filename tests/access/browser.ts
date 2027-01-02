@@ -5,6 +5,7 @@ import { createServer } from 'node:http'
 import { chromium, firefox, webkit, type Page } from 'playwright-core'
 import { createAccessPages } from '../../relay/access/service'
 import { createAccounts } from '../../relay/accounts/service'
+import { testChannel } from '../play/chromium.ts'
 
 const engine = process.argv[2] ?? 'chrome'
 const browserType = { chrome: chromium, firefox, webkit }[engine]
@@ -72,7 +73,7 @@ async function signIn(page: Page, address: string, mail: string[], mode?: string
 }
 
 async function run() {
-  const browser = await browserType!.launch({ headless: true, ...(engine === 'chrome' && { channel: 'chrome' }) })
+  const browser = await browserType!.launch({ headless: true, ...(engine === 'chrome' && { channel: testChannel() }) })
   const errors: string[] = []
   const requests = new Set<string>()
   const mail: string[] = []
