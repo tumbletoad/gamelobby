@@ -58,7 +58,8 @@ async function shared(t: TestContext) {
 
 async function until(check: () => Promise<boolean>) {
   const signal = AbortSignal.timeout(4000)
-  while (!await check()) await delay(50, undefined, { signal })
+  // Stay below the lobby reader's eight queries per second even on a slow update.
+  while (!await check()) await delay(150, undefined, { signal })
 }
 
 test('independent player hosts share discovery, retain admission and withdraw separately', async t => {
