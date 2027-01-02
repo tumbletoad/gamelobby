@@ -6,7 +6,7 @@ import { openGuidePage, type Guide } from './guide'
 import { connectRoom } from './network'
 import { askAgain, redeem } from './network/internet'
 import { VerificationError, clearPackageCache, packageInventory, preload, removePackage, saveCore } from './packages'
-import { inventory, packageInventory as heldPackages } from './storage'
+import { inventory, memoryEvictions, packageInventory as heldPackages } from './storage'
 import { focusGame, mountGame, type LoadFailure } from './frame'
 import { fitSettings, found, loadProfile, profileKey, saveProfile, type Profile } from './profile'
 import { apply, choose, findHeld, markPlayer, valuesOf, type Choices, type Edits } from './bindings'
@@ -156,7 +156,7 @@ interface Pace {
   strained: boolean
   /** What came or failed. The lobby brings the rest. */
   tried: Set<string>
-  /** Loading the current map can evict an older one. Check once after launch. */
+  /** Check after launch and after a download displaces other files. */
   checking?: boolean
 }
 /** Whether what somebody removed, a map, a game or everything, holds this choice. */
@@ -462,8 +462,9 @@ export class Lobby {
     this.set({ saving: null })
   }
 
-  private behind?: { choice: string; rate: number; controller: AbortController }
+  private behind?: { choice: string; rate: number; evictions: number; controller: AbortController }
   private pace?: Pace
+  get preloadPaused() { return !!this.pace?.strained }
   /** Choices in the queue whose files somebody took away. They come back with a press. */
   private readonly gone = new Set<string>()
   /** Downloads the next round of the queue while this one runs. Nobody plays in the lobby, so what is not here by then comes at full speed. */
@@ -488,21 +489,16 @@ export class Lobby {
     const { id } = room.match, next = room.queue[1], wanted = queue[1] ?? '', ping = room.ping[selfId] ?? null
     const pace: Pace = this.pace = this.pace?.round === id ? this.pace : { round: id, next: '', lag: null, strained: false, tried: new Set<string>() }
     pace.next = wanted
-    if (along && pace.checking === undefined && Object.keys(kept).length) {
-      pace.checking = true
-      // Launching a map can evict a previously verified one from memory.
-      if (this.state.ready) this.set({ ready: '' })
-      void this.look(++this.stock).catch(() => { /* Keep the last known inventory. */ })
-    }
+    if (along && pace.checking === undefined && Object.keys(kept).length) this.recheck(pace)
     if (this.behind && (link !== 'online' || (ping ?? 0) >= pace.lag! + 60)) pace.strained = true
     // Without a first ping nothing tells whether the download slows the round down.
     const go = along && !pace.checking && !!next && link === 'online' && !!profile.ahead && !pace.strained && (pace.lag ?? ping) !== null && saving?.state !== 'busy' &&
       !pace.tried.has(wanted) && !this.gone.has(wanted) && !kept[next.gameId]?.maps.includes(next.mapId)
     if (go && this.behind?.choice === wanted && this.behind.rate === profile.ahead) return
     this.stopBehind()
-    if (!go) return
+    if (!go || pace.checking) return
     pace.lag ??= ping
-    const { gameId, mapId } = next, own = this.behind = { choice: wanted, rate: profile.ahead, controller: new AbortController() }
+    const { gameId, mapId } = next, own = this.behind = { choice: wanted, rate: profile.ahead, evictions: memoryEvictions, controller: new AbortController() }
     const show = (ahead: State['ahead']) => { if (this.behind === own) this.set({ ahead }) }
     show({ gameId, mapId, progress: 0 })
     void preload({ gameId, mapId }, own.rate, own.controller.signal, progress => show({ gameId, mapId, progress })).then(() => {
@@ -515,9 +511,16 @@ export class Lobby {
   }
   private stopBehind() {
     if (!this.behind) return
+    const displaced = memoryEvictions !== this.behind.evictions
     this.behind.controller.abort()
     this.behind = undefined
     this.set({ ahead: null })
+    if (displaced && this.pace) this.recheck(this.pace)
+  }
+  private recheck(pace: Pace) {
+    pace.checking = true
+    if (this.state.ready) this.set({ ready: '' })
+    void this.look(++this.stock).catch(() => { /* Keep the last known inventory. */ })
   }
   /** Files that somebody takes away do not come back by themselves. */
   private letGo(removed: string) {

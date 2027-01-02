@@ -90,7 +90,12 @@ function Sheet({ lobby, sharing, state, game, onClose }: { lobby: Lobby; sharing
       {state.unsaved && <Unsaved lobby={lobby} />}
       <div>
         {sharing && <InternetSharing lobby={lobby} internet={sharing} />}
-        {!state.desktop && <NextDownload lobby={lobby} state={state} />}
+        {!state.desktop && (
+          <section class="fields" aria-label="Downloads">
+            <header><h3>Downloads</h3></header>
+            <NextDownload lobby={lobby} state={state} />
+          </section>
+        )}
         {game && <GameControls scope="match" lobby={lobby} state={state} game={game} />}
         <Button onClick={onClose}>Close</Button>
       </div>

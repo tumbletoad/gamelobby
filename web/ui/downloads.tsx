@@ -35,16 +35,21 @@ function useStored(lobby: Lobby, files: number, gameId = '', mapId = '') {
 }
 
 /** The same limit in Settings and beside the game that uses the connection. */
-export function NextDownload({ lobby, state: { catalog, profile, ahead } }: { lobby: Lobby; state: State }) {
-  const map = ahead && findMap(catalog, ahead)
+export function NextDownload({ lobby, state: { catalog, profile, ahead, room, kept } }: { lobby: Lobby; state: State }) {
+  const next = room?.phase === 'playing' && room.queue[1]
+  const map = next && findMap(catalog, next)
+  let about = profile.ahead ? 'If ping rises sharply, the download pauses until the round ends.'
+    : 'The next map waits for you to download it or for its round to start.'
+  if (next && map) {
+    if (ahead?.gameId === next.gameId && ahead.mapId === next.mapId) about = `Downloading ${map.name} · ${Math.floor(ahead.progress * 100)}%`
+    else if (kept[next.gameId]?.maps.includes(next.mapId)) about = `${map.name} is ready.`
+    else if (profile.ahead && lobby.preloadPaused) about = `${map.name} paused until the round ends to protect your connection.`
+  }
   return (
     <div class="setting">
       <div>
-        <label for="ahead">Download the next game during a round</label>
-        <p id="ahead-about">{map && ahead
-          ? `Downloading ${map.name} · ${Math.floor(ahead.progress * 100)}%`
-          : profile.ahead ? 'If ping rises sharply, the download pauses until the round ends. In the party it finishes at full speed.'
-          : 'The next map waits for you to download it or start playing.'}</p>
+        <label for="ahead">Download the next map during a round</label>
+        <p id="ahead-about">{about}</p>
       </div>
       <select id="ahead" class="field" value={String(profile.ahead)} aria-describedby="ahead-about" onChange={event => lobby.remember({ ahead: Number(event.currentTarget.value) })}>
         {aheadRates.map(rate => <option key={rate} value={rate}>{rate ? `Up to ${rate} KB/s` : 'Off'}</option>)}

@@ -1234,7 +1234,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await guest.route('**/files/**', files)
     // The host wants nothing behind a round.
     await button(host, 'Settings').click()
-    await host.getByLabel('Download the next game during a round').selectOption('Off')
+    await host.getByLabel('Download the next map during a round').selectOption('Off')
     const quiet: string[] = []
     host.on('request', request => { if (request.headers()['gamelobby-preload']) quiet.push(request.url()) })
     await openGame(host, 'Signal')
@@ -1245,7 +1245,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await until(() => paced.length > 0, 'the next map downloads while the round runs')
     assert.deepEqual([...new Set(paced)], ['256'])
     await button(guest, 'Preferences').click()
-    const speed = guest.getByLabel('Download the next game during a round')
+    const speed = guest.getByLabel('Download the next map during a round')
     assert.equal(await speed.inputValue(), '256')
     await guest.locator('#ahead-about', { hasText: /Downloading Double · \d+%/ }).waitFor()
     await speed.selectOption('128')
@@ -1273,6 +1273,9 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await Promise.all([host, guest].map(playing))
     const last = plain.length
     await until(() => finished > 0 && performance.now() - heard > 1000, 'the next one came whole')
+    await button(guest, 'Preferences').click()
+    await guest.locator('#ahead-about', { hasText: 'Relay is ready.' }).waitFor()
+    await button(guest, 'Preferences').click()
     for (let taps = 0; taps < 2; taps++) await game(guest).getByText('Tap').click()
     await guest.locator('.stage h2', { hasText: 'Relay' }).waitFor()
     await host.locator('.members li', { hasText: 'River' }).locator('.state', { hasText: / ms$/ }).waitFor()
