@@ -72,8 +72,16 @@ function forget(candidates: string[], retained: Installs = {}, protectLegacy?: (
 
 // Quota can leave the owner on disk and the bytes in this tab. A successful
 // snapshot can reveal a removal in another tab, unless a newer claim won.
-function reconcile(version: number, owned: Installs, protectLegacy: (drop: Set<string>) => void) {
-  if (version === diskClaims) forget([...memory.keys()], owned, protectLegacy)
+function reconcile(version: number, owned: Installs, protectLegacy: (drop: Set<string>) => void,
+    disk?: Map<string, number>) {
+  if (version !== diskClaims) return
+  forget([...memory.keys()], owned, protectLegacy)
+  // Only a live fallback needs a second copy of bytes already on disk.
+  if (disk) {
+    const redundant = []
+    for (const [hash, data] of memory) if (disk.get(hash) === data.byteLength) redundant.push(hash)
+    forget(redundant)
+  }
 }
 
 function deleteKeys(files: IDBObjectStore, keys: IDBValidKey[], hashes: Set<string>) {
@@ -319,8 +327,8 @@ async function snapshot(detailed: boolean) {
     return files.getAllKeys()
   }).catch(() => null)
   const owned = keys ? installs(read?.result) : {}
-  if (keys && release && memory.size) reconcile(version, owned, legacy(release.result).protectLegacy)
   const sizes = diskSizes(keys ?? [])
+  if (keys && release && memory.size) reconcile(version, owned, legacy(release.result).protectLegacy, sizes)
   for (const [digest, data] of memory) sizes.set(digest, data.byteLength)
   return { sizes, persistent: !!keys && memory.size === 0,
     owned, outdated: !!keys && stale(release?.result, read?.result) }

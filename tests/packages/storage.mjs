@@ -93,7 +93,8 @@ export async function cacheInventory(browser, base) {
   }
   const save = (page, game, map) => page.evaluate(([game, map]) =>
     packages.saveCore(game, new AbortController().signal, undefined, map), [game, map])
-  const total = page => page.evaluate(async () => (await packages.packageStorage()).bytes)
+  const storage = page => page.evaluate(() => packages.packageStorage())
+  const total = async page => (await storage(page)).bytes
   async function version(text, shared = false) {
     const groups = { '': [[digest('core'), 4]], relay: [[digest(text), text.length]] }
     if (shared) {
@@ -323,7 +324,11 @@ export async function cacheInventory(browser, base) {
       await save(quota, 'orbit', 'relay')
       assert.equal(await total(quota) - await total(other), unique[1] + shared[1])
       await other.evaluate(() => packages.removePackage('signal'))
-      if (read === 'total') assert.equal(await total(quota), held.orbit.bytes)
+      if (read === 'total') {
+        const { bytes, persistent } = await storage(quota)
+        assert.equal(bytes, held.orbit.bytes)
+        assert.equal(persistent, false, 'Orbit still needs its memory-only Relay asset')
+      }
       if (read === 'inventory') assert.deepEqual(await list(quota), { orbit: held.orbit })
       if (read === 'remove') await quota.evaluate(() => packages.removePackage('signal'))
       requests.length = 0
@@ -500,8 +505,10 @@ export async function cacheInventory(browser, base) {
     assert.deepEqual((await list(blocked)).signal.maps, ['relay'], 'the fallback retained its cache hits')
     await save(first, 'orbit', 'relay')
     await blocked.evaluate(() => packages.removePackage('signal'))
+    const durable = await storage(blocked)
+    assert.equal(durable.persistent, true, 'Orbit now has every shared file on disk')
+    assert.equal(durable.bytes, held.orbit.bytes)
     assert.deepEqual(await list(blocked), { orbit: held.orbit })
-    assert.equal(await total(blocked), held.orbit.bytes)
     await assert.rejects(blocked.evaluate(() => packages.removePackage('orbit')), /Rejected write/)
     await assert.rejects(blocked.evaluate(() => packages.clearPackageCache()), /Rejected write/)
     assert.deepEqual((await list(first)).orbit, held.orbit)

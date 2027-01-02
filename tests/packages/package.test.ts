@@ -223,7 +223,10 @@ test('the game document can run only the loader, core and selected map', async t
 
 test('the HTTP host serves only registered files and preserves their bytes under compression', async t => {
   const { packageIt } = await setup(t)
-  const { site } = await packageIt()
+  const { site, core, files: groups } = await packageIt()
+  await site.write('/cores.json', 'application/json', JSON.stringify({ signal: core }))
+  await site.write('/files.json', 'application/json', JSON.stringify({ signal: groups }))
+  await site.finish()
   const server = createServer(await serveSite(pathToFileURL(site.out + sep), ['friends.test']))
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
@@ -247,7 +250,13 @@ test('the HTTP host serves only registered files and preserves their bytes under
   assert.match(policy, /sandbox allow-scripts allow-pointer-lock/)
   assert.doesNotMatch(policy, /allow-same-origin|script-src[^;]*'unsafe-inline'/)
   assert.equal(shell.headers.get('cache-control'), 'no-store')
-  const files: LaunchFiles = await (await fetch(route + 'package.json')).json()
+  const index = digest(await (await fetch(base + '/files.json')).text())
+  const cores = await fetch(base + '/cores.json')
+  const descriptor = await fetch(route + 'package.json')
+  assert.equal(cores.headers.get('GameLobby-Files'), index)
+  assert.equal(descriptor.headers.get('GameLobby-Files'), index)
+  const files: LaunchFiles = await descriptor.json()
+  assert.deepEqual(await cores.json(), { signal: files.core })
   for (const entry of [files.core[0], files.map[0]]) {
     assert.ok(policy.includes("'sha384-" + entry.digest + "'"))
   }
