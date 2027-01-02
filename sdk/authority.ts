@@ -19,7 +19,7 @@ export interface AuthorityOutput {
   send(payload: Uint8Array, playerId?: string): void
   /** Check before encoding a public snapshot. True only while spectators are watching a running match. */
   readonly spectators?: boolean
-  /** Send one public snapshot to all spectators. Up to 16 KiB each, 20 per second. */
+  /** Send one public snapshot to all spectators. Up to 16 KiB each, 20 per second sustained with a two-snapshot burst. */
   sendSpectators?(payload: Uint8Array): void
   update(scores: Scores, teamScores?: Scores): void
   /** Group stats by player, then by stat IDs from the game and the active map. */

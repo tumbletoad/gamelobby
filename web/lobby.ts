@@ -47,7 +47,7 @@ export interface State {
   /** The result beside a countdown that this player saw outside the party page. Why it stopped belongs there too. */
   counted: string
   /** The party is still playing a round. This page tries to join when it ends. */
-  waiting: boolean | 'unwatchable'
+  waiting: boolean | 'joining' | 'watching' | 'unwatchable'
   /** The invitation in the field on the first page. */
   pasted: string
   inviteUrl: string
@@ -102,7 +102,7 @@ export interface State {
 
 type Connection = ReturnType<typeof connectRoom>
 /** The text is empty for the one-use link this page was opened with. */
-type Entry = { text: string; name: string; edited: boolean; tries: number; spectator?: true; /** What the last try asked for. */ sent?: true }
+type Entry = { text: string; name: string; edited: boolean; tries: number; spectator?: true }
 type Edit = { scope: 'game' | 'map' | 'player'; id: string; value: Value; until: number }
 
 const refusals = {
@@ -806,7 +806,7 @@ export class Lobby {
       url = host.socketUrl
       this.hostOrigin = link.origin
     }
-    this.connect({ type: 'join', name, code, spectator: entry.sent = entry.spectator }, { url })
+    this.connect({ type: 'join', name, code }, { url })
   }
 
   private refuse(patch: Partial<State>) {
@@ -815,12 +815,12 @@ export class Lobby {
   }
 
   /** The round has no place for a friend who comes late, the party has. A one-use link stays good, and every try with it is a new admission. */
-  private waitForRound(entry: Entry, soon = false) {
+  private waitForRound(entry: Entry) {
     this.connection = undefined
     this.attempt++
-    this.set({ link: 'connecting', waiting: this.state.waiting || true })
-    // Somebody who chose to watch during a try that could not wait for that has waited enough.
-    this.askLater(entry, soon ? 1000 : askAgain(entry.tries++, !!this.state.guest))
+    const waiting = entry.spectator ? 'watching' : this.state.waiting === 'unwatchable' ? 'unwatchable' : true
+    this.set({ link: 'connecting', waiting })
+    this.askLater(entry, askAgain(entry.tries++, !!this.state.guest))
   }
   private askLater(entry: Entry, delay: number) {
     clearTimeout(this.again)
@@ -833,9 +833,9 @@ export class Lobby {
   /** Whoever waits for a round to end can look at it meanwhile. */
   readonly watchRound = () => {
     const { entry } = this
-    if (!entry || entry.spectator || !this.state.waiting) return
+    if (!entry || entry.spectator || this.state.waiting !== true) return
     entry.spectator = true
-    // A try that is on its way may already hold the place behind a one-use link, so it ends first.
+    this.set({ waiting: 'watching' })
     if (this.again) this.askLater(entry, 0)
   }
 
@@ -917,7 +917,7 @@ export class Lobby {
     if (attempt !== this.attempt || this.replaced()) return
     if (!found?.catalog.revision) return this.refuse({ problem: refusals.offline })
     this.set({ catalog: found.catalog })
-    this.connect({ type: 'join', name, code: answer.code, spectator: entry.sent = entry.spectator }, { admission: answer.admission })
+    this.connect({ type: 'join', name, code: answer.code }, { admission: answer.admission })
   }
 
   private connect(entry: Command, route: Exclude<Parameters<typeof connectRoom>[2], string> = {}) {
@@ -928,7 +928,14 @@ export class Lobby {
     if (!url) void this.state.desktop?.leaveHost()
     this.set({ link: 'connecting', problem: '', elsewhere: '', hosting: !!this.state.desktop && !url, created: entry.type === 'create' })
     this.connection = connectRoom(this.state.catalog, {
-      onOpen: () => this.confirmed ? this.set({ link: 'online' }) : this.send(entry),
+      onOpen: () => {
+        if (this.confirmed) return this.set({ link: 'online' })
+        if (entry.type !== 'join') return this.send(entry)
+        // Watch can change the request until the socket is ready. Once sent, the host may
+        // already have given us a seat, even if the answer has not reached this page.
+        if (this.state.waiting === true) this.set({ waiting: 'joining' })
+        this.send({ ...entry, spectator: this.entry?.spectator })
+      },
       onReconnecting: () => {
         // Nothing reaches the host now, and what was on its way may be lost.
         this.synced = false
@@ -952,7 +959,7 @@ export class Lobby {
     if (event.type === 'data') return this.frame?.deliver(event)
     if (event.type === 'error') {
       this.launching = 'no'
-      if (!this.state.room && event.code === 'in-progress' && this.entry && !this.entry.edited) return this.waitForRound(this.entry, this.entry.spectator && !this.entry.sent)
+      if (!this.state.room && event.code === 'in-progress' && this.entry && !this.entry.edited) return this.waitForRound(this.entry)
       // This game cannot be watched. The friend still comes in when the round ends.
       if (!this.state.room && event.code === 'other' && this.entry?.spectator) {
         this.entry.spectator = undefined

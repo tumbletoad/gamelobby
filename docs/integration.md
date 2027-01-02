@@ -297,7 +297,7 @@ Set `"spectators": true` in the game manifest only when every map can show a rou
 
 Check `session.spectator` before looking up the local player. A spectator has a `selfId` outside `match.players`. Create the camera locally. Register `onStart` and `onMessage`, then call `ready()` as usual. The viewer starts as soon as the game is playing and its own files and scene are ready. Neither a slow viewer nor a failed viewer delays the players.
 
-In the simulation check `output.spectators` before building a view. Call `output.sendSpectators?.(bytes)` once per snapshot. This sends the same bytes to all viewers. The limit is 16 KiB per snapshot and 20 snapshots per second. Include enough state to recover after a gap without an acknowledgement. Keep private objectives and hidden hands out of the stream. If watching would give away information that must stay secret, leave spectators off.
+In the simulation check `output.spectators` before building a view. Call `output.sendSpectators?.(bytes)` once per snapshot. This sends the same bytes to all viewers. Each snapshot can hold up to 16 KiB. The host allows 20 snapshots per second on average and a burst of two to absorb timing jitter. Include enough state to recover after a gap without an acknowledgement. Keep private objectives and hidden hands out of the stream. If watching would give away information that must stay secret, leave spectators off.
 
 Each viewer shares the host's upload capacity with the players. At both limits, each adds 320 KiB/s before transport overhead. Keep the stream small and measure it with several viewers.
 

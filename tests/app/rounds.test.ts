@@ -47,6 +47,57 @@ test('a waiting organizer sends profile edits once on return and keeps device se
   ])
 })
 
+for (const timing of ['before', 'after'] as const) {
+  test(timing === 'before' ? 'Watch changes the retry while its socket opens' : 'Watch waits for an answer once a normal join is sent', async t => {
+    const { room } = states['party-countdown-out']!
+    assert.ok(room)
+    const sent: Command[] = []
+    let socket!: Socket
+    class Socket {
+      static OPEN = 1
+      readyState = 1
+      onopen!: () => void
+      onmessage!: (event: { data: string }) => void
+      constructor() { socket = this }
+      send(text: string) { sent.push(JSON.parse(text)) }
+      close() { this.readyState = 3 }
+    }
+    for (const [name, value] of Object.entries({ window: new EventTarget(), location: new URL('http://localhost/'), WebSocket: Socket })) {
+      const previous = Object.getOwnPropertyDescriptor(globalThis, name)
+      Object.defineProperty(globalThis, name, { value, configurable: true })
+      t.after(() => {
+        if (previous) Object.defineProperty(globalThis, name, previous)
+        else Reflect.deleteProperty(globalThis, name)
+      })
+    }
+    const lobby = new Lobby(catalog, () => {})
+    const entry = lobby['entry'] = { text: room.code, name: 'River', edited: false, tries: 1 }
+    Object.assign(lobby.state, { link: 'connecting', waiting: true })
+    try {
+      await lobby['approach'](entry)
+      assert.deepEqual(sent, [])
+      if (timing === 'before') lobby.watchRound()
+      socket.onopen()
+      assert.deepEqual(sent, [{ type: 'join', name: 'River', code: room.code, ...timing === 'before' && { spectator: true } }])
+      if (timing === 'after') {
+        assert.equal(lobby.state.waiting, 'joining')
+        lobby.watchRound()
+        assert.equal(lobby['entry']?.spectator, undefined)
+        assert.equal(sent.length, 1)
+        // The retry was refused. The next one can now take a different route.
+        socket.onmessage({ data: JSON.stringify({ type: 'error', code: 'in-progress', message: 'A round is in progress.' }) })
+        assert.equal(lobby.state.waiting, true)
+        lobby.watchRound()
+        assert.equal(lobby.state.waiting, 'watching')
+        assert.equal(lobby['entry']?.spectator, true)
+      }
+    } finally {
+      lobby.withdraw()
+      lobby['windows'].close()
+    }
+  })
+}
+
 test('a first party state after Watch never takes a seat or stops a countdown', t => {
   const { room, selfId } = states['party-countdown-out']!
   assert.ok(room?.advanceAt && !room.seats.includes(selfId))

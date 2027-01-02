@@ -8,10 +8,11 @@ import { disclosure } from './internet'
 
 /** What a friend who came during a round can do meanwhile. */
 function RoundRuns({ lobby, state: { waiting }, children }: { lobby: Lobby; state: State; children?: ComponentChildren }) {
-  const watchable = waiting !== 'unwatchable'
+  const message = waiting === 'unwatchable' ? 'Nobody can watch this game. We’ll try again when the round ends.'
+    : waiting === 'watching' ? 'Opening the spectator view…' : 'A round is in progress. We’ll try again when it ends.'
   return waiting && (
-    <Notice text={watchable ? 'A round is in progress. We’ll try again when it ends.' : 'Nobody can watch this game. We’ll try again when the round ends.'} mistake={false}>
-      {watchable && <Button onClick={lobby.watchRound}>Watch</Button>}
+    <Notice text={message} mistake={false}>
+      {(waiting === true || waiting === 'joining') && <Button disabled={waiting === 'joining'} onClick={lobby.watchRound}>Watch</Button>}
       {children}
     </Notice>
   )
