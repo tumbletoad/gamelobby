@@ -1173,7 +1173,11 @@ export class Lobby {
       const { id, choice } = chosen
       // It replaces the invitation that this player follows now.
       if (this.trip?.id === id) this.turnBack()
-      chosen.due = chosen.heard = false
+      chosen.due = false
+      // The first reply can be a refusal. Only a retry of the same refused choice
+      // needs a fresh invitation or an access change to distinguish the old reply.
+      const prior = proposal.answers[selfId]
+      chosen.heard = prior?.choice !== choice || prior.access !== 'refused'
       this.heard.add('answer')
       this.send({ type: 'answer', id, choice })
     }

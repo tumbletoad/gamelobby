@@ -364,6 +364,29 @@ test('a plan for the whole party ends the way to a server alone', async t => {
   stays(second, 'a plan that somebody else began')
 })
 
+test('a refusal can be the first report about a new answer, without a separate invitation', async t => {
+  const { lobby, home } = await party(t), id = uuid()
+  const where = { id, server: listing, expiresAt: 1 }
+  home.state(me, room([friend, me], { proposal: { ...where, answers: {} } }))
+  const refused = (choice: 'play' | 'watch') => home.state(me, room([friend, me], {
+    proposal: { ...where, answers: { [me]: { choice, access: 'refused' } } }
+  }))
+  for (const choice of ['play', 'watch'] as const) {
+    lobby.answer(id, choice)
+    refused(choice)
+    refused(choice)
+    t.mock.timers.tick(5000)
+    assert.deepEqual([lobby.state.stranded, lobby.state.problem, lobby.state.going],
+      [id, 'The server did not let you in.', null], choice)
+
+    // Repeating the same choice must not turn a copy of the old refusal into another failure.
+    lobby.answer(id, choice)
+    refused(choice)
+    t.mock.timers.tick(5000)
+    assert.deepEqual([lobby.state.stranded, lobby.state.problem], ['', ''])
+  }
+})
+
 test('a refusal that only the party knows lets the player try again, and ends nothing that still goes on', async t => {
   const { lobby, home } = await party(t), id = uuid()
   const says = (access: 'needed' | 'refused', choice: 'play' | 'watch' = 'play', plan = id) => home.state(me, room([friend, me], { proposal: { id: plan, server: listing, expiresAt: 1, answers: { [me]: { choice, access } } } }))
