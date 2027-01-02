@@ -13,7 +13,7 @@ import { createParty, enterName, openGame, toPage } from '../app/steps'
 import { makeFixture } from '../packages/fixture'
 import { testChannel } from '../play/chromium.ts'
 
-const engine = process.argv[2] ?? 'chrome'
+const engine = process.argv.slice(2).find(arg => !arg.startsWith('--')) ?? 'chrome'
 const accounts = process.argv.includes('--accounts')
 const browserType = { chrome: chromium, firefox, webkit }[engine]
 if (!browserType) throw new Error('Choose chrome, firefox or webkit.')

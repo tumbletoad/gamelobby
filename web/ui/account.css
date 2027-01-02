@@ -4,6 +4,10 @@
   max-width: 44rem;
 }
 
+.account .setting p + p {
+  margin-top: 0.5rem;
+}
+
 .account > :is(.note, .mistake):not(:empty) {
   margin-bottom: 0.75rem;
 }
@@ -139,6 +143,6 @@
   color: var(--dim);
 }
 
-.differences > .button {
+.differences > .row:last-child {
   margin-top: 1rem;
 }

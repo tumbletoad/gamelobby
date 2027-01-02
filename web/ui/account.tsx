@@ -40,11 +40,17 @@ const states: Record<AccountView['sync'], string> = {
 export function AccountSettings({ lobby, view, catalog }: Props) {
   const box = useRef<HTMLElement>(null), { step, news: last } = view
   const here = !!box.current?.contains(document.activeElement)
+  // The heading is hidden on phones. Follow the step with a visible field or result.
+  const first = step === 'in' ? '#account-session' : step === 'unconfirmed' ? '#account-unconfirmed'
+    : step === 'out' && last ? '#account-news' : '.field'
   useLayoutEffect(() => {
-    if (here) box.current!.querySelector<HTMLElement>(step === 'code' || step === 'out' && !last ? '.field' : 'h2')?.focus()
+    if (here) box.current!.querySelector<HTMLElement>(first)?.focus()
   }, [step, last === 'renewed'])
-  // A control that leaves takes the keyboard with it.
-  useLayoutEffect(() => { if (here && !box.current!.contains(document.activeElement)) box.current!.querySelector('h2')!.focus({ preventScroll: true }) })
+  useLayoutEffect(() => {
+    if (here && !box.current!.contains(document.activeElement)) {
+      box.current!.querySelector<HTMLElement>(step === 'in' ? '#account-outcome' : first)?.focus()
+    }
+  })
   // What a player reads here needs no message on another page. Behind an open tab nobody reads it.
   useLayoutEffect(() => { if (view.aside && !box.current!.closest('[inert]') && box.current!.checkVisibility({ visibilityProperty: true })) lobby.account!.seen() })
   const Step = { out: Address, code: Code, in: SignedIn, unconfirmed: Unconfirmed }[step]
@@ -54,7 +60,7 @@ export function AccountSettings({ lobby, view, catalog }: Props) {
       if (document.activeElement === document.body && event.target instanceof Element) event.target.closest('button')?.focus({ preventScroll: true })
     }}>
       <h2 class="heading" tabIndex={-1}>Account</h2>
-      <p class="note" role="status">{view.busy ? 'Waiting for the account service.' : last && news[last]}</p>
+      <p class="note" role="status" id="account-news" tabIndex={-1}>{view.busy ? 'Waiting for the account service.' : last && news[last]}</p>
       {view.unerased && step !== 'in' && <Unerased />}
       <Step lobby={lobby} view={view} catalog={catalog} />
     </section>
@@ -119,7 +125,7 @@ function Code({ lobby, view }: Props) {
 function Unconfirmed({ lobby, view }: Props) {
   return (
     <div class="fields step">
-      <p>You are signed out here, and everything on this device is still there. The account service did not confirm the sign-out. Without that, this sign-in ends by itself at {clock.format(view.until!)}.</p>
+      <p id="account-unconfirmed" tabIndex={-1}>You are signed out here, and everything on this device is still there. The account service did not confirm the sign-out. Without that, this sign-in ends by itself at {clock.format(view.until!)}.</p>
       <Trouble view={view} />
       <div class="row others">
         <Button onClick={() => void lobby.account!.leave()}>Try again</Button>
@@ -142,7 +148,7 @@ function SignedIn({ lobby, view, catalog }: Props) {
       <div class="fields">
         <div class="setting">
           <div>
-            <span>Signed in until {clock.format(until!)}</span>
+            <span id="account-session" tabIndex={-1}>Signed in until {clock.format(until!)}</span>
             <p>Reloading this page or closing it signs you out too.</p>
           </div>
           <Button onClick={() => void lobby.account!.leave()}>Sign out</Button>
@@ -156,7 +162,7 @@ function SignedIn({ lobby, view, catalog }: Props) {
           <Switch id="account-sync" checked={sync !== 'off'} disabled={busy} describedBy="account-covers" onChange={lobby.account!.sync} />
         </div>
         <div class="sync">
-          <p class="note" role="status">{sync === 'synced' && unreadable.length ? 'Everything else is the same on this device and in your account.' : states[sync]}</p>
+          <p class="note" role="status" id="account-outcome" tabIndex={-1}>{sync === 'synced' && unreadable.length ? 'Everything else is the same on this device and in your account.' : states[sync]}</p>
           {sync === 'synced' && <p class="note">Checked at {clock.format(checked!)}.</p>}
           {(sync === 'synced' || sync === 'away' || sync === 'refused') && <Button onClick={lobby.account!.check}>{sync === 'synced' ? 'Check now' : 'Try now'}</Button>}
         </div>
@@ -195,6 +201,7 @@ function words({ games }: Catalog, id: string, value: Known, other: Known): stri
 /** Nothing is chosen in advance, and nothing happens before the last button. */
 function Differences({ lobby, differences, catalog }: { lobby: Lobby; differences: Difference[]; catalog: Catalog }) {
   const [kept, keep] = useState<Record<string, Kept>>({})
+  const remaining = differences.filter(({ id }) => !kept[id]).length
   const all = (side: Kept) => keep(Object.fromEntries(differences.map(({ id }) => [id, side])))
   return (
     <form class="fields step differences" onSubmit={event => {
@@ -225,7 +232,10 @@ function Differences({ lobby, differences, catalog }: { lobby: Lobby; difference
           </fieldset>
         )
       })}
-      <Button kind="primary" disabled={differences.some(({ id }) => !kept[id])}>Keep {differences.length > 1 ? 'these' : 'this'}</Button>
+      <div class="row">
+        <Button kind="primary" describedBy="account-left" disabled={remaining > 0}>Keep {differences.length > 1 ? 'these' : 'this'}</Button>
+        <span class="note" role="status" id="account-left">{remaining > 0 && (remaining === 1 ? '1 choice left' : `${remaining} choices left`)}</span>
+      </div>
     </form>
   )
 }

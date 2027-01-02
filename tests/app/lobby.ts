@@ -575,7 +575,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         await account.getByLabel('Code', { exact: true }).fill(codes.at(-1)!)
         await button(account, 'Sign in').click()
         await account.getByText(/^Signed in until \d\d:\d\d$/).waitFor()
-        assert.equal(await focused(), 'H2 Account')
+        assert.equal(await focused(), 'account-session')
+        await account.locator('#account-session:focus').waitFor()
       }
       return { page, account, sent, net, settings, status, focused, kept, star, theme, colour, motion, rows, pick, signIn, enter, sync: account.getByRole('switch', { name: 'Sync settings on this device' }) }
     }
@@ -585,6 +586,11 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await one.theme('Dark')
       await (await one.colour()).selectOption('Sky')
       await one.settings()
+      // On phones the section chooser replaces the title, even when the page is short.
+      await one.page.setViewportSize({ width: 390, height: 844 })
+      await one.page.locator('.sections .jump').waitFor()
+      const gap = await one.account.evaluate(card => card.getBoundingClientRect().top - document.querySelector('.sections')!.getBoundingClientRect().bottom)
+      assert.ok(gap > 0 && gap <= 24, `the account should follow the chooser, gap was ${gap}px`)
       await one.account.getByText('The trial sends no mail. Use a made-up address that ends in @example.test, such as player@example.test.').waitFor()
       assert.equal(await one.account.getByLabel('Email address').getAttribute('autocomplete'), 'off')
       await one.account.getByLabel('Email address').fill('sample@example.invalid')
@@ -606,10 +612,21 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       assert.deepEqual(await one.rows(), [['Theme', 'This device Dark', 'My account System'], ['Favorites', 'This device Signal', 'My account None'], ['Arena: Armour colour', 'This device Sky', 'My account Amber']])
       assert.deepEqual(one.sent.slice(3), ['settings read'])
       assert.equal(await button(one.account, 'Keep these').isEnabled(), false)
+      await one.account.getByRole('status').filter({ hasText: '3 choices left' }).waitFor()
+      await one.pick('Theme', /This device/)
+      await one.pick('Favorites', /This device/)
+      await one.account.getByRole('status').filter({ hasText: '1 choice left' }).waitFor()
       await button(one.account, 'All from this device').click()
+      await one.account.getByText('1 choice left').waitFor({ state: 'detached' })
       await button(one.account, 'Keep these').click()
       await one.status('This device and your account are the same.')
-      assert.equal(await one.focused(), 'H2 Account', 'the keyboard stays there when the question leaves')
+      assert.equal(await one.focused(), 'account-outcome', 'the keyboard follows the result when the question leaves')
+      const visible = await one.account.locator('#account-outcome:focus').evaluate(note => {
+        const { top, bottom } = note.getBoundingClientRect()
+        return top >= 0 && bottom <= innerHeight && note.clientHeight > 1
+      })
+      assert.ok(visible, 'the focused result is on screen')
+      await one.page.setViewportSize({ width: 1280, height: 800 })
       assert.deepEqual(await one.kept(), before)
 
       // Sync in one window starts nothing in another. What another window changed is a question, because another account can be behind it.
@@ -727,9 +744,11 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       two.net.down = true
       await button(two.account, 'Sign out').click()
       await two.account.getByText('The account service did not confirm the sign-out.').waitFor()
+      assert.equal(await two.focused(), 'account-unconfirmed')
       two.net.down = false
       await button(two.account, 'Try again').click()
       await two.status('You are signed out.')
+      assert.equal(await two.focused(), 'account-news')
       assert.deepEqual(await two.kept(), { ...all, theme: 'light' })
       // The sign-in lasts as long as the page.
       await one.page.reload()
