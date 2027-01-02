@@ -15,12 +15,15 @@ Invalid inputs throw. The optional clock returns elapsed milliseconds.
   `answer(actorId, choice)` accepts `play`, `watch`, or `pass` and returns a boolean.
   Unanswered members have no entry. Repeating a choice keeps its approval.
   Changing it discards approval. A pass has no access field.
-- If an actor loses their connection before confirmation, call `resetAccess(actorId)`.
+- If an actor loses their connection or their access changes before confirmation, call
+  `resetAccess(actorId)`. After a refusal, recheck each visitor’s session and reset anyone
+  who signed out. A refusal alone does not say which visitor needs a new approval.
   It preserves a play or watch choice, resets access to `needed`, and invalidates any
   pending result. The request keeps its slot until it settles. A reset returns false
   during commit, after closure, or without a play or watch answer.
 - `cancel(actorId)` returns true only for the current leader of an open proposal.
-  Call `end()` on roster change, leader change, or shutdown. An abort also ends the proposal.
+  Call `end()` if the listing closes, the roster or leader changes, or the operator shuts down.
+  An abort also ends the proposal.
   It closes after 90 seconds by either elapsed time or wall time.
 
 ## Operator access

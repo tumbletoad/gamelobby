@@ -115,6 +115,7 @@ test('the operator must verify the same live session for each member', async () 
   for (const invalid of [{ accountId: account.accountId }, { ...account, ...local }, { ...local, visitorId: '' },
     { ...account, accountId: 'claim' }, { ...account, current: () => false }, { ...local, current: () => 'yes' }]) {
     assert.equal(await gate.approve(invalid as Principal), undefined)
+    assert.equal(await gate.approve(gate.partyPrincipal(invalid as Principal), undefined, 'party'), undefined)
   }
   let session: string | undefined = account.accountId
   const a = await gate.issue({ ...account, current: () => session === account.accountId })

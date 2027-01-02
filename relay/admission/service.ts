@@ -136,7 +136,7 @@ export function createAdmission({ listingId, signal, clock = () => performance.n
   function partyPrincipal(principal: Principal): Principal {
     const deadline = partyDeadline()
     const applicant = { ...principal, current: () =>
-      principal.current() && clock() < deadline.elapsed && Date.now() < deadline.wall }
+      principal.current() === true && clock() < deadline.elapsed && Date.now() < deadline.wall }
     requests.set(applicant, deadline)
     return applicant
   }
