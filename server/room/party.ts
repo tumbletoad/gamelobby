@@ -3,10 +3,11 @@ import {
   accepts, defaults, hasMode, type Catalog, type Game, type MapDefinition
 } from '../../sdk/catalog'
 import {
-  advanceDelay, advancesLoading, inputLimit, launchBlocker, loadingIdleMs, loadingLimitMs, loadingReport, matchHeader, needsTeams, packet,
+  advanceDelay, inputLimit, launchBlocker, loadingIdleMs, matchHeader, needsTeams, packet,
   readPacket, reconnectWindow, scoreRoster, seatedPlayers, selectionKey, selectionRules, validName, validResult, validRoundInfo, validScores, type Control,
-  type ErrorEvent, type LiveNotice, type LoadingNotice, type LoadingReport, type Notice, type QueueEntry, type Room, type Scores, type Settings
+  type ErrorEvent, type LiveNotice, type LoadingCommand, type LoadingNotice, type Notice, type QueueEntry, type Room, type Scores, type Settings
 } from '../../shared/protocol'
+import { LoadingSeat } from './loading'
 import { stateEncoder } from './state'
 import { editQueue, entry, setMode } from './queue'
 import { drawTeams, smallestSide } from './teams'
@@ -39,7 +40,7 @@ export interface Member {
 }
 
 type Action = Exclude<Control, { type: 'create' | 'join' | 'resume' | 'session-ack' | 'leave' }>
-type Choice = { game: Game; map: MapDefinition }
+type Choice = { game: Game; map: Game['maps'][number] }
 
 export function choice(catalog: Catalog, gameId?: string, mapId?: string): Choice | undefined {
   const game = gameId === undefined ? catalog.games[0] : catalog.games.find(g => g.id === gameId)
@@ -76,8 +77,8 @@ export class Party {
   // subscription belongs to a connection and lasts for at most one round.
   private readonly viewers = new Set<string>()
   private mergedSides?: { count: number; assignments: Map<number, number> }
-  private loadingTimer?: NodeJS.Timeout
-  private loadingDeadline?: NodeJS.Timeout
+  private readonly loadingSeats = new Map<string, LoadingSeat>()
+  private starting?: NodeJS.Timeout
   private loadingNotice?: NodeJS.Timeout
   private downloadNotice?: NodeJS.Timeout
   private advanceTimer?: NodeJS.Timeout
@@ -683,8 +684,8 @@ export class Party {
       id: randomUUID(), hostId, players, gameId: game.id, mapId: map.id, ...(modeId && { modeId }), gameSettings, mapSettings
     })
     this.room.phase = 'loading'
-    this.loadingTimer = setTimeout(this.timedOut, loadingIdleMs)
-    this.loadingDeadline = setTimeout(this.timedOut, loadingLimitMs)
+    const maxBytes = game.coreBytes + Math.min(map.bytes, Number.MAX_SAFE_INTEGER - game.coreBytes)
+    for (const id of this.room.seats) this.loadingSeats.set(id, new LoadingSeat(maxBytes, this.timedOut))
   }
 
   private readonly timedOut = () => {
@@ -693,8 +694,9 @@ export class Party {
   }
 
   private stopLoading() {
-    clearTimeout(this.loadingTimer)
-    clearTimeout(this.loadingDeadline)
+    for (const seat of this.loadingSeats.values()) seat.stop()
+    this.loadingSeats.clear()
+    clearTimeout(this.starting)
     this.cancelLoadingNotice()
     delete this.room.loading
   }
@@ -704,20 +706,13 @@ export class Party {
     this.loadingNotice = undefined
   }
 
-  private progress(id: string, report: LoadingReport) {
-    const room = this.room
-    if (room.ready.includes(id)) return
-    const reports = room.loading ??= {}
-    if (!advancesLoading(reports[id], report)) return
+  private progress(id: string, command: LoadingCommand) {
+    const report = this.loadingSeats.get(id)?.progress(this.room.loading?.[id], command)
+    if (!report) return
+    const reports = this.room.loading ??= {}
     reports[id] = report
-    this.advanced()
     // Share one timer across both stages and all seats. A burst cannot postpone delivery.
     this.loadingNotice ??= setTimeout(() => this.broadcastLoading(), 1000)
-  }
-
-  private advanced() {
-    clearTimeout(this.loadingTimer)
-    this.loadingTimer = setTimeout(this.timedOut, loadingIdleMs)
   }
 
   private tryStart() {
@@ -849,7 +844,7 @@ export class Party {
     if ('matchId' in command) {
       if (phase !== 'loading' || command.matchId !== room.match?.id || !room.seats.includes(id)) return
       if (command.type === 'progress' || command.type === 'preparing') {
-        this.progress(id, loadingReport(command))
+        this.progress(id, command)
         return
       }
       if (command.type === 'failed') this.reset(`${player.name} could not load the game.`)
@@ -859,8 +854,11 @@ export class Party {
           delete room.loading[id]
           if (!Object.keys(room.loading).length) delete room.loading
         }
-        this.advanced()
+        this.loadingSeats.get(id)!.stop()
+        this.loadingSeats.delete(id)
         room.ready.push(id)
+        // All ready seats must still be connected at the same time for the worker to start.
+        if (!this.loadingSeats.size) this.starting = setTimeout(this.timedOut, loadingIdleMs)
         this.tryStart()
         this.broadcastLoading()
         return

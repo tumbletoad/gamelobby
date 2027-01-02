@@ -59,28 +59,47 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
   let playing = false
   let started = false
   let failure: LoadFailure | undefined
-  let lastReport = performance.now()
+  let received = 0
+  let percent = 0
+  let nextDownload = performance.now() + 2000
+  let pendingDownload: ReturnType<typeof setTimeout> | undefined
   let preparation = -1
   let nextPreparation = 0
   let pending: ReturnType<typeof setTimeout> | undefined
   const timeout = () => fail('timeout')
   let idle = setTimeout(timeout, loadingIdleMs)
-  const limit = setTimeout(timeout, loadingLimitMs)
+  let limit: ReturnType<typeof setTimeout> | undefined
 
   function advanced() {
     clearTimeout(idle)
     idle = setTimeout(timeout, loadingIdleMs)
   }
 
+  function receiving(bytes: number) {
+    if (loading.signal.aborted || ready || limit !== undefined || bytes <= received) return
+    received = bytes
+    advanced()
+    // Include the last chunk even when nothing else arrives in this interval.
+    // The percentage callback runs just after the byte callback for that chunk.
+    if (spectator || pendingDownload !== undefined) return
+    pendingDownload = setTimeout(() => {
+      pendingDownload = undefined
+      nextDownload = performance.now() + 2000
+      send({ type: 'progress', matchId, percent, received })
+    }, Math.max(0, nextDownload - performance.now()))
+  }
+
   function progress(fraction: number) {
     if (loading.signal.aborted || ready) return
-    advanced()
+    percent = Math.round(fraction * 100)
     options.onProgress?.(fraction)
-    const now = performance.now()
-    if (!spectator && (now - lastReport >= 2000 || fraction === 1)) {
-      lastReport = now
-      send({ type: 'progress', matchId, percent: Math.round(fraction * 100) })
-    }
+    if (fraction !== 1) return
+    // Receiving the last byte is not verification. Only the package loader
+    // signals completion, even if a loadLast scene already claimed readiness.
+    clearTimeout(pendingDownload)
+    advanced()
+    limit = setTimeout(timeout, loadingLimitMs)
+    if (!spectator) send({ type: 'progress', matchId, percent: 100 })
   }
 
   function publish() {
@@ -104,6 +123,7 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
 
   function stopTimers() {
     clearTimeout(pending)
+    clearTimeout(pendingDownload)
     clearTimeout(idle)
     clearTimeout(limit)
   }
@@ -172,7 +192,7 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
         assets = files
         loader?.postMessage(scripts)
       }
-      void download(match, loading.signal, progress, open).then(result => {
+      void download(match, loading.signal, progress, open, receiving).then(result => {
         if (loading.signal.aborted) return
         verified = true
         showPreparation()
