@@ -45,10 +45,11 @@ the lobby, then disconnects a spectator and a player during a match. It checks w
 each receives and starts a private round after the group returns from the public rotation.
 It needs no running lobby or email account.
 
-Run `node --import tsx tests/hosting/app-browser.ts chrome` to try the same path through the
-[bundled lobby](../../tests/hosting/app-browser.ts). Two friends use an invitation and the Servers
-page. One changes their answer from Play to Watch. Each approves in a separate tab before the
-leader confirms. They return to the original private party. The same browser choices apply.
+Run `node --import tsx tests/hosting/app-browser.ts chrome` to try a protected group visit through
+the [bundled lobby](../../tests/hosting/app-browser.ts). Two friends use an invitation and the
+Servers page. Each approves in a separate tab. When one changes from Play to Watch, they need
+fresh approval before the leader can confirm. Both return to the original private party.
+The same browser choices apply. This check stays in the lobby throughout.
 
 ## Publish
 

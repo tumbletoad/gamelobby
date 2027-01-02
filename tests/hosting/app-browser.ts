@@ -142,19 +142,25 @@ test(engine + ' takes a party to a protected server from the lobby and brings it
     stage = 'cancel the first answer'
     await button(friend, 'Cancel').click()
     await button(friend, 'Enter password').waitFor({ state: 'hidden' })
-    stage = 'change to Watch'
-    await answer(friend, 'Watch')
-    stage = 'receive the replacement approval prompt'
-    await button(friend, 'Enter password').waitFor()
+    stage = 'approve the second Play request'
+    await answer(friend, 'Play')
+    await approve(friend, community.origin, password)
+    const members = people(leader, 'Members')
+    await members.filter({ hasText: /Robin.*Plays/ }).waitFor()
 
     stage = 'approve the player'
     await answer(leader, 'Play')
     await approve(leader, community.origin, password)
     const go = button(leader, 'Go together')
+    await members.filter({ hasText: /Morgan.*Plays/ }).waitFor()
+    assert(await go.isEnabled())
+    stage = 'require fresh approval after switching to Watch'
+    await answer(friend, 'Watch')
+    await members.filter({ hasText: /Robin.*Needs password/ }).waitFor()
     assert(await go.isDisabled())
     stage = 'approve the spectator'
     await approve(friend, community.origin, password)
-    assert.equal(visits, 3)
+    assert.equal(visits, 4)
     checkOccupancy(1, 0)
     stage = 'confirm the group'
     await go.click()
@@ -171,7 +177,7 @@ test(engine + ' takes a party to a protected server from the lobby and brings it
     stage = 'recall the party'
     await button(leader, 'Bring everyone back').click()
     await button(leader, 'Bring everyone back?').press('Enter')
-    await heading(leader, 'Your party')
+    await leader.getByRole('heading', { name: 'Your party', level: 1, exact: true }).waitFor()
     await heading(friend, "Morgan's party")
     assert(await invite.inputValue() === link)
     for (const page of [leader, friend]) assert.equal(await people(page, 'Members').count(), 2)
