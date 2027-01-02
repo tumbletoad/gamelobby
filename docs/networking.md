@@ -154,6 +154,9 @@ uses the operator's origin. Keep the private party connection open for invitatio
    Never forward a link, put credentials in the socket URL or copy them into the party.
    The operator sends a `pulse` every 3.5 seconds while awaiting approval or confirmation.
    A pending visit expires after 90 seconds or when its proposal ends, whichever comes first.
+   If a protected solo visit finds the server full or the host reconnecting after approval,
+   the same tab can retry for up to 30 seconds from the check, within those 90 seconds.
+   This keeps the approval for that visit without reserving a place.
 3. A party visitor receives `waiting` once after approval. The leader then confirms the group.
    A solo visitor proceeds directly. The public room sends `session` followed by a full `state`.
    Save the first token in memory. The host assigns the public identity, name and

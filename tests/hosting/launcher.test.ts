@@ -11,8 +11,11 @@ import { tryCommunity } from '../../scripts/community-terminal'
 import { digest } from '../../scripts/site'
 import { releaseId, stage } from '../../scripts/stage'
 import { claimBuild } from '../../shared/build'
+import { accountsHeader } from '../../shared/accounts'
 import type { ServerListing } from '../../shared/directory'
+import { portable } from '../../shared/sync'
 import { validVisitRoute } from '../../shared/visit'
+import { accountClient } from '../../web/network/accounts'
 import { makeFixture } from '../packages/fixture'
 import { Client, play, state } from '../rooms/support'
 
@@ -56,11 +59,11 @@ async function release(t: TestContext) {
     cleanup.push(trial.close)
     return { ...trial, ...lobby(trial.origin) }
   }
-  async function terminal(open = false) {
+  async function terminal(mode?: '--open' | '--accounts') {
     const input = new PassThrough()
     const quit = new AbortController()
     const output: string[] = []
-    const done = tryCommunity(root, open, input, line => {
+    const done = tryCommunity(root, mode, input, line => {
       output.push(line)
       input.emit('prompt')
     }, quit.signal)
@@ -83,7 +86,7 @@ test('a concurrent build asks the host to wait and leaves its release alone', as
   assert(unlock)
   const output: string[] = []
   try {
-    const success = await tryCommunity(root, false, new PassThrough(), line => output.push(line), AbortSignal.timeout(6000))
+    const success = await tryCommunity(root, undefined, new PassThrough(), line => output.push(line), AbortSignal.timeout(6000))
     assert(!success)
     assert(output.some(line => line.includes('build is in progress')))
     assert.equal((await readdir(join(root, '.audit'))).length, 1)
@@ -96,7 +99,7 @@ test('the trial refuses damaged code before listening and clears a partial copy'
   await appendFile(join(dist, 'game-0.mjs'), '\n// changed')
   await assert.rejects(begin(), /Rebuild GameLobby/)
   const output: string[] = []
-  assert(!await tryCommunity(root, false, new PassThrough(), line => output.push(line), AbortSignal.timeout(6000)))
+  assert(!await tryCommunity(root, undefined, new PassThrough(), line => output.push(line), AbortSignal.timeout(6000)))
   assert(output.some(line => line.includes('npm run build')))
   assert(!output.join('\n').includes(root))
   await clean()
@@ -111,7 +114,7 @@ test('a different SDK asks the host to rebuild the games too', async t => {
   await writeFile(path, JSON.stringify(manifest))
   await writeFile(join(dist, 'catalog.json'), JSON.stringify({ ...catalog, revision }))
   const output: string[] = []
-  assert(!await tryCommunity(root, false, new PassThrough(), line => output.push(line), AbortSignal.timeout(6000)))
+  assert(!await tryCommunity(root, undefined, new PassThrough(), line => output.push(line), AbortSignal.timeout(6000)))
   assert(output.some(line => line.includes('npm run setup')))
   assert(!output.join('\n').includes(root))
   await clean()
@@ -280,14 +283,14 @@ test('a link to a different party spends the single attempt even after a format 
 test('an empty password cannot open a server, and an open trial needs explicit confirmation', async t => {
   const { terminal, clean } = await release(t)
   for (const open of [false, true]) {
-    const prompt = await terminal(open)
+    const prompt = await terminal(open ? '--open' : undefined)
     prompt.input.write((await prompt.create()).code + '\r')
     await prompt.wait(open ? 'Type OPEN' : 'Enter a temporary')
     prompt.input.write('\r')
     assert.equal(await prompt.done, false)
     await clean()
   }
-  const guest = await terminal(true)
+  const guest = await terminal('--open')
   guest.input.write((await guest.create()).code + '\r')
   await guest.wait('Type OPEN')
   guest.input.write('OPEN\r')
@@ -295,6 +298,102 @@ test('an empty password cannot open a server, and an open trial needs explicit c
   assert.equal((await guest.list())[0].password, false)
   guest.input.end()
   assert(await guest.done)
+  await clean()
+})
+
+test('ordinary password and open trials have neither the account hint nor the account routes', async t => {
+  const { terminal, clean } = await release(t)
+  for (const mode of [undefined, '--open'] as const) {
+    const trial = await terminal(mode)
+    const response = await fetch(trial.origin + '/catalog.json')
+    assert(!response.headers.has(accountsHeader))
+    await response.arrayBuffer()
+    for (const path of ['/accounts', '/accounts/settings']) {
+      const attempt = await fetch(trial.origin + path, { method: 'POST' })
+      assert.equal(attempt.status, 404)
+      await attempt.arrayBuffer()
+    }
+    trial.quit.abort()
+    assert(await trial.done)
+    await clean()
+  }
+})
+
+test('the account trial only announces on a local catalog read, signs in and syncs inside the checked copy', async t => {
+  const { terminal, catalog, clean } = await release(t)
+  const trial = await terminal('--accounts')
+  const { origin, output } = trial
+  const response = await fetch(origin + '/catalog.json')
+  assert.equal(response.headers.get(accountsHeader), 'terminal')
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+  const operator = response.headers.get('GameLobby-Operator')!
+  assert(operator && operator !== origin)
+  assert.deepEqual(await response.json(), catalog)
+  for (const [path, options] of [
+    ['/catalog.json', { method: 'HEAD' }], ['/catalog.json', { headers: { Origin: operator } }],
+    ['/catalog.json?x', {}], ['/app.js', {}], ['/servers?gameId=signal', {}]
+  ] as const) {
+    const other = await fetch(origin + path, options)
+    assert(!other.headers.has(accountsHeader))
+    await other.arrayBuffer()
+  }
+  const email = 'reader@example.test'
+  const client = accountClient(origin, portable(catalog.games))
+  const printed = () => output.filter(line => line.startsWith('Trial sign-in code '))
+  const denied = await fetch(origin + '/accounts', {
+    method: 'POST', headers: { Origin: operator, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ type: 'request', email })
+  })
+  assert.equal(denied.status, 400)
+  assert.deepEqual(await denied.json(), { type: 'invalid' })
+  assert.equal((await client.request('reader@other.test')).type, 'invalid')
+  assert.equal(printed().length, 0)
+  const pending = await client.request('reader@EXAMPLE.TEST')
+  assert(pending.type === 'pending')
+  const digits = /^Trial sign-in code (\d{8})$/.exec(await trial.wait('Trial sign-in code '))?.[1]
+  assert(digits)
+  const session = await pending.verify(digits)
+  assert(session.type === 'session')
+  assert.equal((await session.status()).type, 'active')
+  const initial = await session.readSettings()
+  assert(initial.type === 'settings' && initial.version === 0)
+  assert.deepEqual(initial.preferences, {})
+  const saved = await session.updateSettings(0, { theme: 'dark', favorites: { add: ['signal'] } })
+  assert(saved.type === 'settings' && saved.version === 1)
+  assert.deepEqual(saved.preferences, { theme: 'dark', favorites: ['signal'] })
+  assert.equal((await session.eraseSettings(0)).type, 'conflict')
+  const erased = await session.eraseSettings(1)
+  assert(erased.type === 'settings' && erased.version === 2)
+  assert.deepEqual(erased.preferences, {})
+  assert.equal((await session.revoke()).type, 'revoked')
+  assert.equal((await client.request(email)).type, 'pending')
+  assert.equal(printed().length, 1)
+  assert(!output.some(line => line.toLowerCase().includes(email) || /[a-f0-9]{64}/.test(line)))
+  assert.deepEqual(await trial.list(), [])
+  const { code, owner } = await trial.create()
+  trial.input.write(code + '\r')
+  await trial.wait('Type LIST')
+  assert.deepEqual(await trial.list(), [])
+  trial.input.write('LIST\r')
+  await trial.wait('Listed locally.')
+  const [server] = await trial.list()
+  assert(server.accountsOnly && !server.password)
+  const visible = JSON.stringify([server, await owner.state('lobby')])
+  assert(!visible.includes(email) && !visible.includes(digits))
+  trial.quit.abort()
+  assert(await trial.done)
+  await clean()
+  const next = await terminal('--accounts')
+  const again = await accountClient(next.origin, portable(catalog.games)).request(email)
+  assert(again.type === 'pending')
+  const login = await again.verify((await next.wait('Trial sign-in code ')).slice(-8))
+  assert(login.type === 'session')
+  const reset = await login.readSettings()
+  assert(reset.type === 'settings' && reset.version === 0)
+  next.input.write((await next.create()).code + '\r')
+  await next.wait('Type LIST')
+  next.input.write('OPEN\r')
+  assert(!await next.done)
   await clean()
 })
 
@@ -331,7 +430,7 @@ test('a terminal read error while waiting for the code stops the trial', async t
 
 test('stopping the terminal releases a visiting group and its private connections', async t => {
   const { terminal, clean, catalog } = await release(t)
-  const trial = await terminal(true)
+  const trial = await terminal('--open')
   const { owner, code } = await trial.create()
   trial.input.write(code + '\r')
   await trial.wait('Type OPEN')

@@ -197,9 +197,11 @@ async function run() {
             return allow
           }
         }))
-        await signIn(accountPage, stage + '@example.invalid', mail, compact && allow ? mode : undefined)
+        // A correct fifth code can still be followed by a refusal from the server.
+        await signIn(accountPage, stage + '@example.invalid', mail, compact && !allow ? mode : undefined)
         await accountPage.getByRole('heading', { name: allow ? 'Visit approved' : 'Visit declined' }).waitFor()
         assert(session && !!accounts.resolve(session) === allow)
+        if (!allow) assert(!(await accountPage.locator('#note').innerText()).includes('No attempts left'))
         if (allow) accounts.handle({ type: 'revoke' }, session)
         await check(accountPage, stage)
         await accountPage.close()
@@ -210,7 +212,7 @@ async function run() {
         server: { ...server, accountsOnly: false }, choice: 'play', signal: life.signal,
         approve: async (_account, password) => {
           assert(tries === 0 ? password === 'fixture password' : password === undefined)
-          return ++tries === 1 ? 'full' as const : tries === 2 ? 'reconnecting' as const : true
+          return ++tries <= 2 ? 'full' as const : tries === 3 ? 'reconnecting' as const : true
         }
       }))
       await wait.getByLabel('Server password').waitFor()
@@ -220,11 +222,14 @@ async function run() {
       assert(await wait.locator('input').isHidden())
       await check(wait, mode + '-full')
       await retryPlace.press('Enter')
+      await wait.getByText('The server is still full.', { exact: false }).waitFor()
+      await check(wait, mode + '-still-full')
+      await retryPlace.press('Enter')
       await wait.getByText('The host is reconnecting.', { exact: false }).waitFor()
       await check(wait, mode + '-reconnecting')
       await retryPlace.press('Enter')
       await wait.getByRole('heading', { name: 'Visit approved' }).waitFor()
-      assert.equal(tries, 3)
+      assert.equal(tries, 4)
       await wait.close()
       if (compact) {
         stage = 'cancellation during approval'

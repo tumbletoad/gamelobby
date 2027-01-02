@@ -6,6 +6,7 @@ import { createServer, request, type OutgoingHttpHeaders } from 'node:http'
 import { test, type TestContext } from 'node:test'
 import { Script } from 'node:vm'
 import { createAccessPages } from '../../relay/access/service'
+import { terminalAccounts } from '../../relay/accounts/http'
 import { createAccounts } from '../../relay/accounts/service'
 import type { ServerListing } from '../../shared/directory'
 
@@ -25,9 +26,11 @@ function deferred<T>() {
   return { promise, resolve }
 }
 
-async function local(t: TestContext, withAccounts = true, clock?: () => number) {
+async function local(t: TestContext, withAccounts: boolean | 'terminal' = true, clock?: () => number) {
   const mail: string[] = []
-  const accounts = createAccounts({ clock, deliver: async message => { mail.push(message.code) } })
+  const accounts = withAccounts === 'terminal'
+    ? terminalAccounts({ games: [], fields: {} }, code => mail.push(code))
+    : createAccounts({ clock, deliver: async message => { mail.push(message.code) } })
   const secrets = [email, password]
   const http = createServer()
   http.listen(0, '127.0.0.1')
@@ -36,6 +39,7 @@ async function local(t: TestContext, withAccounts = true, clock?: () => number) 
   assert(address && typeof address !== 'string')
   const origin = 'http://127.0.0.1:' + address.port
   const pages = createAccessPages({ origin, accounts: withAccounts ? {
+    ...(withAccounts === 'terminal' && { terminal: true }),
     handle(input, token) {
       const result = accounts.handle(input, token)
       if (result.type === 'session') secrets.push(result.token)
@@ -321,6 +325,17 @@ test('sign-in alone approves once, with a resolvable private session and no pass
   assert.deepEqual(await send('code', 3, mail[0]), { step: 'approved' })
   assert(accounts.resolve(token))
   await send('code', 3, mail[0], 410)
+})
+
+test('a well-formed address outside the trial domain can be corrected on the same visit', async t => {
+  const { open, mail } = await local(t, 'terminal')
+  const { send } = await open({ server: { ...server, password: false, accountsOnly: true } })
+  const retry = await send('email', 1, email)
+  assert(retry.step === 'email' && retry.turn === 2 && retry.retry)
+  assert.equal(mail.length, 0)
+  assert.equal((await send('email', 2, 'visitor@EXAMPLE.TEST')).step, 'code')
+  assert.equal(mail.length, 1)
+  assert.deepEqual(await send('code', 3, mail[0]), { step: 'approved' })
 })
 
 test('reopening after a closed visit gives the same code prompt through both delivery limits', async t => {
