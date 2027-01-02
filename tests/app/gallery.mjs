@@ -266,7 +266,7 @@ try {
     page.on('pageerror', error => faults.push(`${size}: ${error.message}`))
     for (const name of names) {
       if (['squat', 'lowest', 'taller'].includes(size) && !/^(party-countdown|party-countdown-out|results-rotated|results-teams)$/.test(name)) continue
-      if ((['thumb', 'pocket'].includes(size) || began[size]) && !/^match(-(bots|ahead|duel|names|four|hundred|teams|lost|watched|many|two|short|below))?$|^server-playing$/.test(name)) continue
+      if ((['thumb', 'pocket'].includes(size) || began[size]) && !/^match(-(bots|ahead|duel|names|four|hundred|teams|lost|watched|many|two|short|below|coached|titled|practice))?$|^server-playing$/.test(name)) continue
       if (['full', 'widest'].includes(size) && !/^(party-(teams|queue|empty|watch-running)|results-teams|server-(own|next)|servers|visit-(asked|away))$/.test(name)) continue
       if (['laptop', 'window'].includes(size) && !/^(results|library|guide|documents|settings|controls|servers|visit)/.test(name) || size === 'least' && !name.startsWith('guide-page') || ['between', 'above'].includes(size) && !/^(visit|party)/.test(name) || size === 'beside' && !/^(library|documents)/.test(name) || size === 'narrow' && !winners[name] && !/^(library|documents|settings|controls|match-controls|servers|visit)/.test(name)) continue
       // Some states have a second view behind a button.
@@ -296,7 +296,7 @@ try {
         })))
         await page.screenshot({ path: new URL(`${label}.png`, shots).pathname.replace(/^\/(\w:)/, '$1') })
         // Every score shows all of its digits at every width, also while a question is open.
-        if (size === 'desktop' && theme !== 'dark' && /^match-(ahead|bots|names|four|hundred|teams|watched|many|two|short|below)$/.test(name)) for (const width of [...Array.from({ length: 61 }, (_, n) => 320 + 16 * n), ...[22, 26.875, 32.5, 47.5, 58.75, 75.9375, 79.9375].flatMap(edge => [Math.floor(edge * 16), Math.floor(edge * 16) + 1])]) {
+        if (size === 'desktop' && theme !== 'dark' && /^match-(ahead|bots|names|four|hundred|teams|watched|many|two|short|below|coached|titled|practice)$/.test(name)) for (const width of [...Array.from({ length: 61 }, (_, n) => 320 + 16 * n), ...[22, 26.875, 32.5, 40, 47.5, 53.75, 58.75, 67.5, 75.9375, 79.9375].flatMap(edge => [Math.floor(edge * 16), Math.floor(edge * 16) + 1])]) {
           await page.setViewportSize({ width, height: 720 })
           const cut = await page.evaluate(() => [...document.querySelectorAll('.matchbar .tally b')].filter(score => {
             const range = document.createRange(), report = score.closest('.report').getBoundingClientRect()
@@ -439,7 +439,7 @@ try {
         for (const button of steps ?? []) await page.getByRole('button', { name: button, exact: true }).and(page.locator(':not([inert] *)')).click()
         const last = steps && await page.evaluate(() => window.calls.at(-1))
         if (steps && JSON.stringify(last) !== JSON.stringify(['send', heard])) faults.push(`${label}: sends ${JSON.stringify(last)}`)
-        const expected = { 'match-bots': 2, 'match-ahead': 2, 'match-duel': 2, 'match-names': 2, match: 2, 'match-teams': 2, 'match-lost': 2, 'match-four': 4, 'match-hundred': 4, 'match-watched': 4, 'match-many': 4, 'match-two': 2, 'match-short': 2, 'match-below': 2 }[name]
+        const expected = { 'match-bots': 2, 'match-ahead': 2, 'match-duel': 2, 'match-names': 2, match: 2, 'match-teams': 2, 'match-lost': 2, 'match-four': 4, 'match-hundred': 4, 'match-watched': 4, 'match-many': 4, 'match-two': 2, 'match-short': 2, 'match-below': 2, 'match-coached': 1, 'match-practice': 1, 'match-titled': 2 }[name]
         if (expected && (['phone', 'thumb', 'pocket'].includes(size) || began[size]) && (!press || press === 'Players')) {
           const bar = await page.locator('.matchbar .tally b').evaluateAll(all => all.filter(one => one.checkVisibility({ visibilityProperty: true })).length)
           if (bar !== expected) faults.push(`${label}: shows ${bar} of ${expected} scores`)
