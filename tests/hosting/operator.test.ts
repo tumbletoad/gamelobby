@@ -515,6 +515,35 @@ test('a solo player who lost the last place can retry with the same approval and
   assert.equal(revocations(), 2)
 })
 
+test('a permit that expires while the server is full closes the visit without refusing the account', async t => {
+  const { open, page, hello, owner, tokens, mail, revocations, accounts } =
+    await setup(t, { accountsOnly: true }, 1, 'duel')
+  const first = await open()
+  first.send(hello)
+  const tab = await page((await first.route(true)).challenge!)
+  await tab.submit('email', 1, address)
+  const second = await open()
+  second.send({ ...hello, name: 'Swift' })
+  const winner = await page((await second.route(true)).challenge!)
+  await winner.submit('email', 1, 'second@example.invalid')
+  await winner.submit('code', 2, mail[1])
+  await second.room()
+  assert.equal((await owner.state('lobby')).players.length, 2)
+
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const full = await tab.submit('code', 2, mail[0])
+  assert.equal(full.step, 'full')
+  assert(accounts.resolve(tokens[1]))
+  t.mock.timers.tick(30_001)
+  t.mock.timers.reset()
+  assert.equal(await first.closing, visitFailure.closed)
+  assert.equal(revocations(), 1)
+  assert(!accounts.resolve(tokens[1]) && accounts.resolve(tokens[0]))
+  await tab.submit('full', 3, '', 410)
+  assert.deepEqual(first.messages, [])
+  assert.deepEqual(await owner.drain(), [])
+})
+
 test('a watcher can wait for the owner without repeating the account check', async t => {
   const { open, page, hello, owner, desktop, mail, tokens } = await setup(t, { accountsOnly: true })
   const watcher = await open()
