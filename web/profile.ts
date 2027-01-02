@@ -1,4 +1,4 @@
-import { accepts, defaults, type Setting, type Settings } from '../sdk/index'
+import { accepts, defaults, type Setting, type Settings, type Value } from '../sdk/index'
 import { store, type Store } from './store'
 
 export type Theme = 'system' | 'light' | 'dark'
@@ -10,7 +10,8 @@ export interface Profile {
   fullscreen: boolean
   /** Game IDs, the newest last. */
   favorites: string[]
-  games: Record<string, { player?: Settings; local?: Settings }>
+  /** What the player chose per game, and never a default. The choices for a kind of game and for the mouse stand here too, see `placeOf`. */
+  games: Record<string, { player?: Settings; /** Null is a reset, see `Choices`. */ local?: Record<string, Value | null>; /** Who somebody was when Arena changed, see `markPlayer`. */ aim?: 'old' | 'new' }>
 }
 
 export const profileKey = 'gamelobby.profile'
@@ -24,28 +25,73 @@ export function fitName(text: string, cursor = text.length): [string, string] {
   return [before.slice(0, nameLimit - after.length).join(''), after.join('')]
 }
 
-const blank: Profile = { name: '', theme: 'system', fullscreen: true, favorites: [], games: {} }
+const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
+/** The two parts of an entry say different things, so one that nobody can read costs only itself. */
+const oddParts = (entry: Record<string, unknown>) => ['player', 'local'].filter(part => entry[part] !== undefined && !isRecord(entry[part]))
+
+/** What is stored, as it stands. Undefined when there is nothing, null when it cannot be read. Blocked storage throws. */
+function raw(from: Store): Record<string, unknown> | null | undefined {
+  const text = from.get(profileKey)
+  if (text === null) return
+  try {
+    const found = JSON.parse(text)
+    return isRecord(found) ? found : null
+  } catch {
+    return null
+  }
+}
+
+/** Whether somebody was here before. What is not as any version so far writes it counts as damaged, so nothing replaces it by itself. */
+export function found(from: Store = store): 'nothing' | 'damaged' | 'profile' {
+  try {
+    const stored = raw(from)
+    if (stored === undefined) return 'nothing'
+    return stored && (stored.games === undefined || isRecord(stored.games) && Object.values(stored.games).every(entry => isRecord(entry) && !oddParts(entry).length)) ? 'profile' : 'damaged'
+  } catch {
+    return 'nothing'
+  }
+}
+
+/** Only the fields and shapes that this version knows. */
+const fit = ({ name, theme, fullscreen, favorites, games }: Record<string, unknown>): Profile => ({
+  name: typeof name === 'string' ? fitName(name)[0] : '',
+  theme: theme === 'light' || theme === 'dark' ? theme : 'system',
+  fullscreen: fullscreen !== false,
+  favorites: Array.isArray(favorites) ? [...new Set(favorites.filter(id => typeof id === 'string'))] : [],
+  games: Object.fromEntries(Object.entries(isRecord(games) ? games : {}).flatMap(([id, entry]) => isRecord(entry) ? [[id, { ...entry, ...Object.fromEntries(oddParts(entry).map(part => [part, undefined])) }]] : []))
+})
 
 // Storage can be blocked or hold an older shape. The profile is a convenience, so start fresh.
 export function loadProfile(from: Store = store): Profile {
   try {
-    const { name, theme, fullscreen, favorites, games } = JSON.parse(from.get(profileKey) ?? '{}')
-    return {
-      name: typeof name === 'string' ? fitName(name)[0] : '',
-      theme: theme === 'light' || theme === 'dark' ? theme : 'system',
-      fullscreen: fullscreen !== false,
-      favorites: Array.isArray(favorites) ? [...new Set(favorites.filter(id => typeof id === 'string'))] : [],
-      games: games && typeof games === 'object' ? games : {}
-    }
+    return fit(raw(from) ?? {})
   } catch {
-    return blank
+    return fit({})
   }
+}
+
+/** The text to store after a change. Whatever did not change stays as it was written, also what only a newer version knows. */
+export function changed(from: Store, change: (profile: Profile) => Profile): string {
+  const stored = raw(from) ?? {}, before = fit(stored)
+  const news = Object.entries(change(before)).filter(([key, value]) => value !== before[key as keyof Profile])
+  return JSON.stringify({ ...stored, ...Object.fromEntries(news) })
+}
+
+/** The text to store when what another place holds comes along. A choice made here stays and everything else is filled in. Earlier versions wrote
+ *  every field whether chosen or not, so a default from there says nothing. */
+export function joined(to: Store, from: Store, games: (old: Profile['games'], own: Profile['games']) => Profile['games']): string {
+  const stored = raw(to) ?? {}, other = raw(from) ?? {}, own = fit(stored), old = fit(other), plain = fit({})
+  const chosen = Object.entries({ ...other, ...old }).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(plain[key as keyof Profile]))
+  return JSON.stringify({
+    ...Object.fromEntries(chosen), ...stored, ...!own.name && old.name && { name: old.name },
+    ...old.favorites.length > 0 && { favorites: [...new Set([...old.favorites, ...own.favorites])] }, games: games(old.games, own.games)
+  })
 }
 
 /** Changes what is stored now, which another window may have written. False when it was not kept. */
 export function saveProfile(change: (profile: Profile) => Profile): boolean {
   try {
-    store.change({ [profileKey]: JSON.stringify(change(loadProfile())) })
+    store.change({ [profileKey]: changed(store, change) })
     return true
   } catch {
     return false
@@ -53,7 +99,7 @@ export function saveProfile(change: (profile: Profile) => Profile): boolean {
 }
 
 /** Keep stored values the current schema still accepts, and default the rest. */
-export function fitSettings(fields: Setting[], stored: Settings | undefined): Settings {
+export function fitSettings(fields: Setting[], stored: Record<string, Value | null> | undefined): Settings {
   const values = defaults(fields)
   for (const field of fields) {
     const value = stored?.[field.id]

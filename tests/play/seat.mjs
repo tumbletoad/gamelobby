@@ -281,8 +281,16 @@ export async function rebind(guest, round, host, game) {
   const alt = guest.driver.Button.alt
   const action = game.localSettings.find(s => s.id === 'alt' && s.kind === 'key')
   assert.equal(action?.default, 'Mouse2', 'Exercise the alternate fire binding with a right click')
-  const binding = p => p.getByRole('button', { name: action.label + ':' })
-  await button(page, 'Preferences').click()
+  // A lobby that knows the action names it first, as in "Alternate fire (Second fire)". It can also stand behind the first few.
+  const label = action.label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const binding = p => p.getByRole('button', { name: new RegExp(`^(${label}|.+ \\(${label}\\)):`) })
+  async function openControls(p) {
+    await button(p, 'Preferences').click()
+    await p.getByRole('complementary', { name: 'Preferences' }).waitFor()
+    const all = p.getByRole('button', { name: /^Show all \d+ controls$/ })
+    if (!await binding(p).count() && await all.count()) await all.click()
+  }
+  await openControls(page)
   const original = await binding(page).innerText()
   await binding(page).click()
   await page.keyboard.press('KeyJ')
@@ -297,7 +305,7 @@ export async function rebind(guest, round, host, game) {
   assert.equal(match.buttons & alt, alt, 'The replacement key works in this round')
   await release(page, round.frame, locked)
   await host.page.bringToFront()
-  await button(host.page, 'Preferences').click()
+  await openControls(host.page)
   assert.equal(await binding(host.page).innerText(), original)
   await button(host.page, 'Close').click()
   console.log('PASS  A guest changed a control mid-match without changing the host’s binding')

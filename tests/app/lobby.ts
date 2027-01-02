@@ -128,6 +128,8 @@ async function prepare() {
   manifest.settings.push({ id: 'crew', label: 'Fill teams', kind: 'toggle', default: false },
     { id: 'bots', label: 'Fill with bots up to', kind: 'number', default: 3, min: 0, max: 8, step: 1 })
   manifest.maps[0].fill = 'bots'
+  // An action that no other game has.
+  manifest.localSettings.push({ id: 'boost', label: 'Boost', kind: 'key', default: 'KeyB' })
   Object.assign(manifest.maps[1], { minPlayers: 2, teamBalance: { target: 'equal', fill: 'crew' }, teamScoreLabel: 'Points' })
   await writeFile(orbit, JSON.stringify(manifest))
   await stage(join(out, 'dist'), games)
@@ -153,6 +155,10 @@ async function prepare() {
   const echo = Object.assign(definition('echo'), { name: 'Echo', guide: [{ title: 'Listen', text: 'Tap when it sounds.' },
     { title: 'Sounds', entries: Array.from({ length: 32 }, (_, i) => ({ name: `Sound ${i + 1}`, text: 'Comes from behind you, a little later than the one before it.' })) }] })
   await stage(join(out, 'guides'), [await makeFixture(join(out, 'games/guided'), guided), games[1]!, await makeFixture(join(out, 'games/echo'), echo)])
+  // More actions than a panel opens with.
+  const many = definition('signal')
+  for (let n = 1; n < 10; n++) many.localSettings.push({ id: `extra${n}`, label: `Extra ${n}`, kind: 'key', default: `Digit${n}` })
+  await stage(join(out, 'many'), [await makeFixture(join(out, 'games/many'), many)])
   // Two games that share a mode, each with sides of its own, and a map that does not have it.
   const [dash, loop] = ['dash', 'loop'].map((id, index) => {
     const teams = (index ? ['Red', 'Blue'] : ['Sun', 'Moon']).map((name, n) => ({ id: name.toLowerCase(), name, color: n ? '#215898' : '#b41c14' }))
@@ -319,6 +325,21 @@ const refusing = (page: Page) => (method: 'setItem' | 'removeItem', on: boolean)
   Object.defineProperty(Storage.prototype, 'real ' + method, { configurable: true, value: real })
   Object.defineProperty(Storage.prototype, method, { configurable: true, value: on ? () => { throw new Error('Quota') } : real })
 }, [method, on] as const)
+
+/** Presses the wheel on a key that has to be held, and looks whether all of the answer can be read. Escape leaves the key as it was. */
+async function refusedWhole(page: Page, key: Locator) {
+  await key.click()
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+  await page.mouse.wheel(0, 60)
+  const reason = page.getByRole('alert').filter({ hasText: 'Choose a key or button you can hold' })
+  await reason.waitFor()
+  const hidden = await reason.evaluate(node => {
+    const { left, right, top, bottom } = node.getBoundingClientRect()
+    return [[left + 4, top + 4], [right - 4, top + 4], [left + 4, bottom - 4], [right - 4, bottom - 4]].filter(([x, y]) => document.elementFromPoint(x!, y!) !== node)
+  })
+  assert.deepEqual(hidden, [], 'every corner of the reason is in view')
+  await page.keyboard.press('Escape')
+}
 
 /** A friend with other games is out of reach for the app, and one press away in a browser. */
 async function joinOtherBuild(base: string, friend: Host) {
@@ -4184,7 +4205,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await heading(own, 'Double').waitFor()
     const key = own.locator('kbd').first()
     await page.getByRole('radio', { name: 'You' }).check()
-    await page.getByRole('button', { name: /^Tap:/ }).click()
+    await page.getByRole('button', { name: /^Jump \(Tap\):/ }).click()
     await page.keyboard.press('KeyJ')
     await key.filter({ hasText: 'J' }).waitFor()
     await button(page, 'Settings').click()
@@ -4211,7 +4232,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(page, 'Launch').click()
     await playing(page)
     await button(page, 'Preferences').click()
-    await page.getByRole('button', { name: /^Tap:/ }).click()
+    await page.getByRole('button', { name: /^Jump \(Tap\):/ }).click()
     await page.keyboard.press('KeyK')
     await key.filter({ hasText: 'K' }).waitFor()
     await button(page, 'Close').click()
@@ -4479,8 +4500,13 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
 
   async keys({ open }) {
     const page = await open('Luc')
-    await button(page, 'Settings').click()
-    const tap = page.getByRole('button', { name: /^Tap:/ }).first()
+    const toKeys = async () => {
+      await button(page, 'Settings').click()
+      await button(page, 'Controls and mouse').click()
+      await page.getByRole('navigation', { name: 'Controls for' }).getByRole('button', { name: /^Signal/ }).click()
+    }
+    await toKeys()
+    const tap = page.getByRole('button', { name: /^Jump \(Tap\) in Signal/ })
     async function wheel(x: number, y: number) {
       // WebKit on a Mac sends no wheel to a listener before it has drawn a frame with it.
       await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
@@ -4488,7 +4514,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     }
     await tap.click()
     await page.keyboard.press('Escape')
-    assert.match(await tap.textContent() ?? '', /Space/)
+    assert.equal(await tap.textContent(), '', 'nothing of its own yet')
     await tap.click()
     await page.keyboard.press('KeyJ')
     assert.match(await tap.textContent() ?? '', /^J$/)
@@ -4509,21 +4535,369 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await tap.click({ button: 'right' })
     assert.equal(await tap.textContent(), 'Right mouse')
     // Nobody can keep a wheel down, so an action that lasts waits for something else.
-    const lean = page.getByRole('button', { name: /^Lean:/ }).first()
+    const lean = page.getByRole('button', { name: /^Crouch \(Lean\) in Signal/ })
     await lean.click()
     await wheel(0, 60)
     await page.getByRole('alert').filter({ hasText: 'Choose a key or button you can hold' }).waitFor()
     await page.keyboard.press('KeyO')
     assert.match(await lean.textContent() ?? '', /^O$/)
     assert.equal(await page.getByRole('alert').count(), 0)
+    await button(page, 'General').click()
     await page.getByRole('radio', { name: 'Dark' }).check()
     await page.reload()
     await page.locator('h1').waitFor()
     assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark')
-    await button(page, 'Settings').click()
+    await toKeys()
     assert.equal(await tap.textContent(), 'Right mouse')
-    await button(page, 'Restore defaults').first().click()
-    assert.match(await tap.textContent() ?? '', /Space/)
+    await button(page, 'Restore defaults').click()
+    assert.equal(await tap.textContent(), '')
+    assert.match(await tap.getAttribute('aria-label') ?? '', /Space$/)
+  },
+
+  /** One choice for a kind reaches its games. A game can differ, and says so. */
+  async controls({ open }) {
+    const page = await open('Isa')
+    await button(page, 'Settings').click()
+    await button(page, 'Controls and mouse').click()
+    await heading(page, 'Shooters').waitFor()
+    const go = (name: string) => page.getByRole('navigation', { name: 'Controls for' }).getByRole('button', { name: new RegExp(`^${name}`) }).click()
+    const key = (name: string) => page.getByRole('button', { name: new RegExp('^' + name.replace(/[()]/g, '\\$&')) })
+    const press = async (name: string, code: string) => { await key(name).click(); await page.keyboard.press(code) }
+    const shows = async (name: string, text: string) => assert.equal(await key(name).textContent(), text, name)
+    const wheel = async (name: string) => {
+      await key(name).click()
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+      await page.mouse.wheel(0, 60)
+    }
+
+    const local = async (gameName: string) => {
+      const shown = await page.evaluate(() => JSON.parse(localStorage.getItem('gamelobby.profile')!).games)
+      return { base: shown['@shooter']?.local, own: shown[gameName]?.local }
+    }
+    await press('Jump in every shooter', 'KeyJ')
+    for (const name of ['Signal', 'Orbit']) {
+      await go(name)
+      await shows('Jump (Tap) in every shooter', 'J')
+      await shows(`Jump (Tap) in ${name}`, '')
+    }
+    // The row says which shared control it is. What only this game has is a group by itself, with one key under its own name.
+    const row = (id: string) => page.locator('.bind', { has: page.locator('#' + id) })
+    assert.equal(await row('own-tap').locator('div > span').first().innerText(), 'Jump (Tap)')
+    assert.equal(await row('own-aim').locator('div > span').first().innerText(), 'Mouse sensitivity')
+    const alone = page.getByRole('region', { name: 'Only in Orbit' })
+    assert.deepEqual(await alone.getByRole('button').evaluateAll(all => all.map(one => one.getAttribute('aria-label'))), ['Boost: B'])
+    const left = async (id: string) => Math.round((await page.locator(id).boundingBox())!.x)
+    for (const width of [1280, 320]) {
+      await page.setViewportSize({ width, height: 800 })
+      assert.equal(await left('#own-boost'), await left('#own-tap'), `below the name of the game at ${width}`)
+    }
+    await page.setViewportSize({ width: 1280, height: 800 })
+    // An exception stays one when the base moves on. Its own button ends it, and the keyboard stays there.
+    await press('Jump (Tap) in Orbit', 'KeyO')
+    await go('Shooters')
+    await page.getByText('O in Orbit.', { exact: true }).waitFor()
+    await wheel('Jump in every shooter')
+    await key('Jump in every shooter').filter({ hasText: 'Wheel down' }).waitFor()
+    await wheel('Crouch in every shooter')
+    await page.getByRole('alert').filter({ hasText: 'Choose a key or button you can hold' }).waitFor()
+    await page.keyboard.press('Escape')
+    await shows('Crouch in every shooter', 'C')
+    await go('Orbit')
+    await shows('Jump (Tap) in Orbit', 'O')
+    await page.getByText('Orbit starts with L.').waitFor()
+    await button(page, 'Reset Jump (Tap) to Wheel down').click()
+    await shows('Jump (Tap) in Orbit', '')
+    await page.locator('#own-tap:focus').waitFor()
+    assert.deepEqual(await local('orbit'), { base: { jump: 'WheelDown' }, own: { tap: null } }, 'only what the player chose is stored')
+
+    // Whoever set up one game first gives its choices to all of them. The others follow, and hear it beforehand.
+    await press('Jump (Tap) in Orbit', 'KeyP')
+    await page.getByText('This also changes Signal. What a game has of its own stays.').waitFor()
+    await button(page, 'Use these for every shooter').click()
+    await page.locator('#own-title:focus').waitFor()
+    await shows('Jump (Tap) in Orbit', '')
+    await shows('Jump (Tap) in every shooter', 'P')
+    assert.equal(await button(page, 'Use these for every shooter').count(), 0)
+    assert.deepEqual(await local('orbit'), { base: { jump: 'KeyP' }, own: { tap: null } })
+    await go('Shooters')
+    await wheel('Jump in every shooter')
+    await key('Jump in every shooter').filter({ hasText: 'Wheel down' }).waitFor()
+
+    // The base meets an action that one game has alone. Nothing is refused, and one press gives that action the free key.
+    await go('Shooters')
+    await press('Jump in every shooter', 'KeyB')
+    await page.getByText('Same key as Boost in Orbit.').waitFor()
+    await go('Orbit')
+    assert.equal(await page.getByText('Same key as').count(), 2, 'on both rows')
+    await button(page, 'Give Wheel down to Boost').first().click()
+    await page.getByText('Same key as').first().waitFor({ state: 'detached' })
+    await shows('Boost', 'Wheel down')
+    await shows('Jump (Tap) in every shooter', 'B')
+
+    // Both of them follow the kind, so its page solves it for all, and says so.
+    await go('Shooters')
+    await press('Jump in every shooter', 'KeyL')
+    // Move on as soon as the repair is drawn. It must not take the keyboard back on the next turn.
+    const keepsFocus = await button(page, 'Give B to Crouch in every shooter').first().evaluate(async repair => {
+      ;(repair as HTMLButtonElement).click()
+      await Promise.resolve()
+      const dpi = document.getElementById('mouse-dpi')!
+      dpi.focus()
+      await new Promise(resolve => setTimeout(resolve, 0))
+      return document.activeElement === dpi
+    })
+    assert.ok(keepsFocus, 'the next field keeps the keyboard after a repair')
+    await shows('Crouch in every shooter', 'B')
+    assert.equal(await page.getByText('Same key as').count(), 0)
+    const aim = page.getByRole('spinbutton', { name: 'Mouse sensitivity in every shooter' })
+    await aim.fill('2.5')
+    await aim.press('Enter')
+    // What somebody types stays, whatever else the page has to show meanwhile.
+    await page.getByLabel('Mouse DPI').pressSequentially('4')
+    await page.evaluate(() => void dispatchEvent(new StorageEvent('storage', { key: 'gamelobby.profile' })))
+    await page.waitForTimeout(100)
+    await page.getByLabel('Mouse DPI').pressSequentially('00')
+    await page.getByLabel('Mouse DPI').press('Enter')
+    await page.getByText('A full turn takes 41.6 cm.').waitFor()
+    await page.reload()
+
+    // A change beside the round reaches the game that runs, and counts for this game alone.
+    await createParty(page, 'Orbit')
+    await button(page, 'Launch').click()
+    await playing(page)
+    const hears = async (wanted: object) => {
+      for (const [id, value] of Object.entries(wanted)) await game(page).locator(`body[data-local*='"${id}":${JSON.stringify(value)}']`).waitFor()
+    }
+    await hears({ tap: 'KeyL', lean: 'KeyB', aim: 2.5, boost: 'WheelDown' })
+    await button(page, 'Preferences').click()
+    await press('Jump (Tap):', 'KeyK')
+    await hears({ tap: 'KeyK', lean: 'KeyB' })
+    await button(page, 'Follow every shooter').click()
+    await hears({ tap: 'KeyL', boost: 'WheelDown' })
+    // The button is gone. The keyboard is still in the panel, so Escape closes it.
+    const sheet = page.getByRole('complementary', { name: 'Preferences' })
+    await page.locator('#match-title:focus').waitFor()
+    await page.keyboard.press('Escape')
+    await sheet.waitFor({ state: 'detached' })
+    await button(page, 'Preferences').click()
+    await button(page, 'Restore defaults').click()
+    await hears({ tap: 'Space', lean: 'KeyL', aim: 1.25, boost: 'KeyB' })
+    await page.locator('#match-title:focus').waitFor()
+    await page.keyboard.press('Escape')
+    await sheet.waitFor({ state: 'detached' })
+    assert.deepEqual((await local('orbit')).own, { tap: 'Space', lean: 'KeyL', aim: 1.25, boost: null })
+  },
+
+  /** Controls where more than one game or window is involved. */
+  async controlsShared({ open, base }) {
+    const page = await open('Isa')
+    const aim = (page: Page, name: string) => page.getByRole('spinbutton', { name: `Mouse sensitivity in ${name}` })
+    const enter = async (field: Locator, value: string) => { await field.fill(value); await field.press('Enter') }
+    const go = (page: Page, name: string) => page.getByRole('navigation', { name: 'Controls for' }).getByRole('button', { name: new RegExp(`^${name}`) }).click()
+    const settings = async (page: Page, name: string) => {
+      await button(page, 'Settings').click()
+      await button(page, 'Controls and mouse').click()
+      await go(page, name)
+    }
+    const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('gamelobby.profile')!).games)
+    const store = (games: object) => page.evaluate(games => localStorage.setItem('gamelobby.profile', JSON.stringify({ name: 'Isa', games })), games)
+
+    // This window has not heard of the last change in the other one. What its player chose is an exception all the same.
+    const deaf = await page.context().newPage(), other = await page.context().newPage()
+    await deaf.addInitScript(() => addEventListener('storage', event => event.stopImmediatePropagation(), true))
+    for (const window of [deaf, other]) await window.goto(base)
+    await settings(page, 'Shooters')
+    await settings(deaf, 'Orbit')
+    await settings(other, 'Orbit')
+    await enter(aim(page, 'every shooter'), '2.5')
+    await enter(aim(deaf, 'Orbit'), '2.5')
+    await enter(aim(deaf, 'every shooter'), '3')
+    assert.equal(await aim(deaf, 'Orbit').inputValue(), '2.5')
+    assert.deepEqual((await stored()).orbit.local, { aim: 2.5 })
+    // The others hear it at once, also a game that runs.
+    await page.waitForFunction(() => document.querySelector<HTMLInputElement>('#every-sensitivity')?.value === '3')
+    await page.getByText('2.5 in Orbit.').waitFor()
+    await other.waitForFunction(() => document.querySelector<HTMLInputElement>('#own-aim')?.value === '2.5')
+    // Two windows can be two players, so each keeps its name.
+    await button(page, 'General').click()
+    await page.locator('#own-name').fill('Noor')
+    await button(page, 'Controls and mouse').click()
+    await enter(aim(page, 'every shooter'), '3.5')
+    await other.waitForFunction(() => document.querySelector<HTMLInputElement>('#every-sensitivity')?.value === '3.5')
+    await button(other, 'General').click()
+    assert.equal(await other.locator('#own-name').inputValue(), 'Isa')
+    await createParty(other, 'Signal')
+    await button(other, 'Launch').click()
+    await playing(other)
+    await game(other).locator(`body[data-local*='"aim":3.5']`).waitFor()
+    await enter(aim(page, 'every shooter'), '4')
+    await game(other).locator(`body[data-local*='"aim":4']`).waitFor()
+    // What a window could not store still counts in it, whatever another one stores.
+    await refusing(other)('setItem', true)
+    await button(other, 'Preferences').click()
+    await other.getByRole('button', { name: /^Jump \(Tap\):/ }).click()
+    await other.keyboard.press('KeyJ')
+    await game(other).locator(`body[data-local*='"tap":"KeyJ"']`).waitFor()
+    await enter(aim(page, 'every shooter'), '5')
+    await game(other).locator(`body[data-local*='"aim":5']`).waitFor()
+    assert.match(await game(other).locator('body').getAttribute('data-local') ?? '', /"tap":"KeyJ"/)
+    await other.close()
+    await deaf.close()
+
+    // A swap for every shooter would give Orbit a new conflict, so it stays with the game that has the first one.
+    await store({ '@shooter': { local: { jump: 'KeyL' } }, orbit: { local: { tap: 'KeyO', boost: 'Space' } } })
+    await page.reload()
+    await settings(page, 'Shooters')
+    await page.getByText('Same key as Crouch (Lean) in Signal.').waitFor()
+    await button(page, 'Give Space to Crouch (Lean) in Signal').first().click()
+    await page.getByText('Same key as').first().waitFor({ state: 'detached' })
+    const now = await stored()
+    assert.deepEqual([now['@shooter'].local, now.signal.local, now.orbit.local], [{ jump: 'KeyL' }, { lean: 'Space' }, { tap: 'KeyO', boost: 'Space' }])
+    await go(page, 'Orbit')
+    assert.equal(await page.getByText('Same key as').count(), 0)
+
+    // The page of one game tells of the others before and after a change for all, and repairs only its own game.
+    await store({ '@shooter': { local: { jump: 'KeyK' } } })
+    await page.reload()
+    await settings(page, 'Signal')
+    await page.getByText('The first column also changes Orbit.').waitFor()
+    await page.getByRole('button', { name: /^Jump \(Tap\) in every shooter/ }).click()
+    await page.keyboard.press('KeyB')
+    await page.getByText('Same key as Boost in Orbit.').waitFor()
+    await button(page, 'See Shooters').click()
+    await page.locator('#every-jump:focus').waitFor()
+    await button(page, 'Give K to Boost in Orbit').waitFor()
+    await go(page, 'Signal')
+    await page.getByRole('button', { name: /^Jump \(Tap\) in every shooter/ }).click()
+    await page.keyboard.press('KeyL')
+    // The same clash in both games is one line, with the way to solve it here and the way to the other.
+    await page.getByText('Also in Orbit.').first().waitFor()
+    assert.equal(await page.locator('.bind .mistake').count(), 2, 'one line on each of both rows')
+    await button(page, 'Give B to Crouch (Lean)').first().click()
+    await page.locator('#own-lean:focus, #own-tap:focus').waitFor()
+    assert.deepEqual([(await stored())['@shooter'].local, (await stored()).signal.local], [{ jump: 'KeyL' }, { lean: 'KeyB' }])
+    // Typing the number that shows is a choice. Looking at it is none.
+    await aim(page, 'Signal').focus()
+    await page.keyboard.press('Tab')
+    assert.deepEqual((await stored()).signal.local, { lean: 'KeyB' })
+    await enter(aim(page, 'Signal'), '1.25')
+    await button(page, 'Reset Mouse sensitivity to 1.25').waitFor()
+    assert.deepEqual((await stored()).signal.local, { lean: 'KeyB', aim: 1.25 })
+
+    // Taking a choice back can make a conflict as well. Both pages tell where.
+    await store({ '@shooter': { local: { jump: 'KeyJ' } }, orbit: { local: { boost: 'Space' } } })
+    await page.reload()
+    await settings(page, 'Signal')
+    await button(page, 'Reset Jump (Tap) for every shooter to the default of each game').click()
+    await page.getByText('Same key as Boost in Orbit.').waitFor()
+    await button(page, 'See Shooters').click()
+    await page.getByText('Same key as Boost in Orbit.').waitFor()
+    // A narrow window has a list instead, and it also tells how much a game has of its own.
+    await page.setViewportSize({ width: 320, height: 640 })
+    await refusedWhole(page, page.locator('#every-crouch'))
+    await page.getByRole('combobox', { name: 'Controls for' }).selectOption('Orbit (1 of its own)')
+    await heading(page, 'Orbit').waitFor()
+    await refusedWhole(page, page.locator('#own-lean'))
+    await page.setViewportSize({ width: 1280, height: 800 })
+
+    // A choice that no game can use any more is still there, says why, and has its way back.
+    await store({ '@shooter': { local: { crouch: 'WheelUp' } } })
+    await page.reload()
+    await settings(page, 'Shooters')
+    await page.getByText('Signal cannot use Wheel up and uses L.').waitFor()
+    await page.getByText('Orbit cannot use Wheel up and uses L.').waitFor()
+    await go(page, 'Orbit')
+    await page.getByText('Orbit cannot use Wheel up and uses L.').waitFor()
+    await go(page, 'Shooters')
+    await button(page, 'Reset Crouch for every shooter to the default of each game').click()
+    await page.getByText('L in Signal and L in Orbit.').waitFor()
+    assert.deepEqual((await stored())['@shooter'].local, { crouch: null })
+    await enter(aim(page, 'every shooter'), '2')
+    await button(page, 'Restore defaults').click()
+    await page.locator('#every-title:focus').waitFor()
+  },
+
+  /** Two games that call different actions the same, and one that cannot use the key of the other. */
+  async controlsApart({ open, base }) {
+    const page = await open('Isa')
+    await page.route('**/catalog.json', async route => {
+      const answer = await route.fetch(), catalog = await answer.json()
+      for (const game of catalog.games) for (const field of game.localSettings) {
+        if (field.id === 'lean') Object.assign(field, { label: 'Slide', shared: game.id === 'orbit' ? 'sprint' : 'crouch' })
+        if (field.id === 'tap' && game.id === 'orbit') field.hold = true
+      }
+      // Lean is the last of eleven keys here.
+      const signal = catalog.games.find(({ id }: { id: string }) => id === 'signal')
+      signal.localSettings = [...Array.from({ length: 9 }, (_, n) => ({ id: `extra${n}`, label: `Extra ${n}`, kind: 'key', default: `Numpad${n}` })), ...signal.localSettings]
+      await route.fulfill({ response: answer, json: catalog })
+    })
+    const put = (games: object) => page.evaluate(games => localStorage.setItem('gamelobby.profile', JSON.stringify({ name: 'Isa', games })), games)
+    const go = async (games: object, name: string) => {
+      await put(games)
+      await page.goto(base)
+      await button(page, 'Settings').click()
+      await button(page, 'Controls and mouse').click()
+      await page.getByRole('navigation', { name: 'Controls for' }).getByRole('button', { name: new RegExp('^' + name) }).click()
+    }
+    const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('gamelobby.profile')!).games)
+    await go({ '@shooter': { local: { jump: 'KeyL' } } }, 'Shooters')
+    await page.getByText('Same key as Crouch (Slide) in Signal.').waitFor()
+    await page.getByText('Same key as Sprint (Slide) in Orbit.').waitFor()
+    await button(page, 'Give Space to Crouch in every shooter').first().click()
+    await button(page, 'Give Space to Sprint in every shooter').first().click()
+    await page.getByText('Same key as').first().waitFor({ state: 'detached' })
+    assert.deepEqual((await stored())['@shooter'].local, { jump: 'KeyL', crouch: 'Space', sprint: 'Space' })
+
+    await go({ signal: { local: { tap: 'WheelUp', aim: 2 } } }, 'Signal')
+    await page.getByText('This also changes Orbit. What a game has of its own stays. Jump (Tap) stays in Signal only. Orbit cannot use Wheel up.').waitFor()
+    await button(page, 'Use these for every shooter').click()
+    await page.locator('#own-title:focus').waitFor()
+    const { '@shooter': every, signal } = await stored()
+    assert.deepEqual([every.local, signal.local], [{ sensitivity: 2 }, { tap: 'WheelUp', aim: null }])
+
+    // In a party the first keys show, and with them whatever the player changed, also for every shooter.
+    const shown = async (games: object) => {
+      await put(games)
+      await page.goto(base)
+      await createParty(page, 'Signal')
+      await page.getByRole('radio', { name: 'You' }).check()
+      await page.locator('#local-extra0').waitFor()
+      return page.locator('#local-lean').count()
+    }
+    assert.equal(await shown({}), 0)
+    await button(page, 'Leave').click()
+    await button(page, 'Leave the party?').click()
+    assert.equal(await shown({ '@shooter': { local: { crouch: 'KeyN' } } }), 1)
+    assert.equal(await page.locator('#local-lean').textContent(), 'N')
+  },
+
+  /** A conflict far down the list is solved beside a round, with the keyboard alone. The row stays, and Escape still closes the panel. */
+  async controlsPanel() {
+    const host = await serve(4, 'many')
+    const page = await host.create('Isa')
+    const { press } = keyboard(page), sheet = page.getByRole('complementary', { name: 'Preferences' })
+    await button(page, 'Launch').click()
+    await playing(page)
+    await button(page, 'Preferences').focus()
+    await press('Enter')
+    await sheet.waitFor()
+    const last = page.locator('#match-extra9')
+    assert.equal(await last.count(), 0, 'only the first ones show')
+    await page.locator('#match-tap').focus()
+    await press('Enter')
+    await page.keyboard.press('Digit9')
+    await last.waitFor()
+    const row = page.locator('.bind', { has: last })
+    await row.getByRole('button', { name: 'Give Space to Extra 9' }).focus()
+    await press('Enter')
+    await page.locator('#match-extra9:focus').waitFor()
+    await page.getByText('Same key as').first().waitFor({ state: 'detached' })
+    assert.equal(await last.textContent(), 'Space')
+    await page.setViewportSize({ width: 320, height: 640 })
+    await refusedWhole(page, page.locator('#match-lean'))
+    await press('Escape')
+    await sheet.waitFor({ state: 'detached' })
+    await host.close()
   },
 
   /** Friends join, look around, finish a round, play again and leave. Nobody has a mouse. */

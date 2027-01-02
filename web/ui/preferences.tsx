@@ -1,6 +1,8 @@
 import type { Lobby, State } from '../lobby'
 import { fitSettings, type Theme } from '../profile'
-import { DeviceFields, Fields, nameField, Notice, Segments, Switch } from './controls'
+import { isControl } from '../bindings'
+import { ControlSettings } from './bindings'
+import { Fields, nameField, Notice, Segments, Switch } from './controls'
 import { Downloads } from './downloads'
 
 const themes: readonly { value: Theme; label: string }[] = [
@@ -23,12 +25,18 @@ export function Name({ lobby, name }: { lobby: Lobby; name: string }) {
 }
 
 export function Preferences({ lobby, state }: { lobby: Lobby; state: State }) {
-  const { profile, catalog, desktop, sharing, problem } = state
+  const { profile, catalog, desktop, sharing, problem, tuning } = state
+  const tabs = catalog.games.some(game => game.localSettings.some(isControl))
   return (
-    <div class="scroll"><div class="page narrow">
+    <div class="scroll"><div class="page preferences">
       <h1 tabIndex={-1}>Settings</h1>
       <p class="lead">Saved on this device. You need no account.</p>
       {problem && <Notice text={problem} onClose={lobby.dismiss} />}
+      {tabs && <nav class="tabs" aria-label="Settings">
+        <button type="button" aria-current={tuning === null ? 'page' : undefined} onClick={() => lobby.tune(null)}>General</button>
+        <button type="button" aria-current={tuning === null ? undefined : 'page'} onClick={() => lobby.tune('')}>Controls and mouse</button>
+      </nav>}
+      {tabs && tuning !== null ? <ControlSettings lobby={lobby} state={state} /> : <div class="narrow">
       <section class="fields" aria-label="General">
         <header><h3>General</h3></header>
         <Name lobby={lobby} name={profile.name} />
@@ -57,16 +65,16 @@ export function Preferences({ lobby, state }: { lobby: Lobby; state: State }) {
         <div key={game.id}>
           <Fields scope={`${game.id}-player`} title={`${game.name}: what others see`} fields={game.playerSettings}
             values={fitSettings(game.playerSettings, profile.games[game.id]?.player)}
-            onChange={(id, value) => lobby.personalize(game.id, 'player', id, value)} />
-          <DeviceFields scope={`${game.id}-local`} title={`${game.name}: this device`} fields={game.localSettings}
-            values={lobby.localSettings(game.id)} raw={state.raw[game.id]}
-            onChange={(id, value) => lobby.personalize(game.id, 'local', id, value)} />
+            onChange={(id, value) => lobby.personalize(game.id, id, value)} />
+          <Fields scope={`${game.id}-local`} title={`${game.name}: this device`} fields={game.localSettings.filter(field => !isControl(field))}
+            values={lobby.localSettings(game.id)} onChange={(id, value) => lobby.setLocal(game.id, { [id]: value })} />
         </div>
       ))}
       <Downloads lobby={lobby} state={state} />
       {catalog.revision && <p class="note build">
         {desktop ? `GameLobby ${desktop.version}, build` : 'Build'} {catalog.revision.slice(0, 7)}.{desktop && " A friend's app needs the same build. A browser does not."}
       </p>}
+      </div>}
     </div></div>
   )
 }

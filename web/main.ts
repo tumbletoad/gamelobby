@@ -7,6 +7,7 @@ import { Stopped } from './ui/shell'
 import './ui/styles.css'
 import './ui/library.css'
 import './ui/guide.css'
+import './ui/controls.css'
 
 const root = document.getElementById('app')!
 

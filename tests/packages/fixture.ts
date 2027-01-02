@@ -12,15 +12,15 @@ const map: MapDefinition = {
 export function definition(id = 'signal'): GameDefinition {
   return {
     protocolVersion: 2, id, name: id === 'signal' ? 'Signal' : 'Orbit',
-    version: '1.0.0', genre: 'Test', description: 'A two-map test fixture.', image: 'cover.png',
+    version: '1.0.0', genre: 'Test', description: 'A two-map test fixture.', image: 'cover.png', controls: 'shooter',
     settings: [{ id: 'practice', label: 'Practice', kind: 'toggle', default: false }],
     playerSettings: [{ id: 'badge', label: 'Badge', kind: 'choice', default: 'sky', options: [
       { value: 'sky', label: 'Sky' }, { value: 'mint', label: 'Mint' }
     ] }],
     localSettings: [
-      { id: 'tap', label: 'Tap', kind: 'key', default: 'Space' },
+      { id: 'tap', label: 'Tap', kind: 'key', default: 'Space', shared: 'jump' },
       { id: 'volume', label: 'Volume', kind: 'number', min: 0, max: 1, step: 0.1, default: 0.5 },
-      { id: 'lean', label: 'Lean', kind: 'key', default: 'KeyL', hold: true },
+      { id: 'lean', label: 'Lean', kind: 'key', default: 'KeyL', hold: true, shared: 'crouch' },
       { id: 'aim', label: 'Mouse sensitivity', kind: 'number', min: 0.1, max: 10, step: 0.05, default: 1.25, shared: 'sensitivity' }
     ],
     stats: [{ id: 'taps', label: 'Taps' }],

@@ -60,17 +60,31 @@ Players look for a game by more than its name. These optional fields fill the li
 
 GameLobby works out the download sizes, the number of players and the ways to play from the package and the maps.
 
-Each field has an ID, a plain text label and a default. Describe a toggle, a stepped number, a choice with named options or a local key binding. Use a short description when changing the value has a consequence people might miss. An option of a choice can have its own, for example what bots do on that level. Key bindings use physical codes such as `KeyW` and `Mouse0`. Keep Escape free. Put the actions a newcomer needs first. The loading screen shows up to nine bindings. Players can open **Preferences** for the complete list.
+Each field has an ID, a plain text label and a default. Describe a toggle, a stepped number, a choice with named options or a local key binding. Use a short description when changing the value has a consequence people might miss. An option of a choice can have its own, for example what bots do on that level. Key bindings use physical codes such as `KeyW` and `Mouse0`. Keep Escape free. Put the actions a newcomer needs first. The loading screen shows up to nine bindings. **Preferences** opens with the same nine, the mouse and whatever the player changed.
 
 Some actions last while their key is down, such as walking or showing the scores. Put `"hold": true` on those keys. Nobody can keep a wheel down, so GameLobby then refuses the wheel for them. Leave it out for a jump or a change of weapon.
 
-Use `shared` only in `localSettings`. It identifies the same action across games, even when each game uses its own ID and label. Use each shared value at most once per game.
+Use `shared` only in `localSettings`. It identifies the same action across games, even when each game uses its own ID and label. Use each shared value at most once per game. Settings and the panel beside a round show your label in parentheses behind the shared name, such as **Crouch (Slide)**, so let it say what the action is called in your game.
 
 | Kind | Values for `shared` |
 | --- | --- |
 | Key | `forward`, `back`, `left`, `right`, `jump`, `crouch`, `sprint`, `fire`, `alternate`, `zoom`, `reload`, `melee`, `grenade`, `use`, `next`, `previous`, `lastWeapon`, `scoreboard`, `weapon1` to `weapon9` |
 | Number | `sensitivity`, where 1 turns 0.022 degrees per mouse count. `zoomSensitivity`, which multiplies it while zoomed. `fieldOfView`, in horizontal degrees on a 16:9 screen |
 | Toggle | `invertY` |
+
+With `controls` and `shared` in place, **Settings → Controls and mouse** has one list for every game of that kind. A player can still choose another key for your game alone, or give the keys of one game to every game of its kind. For each setting your game receives the first of these values that it accepts.
+
+1. The player's value for this game.
+2. The player's value for this kind of game. GameLobby moves a number to your nearest step.
+3. Your default.
+
+Your game sees ordinary `localSettings` and never learns where a value came from. Only values a player chose are stored. A better default in your next version reaches everyone who left the setting alone. Keep the ID of a setting when you change its default.
+
+- Use the usual key as your default where you can, such as `Space` for a jump. If yours differs, the player sees that your game starts with another key.
+- Leave `shared` out for an action that only your game has. It gets a place of its own below the shared ones.
+- Two actions can end up on the same key after a change for the whole kind. GameLobby shows this on both rows and offers a free key. On the page of your game that changes your game alone. It never blocks a choice, so let your game handle both actions on one key.
+- GameLobby explains the three shared numbers itself. Your `description` of them stays out of sight. Any other one shows as long as it says more than the name.
+- Apply changes at once. They can arrive during a round through [`onLocalSettings`](../sdk/index.ts).
 
 For a number, start at `min` and count in positive `step` increments. Both `max` and `default` must fall on a step. With `min: 0.1` and `step: 0.2`, `0.3` is valid and `0.4` is between steps. For very fine ranges, prefer whole units such as milliseconds. Check that adjacent choices stay distinct as JavaScript numbers and pass [`accepts`](../sdk/catalog.ts). Integer `min` and `step` require exact integer values.
 

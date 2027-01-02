@@ -1,10 +1,10 @@
 import type { ComponentChildren } from 'preact'
 import { useRef, useState } from 'preact/hooks'
-import { accepts, type Setting, type Settings, type Value } from '../../sdk/index'
-import { snap, type Cap, type NumberField } from '../rules'
+import type { Setting, Settings, Value } from '../../sdk/index'
+import { entered, type Cap, type NumberField } from '../rules'
 import { fitName, namePlaces } from '../profile'
 import { Icon, type IconName } from './icons'
-import { keyName, KeyInput, sharedWith } from './keys'
+import { keyName, KeyInput } from './keys'
 
 type ButtonProps = {
   children?: ComponentChildren
@@ -58,9 +58,9 @@ export function Notice({ text, mistake = true, children, onClose }: { text: stri
   )
 }
 
-export function Switch({ id, checked, describedBy, onChange }:
-  { id: string; checked: boolean; describedBy?: string; onChange: (on: boolean) => void }) {
-  return <input id={id} type="checkbox" role="switch" class="switch" checked={checked} aria-describedby={describedBy}
+export function Switch({ id, checked, label, describedBy, onChange }:
+  { id: string; checked: boolean; label?: string; describedBy?: string; onChange: (on: boolean) => void }) {
+  return <input id={id} type="checkbox" role="switch" class="switch" checked={checked} aria-label={label} aria-describedby={describedBy}
     onChange={event => onChange(event.currentTarget.checked)} />
 }
 
@@ -104,23 +104,22 @@ export const selects = {
   }
 }
 
-function NumberInput({ field, value, id, describedBy, onChange }:
-  { field: NumberField; value: number; id: string; describedBy?: string; onChange: (value: number) => void }) {
+/** Elsewhere says that the value comes from there, so typing the same one is a choice too. Empty does not show it. Plain leaves the slider out. */
+export function NumberInput({ field, value, id, label, elsewhere, empty, plain, describedBy, onChange }:
+  { field: NumberField; value: number; id: string; label?: string; elsewhere?: boolean; empty?: boolean; plain?: boolean; describedBy?: string; onChange: (value: number) => void }) {
   const [draft, setDraft] = useState<string | null>(null)
-  const shown = draft ?? String(value)
+  const shown = draft ?? (empty ? '' : String(value))
   /** Settle on what was typed, moved by some steps. */
   function commit(steps = 0) {
     setDraft(null)
-    const typed = shown.trim() ? Number(shown.replace(',', '.')) : NaN
-    const wanted = Number.isFinite(typed) ? typed : value
-    const next = !steps && accepts(field, wanted) ? wanted : snap(field, wanted + steps * field.step)
-    if (next !== undefined && next !== value) onChange(next)
+    const next = entered(field, value, draft, steps, elsewhere)
+    if (next !== undefined) onChange(next)
   }
   return (
     <span class="number">
-      <input type="range" tabIndex={-1} aria-hidden="true" min={field.min} max={field.max} step={field.step} value={shown}
-        onInput={event => setDraft(event.currentTarget.value)} onChange={() => commit()} />
-      <input id={id} type="text" inputMode="decimal" role="spinbutton" class="field" autocomplete="off" aria-describedby={describedBy}
+      {!plain && <input type="range" tabIndex={-1} aria-hidden="true" min={field.min} max={field.max} step={field.step} value={shown}
+        onInput={event => setDraft(event.currentTarget.value)} onChange={() => commit()} />}
+      <input id={id} aria-label={label} type="text" inputMode="decimal" role="spinbutton" class={empty && draft === null ? 'field follows' : 'field'} autocomplete="off" aria-describedby={describedBy}
         aria-valuemin={field.min} aria-valuemax={field.max} aria-valuenow={value} value={shown}
         onInput={event => setDraft(event.currentTarget.value)} onBlur={() => commit()}
         {...selects}
@@ -140,12 +139,12 @@ function NumberInput({ field, value, id, describedBy, onChange }:
   )
 }
 
-function display(field: Setting, value: Value): string {
+export function display(field: Setting, value: Value): string {
   switch (field.kind) {
     case 'toggle': return value ? 'On' : 'Off'
     case 'choice': return field.options.find(option => option.value === value)?.label ?? String(value)
     case 'key': return keyName(String(value))
-    case 'number': return field.unit ? `${value} ${field.unit}` : String(value)
+    case 'number': return field.unit ? `${value}${field.unit === '°' ? '' : ' '}${field.unit}` : String(value)
   }
 }
 
@@ -190,7 +189,6 @@ export function Fields({ scope, title, fields, values, cap, onChange }: {
         const about = [field.description && `${id}_about`, chosen && `${id}_chosen`, limit && `${id}_seats`].filter(Boolean).join(' ') || undefined
         // The room keeps a higher number for a larger map. Only a change by the host replaces it.
         const value = limit ? Math.min(Number(held), limit.field.max) : held
-        const clash = field.kind === 'key' ? sharedWith(fields, values, field) : []
         return (
           <div class="setting" key={field.id}>
             <div>
@@ -198,7 +196,6 @@ export function Fields({ scope, title, fields, values, cap, onChange }: {
               {field.description && <p id={`${id}_about`}>{field.description}</p>}
               {chosen && <p id={`${id}_chosen`}>{chosen}</p>}
               {limit && <p id={`${id}_seats`}>Up to {limit.seats} {limit.seats === 1 ? 'player' : 'players'} on this map.</p>}
-              {clash.length > 0 && <p class="mistake">Same key as {clash.join(' and ')}</p>}
             </div>
             {onChange
               ? <Control field={field} value={value} id={id} describedBy={about} onChange={next => onChange(field.id, next)} />
@@ -207,22 +204,5 @@ export function Fields({ scope, title, fields, values, cap, onChange }: {
         )
       })}
     </section>
-  )
-}
-
-/** What a game keeps on this device: how it feels, then its keys. `raw` says whether the browser left out the system's
- *  mouse acceleration when the game last asked. */
-export function DeviceFields({ scope, title, fields, values, raw, onChange }: {
-  scope: string; title: string; fields: Setting[]; values: Settings; raw?: boolean; onChange: (id: string, value: Value) => void
-}) {
-  const keys = fields.filter(field => field.kind === 'key')
-  const mouse = raw ? 'Mouse acceleration is off in the game.' : 'This browser did not let the game turn off mouse acceleration.'
-  const feel = fields.filter(field => field.kind !== 'key').map(field => raw === undefined || field.kind !== 'number' || field.shared !== 'sensitivity'
-    ? field : { ...field, description: [field.description, mouse].filter(Boolean).join(' ') })
-  return (
-    <>
-      <Fields scope={scope} title={title} fields={feel} values={values} onChange={onChange} />
-      <Fields scope={scope} title="Controls" fields={keys} values={values} onChange={onChange} />
-    </>
   )
 }

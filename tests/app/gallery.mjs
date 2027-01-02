@@ -154,7 +154,7 @@ function measure() {
 const sizes = { desktop: [1280, 800], minimum: [720, 540], wide: [2560, 1300], phone: [390, 844],
   // 1280 by 720 at 200% zoom
   zoomed: [640, 360],
-  // Two columns with little room, only for tables and the library.
+  // Two columns with little room, only for tables, the library and controls.
   laptop: [960, 640], window: [1080, 690], beside: [1124, 800], narrow: [320, 640],
   // The smallest window of the guide at 200% zoom.
   least: [180, 200] }
@@ -176,9 +176,9 @@ try {
     const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme })
     page.on('pageerror', error => faults.push(`${size}: ${error.message}`))
     for (const name of names) {
-      if (['laptop', 'window'].includes(size) && !/^(results|library|guide)/.test(name) || size === 'least' && !name.startsWith('guide-page') || ['beside', 'narrow'].includes(size) && !name.startsWith('library')) continue
+      if (['laptop', 'window'].includes(size) && !/^(results|library|guide)/.test(name) || size === 'least' && !name.startsWith('guide-page') || size === 'beside' && !name.startsWith('library') || size === 'narrow' && !/^(library|controls|match-controls)/.test(name)) continue
       // Some states have a second view behind a button.
-      const second = { 'modes-default': 'Change map', 'modes-fallback': 'Change map', 'party-teams': 'Change map', 'party-alone': 'Change map', 'party-shelf': 'Change game or map', 'match-names': 'Leave', 'match-four': 'Leave', 'match-bots': 'End match', 'match-duel': 'End match', 'match-unsaved': 'Preferences', 'match-internet': 'Preferences' }[name]
+      const second = { 'modes-default': 'Change map', 'modes-fallback': 'Change map', 'party-teams': 'Change map', 'party-alone': 'Change map', 'party-shelf': 'Change game or map', 'match-names': 'Leave', 'match-four': 'Leave', 'match-bots': 'End match', 'match-duel': 'End match', 'match-unsaved': 'Preferences', 'match-controls': 'Preferences', 'match-internet': 'Preferences' }[name]
       for (const press of second ? ['', second] : ['']) {
         const label = `${name}${press ? '-' + press.split(' ')[0].toLowerCase() : ''}-${size}${theme === 'dark' ? '-dark' : ''}`
         await page.goto(`${base}?state=${name}&theme=${theme}`)
@@ -193,6 +193,11 @@ try {
           return image.decode().catch(() => {})
         })))
         await page.screenshot({ path: new URL(`${label}.png`, shots).pathname.replace(/^\/(\w:)/, '$1') })
+        // The weapons, and what only one game has, stand at the end of its page.
+        if (/^controls-(game|defaults)$/.test(name)) {
+          await page.locator('.tuning').evaluate(group => group.scrollIntoView({ block: 'end' }))
+          await page.screenshot({ path: new URL(`${name}-end-${size}${theme === 'dark' ? '-dark' : ''}.png`, shots).pathname.replace(/^\/(\w:)/, '$1') })
+        }
         const { art, wide, lost } = await page.evaluate(measure)
         if (art >= 0.5) faults.push(`${label}: artwork covers ${Math.round(art * 100)}% of the window`)
         if (wide > 0) faults.push(`${label}: scrolls sideways by ${wide}px`)

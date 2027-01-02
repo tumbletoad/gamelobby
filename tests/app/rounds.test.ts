@@ -5,7 +5,7 @@ import { validName, type Result } from '../../shared/protocol'
 import { addRound, clearRounds, keepHistory, keepsHistory, loadRounds, roundOf } from '../../web/rounds'
 import { readNotice } from '../../web/network/validate'
 import { statText } from '../../web/rules'
-import { fitName, loadProfile, saveProfile } from '../../web/profile'
+import { fitName, found, loadProfile, saveProfile } from '../../web/profile'
 import { catalog, moded } from './fixtures'
 
 // Entries are plain properties and methods are not, as in a browser.
@@ -198,4 +198,21 @@ test('changes only its own part of a profile another window wrote', () => {
   storage.setItem('gamelobby.profile', JSON.stringify({ name: 'Morgan', fullscreen: false }))
   assert.equal(saveProfile(profile => ({ ...profile, theme: 'dark' })), true)
   assert.deepEqual([loadProfile().name, loadProfile().fullscreen, loadProfile().theme], ['Morgan', false, 'dark'])
+})
+
+test('a change leaves what only a newer version knows', () => {
+  storage.setItem('gamelobby.profile', JSON.stringify({ name: 'Morgan', theme: 'sepia', games: { tag: { local: { jump: 'KeyT' } } }, layout: { wide: true } }))
+  assert.equal(saveProfile(profile => ({ ...profile, games: { ...profile.games, '@shooter': { local: { jump: 'KeyJ' } } } })), true)
+  assert.deepEqual(JSON.parse(storage.getItem('gamelobby.profile')), { name: 'Morgan', theme: 'sepia', games: { tag: { local: { jump: 'KeyT' } }, '@shooter': { local: { jump: 'KeyJ' } } }, layout: { wide: true } })
+})
+
+test('tells nothing stored from something nobody can read', async () => {
+  assert.equal(found(), 'nothing')
+  for (const text of ['{"name":"No', 'null', '[]', '7']) {
+    storage.setItem('gamelobby.profile', text)
+    assert.deepEqual([found(), loadProfile().name], ['damaged', ''])
+  }
+  storage.setItem('gamelobby.profile', '{}')
+  assert.equal(found(), 'profile')
+  await during('getItem', () => { throw new Error('Blocked') }, () => assert.deepEqual([found(), loadProfile().theme], ['nothing', 'system']))
 })

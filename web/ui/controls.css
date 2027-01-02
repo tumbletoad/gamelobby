@@ -1,0 +1,450 @@
+/* Controls and mouse: the kinds and games on the left, their keys on the right */
+
+.page.preferences {
+  max-width: 1040px;
+}
+
+.preferences > .tabs {
+  margin: 12px -12px 0;
+}
+
+.preferences > .narrow {
+  max-width: 696px;
+}
+
+.tuning {
+  display: grid;
+  grid-template-columns: 184px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px 32px;
+  margin-top: 16px;
+}
+
+.tuning > select {
+  display: none;
+  width: 100%;
+  max-width: none;
+}
+
+/* It stays beside a long list of keys, and scrolls by itself in a large library. */
+.tuning > nav {
+  position: sticky;
+  top: 16px;
+  max-height: calc(100dvh - var(--bar) - 60px);
+  margin-left: -12px;
+  overflow: auto;
+}
+
+.tuning h3 {
+  padding: 6px 12px;
+  color: var(--dim);
+  font-size: 12px;
+}
+
+.tuning nav ul + h3 {
+  margin-top: 12px;
+}
+
+.tuning nav button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tuning nav button:focus-visible {
+  outline-offset: -2px;
+}
+
+.tuning nav button:hover {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+
+.tuning nav [aria-current] {
+  background: var(--card);
+  font-weight: 600;
+}
+
+.tuning nav [aria-current]::before {
+  content: '';
+  position: absolute;
+  inset: 8px auto 8px 0;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.tuning nav button > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tuning small {
+  color: var(--accent);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bindings {
+  min-width: 0;
+}
+
+.bindings > header,
+.resets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.bindings > header {
+  justify-content: space-between;
+  min-height: 48px;
+}
+
+.resets {
+  gap: 8px;
+}
+
+.spread {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 4px 0 12px;
+}
+
+.spread p {
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* The words make room for the buttons beside them, until there is too little left. */
+.bindings > header > div:first-child {
+  flex: 1 1 240px;
+}
+
+.bindings > header p {
+  color: var(--dim);
+}
+
+.bindings h3 {
+  padding: 14px 0 6px;
+}
+
+/* Two lists beside each other, as long as both keep their names on one line. */
+.groups {
+  columns: 2 300px;
+  column-gap: 40px;
+}
+
+.groups > section {
+  break-inside: avoid;
+}
+
+.bind {
+  --cell: 108px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 16px;
+  min-height: 38px;
+  padding: 3px 0;
+  border-top: 1px solid var(--line);
+}
+
+.two .bind {
+  grid-template-columns: minmax(0, 1fr) repeat(2, calc(var(--cell) + 28px));
+}
+
+.bind > div > span {
+  overflow-wrap: anywhere;
+}
+
+.bind p {
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.bind p .reset {
+  padding: 0;
+  text-align: left;
+  text-decoration: underline;
+}
+
+/* What the game calls it is quieter, and stays in one piece while there is room. */
+.also {
+  display: inline-block;
+  max-width: 100%;
+  color: var(--dim);
+}
+
+/* The names of the columns stay in view. */
+.bind.titles {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  min-height: 34px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.titles b {
+  align-self: end;
+  width: var(--cell);
+  text-align: center;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.two .bind :is(button, input, select) {
+  scroll-margin-top: 56px;
+}
+
+.titles + section h3 {
+  padding-top: 10px;
+}
+
+/* What only this game has is a group by itself. There is no first column, so the words take its room. */
+.alone {
+  margin: 20px -12px 0;
+  padding: 0 12px 4px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.alone h3 {
+  padding: 10px 0 0;
+}
+
+.alone > p {
+  padding-bottom: 6px;
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.alone .bind > :first-child {
+  grid-column: 1 / 3;
+}
+
+/* The way back has a place of its own, so nothing moves when it comes. */
+.cell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 24px;
+  align-items: center;
+  justify-items: end;
+  gap: 4px;
+}
+
+.cell .number {
+  position: relative;
+}
+
+.cell .unit {
+  display: none;
+}
+
+.cell .unit:not(:empty) {
+  display: block;
+  position: absolute;
+  right: 8px;
+  min-width: 0;
+  pointer-events: none;
+}
+
+.cell .follows + .unit:not(:empty) {
+  display: none;
+}
+
+.cell .number:has(.unit:not(:empty)) .field {
+  padding-right: 18px;
+}
+
+.cell .field {
+  width: 72px;
+}
+
+.cell > .field {
+  text-align: right;
+}
+
+.two .cell :is(.binding, .key, .number, .field) {
+  width: var(--cell);
+}
+
+.two .cell :is(.number, .number .field) {
+  text-align: center;
+}
+
+.two .cell > .field {
+  text-align: center;
+}
+
+.cell .binding {
+  position: relative;
+}
+
+/* Why a key was refused, beside the key that is still waiting. */
+.cell .binding .mistake {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  right: calc(100% + 6px);
+  translate: 0 -50%;
+  width: max-content;
+  max-width: 220px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bad-tint);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.cell .key {
+  min-height: 30px;
+  padding-inline: 8px;
+}
+
+.cell.chosen :is(.key, .field) {
+  border-color: var(--accent);
+  background: var(--tint);
+  font-weight: 600;
+}
+
+/* Nothing of its own here. It follows the column beside it. */
+.cell .follows {
+  border: 1px dashed color-mix(in srgb, var(--edge) 55%, var(--line));
+  background: none;
+}
+
+.key.follows:is(:hover, :focus-visible)::after {
+  content: 'Change';
+  color: var(--dim);
+}
+
+.undo {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.undo:hover {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+
+.undo .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.compact > header {
+  min-height: 40px;
+  padding-bottom: 8px;
+}
+
+.compact > header h3 {
+  padding: 0;
+  outline: 0;
+}
+
+.compact + .fields,
+.fields + .compact {
+  margin-top: 16px;
+}
+
+.compact .all {
+  margin-top: 8px;
+}
+
+@media (max-width: 860px) {
+  .tuning {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tuning > nav {
+    display: none;
+  }
+
+  .tuning > select {
+    display: block;
+  }
+}
+
+@media (max-width: 640px) {
+  .cell .key {
+    min-height: 36px;
+  }
+
+  .undo {
+    height: 36px;
+  }
+}
+
+/* The words take a line of their own. The cells keep their columns below it. */
+@media (max-width: 520px) {
+  .two .bind {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .two .bind:not(.titles) > :first-child {
+    grid-column: 1 / -1;
+  }
+
+  /* One key fits beside its words, still below the name of the game. */
+  .two .alone .bind > :first-child {
+    grid-column: 1;
+  }
+
+  .two .bind:not(.titles) {
+    padding-block: 6px;
+  }
+
+  .two .bind {
+    --cell: 100%;
+  }
+
+  /* There is too little room beside the key, so the reason stands above it. */
+  .cell .binding .mistake {
+    top: auto;
+    right: 0;
+    bottom: calc(100% + 4px);
+    translate: 0;
+  }
+
+  .two .cell .binding .mistake {
+    width: 100%;
+  }
+
+  .titles b {
+    width: auto;
+    padding-right: 28px;
+  }
+
+  .titles > span {
+    display: none;
+  }
+}

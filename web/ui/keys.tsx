@@ -20,15 +20,9 @@ export function keyName(code: string): string {
   return names[code] ?? code.replace(/^(Key|Digit)/, '').replace(/^Numpad/, 'Numpad ')
 }
 
-/** The other actions on the same key, by label. */
-export function sharedWith(fields: Setting[], values: Settings, field: Setting): string[] {
-  const own = values[field.id] ?? field.default
-  return fields.filter(other => other.kind === 'key' && other.id !== field.id && (values[other.id] ?? other.default) === own)
-    .map(other => other.label)
-}
-
-export function KeyInput({ id, value, label, hold, describedBy, onChange }:
-  { id: string; value: string; label: string; hold?: boolean; describedBy?: string; onChange: (code: string) => void }) {
+/** Empty shows no key, for an action that takes it from elsewhere. Pressing the key it has is a choice too. */
+export function KeyInput({ id, value, label, hold, empty, describedBy, onChange }:
+  { id: string; value: string; label: string; hold?: boolean; empty?: boolean; describedBy?: string; onChange: (code: string) => void }) {
   const [waiting, setWaiting] = useState(false)
   const [refused, setRefused] = useState('')
 
@@ -42,7 +36,7 @@ export function KeyInput({ id, value, label, hold, describedBy, onChange }:
       if (hold && code.startsWith('Wheel')) return setRefused('Choose a key or button you can hold')
       setRefused('')
       setWaiting(false)
-      if (code !== 'Escape' && code !== value) onChange(code)
+      if (code !== 'Escape') onChange(code)
     }
     const options = { capture: true, passive: false, signal: listeners.signal }
     window.addEventListener('keydown', event => take(event, event.code), options)
@@ -59,9 +53,9 @@ export function KeyInput({ id, value, label, hold, describedBy, onChange }:
   return (
     <span class="binding">
       {refused && waiting && <small class="mistake" role="alert">{refused}</small>}
-      <button id={id} type="button" class={waiting ? 'button key waiting' : 'button key'} aria-describedby={describedBy}
+      <button id={id} type="button" class={`button key${waiting ? ' waiting' : empty ? ' follows' : ''}`} aria-describedby={describedBy}
         aria-label={`${label}: ${waiting ? 'press a key' : keyName(value)}`} onClick={() => { setRefused(''); setWaiting(true) }}>
-        {waiting ? 'Press a key' : keyName(value)}
+        {waiting ? 'Press a key' : empty ? '' : keyName(value)}
       </button>
     </span>
   )
@@ -79,7 +73,7 @@ function swallowClick() {
 }
 
 /** Enough to start with. A game lists its most important keys first. */
-const firstKeys = 9
+export const firstKeys = 9
 
 /** For someone about to play for the first time. */
 export function KeyList({ fields, values }: { fields: Setting[]; values: Settings }) {
