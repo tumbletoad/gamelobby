@@ -223,6 +223,33 @@ test('a place that opens before the launch goes to the first friend who waits, a
   assert.deepEqual(room.seats, [leader.id, late.id])
 })
 
+test('whoever waits longest comes first, whenever they joined the party', async t => {
+  const { clients, leader } = await lobby(t, 4)
+  const [, seated, b, c] = clients, wait = { type: 'seat', seated: true, wait: true } as const
+  await edit(clients, choose('duel'))
+  await edit(clients, { type: 'seat', seated: false }, b)
+  await edit(clients, wait, b)
+  const room = await edit(clients, { type: 'seat', seated: false }, seated)
+  assert.deepEqual(room.seats, [leader.id, c.id])
+  // The same when a larger map gives out the places.
+  await edit(clients, { type: 'seat', seated: false }, b)
+  await edit(clients, wait, seated)
+  await edit(clients, wait, b)
+  assert.deepEqual((await edit(clients, choose('solo'))).seats, [leader.id, c.id, seated.id, b.id])
+})
+
+test('a larger map keeps no place for a waiting friend who is away', async t => {
+  const { clients, leader, connect } = await lobby(t, 3)
+  const [, b, c] = clients
+  await edit(clients, choose('duel'))
+  c.socket.terminate()
+  await state([leader, b], 'lobby')
+  assert.deepEqual((await edit([leader, b], choose('solo'))).seats, [leader.id, b.id])
+  const back = await connect()
+  back.send({ type: 'resume', token: c.token })
+  assert.deepEqual((await state([leader, b, back], 'lobby')).seats, [leader.id, b.id, c.id], 'it is there when they return')
+})
+
 test('a friend without a place settles for themselves whether a larger map may seat them', async t => {
   const { clients, connect } = await lobby(t, 3)
   const [owner, , friend] = clients

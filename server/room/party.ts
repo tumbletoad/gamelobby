@@ -82,6 +82,8 @@ export class Party {
   private base?: string
   private pending?: NodeJS.Timeout
   private nextUpdate = 0
+  /** Everyone without a place who did not say they sit out, in the order in which they began to wait. */
+  private line: string[] = []
 
   constructor(code: string, hostId: string, private readonly catalog: Catalog,
               private selected: Choice | undefined, private readonly host: Host) {
@@ -98,6 +100,7 @@ export class Party {
   // Change the room immediately. Combine large displays for existing players,
   // but give a joining or returning player a complete state on this turn.
   private publishChanges(arriving?: Member) {
+    this.waiting()
     const delay = this.nextUpdate - performance.now()
     if (delay <= 0) return this.broadcast()
     this.pending ??= setTimeout(() => this.broadcast(), Math.ceil(delay))
@@ -268,10 +271,9 @@ export class Party {
   }
 
   private arrange(map: MapDefinition) {
-    const { teamPolicy, seats, sittingOut } = this.room
+    const { teamPolicy, seats } = this.room
     const { teams } = map
-    const waiting = this.room.players.filter(p => !seats.includes(p.id) && !sittingOut.includes(p.id))
-    this.room.seats = seats.concat(waiting.map(p => p.id)).slice(0, map.maxPlayers)
+    this.room.seats = seats.concat(this.waiting()).slice(0, map.maxPlayers)
     for (const p of this.room.players) p.team = null
     const players = seatedPlayers(this.room)
     // Neither individual play nor a single co-op side gives anyone a choice of teammates.
@@ -495,15 +497,22 @@ export class Party {
     if (over) this.fill()
   }
 
-  /** A place that is open before the launch goes to the first in the party who waits for one. Says whether somebody did. */
+  /** The connected friends who wait for a place, and the longest wait first. Every change of the room keeps that order up to date. */
+  private waiting() {
+    const { players, seats, sittingOut } = this.room
+    const now = players.map(({ id }) => id).filter(id => !seats.includes(id) && !sittingOut.includes(id))
+    this.line = this.line.filter(id => now.includes(id)).concat(now.filter(id => !this.line.includes(id)))
+    return this.line.filter(id => this.members.get(id)!.peer)
+  }
+
+  /** A place that is open before the launch goes to whoever waits longest. Says whether somebody did. */
   private fill() {
     const { room, selected } = this
     if (!selected || room.phase !== 'lobby') return false
-    const waiting = room.players.filter(({ id }) => !room.seats.includes(id) && !room.sittingOut.includes(id) && this.members.get(id)!.peer)
-      .slice(0, Math.max(0, selected.map.maxPlayers - room.seats.length))
-    for (const player of waiting) {
-      this.join(player)
-      room.seats.push(player.id)
+    const waiting = this.waiting().slice(0, Math.max(0, selected.map.maxPlayers - room.seats.length))
+    for (const id of waiting) {
+      this.join(room.players.find(player => player.id === id)!)
+      room.seats.push(id)
     }
     return waiting.length > 0
   }
