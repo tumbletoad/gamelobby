@@ -13,6 +13,7 @@ export const createAuthority: AuthorityFactory = (match, out) => {
     computerPlayers: match.mapId === 'bots' ? [{ id: 'bot-1', name: 'Iris', team: 'sea' }] : undefined,
     tick(n) {
       tick = n
+      if (out.spectators) out.sendSpectators?.(Uint8Array.of(42))
       if (fault) throw new TypeError('Private message\n    at forged (file:///private:123:456)')
       if (player && points === 3) {
         out.finish({ [player]: points }, {}, player, { [player]: { jumps: 1 } })
