@@ -244,6 +244,10 @@ export const states: Record<string, State> = {
   'library-desktop': { ...browsing({ tab: 'explore', open: 'arena' }), desktop },
   start: { ...alone, page: 'party' },
   'party-shelf': inParty(four, { catalog: shelf }),
+  'party-saving-long': inParty(four, {
+    catalog: { ...shelf, games: shelf.games.map(g => g.id === 'circuit' ? { ...g, name: 'W'.repeat(80) } : g) },
+    saving: { gameId: 'circuit', mapId: 'circuit-0', party: false, progress: 0.37, state: 'busy' }
+  }),
   'games-sizes': inParty({ ...room(3, 'heliostat'), mapId: 'circuit-2' }, { catalog: sizes, page: 'games' }),
   newcomer: { ...alone, page: 'party', profile: { ...alone.profile, name: '' }, problem: 'No answer from 192.168.1.20:4200. Check that you are on the same network and that your friend is still sharing.' },
   invited: { ...alone, page: 'party', invited: 'QK7MX2RD', profile: { ...alone.profile, name: '' } },

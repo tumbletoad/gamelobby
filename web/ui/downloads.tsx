@@ -131,7 +131,7 @@ export function PartyDownload({ lobby, state: { catalog, saving: any, ready, fil
   const game = saving && catalog.games.find(other => other.id === saving.gameId) || current
   const own = saving?.gameId === game.id ? saving : null
   // It can also be another map, or only a game: from another page, or because the host chose another map since. Its name tells which.
-  const other = own && own.mapId !== map.id && (game.maps.find(({ id }) => id === own.mapId)?.name ?? game.name)
+  const other = own && game.id !== current.id ? game.name : own && own.mapId !== map.id && (game.maps.find(({ id }) => id === own.mapId)?.name ?? game.name)
   const wanted = !!own || !!known && ready !== choice(current.id, map.id)
   useLayoutEffect(() => { if (here && !wanted) document.querySelector<HTMLElement>('.stage h2')?.focus({ preventScroll: true }) }, [wanted])
   if (!wanted) return null

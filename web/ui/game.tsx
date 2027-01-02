@@ -78,6 +78,7 @@ export function GameDetail({ game, lobby, state, choosing, titled, cached, filte
     ['Controls', inputs && inputs[0]!.toUpperCase() + inputs.slice(1)],
     ['Round', minutesText(roundLength(game))],
     [desktop ? 'Size' : 'Download', desktop ? `Included, ${megabytes(to)}` : from === to ? megabytes(from) : `${megabytes(game.coreBytes)} once, then ${game.maps.length > 1 ? 'each map' : 'the map'}`],
+    ['Runs on', game.platforms?.map(id => platformNames[id]).join(', ')],
     ['Made by', game.developer],
     ['Released', game.released && date.format(new Date(game.released))],
     ['Version', game.version]

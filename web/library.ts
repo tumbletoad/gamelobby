@@ -73,8 +73,8 @@ const lengths = ({ minutes }: Pick<Game, 'minutes'>, map: GameMap) => [map, ...m
 /** From the shortest to the longest. One that is unknown could be any of both. */
 const span = (all: ([number, number] | undefined)[]): [number, number] | undefined =>
   all.every(length => !!length) ? [Math.min(...all.map(([from]) => from)), Math.max(...all.map(([, to]) => to))] : undefined
-/** A round on one map, when the map says more than its game. */
-export const mapLength = (game: Game, map: GameMap) => [map, ...map.modes ?? []].some(way => way.minutes) ? span(lengths(game, map)) : undefined
+/** A round on one map, when the maps of a game differ. */
+export const mapLength = (game: Game, map: GameMap) => game.maps.some(({ minutes, modes = [] }) => minutes || modes.some(mode => mode.minutes)) ? span(lengths(game, map)) : undefined
 /** A round of this game, on any map and in any way. */
 export const roundLength = (game: Pick<Game, 'minutes' | 'maps'>) => span(game.maps.flatMap(map => lengths(game, map)))
 export const minutesText = (minutes?: [number, number]) => !minutes ? '' : minutes[0] === minutes[1] ? `${minutes[0]} min` : `${minutes[0]} to ${minutes[1]} min`
