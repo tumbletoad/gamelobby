@@ -207,6 +207,21 @@ const fits = (part: Locator) => part.evaluate(node => {
   return text.width > 0 && text.left >= box.left - 1 && text.right <= box.right + 1 && text.top >= box.top - 1 && text.bottom <= box.bottom + 1
 })
 
+/** The confirmation should still be under the finger that tapped Leave, even when the status takes several lines. */
+async function askToLeave(page: Page) {
+  const leave = button(page, 'Leave')
+  await leave.scrollIntoViewIfNeeded()
+  const point = await leave.evaluate(node => {
+    const box = node.getBoundingClientRect()
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+  })
+  await page.mouse.click(point.x, point.y)
+  const question = button(page, 'Leave the party?')
+  await question.waitFor()
+  assert.ok(await question.evaluate((node, { x, y }) =>
+    node.contains(document.elementFromPoint(x, y)), point), `Leave stays under the pointer at ${page.viewportSize()!.width}`)
+}
+
 async function visit(name: string, url: string) {
   const context = await newContext({ viewport: { width: 1280, height: 800 } })
   if (engine === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write'])
@@ -746,6 +761,11 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       assert.ok(await inView(answer) && await fits(answer), 'a friend reads how teams are made at 390 x 844')
       for (const page of phones) await page.setViewportSize({ width: 1280, height: 800 })
       for (const page of [guest, third]) await page.getByText('Waiting for Morgan to launch. Teams are shuffled at launch.', { exact: true }).waitFor()
+      await guest.setViewportSize({ width: 375, height: 812 })
+      await askToLeave(guest)
+      await guest.keyboard.press('Escape')
+      await button(guest, 'Leave').waitFor()
+      await guest.setViewportSize({ width: 1280, height: 800 })
       for (const page of everyone) assert.equal(await page.locator('.sides h3').count(), 0)
       await button(host, 'Launch').click()
       await Promise.all(everyone.map(playing))
@@ -1034,7 +1054,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       }
 
       // System fonts on Linux can make the same three buttons wider than the whole row.
-      await host.addStyleTag({ content: '.launch > .row .button { letter-spacing: 1.5px }' })
+      await host.addStyleTag({ content: '.launch > .row .button { letter-spacing: 1.5px } .content { scrollbar-width: none; border-right: 17px solid transparent }' })
       const actions = host.locator('.launch > .row .button:visible')
       async function fitsRow() {
         for (const action of await actions.all()) {
@@ -1046,24 +1066,14 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
           assert.ok(fits, `${await action.textContent()} and its focus ring fit with wide text`)
         }
       }
-      for (const width of [320, 375, 430]) {
+      for (const width of [320, 361, 375, 430, 431, 521, 640, 641]) {
         await host.setViewportSize({ width, height: 240 })
         assert.equal(await actions.count(), 3)
         await fitsRow()
-        const leave = button(host, 'Leave')
-        await leave.scrollIntoViewIfNeeded()
-        const point = await leave.evaluate(node => {
-          const box = node.getBoundingClientRect()
-          return { x: box.left + box.width / 2, y: box.top + box.height / 2 }
-        })
-        await host.mouse.click(point.x, point.y)
-        const question = button(host, 'Leave the party?')
-        await question.waitFor()
-        assert.ok(await question.evaluate((node, { x, y }) =>
-          node.contains(document.elementFromPoint(x, y)), point), `Leave stays under the pointer at ${width}`)
+        await askToLeave(host)
         await fitsRow()
         await host.keyboard.press('Escape')
-        await leave.waitFor()
+        await button(host, 'Leave').waitFor()
         await button(host, 'Invite').waitFor()
       }
     } finally {
@@ -1194,7 +1204,10 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         await notice.waitFor()
         assert.ok(await inView(notice), `the notice shows at once ${at}`)
         const { height } = (await notice.boundingBox())!
-        assert.ok(height <= 48, `the notice takes one line ${at}, ${height}`)
+        assert.ok(height <= 48, `the notice stays compact ${at}, ${height}`)
+        const warning = notice.locator('p')
+        assert.match(await warning.innerText(), /Changes are lost on close/)
+        assert.ok(await fits(warning), `the full warning is readable ${at}`)
         assert.equal(await look(`${at} under a new notice`), 'loop-local-volume', `the keyboard stays ${at}`)
         const last = host.locator('.content :is(button, input, select):not(:disabled, [tabindex="-1"])').last(), dismiss = button(host, 'Dismiss')
         await walk(tabKey, last, at)

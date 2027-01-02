@@ -54,7 +54,7 @@ export function Unsaved({ lobby }: { lobby: Lobby }) {
   useLayoutEffect(() => document.querySelector(':focus-visible:not(h1)')?.scrollIntoView({ block: 'nearest' }), [])
   return (
     <div class="unsaved">
-      <Notice text="Nothing can be saved on this device right now. Your choices hold until you close this window." onClose={lobby.dismissUnsaved} />
+      <Notice text="Nothing can be saved. Changes are lost on close." onClose={lobby.dismissUnsaved} />
     </div>
   )
 }
