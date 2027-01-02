@@ -609,6 +609,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await invite(host, 'Kit')
     // A leader who sits out removes from the party page, and reads the same there.
     await button(host, 'Sit out').click()
+    await host.locator('.apart li').filter({ hasText: 'Morgan' }).waitFor()
     const ends = host.locator('.members').getByText('This round needs everyone who plays, so it ends when one of them goes.')
     assert.equal(await ends.count(), 0, 'no round runs yet')
     await button(host, 'Launch').click()
