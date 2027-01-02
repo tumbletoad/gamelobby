@@ -11,10 +11,18 @@ export type ServerList =
 
 const invalid = { ok: false, reason: 'invalid' } as const
 
-async function readList(response: Response, catalog: Catalog, filter: ServerFilter): Promise<ServerList> {
+export function validDirectoryOrigin(origin: string) {
+  const url = typeof origin === 'string' && URL.parse(origin)
+  return !!url && url.origin === origin && url.protocol === 'http:' &&
+    url.hostname === '127.0.0.1' && Number(url.port) > 0
+}
+
+async function readList(response: Response, catalog: Catalog, filter: ServerFilter,
+  source: 'lobby' | 'directory'): Promise<ServerList> {
   if (response.status !== 200 || response.headers.get('content-type') !== 'application/json' || !response.body) {
     void response.body?.cancel().catch(() => {})
     if (response.status === 429) return { ok: false, reason: 'busy' }
+    if (source === 'lobby' && response.status === 409) return { ok: false, reason: 'incompatible' }
     return response.status >= 500 ? { ok: false, reason: 'unreachable' } : invalid
   }
   const reader = response.body.getReader()
@@ -49,8 +57,8 @@ async function readList(response: Response, catalog: Catalog, filter: ServerFilt
 
 /** Read a snapshot from the local service. An empty successful query is distinct from a failed refresh. */
 export async function listServers(origin: string, catalog: Catalog, filter: ServerFilter,
-  signal?: AbortSignal): Promise<ServerList> {
-  if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(origin) || !validFilter(catalog, filter)) return invalid
+  signal?: AbortSignal, source: 'lobby' | 'directory' = 'lobby'): Promise<ServerList> {
+  if (!validDirectoryOrigin(origin) || !validFilter(catalog, filter)) return invalid
   if (catalog.protocolVersion !== protocolVersion || !revisionId(catalog.revision)) {
     return { ok: false, reason: 'incompatible' }
   }
@@ -62,7 +70,7 @@ export async function listServers(origin: string, catalog: Catalog, filter: Serv
       credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', cache: 'no-store',
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout
     })
-    return await readList(response, catalog, { gameId, modeId })
+    return await readList(response, catalog, { gameId, modeId }, source)
   } catch {
     return { ok: false, reason: signal?.aborted ? 'cancelled' : 'unreachable' }
   }

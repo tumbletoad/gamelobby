@@ -1,0 +1,213 @@
+import assert from 'node:assert/strict'
+import { EventEmitter, once } from 'node:events'
+import { mkdtemp, rmdir, unlink, writeFile } from 'node:fs/promises'
+import { createServer, request, type RequestListener } from 'node:http'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { test, type TestContext } from 'node:test'
+import { listenDirectory } from '../../relay/directory/service.ts'
+import { serveSite } from '../../server/assets.ts'
+import { listServers } from '../../web/network/directory.ts'
+import { catalog as sample } from '../rooms/support.ts'
+
+const catalog = { ...sample, revision: 'a'.repeat(64) }
+const query = '/servers?gameId=example'
+const filter = { gameId: 'example', modeId: 'pairs' }
+const details = {
+  ...filter, version: '1', mapId: 'solo',
+  players: 2, places: 8, spectators: 0, password: true, accountsOnly: false
+}
+const listing = { ...details, id: 'a'.repeat(32), name: 'Server aaaaaa' }
+const snapshot = { revision: catalog.revision, servers: [listing] }
+
+async function site(t: TestContext) {
+  const root = pathToFileURL(await mkdtemp(fileURLToPath(new URL('./site-', import.meta.url))) + '/')
+  const routes = new URL('routes.json', root)
+  const page = { file: 'routes.json', type: 'text/html', bytes: 0, stored: 0, gzip: false, immutable: false }
+  await writeFile(routes, JSON.stringify({ '/': page, '/game': { ...page, hashes: ['example'] } }))
+  t.after(async () => {
+    await unlink(routes)
+    await rmdir(root)
+  })
+  return root
+}
+
+async function listen(t: TestContext, handle: RequestListener) {
+  const server = createServer(handle)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => {
+    server.close()
+    server.closeAllConnections()
+  })
+  const address = server.address()
+  assert(address && typeof address === 'object')
+  return 'http://127.0.0.1:' + address.port
+}
+
+test('directory reads require an explicit origin and leave both content policies unchanged', async t => {
+  const root = await site(t)
+  const origin = 'http://127.0.0.1:4201'
+  for (const bad of ['https://127.0.0.1:4201', 'http://localhost:4201', 'http://127.1:4201',
+    'http://user@127.0.0.1:4201', origin + '/', origin + '?to=other', origin + '#x',
+    ...['', ':0', ':80', ':04201', ':65536'].map(port => 'http://127.0.0.1' + port)]) {
+    await assert.rejects(serveSite(root, [], { origin: bad, catalog }), /origin/)
+  }
+  const plain = await listen(t, await serveSite(root))
+  const lobby = await listen(t, await serveSite(root, [], { origin, catalog }))
+  assert.equal((await fetch(plain + query)).status, 404)
+  async function policy(url: string) {
+    const response = await fetch(url, { method: 'HEAD' })
+    assert.equal(response.status, 200)
+    return response.headers.get('content-security-policy')
+  }
+  const original = await policy(plain)
+  assert(original && !original.includes('127.0.0.1'))
+  assert.equal(await policy(lobby), original)
+  assert.equal(await policy(lobby + '/game'), await policy(plain + '/game'))
+})
+
+test('the lobby lists matching games and modes with cross-origin directory access disabled', async t => {
+  const directory = await listenDirectory({ catalog, approve: () => undefined })
+  t.after(directory.close)
+  const lease = directory.open(new AbortController().signal, { public: true, revision: catalog.revision, server: details })
+  assert(lease)
+  const lobby = await listen(t, await serveSite(await site(t), [], { origin: directory.origin, catalog }))
+  const direct = await fetch(directory.origin + query, { headers: { Origin: lobby } })
+  assert.equal(direct.status, 403)
+  const expected = { ok: true, servers: [lease.current()] }
+  assert.deepEqual(await listServers(lobby, catalog, { gameId: 'example' }), expected)
+  assert.deepEqual(await listServers(lobby, catalog, filter), expected)
+  assert.deepEqual(await listServers(lobby, catalog, { ...filter, modeId: 'dash' }), { ok: true, servers: [] })
+})
+
+test('a same-origin read rebuilds the query and discards ambient cookies and upstream headers', async t => {
+  let calls = 0
+  const origin = await listen(t, (req, res) => {
+    calls++
+    assert.equal(req.method, 'GET')
+    assert.equal(req.url, query + '&modeId=pairs')
+    for (const key of ['authorization', 'cookie', 'origin', 'referer', 'x-test']) assert.equal(req.headers[key], undefined)
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Set-Cookie': 'sample=private',
+      'Access-Control-Allow-Origin': '*', 'X-Test': 'private' }).end(JSON.stringify(snapshot))
+  })
+  const lobby = await listen(t, await serveSite(await site(t), [], { origin, catalog }))
+  const response = await fetch(lobby + query + '&modeId=pairs', { headers: {
+    Origin: lobby, 'Sec-Fetch-Site': 'same-origin', Cookie: 'sample=private', 'X-Test': 'private'
+  } })
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+  for (const key of ['set-cookie', 'access-control-allow-origin', 'x-test']) assert(!response.headers.has(key))
+  assert.deepEqual(await response.json(), snapshot)
+  assert.deepEqual(await listServers(lobby, catalog, filter), { ok: true, servers: [listing] })
+  assert.equal(calls, 2)
+})
+
+test('foreign, authenticated and malformed requests never reach the directory', async t => {
+  let calls = 0
+  const origin = await listen(t, (_, res) => { calls++; res.end() })
+  const lobby = await listen(t, await serveSite(await site(t), ['friends.test'], { origin, catalog }))
+  const headers: HeadersInit[] = [
+    { Origin: origin }, { Origin: 'null' }, { Origin: lobby + '/' }, { Referer: origin + '/' },
+    { 'Sec-Fetch-Site': 'same-site' }, { 'Sec-Fetch-Site': 'cross-site', Origin: lobby },
+    { Authorization: 'sample' }, { 'Proxy-Authorization': 'sample' }, { 'Content-Encoding': 'gzip' }
+  ]
+  for (const header of headers) {
+    const response = await fetch(lobby + query, { headers: header })
+    assert(!response.ok)
+    assert.equal(await response.text(), '')
+  }
+  for (const path of ['/servers', '/servers?gameId=unknown', '/servers?gameId=%65xample', query + '&gameId=other',
+    query + '&modeId=', query + '&modeId=unknown', query + '&origin=' + origin, query + '&modeId=pairs&extra=1']) {
+    assert.equal((await fetch(lobby + path)).status, 400)
+  }
+  for (const method of ['POST', 'HEAD', 'OPTIONS']) assert(!(await fetch(lobby + query, { method })).ok)
+  const { host, port } = new URL(lobby)
+  for (const headers of [
+    ['Host', 'localhost:' + port], ['Host', 'friends.test:' + port], ['Host', '127.0.0.1:80'],
+    ['Host', host, 'Host', host], ['Host', host, 'Origin', lobby, 'Origin', lobby],
+    ['Host', host, 'Referer', lobby, 'Referer', origin],
+    ['Host', host, 'Content-Length', '1'], ['Host', host, 'Transfer-Encoding', 'chunked']
+  ]) {
+    const req = request(lobby + query, { headers })
+    req.end(headers.includes('Content-Length') ? 'x' : undefined)
+    const [response] = await once(req, 'response')
+    assert(response.statusCode >= 400)
+    response.resume()
+  }
+  assert.equal(calls, 0)
+})
+
+test('only a revision mismatch produces a local conflict and the lobby never follows redirects', async t => {
+  let status = 200
+  let body: unknown = { ...snapshot, revision: 'b'.repeat(64) }
+  let redirects = 0
+  const target = await listen(t, (_, res) => { redirects++; res.end() })
+  const origin = await listen(t, (_, res) => {
+    res.writeHead(status, { 'Content-Type': 'application/json', Location: target }).end(JSON.stringify(body))
+  })
+  const lobby = await listen(t, await serveSite(await site(t), [], { origin, catalog }))
+  const list = () => listServers(lobby, catalog, filter)
+  const check = async (expected: number) => {
+    const response = await fetch(lobby + query + '&modeId=pairs')
+    assert.equal(response.status, expected)
+    assert(!response.headers.has('location'))
+    assert.equal(await response.text(), '')
+  }
+  await check(409)
+  assert.deepEqual(await list(), { ok: false, reason: 'incompatible' })
+  for (body of [
+    { ...snapshot, revision: 'invalid' }, { ...snapshot, extra: 'private' }, { ...snapshot, servers: [listing, listing] },
+    { ...snapshot, servers: [{ ...listing, modeId: 'dash' }] }, { ...snapshot, servers: [{ ...listing, secret: 'private' }] },
+    'x'.repeat(32768)
+  ]) await check(502)
+  body = snapshot
+  for (status of [302, 401, 409, 500]) await check(502)
+  assert.equal(redirects, 0)
+  status = 429
+  await check(429)
+  assert.deepEqual(await list(), { ok: false, reason: 'busy' })
+})
+
+test('closing a reader cancels its upstream request and frees capacity for that lobby', { timeout: 5000 }, async t => {
+  let calls = 0
+  const events = new EventEmitter()
+  const origin = await listen(t, (_, res) => {
+    if (++calls <= 4) {
+      if (calls === 1) res.once('close', () => events.emit('cancelled'))
+      if (calls === 4) events.emit('full')
+      return
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(snapshot))
+  })
+  const root = await site(t)
+  const lobby = await listen(t, await serveSite(root, [], { origin, catalog }))
+  const other = await listen(t, await serveSite(root, [], { origin, catalog }))
+  const controller = new AbortController()
+  const pending = Array.from({ length: 4 }, () => listServers(lobby, catalog, filter, controller.signal))
+  await once(events, 'full')
+  assert.deepEqual(await listServers(lobby, catalog, filter), { ok: false, reason: 'busy' })
+  assert.equal(calls, 4)
+  assert.deepEqual(await listServers(other, catalog, filter), { ok: true, servers: [listing] })
+  controller.abort()
+  await once(events, 'cancelled')
+  for (const result of await Promise.all(pending)) assert.deepEqual(result, { ok: false, reason: 'cancelled' })
+  assert.deepEqual(await listServers(lobby, catalog, filter), { ok: true, servers: [listing] })
+})
+
+test('completed queries still count against the per-lobby request budget', async t => {
+  let now = 1000
+  t.mock.method(performance, 'now', () => now)
+  let calls = 0
+  const origin = await listen(t, (_, res) => {
+    calls++
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(snapshot))
+  })
+  const lobby = await listen(t, await serveSite(await site(t), [], { origin, catalog }))
+  const list = () => listServers(lobby, catalog, filter)
+  for (let i = 0; i < 32; i++) assert((await list()).ok)
+  assert.deepEqual(await list(), { ok: false, reason: 'busy' })
+  assert.equal(calls, 32)
+  now += 125
+  assert((await list()).ok)
+  assert.equal(calls, 33)
+})
