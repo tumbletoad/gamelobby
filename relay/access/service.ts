@@ -5,6 +5,7 @@ import { accountRequest, opaque } from '../../shared/accounts'
 import { listingId, serverName, type ServerListing } from '../../shared/directory'
 import { record } from '../../shared/protocol'
 import type { createAccounts } from '../accounts/service'
+import { soloApprovalMs } from '../admission/service'
 import { budget } from '../operator-limits'
 import { busyHtml, html, policy } from './page'
 
@@ -13,6 +14,8 @@ interface Options {
   accounts?: Pick<ReturnType<typeof createAccounts>, 'handle'>
 }
 
+type Wait = 'full' | 'reconnecting'
+
 interface Request {
   server: ServerListing
   choice: 'play' | 'watch'
@@ -20,7 +23,7 @@ interface Request {
   /** Called once. Only a successful handoff transfers the account session to the operator. */
   settled?(approved: boolean): void
   approve(account: string | undefined, password: string | undefined,
-    check: { signal: AbortSignal; current(): boolean }): Promise<boolean>
+    check: { signal: AbortSignal; current(): boolean }): Promise<boolean | Wait>
 }
 
 interface Visit {
@@ -30,7 +33,7 @@ interface Visit {
   choice: Request['choice']
   password: boolean
   approve: Request['approve']
-  step: 'open' | 'email' | 'code' | 'password' | 'checking' | 'approved'
+  step: 'open' | 'email' | 'code' | 'password' | 'checking' | 'approved' | Wait
   signal: AbortSignal
   turn: number
   tries: number
@@ -38,6 +41,7 @@ interface Visit {
   account?: string
   checking?: ServerResponse
   remaining(): number
+  limitWait(start: number, wallStart: number): void
   stop(): void
 }
 
@@ -88,19 +92,31 @@ export function createAccessPages({ origin, accounts }: Options) {
         (server.accountsOnly ? !accounts : !server.password)) return
     const challenge = randomBytes(32).toString('base64url')
     const controller = new AbortController()
-    const elapsed = performance.now() + 90_000
-    const wall = Date.now() + 90_000
+    let elapsed = performance.now() + 90_000
+    let wall = Date.now() + 90_000
     const visit: Visit = {
       key: challenge, requiresAccount: server.accountsOnly, name: server.name, choice, approve, password: server.password,
       signal: controller.signal, step: 'open', turn: 0, tries: 0,
       remaining: () => signal.aborted || closed ? 0 : Math.min(elapsed - performance.now(), wall - Date.now()),
+      limitWait(start, wallStart) {
+        // Count from before the check, so the page cannot outlive the one-use permit.
+        elapsed = Math.min(elapsed, start + soloApprovalMs)
+        wall = Math.min(wall, wallStart + soloApprovalMs)
+        clearTimeout(timer)
+        timer = setTimeout(visit.stop, Math.ceil(visit.remaining())).unref()
+      },
       stop() {
         if (visits.get(visit.key) !== visit) return
         clearTimeout(timer)
         listener[Symbol.dispose]()
         visits.delete(visit.key)
         if (visit.step !== 'approved') controller.abort()
-        if (visit.checking) reply(visit.checking, 410)
+        if (visit.checking) {
+          // A disconnect can have an arbitrary reason. Only report public server states.
+          const reason = signal.reason
+          const known = reason === 'changed' || reason === 'gone' || reason === 'full' || reason === 'reconnecting'
+          reply(visit.checking, 410, known ? { reason } : {})
+        }
         if (visit.account) {
           const token = visit.account
           delete visit.account
@@ -110,7 +126,7 @@ export function createAccessPages({ origin, accounts }: Options) {
       }
     }
     visits.set(challenge, visit)
-    const timer = setTimeout(visit.stop, 90_000).unref()
+    let timer = setTimeout(visit.stop, 90_000).unref()
     const listener = addAbortListener(signal, visit.stop)
     return challenge
   }
@@ -168,7 +184,9 @@ export function createAccessPages({ origin, accounts }: Options) {
           return prompt()
         }
       }
-      if (visit.password && (!value.length || value.length > 128 || /[\ud800-\udfff]/u.test(value))) return prompt(true)
+      const waiting = step === 'full' || step === 'reconnecting'
+      if (waiting && value !== '') return reply(res, 400)
+      if (step === 'password' && (!value.length || value.length > 128 || /[\ud800-\udfff]/u.test(value))) return prompt(true)
       if (visit.remaining() <= 0 || visits.get(tab) !== visit) return end(410)
       visit.step = 'checking'
       visit.checking = res
@@ -180,10 +198,12 @@ export function createAccessPages({ origin, accounts }: Options) {
         return false
       }
       res.once('close', visit.stop)
-      let approved: boolean
+      const start = performance.now()
+      const wallStart = Date.now()
+      let approved: boolean | Wait
       try {
         if (!current()) return end(410)
-        approved = await visit.approve(visit.account, visit.password ? value : undefined, { signal: visit.signal, current })
+        approved = await visit.approve(visit.account, step === 'password' ? value : undefined, { signal: visit.signal, current })
         if (!current()) return end(410)
       } finally {
         res.off('close', visit.stop)
@@ -194,7 +214,12 @@ export function createAccessPages({ origin, accounts }: Options) {
         delete visit.account // The operator owns the session for the rest of this visit.
         return end(200)
       }
-      if (!visit.password) return end(403)
+      if (approved === 'full' || approved === 'reconnecting') {
+        if (!waiting) visit.limitWait(start, wallStart)
+        visit.step = approved
+        return prompt()
+      }
+      if (!visit.password || waiting) return end(403)
       visit.step = 'password'
       prompt(true)
     } catch {

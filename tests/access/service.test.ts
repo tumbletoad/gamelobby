@@ -415,7 +415,7 @@ test('cancelling during approval immediately ends the response and discards a la
   const check = await entered.promise
   assert(check.current())
   await send('password', 1, password, 409)
-  controller.abort()
+  controller.abort(email) // Private cancellation details must stay out of the reply.
   assert(check.signal.aborted && !check.current())
   await reading
   approval.resolve(true)

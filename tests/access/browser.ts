@@ -48,7 +48,7 @@ async function check(page: Page, name: string, editing = false) {
     return root.scrollWidth <= root.clientWidth && !location.hash && !location.search &&
       !sessionStorage.length && !localStorage.length &&
       document.querySelector('input')?.value === (editing ? 'test@localhost' : '') &&
-      !/test@localhost|@example.invalid|fixture password|\d{8}|[\w-]{43}/.test(document.body.innerText)
+      !/@|fixture password|\d{8}|[\w-]{43}/.test(document.body.innerText.replaceAll('name@example.test', ''))
   }, editing))
   // Even the synthetic input address stays out of saved captures.
   if (screenshots && engine !== 'webkit' && !editing) {

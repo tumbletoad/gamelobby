@@ -9,7 +9,7 @@ import { listenDirectory } from '../directory/service'
 import { handshakeMs, paired } from '../wire'
 import { createGroups } from './groups'
 import type { Guest } from './publication'
-import { createHosting } from './service'
+import { createHosting, type Permit } from './service'
 
 interface Options {
   catalog: Catalog
@@ -94,6 +94,7 @@ export async function listenCommunity({ catalog, accounts }: Options) {
     const key = randomBytes(32).toString('base64url')
     let visitor: ReturnType<typeof hosting.visitor>
     let account: string | undefined
+    let held: Permit | undefined
     const stopHost = addAbortListener(host, () => fail('gone'))
     const stopEntry = entry && addAbortListener(entry.signal, () => fail('closed'))
     const start = performance.now()
@@ -130,7 +131,8 @@ export async function listenCommunity({ catalog, accounts }: Options) {
     function fail(reason: Failure) {
       if (!detach()) return
       entry?.disconnect()
-      session.abort()
+      if (held) hosting.discard(held)
+      session.abort(reason)
       socket.close(visitFailure[reason])
     }
     function joined(guest: Guest) {
@@ -180,19 +182,26 @@ export async function listenCommunity({ catalog, accounts }: Options) {
       }
 
       const arrival = { socket, name, ...(choice === 'watch' && { spectator: true as const }) }
-      const permit = await visitor.approve(server, arrival, password)
+      const permit = held ?? await visitor.approve(server, arrival, password)
       if (!permit) return declined()
-      if (!current() || !check.current()) {
+      if (!current() || !check.current() || !visitor.current()) {
         hosting.discard(permit)
         fail('closed')
         return false
       }
       const admitted = hosting.join(server, [permit])
       if (!admitted.ok) {
+        if ((server.password || server.accountsOnly) &&
+            (admitted.reason === 'full' || admitted.reason === 'reconnecting')) {
+          // Keep the exact pipe and approval. A retry sends no credentials and reserves no place.
+          held = permit
+          return admitted.reason
+        }
         hosting.discard(permit)
         fail(admitted.reason)
         return false
       }
+      held = undefined
       joined(admitted.visits[0])
       return true
     }
