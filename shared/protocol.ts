@@ -134,7 +134,8 @@ export type Command =
   | { type: 'launch'; expected?: string }
   | { type: 'return'; roundId?: string }
   | { type: 'leave' }
-  | { type: 'progress'; matchId: string; percent: number }
+  /** Cumulative decoded bytes of distinct files, private to the room service. Only verification sends 100. */
+  | { type: 'progress'; matchId: string; percent: number; received?: number }
   | { type: 'preparing'; matchId: string; percent: number }
   | { type: 'ready'; matchId: string }
   | { type: 'failed'; matchId: string }
@@ -145,13 +146,20 @@ export interface LoadingReport {
   percent: number
 }
 
-export function loadingReport(command: Extract<Command, { percent: number }>): LoadingReport {
+export type LoadingCommand = Extract<Command, { percent: number }>
+
+export function loadingReport(command: LoadingCommand): LoadingReport {
   return { step: command.type === 'progress' ? 'download' : 'prepare', percent: command.percent }
 }
 
-export function advancesLoading(previous: LoadingReport | undefined, next: LoadingReport) {
-  if (!previous) return true
-  return previous.step === next.step ? next.percent > previous.percent : next.step === 'prepare'
+/** Other clients see only the stage and whole percent. A reconnect may need
+ * to repeat a byte count because that public report cannot acknowledge it. */
+export function advancesLoading(previous: LoadingReport | undefined, next: LoadingCommand, received = 0) {
+  if (next.type === 'preparing') return previous?.step !== 'prepare' || next.percent > previous.percent
+  if (previous?.step === 'prepare' || next.percent < (previous?.percent ?? 0)) return false
+  if (next.received !== undefined) return next.received > received
+  if (received && next.percent < 100) return false
+  return !previous || next.percent > previous.percent
 }
 
 export interface ErrorEvent {

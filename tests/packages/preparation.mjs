@@ -58,6 +58,7 @@ async function finishScene(host, guest, doc, reports) {
   await host.getByText('Preparing 29%', { exact: true }).waitFor()
   await guest.frameLocator('iframe').locator('body[data-denied=true]').waitFor()
   const before = await Promise.all([timer(loadingIdleMs), timer(loadingLimitMs)])
+  assert.deepEqual(await guest.evaluate(() => window.deadlines()), [loadingIdleMs, loadingLimitMs])
   assert.equal(await local.getAttribute('value'), '29')
   assert.equal(await guest.locator('.step').innerText(), 'Preparing the map, 29%')
   assert.deepEqual(reports.map(r => r.percent), [29])
@@ -86,7 +87,7 @@ export async function preparation(browser, base) {
   const host = await browser.newPage()
   const guest = await browser.newPage()
   const errors = []
-  const ready = [], failures = [], reports = []
+  const ready = [], failures = [], reports = [], downloads = []
   const deadlines = [loadingIdleMs, loadingLimitMs]
   await guest.addInitScript(trackDeadlines, deadlines)
   await guest.addInitScript(holdScene)
@@ -101,6 +102,7 @@ export async function preparation(browser, base) {
   guest.on('websocket', socket => socket.on('framesent', ({ payload }) => {
     if (typeof payload === 'string') {
       const command = JSON.parse(payload)
+      if (command.type === 'progress') downloads.push(command)
       if (command.type === 'preparing') reports.push(command)
       if (command.type === 'ready') ready.push(command.matchId)
       if (command.type === 'failed') failures.push(command)
@@ -115,8 +117,9 @@ export async function preparation(browser, base) {
     await enterName(guest, 'Sol')
     await guest.getByRole('button', { name: 'Join party', exact: true }).click()
     await guest.getByRole('heading', { name: /'s party$/ }).waitFor()
-    for (const outcome of ['cancel', 'corrupt', ...deadlines, 'finish']) {
+    for (const outcome of ['cancel', 'corrupt', loadingIdleMs, 'finish']) {
       failures.length = 0
+      downloads.length = 0
       const gate = Promise.withResolvers()
       await guest.route(held, async route => {
         await gate.promise
@@ -142,12 +145,21 @@ export async function preparation(browser, base) {
           await guest.getByRole('spinbutton', { name: 'Volume' }).press('ArrowUp')
           await guest.getByRole('button', { name: 'Close', exact: true }).click()
         }
-        assert.deepEqual(await guest.evaluate(() => window.deadlines()), [loadingIdleMs, ...deadlines])
-        if (typeof outcome === 'number') {
+        // Time downloading the last asset must not count against game startup.
+        assert.deepEqual(await guest.evaluate(() => window.deadlines()), [loadingIdleMs, loadingIdleMs])
+        if (outcome === loadingIdleMs) {
           await guest.evaluate(ms => window.expireLoad(ms), outcome)
           await guest.getByRole('alert').filter({ hasText: /took too long/ }).waitFor()
           await host.getByText(/could not load/).waitFor()
         } else if (outcome === 'cancel') {
+          // All distinct files except the held response have arrived. Even
+          // an early ready() cannot turn those bytes into verified completion.
+          const sizes = new Map([...core, ...map].map(f => [f.digest, f.bytes]))
+          const total = [...sizes.values()].reduce((sum, size) => sum + size, 0)
+          const received = total - file.bytes
+          const percent = Math.floor(received * 100 / total)
+          await host.getByText(`Loading ${percent}%`, { exact: true }).waitFor()
+          assert.equal(downloads.at(-1)?.received, received)
           await host.getByRole('button', { name: 'End match' }).click()
           await host.getByRole('button', { name: 'End for everyone?' }).click()
         } else gate.resolve()
@@ -172,6 +184,8 @@ export async function preparation(browser, base) {
           assert.deepEqual(reports, [])
         }
         await checkStopped(guest)
+        assert.deepEqual(downloads.filter(d => d.percent === 100), outcome === 'finish' ?
+          [{ type: 'progress', matchId: ready[0], percent: 100 }] : [])
         assert.equal(failures.length, outcome === 'finish' || outcome === 'cancel' ? 0 : 1)
         // Never put local diagnostics or filenames on the room connection.
         for (const command of failures) assert.deepEqual(Object.keys(command).sort(), ['matchId', 'type'])
@@ -180,6 +194,22 @@ export async function preparation(browser, base) {
         await guest.unrouteAll({ behavior: 'wait' })
       }
     }
+    // Both profiles have the verified files now. Hold the scene on a warm
+    // rematch to exercise the startup deadline independently of the network.
+    for (let i = 0; i < 3; i++) await started(guest).locator('#tap').click()
+    await host.getByRole('heading', { name: 'Sol wins' }).waitFor()
+    await guest.getByRole('heading', { name: 'You win' }).waitFor()
+    await host.getByRole('button', { name: 'Rematch', exact: true }).click()
+    await host.getByText('Preparing 29%', { exact: true }).waitFor()
+    assert.deepEqual(await guest.evaluate(() => window.deadlines()), deadlines)
+    await guest.evaluate(ms => window.expireLoad(ms), loadingLimitMs)
+    await guest.getByRole('alert').filter({ hasText: /took too long/ }).waitFor()
+    await host.getByText(/could not load/).waitFor()
+    await launch().waitFor()
+    assert.equal(await host.getByLabel('Invite link').inputValue(), invite)
+    await checkStopped(guest)
+    assert.equal(ready.length, 1)
+    assert.equal(failures.length, 1)
     assert.deepEqual(errors, [])
     console.log('PASS  The party saw measured preparation after file verification. Cancellation, corrupt bytes and both deadlines stayed distinct.')
   } finally { await Promise.all([host.close(), guest.close()]) }

@@ -142,7 +142,8 @@ function connect(catalog: Catalog, handlers: Handlers, route: {
     if (phase === 'loading' && 'matchId' in command && command.matchId === active?.id) {
       if (command.type === 'ready' || command.type === 'failed') pending = command
       else if ('percent' in command && (!pending ||
-        'percent' in pending && advancesLoading(loadingReport(pending), loadingReport(command)))) pending = command
+        'percent' in pending && advancesLoading(loadingReport(pending), command,
+          pending.type === 'progress' ? pending.received : undefined))) pending = command
     }
     if (channel !== 'ready' || deadline || socket?.readyState !== WebSocket.OPEN) return
     if (command.type === 'data') {
@@ -267,7 +268,7 @@ function connect(catalog: Catalog, handlers: Handlers, route: {
     }
     // A ready player can still fail while waiting for the others to load.
     if (phase !== 'loading' || (room.ready.includes(selfId) && pending?.type !== 'failed')) pending = undefined
-    else if (pending && 'percent' in pending && !advancesLoading(room.loading?.[selfId], loadingReport(pending))) {
+    else if (pending && 'percent' in pending && !advancesLoading(room.loading?.[selfId], pending)) {
       pending = undefined
     }
     const resumed = deadline !== 0

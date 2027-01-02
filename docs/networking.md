@@ -45,7 +45,7 @@ Party membership is separate from the game's roster. If eight friends choose a s
 
 A new guest who tries to play through a private invitation during a round receives `in-progress`. GameLobby tries again while the invitation stays open and valid. This guest has no seat yet and receives no game traffic. Players who reconnect in time keep their original seats. Some games also let new guests [watch the round](#watch-without-taking-a-seat).
 
-While loading, fresh progress from any seat or a new ready seat renews a two-minute idle timer. There is also a ten-minute deadline for the whole launch. A game reporting 100% still has to call `ready()`. A seated player leaving during loading cancels the launch. A waiting member can leave without interrupting play.
+The host tracks [loading progress](#loading-a-match) separately for each seated player. A game reporting 100% still has to call `ready()`. A seated player leaving during loading cancels the launch. A waiting member can leave without interrupting play.
 
 If the connection drops, **keep the page open**. Refreshing discards your seat credentials. The [page](../web/network.ts) has 15 seconds from detecting the loss to start another attempt. The [host](../server/room/party.ts) holds a disconnected seat for 15 seconds from its own detection. These clocks can start at different times. A reply already in flight can arrive after the page’s deadline and still count if it beats the next one-second connection check.
 
@@ -185,6 +185,16 @@ Every connected member can report on the current choice, even while sitting out.
 - The connection keeps the latest download update and sends at most four per second while the map stays selected. The service groups percentage changes into one update per second. Other room changes and completions can show them sooner. Report only on change or when asked by a new lobby state with no entry for this device. Never send the rest of the library.
 
 Leaving or losing the connection removes that member’s reports. Launch clears all reports. The [room tests](../tests/rooms/status.test.ts) exercise a waiting friend, replacement connections and changes of map. During loading, use the match-specific `ready` command and [progress reports](../shared/protocol.ts).
+
+### Loading a match
+
+Each seated player has two minutes to make progress. One player's activity cannot keep another seat alive. The host can end the attempt at any time. Spectators load independently.
+
+During download the browser sends `progress` with the match ID, a whole `percent` from 0 to 99 and an optional `received` count. It reports at most once every two seconds, even if the percent stays the same. Count decoded bytes once per distinct file across the core and selected map, including cached bytes. A retry or reconnect can repeat an offset. Only a new high within the selection's advertised size refreshes the wait. The service shares just the stage and percentage with the party.
+
+For long downloads the service requires 600 KiB of new data per ten minutes for each player. Extra bytes cannot buy time in a later window. A shortfall leaves the existing idle timer running so verification or a delayed report can still arrive. The player must cover that shortfall before further data refreshes the timer. A browser that only reports percentages has ten minutes to download. These reports help the host decide how long to wait. A client can still claim plausible progress without reading the data.
+
+After verification the browser sends `progress` at 100 without a byte count. That starts a separate ten-minute startup limit. A first `preparing` command also starts it if the completion report was lost. New preparation milestones refresh only the two-minute idle timer. Only `ready` releases the seat's wait. The [Signal example](../tests/packages/preparation.mjs) exercises early preparation and a rematch. The [room tests](../tests/rooms/acquisition.test.ts) cover progress below one percent of a large selection.
 
 ### Watch without taking a seat
 

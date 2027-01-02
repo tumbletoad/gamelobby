@@ -177,6 +177,52 @@ test('a 60 Hz game can send the twelve inputs accumulated during a 200 ms hitch'
   } finally { close() }
 })
 
+test('a reconnect preserves the latest byte count within the same visible percent', async t => {
+  const { leader, url, code, server } = await lobby(t, 1)
+  const routes: Duplex[] = []
+  server.on('upgrade', (_req, socket) => { routes.push(socket) })
+  const events = new EventEmitter()
+  let id = '', matchId = ''
+  const guest = connectRoom(catalog, {
+    onOpen() {
+      if (!id) guest.send({ type: 'join', name: 'Guest', code })
+      else events.emit('resumed')
+    },
+    onEvent(event) {
+      if (event.type === 'error') assert.fail(event.message)
+      if (event.type !== 'state') return
+      id = event.selfId
+      if (event.room.match && !matchId) {
+        matchId = event.room.match.id
+        guest.send({ type: 'progress', matchId, percent: 0, received: 1 })
+      }
+    },
+    onReconnecting() {
+      for (const received of [2, 4, 3]) guest.send({ type: 'progress', matchId, percent: 0, received })
+    },
+    onClose(reason) { assert.fail(reason) }
+  }, url)
+  try {
+    await leader.state('lobby')
+    leader.send({ type: 'launch' })
+    await leader.state('loading')
+    const first = await leader.state('loading')
+    const report = { [id]: { step: 'download', percent: 0 } }
+    assert.deepEqual(first.loading, report)
+    const sent = t.mock.method(WebSocket.prototype, 'send')
+    const resumed = once(events, 'resumed', { signal: AbortSignal.timeout(6000) })
+    routes[0].destroy()
+    assert.deepEqual((await leader.state('loading')).disconnected, [id])
+    assert.deepEqual((await leader.state('loading')).loading, report)
+    await resumed
+    const commands = sent.mock.calls.map(call => JSON.parse(String(call.arguments[0])))
+    assert.deepEqual(commands.filter(c => c.matchId), [{ type: 'progress', matchId, percent: 0, received: 4 }])
+  } finally {
+    guest.close()
+    for (const route of routes) route.destroy()
+  }
+})
+
 test('a reconnect sends just the latest loading milestone and never displaces ready', async t => {
   const { leader, url, code, server } = await lobby(t, 1)
   const routes: Duplex[] = []

@@ -83,8 +83,12 @@ export function parseCommand(text: string, catalog?: Catalog): Control | null {
     case 'return': return value.roundId === undefined || typeof value.roundId === 'string' ? { type, roundId: value.roundId } : null
     case 'progress':
     case 'preparing': {
-      const { percent } = value
-      return typeof matchId === 'string' && validPercent(percent) ? { type, matchId, percent } : null
+      const { percent, received } = value
+      if (typeof matchId !== 'string' || !validPercent(percent)) return null
+      if (received === undefined) return { type, matchId, percent }
+      if (type !== 'progress' || percent === 100 || typeof received !== 'number' ||
+          !Number.isSafeInteger(received) || received <= 0) return null
+      return { type, matchId, percent, received }
     }
     case 'ready':
     case 'failed':
