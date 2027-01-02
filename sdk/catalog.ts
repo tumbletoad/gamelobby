@@ -102,6 +102,8 @@ export interface GameDefinition {
   developer?: string
   /** The first release, as 2026-12-31. */
   released?: string
+  /** The game provides a separate public stream and a viewer without a player slot. */
+  spectators?: true
   /** Each option is sufficient for a full round. Omit when unspecified. */
   inputs?: InputMethod[]
   /** Top-level asset directories that can load while the game prepares the other files. */

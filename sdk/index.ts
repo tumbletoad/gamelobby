@@ -5,6 +5,8 @@ export type { Authority, AuthorityFactory, AuthorityOutput, ComputerPlayer } fro
 
 export interface GameSession {
   selfId: string
+  /** A viewer is outside match.players, receives only public snapshots and cannot send input. */
+  readonly spectator?: true
   match: Match
   localSettings: Settings
   /** If preferences changed before registration, the callback runs once immediately with the latest settings. */
@@ -14,7 +16,7 @@ export interface GameSession {
   /** Optional. Report a fraction of real preparation work from 0 to 1. Only ready() admits the player. */
   progress(fraction: number): void
   ready(): void
-  /** Abort loading for the party, or report a local interruption once play has started. */
+  /** Abort loading for a player. A spectator failure or a failure after start is local. */
   failed(): void
   /** Tell the local lobby when the game cannot recover a lost graphics device or context. */
   failed(reason: 'graphics'): void

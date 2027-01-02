@@ -154,7 +154,7 @@ test('a gap in the columns of a large party stays a gap', () => {
   const party = { hostId: first, gameId: game.id, mapId: map.id, gameSettings: [], mapSettings: [],
     players: [first, second].map((id, n) => ({ id, name: 'Racer ' + n, team: null, settings: [] })) }
   const room = { ...party, code: 'ABCDEFGH', phase: 'lobby', match: null, scores: {}, teamScores: {}, ready: [], disconnected: [], startedAt: null, note: '',
-    readyUp: [], downloads: {}, autoNext: false, queue: [{ id: crypto.randomUUID(), gameId: game.id, mapId: map.id, addedById: first, addedBy: 'Guest' }],
+    spectators: [], readyUp: [], downloads: {}, autoNext: false, queue: [{ id: crypto.randomUUID(), gameId: game.id, mapId: map.id, addedById: first, addedBy: 'Guest' }],
     seats: [0, 1], ping: [null, null], result: { match: { ...party, id: second }, scores: { [first]: 3, [second]: 2 }, teamScores: {}, winner: first,
       stats: { [first]: [3, 74.2, 0], [second]: [2, null, null] } } }
   const notice = readNotice(large, JSON.stringify({ type: 'columns', selfId: second, room }))

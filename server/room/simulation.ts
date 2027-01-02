@@ -1,5 +1,5 @@
 import type { AuthorityFactory } from '../../sdk/authority'
-import { allowance, record, snapshotLimit, type Match, type RoundInfo, type Scores } from '../../shared/protocol'
+import { allowance, record, snapshotLimit, spectatorLimit, type Match, type RoundInfo, type Scores } from '../../shared/protocol'
 import { startClock, type WakeSource } from './clock'
 import { exceptionDetail } from './diagnostic'
 
@@ -60,7 +60,7 @@ export function simulation(factory: AuthorityFactory, match: Match, emit: Report
     get spectators() { return spectators && !!stop },
     sendSpectators(payload) {
       if (!spectators || !stop || !(payload instanceof Uint8Array) ||
-          payload.length < 1 || payload.length > 16 * 1024 || !allowSpectators()) return
+          payload.length < 1 || payload.length > spectatorLimit || !allowSpectators()) return
       emit({ type: 'spectators', payload: new Uint8Array(payload) })
     },
     update(scores, teamScores = {}) {

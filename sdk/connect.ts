@@ -4,7 +4,7 @@ export const handshake = 'gamelobby:connect:2'
 export type Assets = Record<'core' | 'map', Map<string, Blob>>
 
 type Delivery =
-  | { type: 'init'; selfId: string; match: Match; localSettings: Settings; assets: Assets; preparing?: true }
+  | { type: 'init'; selfId: string; match: Match; localSettings: Settings; assets: Assets; preparing?: true; spectator?: true }
   | { type: 'assets'; assets: Assets }
   | { type: 'settings'; settings: Settings }
   | { type: 'start' }
@@ -34,6 +34,7 @@ export function connect(): Promise<GameSession> {
           port.postMessage({ type: 'capture', active: !!document.pointerLockElement })
         })
         session = {
+          ...(data.spectator && { spectator: true }),
           selfId: data.selfId, match: data.match, localSettings: data.localSettings,
           onLocalSettings(fn) {
             change = fn
@@ -67,6 +68,7 @@ export function connect(): Promise<GameSession> {
           input({ raw }) { port.postMessage({ type: 'input', raw }) },
           onStart: fn => { start = fn },
           send(value) {
+            if (data.spectator) return
             // Games often reuse a large scratch buffer. Only copy the visible
             // bytes and keep the game's view attached for the next input.
             const payload = new Uint8Array(value)

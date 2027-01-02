@@ -189,7 +189,9 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
       } else {
         const target = rooms.get(command.code)
         if (!target) return error('Room not found. Check the invitation code.', 'room-not-found')
-        if (target.room.phase !== 'lobby') return error('Wait for the party to return to the lobby.', 'in-progress')
+        if (command.spectator) {
+          if (!target.canSpectate()) return error('This game does not offer a spectator view.')
+        } else if (target.room.phase !== 'lobby') return error('Wait for the party to return to the lobby.', 'in-progress')
         if (target.room.players.length >= partyLimit) return error('This room is full.', 'room-full')
         party = target
       }
@@ -204,7 +206,7 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
       }
       bind({ party, member, token: '', route, slot: scope?.slot,
         marker: command.type === 'create' ? marker : undefined })
-      party.add(member, name, command.settings)
+      party.add(member, name, command.settings, command.type === 'join' && command.spectator)
       scope?.bound(member)
     }
   }

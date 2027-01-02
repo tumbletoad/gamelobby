@@ -151,14 +151,30 @@ async function check() {
     assert.deepEqual(second.seats, [original])
     await guest.evaluate(() => window.probe.command({ type: 'ready', matchId: window.probe.state.room!.match!.id }))
     for (const player of players) await waitPhase(player, 'playing')
+    const viewer = await open('/#join=' + code + '&watch')
+    const watching = await waitPhase(viewer, 'playing')
+    assert.deepEqual(watching.seats, [original])
+    assert.deepEqual(watching.spectators, [await viewer.evaluate(() => window.probe.state.id)])
+    await viewer.evaluate(() => {
+      window.probe.command({ type: 'watching', matchId: window.probe.state.room!.match!.id, active: true })
+      window.probe.act(1)
+    })
+    await viewer.waitForFunction(() => window.probe.state.views > 0)
+    routes.get('viewer')!.destroy()
+    await viewer.waitForFunction(() => window.probe.state.opens === 2)
+    const views = await viewer.evaluate(() => window.probe.state.views)
+    await viewer.waitForFunction(before => window.probe.state.views > before, views)
     await leader.evaluate(() => window.probe.act(3)) // Would crash the fixture if it reached the authority.
     await guest.evaluate(() => window.probe.act(2))
     await guest.waitForFunction(() => window.probe.state.ticks.length === 3)
     await leader.evaluate(() => window.probe.command({ type: 'return' }))
-    for (const player of players) {
+    for (const player of [...players, viewer]) {
       assert.equal((await waitPhase(player, 'lobby')).result, null)
       assert.equal(await player.evaluate(() => window.probe.state.error), '')
     }
+    await viewer.evaluate(() => window.probe.close())
+    await guest.waitForFunction(() => window.probe.state.room?.players.length === 2)
+    await viewer.context().close()
     await leader.reload()
     await guest.waitForFunction(() => window.probe.state.room?.hostId === window.probe.state.id)
     assert.equal((await waitPhase(guest, 'lobby')).players.length, 1)
@@ -166,7 +182,7 @@ async function check() {
     await leader.evaluate(() => window.probe.close())
     await guest.evaluate(() => window.probe.close())
     assert.deepEqual(errors, [])
-    console.log(`${name} ${browsers.version()} passed. Empty party, invitation, revision, mode, shuffle, shared loading progress, readiness, two resumes, scoring, rule change, sitting out, return and host transfer. Host ${cdp ? 'frozen' : 'silent'}.`)
+    console.log(`${name} ${browsers.version()} passed. Empty party, invitation, revision, mode, shuffle, shared loading progress, readiness, two player resumes, scoring, rule change, sitting out, late spectator and resume, return and host transfer. Host ${cdp ? 'frozen' : 'silent'}.`)
   } finally {
     await browsers.close()
     for (const socket of routes.values()) socket.destroy()

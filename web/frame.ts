@@ -9,6 +9,7 @@ export type LoadFailure = 'download' | 'verification' | 'timeout' | 'startup' | 
 
 interface FrameOptions {
   title?: string
+  spectator?: boolean
   onProgress?: (fraction: number) => void
   onPreparation?: (fraction: number) => void
   onLoadFailure?: (reason: LoadFailure) => void
@@ -44,6 +45,7 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
   capture(false)
 
   const matchId = match.id
+  const spectator = options.spectator === true
   const loading = new AbortController()
   let loader: MessagePort | undefined
   let port: MessagePort | undefined
@@ -51,6 +53,7 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
   let prepared = false
   let verified = false
   let ready = false
+  let playing = false
   let started = false
   let failure: LoadFailure | undefined
   let lastReport = performance.now()
@@ -71,7 +74,7 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
     advanced()
     options.onProgress?.(fraction)
     const now = performance.now()
-    if (now - lastReport >= 2000 || fraction === 1) {
+    if (!spectator && (now - lastReport >= 2000 || fraction === 1)) {
       lastReport = now
       send({ type: 'progress', matchId, percent: Math.round(fraction * 100) })
     }
@@ -90,7 +93,7 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
     if (!verified || prepared || preparation < 0 || loading.signal.aborted) return
     advanced()
     options.onPreparation?.(preparation / 100)
-    if (pending !== undefined) return
+    if (spectator || pending !== undefined) return
     const wait = nextPreparation - performance.now()
     if (wait <= 0) publish()
     else pending = setTimeout(publish, wait)
@@ -118,7 +121,8 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
     failure = reason
     dispose()
     // A client losing its GPU after the start must not end the other players' round.
-    if (started) options.onInterrupted?.(reason)
+    if (spectator && started) send({ type: 'watching', matchId, active: false })
+    if (started || spectator) options.onInterrupted?.(reason)
     else {
       options.onLoadFailure?.(reason)
       send({ type: 'failed', matchId })
@@ -128,7 +132,10 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
     if (ready || !prepared || !verified || loading.signal.aborted) return
     ready = true
     stopTimers()
-    send({ type: 'ready', matchId })
+    if (!spectator) send({ type: 'ready', matchId })
+    // A spectator can join a game already in progress, or prepare more
+    // slowly than the players. Wait for verification and local readiness.
+    else if (playing) start()
   }
   function receive({ data }: MessageEvent) {
     if (loading.signal.aborted || !data || typeof data !== 'object') return
@@ -143,7 +150,7 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
     } else if (data.type === 'ready' && !ready) {
       prepared = true
       admit()
-    } else if (started && data.type === 'data' && data.payload instanceof Uint8Array &&
+    } else if (!spectator && started && data.type === 'data' && data.payload instanceof Uint8Array &&
         data.payload.byteLength > 0 && data.payload.byteLength <= inputLimit) {
       send({ type: 'data', matchId, payload: data.payload })
     }
@@ -172,7 +179,8 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
     } else if (event.data === handshake && assets && !port) {
       port = event.ports[0]
       port.onmessage = receive
-      port.postMessage({ type: 'init', match, selfId, localSettings, assets, ...(!verified && { preparing: true }) })
+      port.postMessage({ type: 'init', match, selfId, localSettings, assets,
+        ...(spectator && { spectator: true }), ...(!verified && { preparing: true }) })
       assets = undefined
       window.removeEventListener('message', accept)
     }
@@ -180,24 +188,27 @@ export function mountGame(match: Match, selfId: string, send: (msg: Command) => 
   window.addEventListener('message', accept)
   document.body.append(frame)
 
+  function start() {
+    playing = true
+    if (started || !ready) return
+    // A player failure can cross a start notice. The party is already
+    // playing and this device needs the same explanation as a later failure.
+    if (failure && !spectator) {
+      started = true
+      options.onInterrupted?.(failure)
+      return
+    }
+    if (loading.signal.aborted) return
+    started = true
+    port?.postMessage({ type: 'start' })
+    if (spectator) send({ type: 'watching', matchId, active: true })
+    // Under the guide this does nothing. The game gets it when the guide is gone.
+    focusGame()
+  }
+
   return {
     matchId,
-    start() {
-      if (started || !ready) return
-      // The server can cross the ready barrier just before our failure reaches it.
-      // In that case the party is already playing and this device needs the same
-      // explanation as a failure after we received the start notice.
-      if (failure) {
-        started = true
-        options.onInterrupted?.(failure)
-        return
-      }
-      if (loading.signal.aborted) return
-      started = true
-      port?.postMessage({ type: 'start' })
-      // Under the guide this does nothing. The game gets it when the guide is gone.
-      focusGame()
-    },
+    start,
     setLocalSettings(settings: Settings) {
       if (loading.signal.aborted) return
       localSettings = settings

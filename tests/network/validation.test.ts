@@ -18,7 +18,7 @@ function fixture() {
   }
   const room: Room = {
     ...structuredClone(match), match: { ...match, id: '29332d97-a356-4e07-9cfd-c77100c856f3' },
-    readyUp: [], downloads: {}, autoNext: false, queue: [{ id: 'c82eee35-6718-409b-b4f3-6340f96c93da', addedById: selfId, addedBy: 'Guest 0',
+    spectators: [], readyUp: [], downloads: {}, autoNext: false, queue: [{ id: 'c82eee35-6718-409b-b4f3-6340f96c93da', addedById: selfId, addedBy: 'Guest 0',
       gameId: game.id, mapId: map.id }],
     phase: 'playing', code: 'ABCDEFGH', seats: [selfId, otherId], ready: [selfId, otherId], disconnected: [], ping: { [selfId]: 7, [otherId]: 0 },
     scores: { [selfId]: 1 }, teamScores: {}, startedAt: 123, result: null, note: ''
@@ -49,6 +49,19 @@ test('a guest rejects inconsistent queue entries, forged shapes and impossible c
   for (const patch of [{ result: null }, { advanceAt: -1 }, { advanceAt: 1.5 }, { advanceAt: '1000' }, { autoNext: false }]) {
     assert.equal(state({ ...lobby, ...patch }), null)
   }
+})
+
+test('viewers must be distinct members outside the seats of a game that opted in', () => {
+  const room = fixture()
+  const lobby = { ...room, phase: 'lobby', ready: [], match: null, startedAt: null, scores: {}, seats: [selfId] }
+  assert(state({ ...lobby, spectators: [otherId] }))
+  assert(state({ ...lobby, spectators: [otherId], disconnected: [otherId] }))
+  for (const spectators of [undefined, null, false, {}, [selfId], [crypto.randomUUID()], [otherId, otherId]]) {
+    assert.equal(state({ ...lobby, spectators }), null)
+  }
+  const unlisted = { ...catalog, games: [{ ...game, spectators: undefined }] }
+  assert.equal(readNotice(unlisted, JSON.stringify({ type: 'state', selfId, room: { ...lobby, spectators: [otherId] } })), null)
+  assert.equal(state({ ...room, spectators: [otherId] }), null)
 })
 
 test('a guest accepts only connected members’ lobby reports for a selected map', () => {

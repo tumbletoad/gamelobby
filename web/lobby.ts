@@ -98,7 +98,7 @@ export interface State {
 
 type Connection = ReturnType<typeof connectRoom>
 /** The text is empty for the one-use link this page was opened with. */
-type Entry = { text: string; name: string; edited: boolean; tries: number }
+type Entry = { text: string; name: string; edited: boolean; tries: number; spectator?: true }
 type Edit = { scope: 'game' | 'map' | 'player'; id: string; value: Value; until: number }
 
 const refusals = {
@@ -755,7 +755,7 @@ export class Lobby {
     this.connect({ type: 'create', name, ...gameId && { gameId, mapId, settings: this.playerSettings(gameId) } })
   }
 
-  readonly join = async (text: string) => {
+  readonly join = async (text: string, spectator?: true) => {
     if (this.entry) return
     const { profile, desktop } = this.state
     if (guestLink(URL.parse(text.trim())?.hash ?? '')) return this.set({ problem: 'Open this link in your browser. It works once.' })
@@ -766,11 +766,11 @@ export class Lobby {
     if (desktop && !link) return this.set({ problem: 'A code alone is not enough here. Paste the whole link.' })
     // A browser opens the friend's own lobby. The app stays on its own files and only connects there.
     if (!desktop && link && link.origin !== location.origin) return location.assign(link)
-    this.entry = { text, name: profile.name.trim(), edited: false, tries: 0 }
+    this.entry = { text, name: profile.name.trim(), edited: false, tries: 0, spectator }
     return this.approach(this.entry)
   }
 
-  private async approach({ text, name }: Entry) {
+  private async approach({ text, name, spectator }: Entry) {
     const { desktop } = this.state
     const { code, link } = readInvitation(text)!
     let url: string | undefined
@@ -793,7 +793,7 @@ export class Lobby {
       url = host.socketUrl
       this.hostOrigin = link.origin
     }
-    this.connect({ type: 'join', name, code }, { url })
+    this.connect({ type: 'join', name, code, spectator }, { url })
   }
 
   private refuse(patch: Partial<State>) {
@@ -860,14 +860,14 @@ export class Lobby {
   private replaced = () => this.leaving || !!guestLink(location.hash)
 
   /** Joins with a one-use link. The relay shows its games only after it accepts the link, which stays good until there is a seat. */
-  readonly enter = async () => {
+  readonly enter = async (spectator?: true) => {
     if (this.leaving && this.state.link === 'offline') return this.reload()
     if (this.entry || this.replaced()) return
-    this.entry = { text: '', name: this.state.profile.name.trim(), edited: false, tries: 0 }
+    this.entry = { text: '', name: this.state.profile.name.trim(), edited: false, tries: 0, spectator }
     return this.present(this.entry)
   }
 
-  private async present({ name }: Entry) {
+  private async present({ name, spectator }: Entry) {
     if (this.replaced()) return
     const attempt = ++this.attempt
     this.connection?.close()
@@ -885,7 +885,7 @@ export class Lobby {
     if (attempt !== this.attempt || this.replaced()) return
     if (!found?.catalog.revision) return this.refuse({ problem: refusals.offline })
     this.set({ catalog: found.catalog })
-    this.connect({ type: 'join', name, code: answer.code }, { admission: answer.admission })
+    this.connect({ type: 'join', name, code: answer.code, spectator }, { admission: answer.admission })
   }
 
   private connect(entry: Command, route: Exclude<Parameters<typeof connectRoom>[2], string> = {}) {
@@ -992,7 +992,8 @@ export class Lobby {
 
   /** Open, start or close the game to match the room. */
   private follow(room: Room, selfId: string) {
-    const match = room.phase === 'lobby' || !room.seats.includes(selfId) ? null : room.match
+    const spectator = room.spectators.includes(selfId)
+    const match = room.seats.includes(selfId) || spectator ? room.match : null
     if (this.frame && this.frame.matchId !== match?.id) this.closeGame()
     // The host who launched wants to play. A launch that was refused or never arrived says nothing.
     if (match?.hostId === selfId && this.launching !== 'no' && this.state.paused) this.allow()
@@ -1006,6 +1007,7 @@ export class Lobby {
       // Electron closes a window without a word when a page objects, so the app never does.
       if (!this.state.desktop) window.addEventListener('beforeunload', askToStay)
       this.frame = mountGame(match, selfId, command => this.send(command), this.localSettings(match.gameId), {
+        spectator,
         title: findMap(this.state.catalog, match)?.name,
         onProgress: progress => this.set({ progress }),
         onPreparation: preparation => this.set({ preparation }),
@@ -1023,7 +1025,7 @@ export class Lobby {
       })
     }
     if (match && room.phase === 'playing') {
-      this.played = match.id
+      if (!spectator) this.played = match.id
       this.frame?.start()
     }
   }

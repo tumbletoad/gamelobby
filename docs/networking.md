@@ -98,6 +98,14 @@ Every connected member can report on the current choice, even while sitting out.
 
 Leaving or losing the connection removes that member’s reports. Launch clears all reports. The [room tests](../tests/rooms/status.test.ts) exercise a waiting friend, replacement connections and changes of map. During loading, use the match-specific `ready` command and [progress reports](../shared/protocol.ts).
 
+### Watch without taking a seat
+
+The [game opts in](integration.md#offer-a-spectator-view) by providing a separate public view. Use `spectator: true` on `join` to watch from an invitation, including after launch. A normal join still waits for the lobby. An unsupported game refuses a request to watch instead of putting the guest in play.
+
+In the party, send `{ "type": "spectate", "spectating": true }` to watch. The connection supplies the queue entry ID in the lobby and the match ID during loading or play. Watching gives up a seat. A seated player must finish the round before switching. A waiting member can opt in at any time. Send `false` to stop watching, or take an open seat in the lobby to play again. The host can remove a viewer but cannot put them into play. Watching continues between maps of the same game. A game change leaves the member sitting out.
+
+`room.spectators` lists member IDs. A spectator can never be in `room.seats`. Once the frame starts, the client sends `watching` with `active: true` and the match ID. This subscribes only that connection to the public stream. Failure or disconnection stops delivery. The client restores the subscription on reconnect to the same match. The worker knows only if anyone is watching. It has two separate slots for pending spectator snapshots. The [room tests](../tests/rooms/spectators.test.ts) exercise loading, packet isolation, seat changes and removal.
+
 ### Keep choices between rounds
 
 The host sets `{ "type": "teams", "policy": "keep" }`, `"shuffle"` or `"default"` in the lobby. The room omits a default policy. The service remembers sides by seat and team index, even through an individual round, a handover or a reconnect. A shuffle deals the human roster as evenly as possible at launch. The roster in the frozen match is authoritative. Both preferences stay in the room.
