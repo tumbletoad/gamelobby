@@ -68,6 +68,10 @@ function measure() {
   for (const text of scope.querySelectorAll('p')) {
     if (text.checkVisibility() && text.scrollWidth > text.clientWidth + 1) lost.push('the end of ' + text.textContent)
   }
+  for (const download of scope.querySelectorAll('.stage .ahead')) {
+    if (download.checkVisibility() && download.getBoundingClientRect().right > download.closest('.stage').getBoundingClientRect().right + 1)
+      lost.push('the name of the download')
+  }
   // A row of the library keeps the name of its game and the facts about its maps.
   for (const text of scope.querySelectorAll('.title h3 button, .map > div')) {
     const { width } = text.getBoundingClientRect()

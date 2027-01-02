@@ -677,6 +677,7 @@ img {
 .ahead {
   display: flex;
   flex-wrap: wrap;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 4px 8px;
 }
