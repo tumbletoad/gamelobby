@@ -58,7 +58,11 @@ function setup(t: TestContext) {
     receive(data: unknown) {
       this.onmessage({ data: typeof data === 'string' || data instanceof ArrayBuffer ? data : JSON.stringify(data) })
     }
-    close() { this.readyState = 3 }
+    closeCode?: number
+    close(code?: number) {
+      this.closeCode = code
+      this.readyState = 3
+    }
     drop(code = 1006) { this.close(); this.onclose({ code, reason: ticket }) }
   }
   const location = { origin: lobby }
@@ -286,6 +290,20 @@ test('cancelling a private proposal suppresses its in-flight ticket before the n
   }
 })
 
+test('cancelling while the first session is in flight ends the visit without a room command', async t => {
+  const { start, advance, sockets } = setup(t)
+  const { socket, link, log, problems } = await start()
+  socket.receive(route)
+  link.close()
+  assert.equal(socket.closeCode, 4002)
+  socket.receive(session)
+  advance(1000)
+  assert.deepEqual(socket.sent, [{ type: 'visit', operator, ...solo }])
+  assert.deepEqual(log, [])
+  assert.deepEqual(problems, [])
+  assert.equal(sockets.length, 1)
+})
+
 test('cancellation and rejection remove access without sending a command or retrying', async t => {
   const { start, advance, sockets } = setup(t)
   const reasons = new Set<string>()
@@ -439,6 +457,7 @@ test('closing a recovering visit releases the seat only after sending resume', a
     if (resumed) back.receive(paired)
     link.send({ type: 'launch' })
     link.close()
+    assert.equal(back.closeCode, undefined)
     const recover = { type: 'recover', key }
     assert.deepEqual(back.sent, resumed ?
       [recover, { type: 'resume', token: session.token }, { type: 'leave' }] : [recover])

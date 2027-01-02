@@ -7,7 +7,7 @@ import {
 import { noticeReader } from './network/validate'
 import { guestRoute, type Admission } from './network/internet'
 import { isVisitCommand, visitCommand } from '../shared/proposal'
-import { visitFailure } from '../shared/visit'
+import { visitEnded, visitFailure } from '../shared/visit'
 import { invitation, visitProblems, visitRoute, type Destination, type VisitEntry, type VisitInvitation } from './network/visits'
 export type { VisitInvitation, VisitEntry } from './network/visits'
 
@@ -106,7 +106,10 @@ function connect(catalog: Catalog, handlers: Handlers, route: {
       window.removeEventListener('online', online)
     }
     if (reason === undefined) releaseSeat()
-    socket?.close()
+    // Admission may already have taken a place while the first session is in flight.
+    // Before that session we cannot send a room command.
+    if (reason === undefined && visit && !token && socket?.readyState === WebSocket.OPEN) socket.close(visitEnded)
+    else socket?.close()
     socket = undefined
     token = undefined
     visit?.close()
@@ -346,7 +349,7 @@ function connect(catalog: Catalog, handlers: Handlers, route: {
     ws.onclose = ({ code }) => {
       if (socket !== ws) return
       if (code === 4001) return stop(revisionChanged)
-      if (visit && code === 4002) return stop('The visit ended.')
+      if (visit && code === visitEnded) return stop('The visit ended.')
       if (visit && token && (code === visitFailure.busy || code === visitFailure.reconnecting)) return recover()
       if (visit && visitProblems[code]) return stop(visitProblems[code])
       if (guest && code === sharingExpired) return stop('Internet sharing expired. Ask the host for a new link.', 'internet-expired')

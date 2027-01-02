@@ -159,8 +159,12 @@ contains no address. Keep the private party connection open for invitations and 
    it and check the new state against the same public identity and server. The key alone cannot
    recover a seat. Discard both credentials when leaving.
 
-The [Example game tests](../tests/hosting/operator.test.ts) cover recovery and denial.
-Close code 4002 ends the visit deliberately. Codes 4010 through 4016 mean, in order, unavailable
+The [Example game tests](../tests/hosting/operator.test.ts) cover cancellation, recovery and denial.
+Close code 4002 ends the visit deliberately. If the visitor cancels before receiving the first
+`session`, close the visit socket with 4002. This releases a place the host has already assigned
+without sending a room command before admission. After a connection loss, recovery still
+requires both the route key and a room token.
+Codes 4010 through 4016 mean, in order, unavailable
 server, changed selection, full room, refused access, cancelled or expired request, busy operator
 and reconnecting owner. Retry a busy operator within the recovery window. A group can retry confirmation
 with its existing approvals while the room is full or the owner is reconnecting.

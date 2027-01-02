@@ -183,6 +183,43 @@ test('every party pipe needs the local origin, including a member who reconnects
   assert.equal(start.mock.callCount(), 1)
 })
 
+test('cancelling just as the server admits a visitor frees the place without a reconnect wait', async t => {
+  const { hello, open, owner } = await setup(t)
+  const visitor = await open()
+  visitor.send(hello)
+  const { key } = await visitor.route()
+  assert.equal((await owner.state('lobby')).players.length, 2)
+  // The visitor has not consumed the session or sent a room command yet.
+  visitor.socket.close(4002)
+  const room = await owner.state('lobby')
+  assert.equal(room.players.length, 1)
+  assert.deepEqual(room.disconnected, [])
+  const stale = await open()
+  stale.send({ type: 'recover', key })
+  assert.equal(await stale.closing, visitFailure.gone)
+})
+
+test('a visitor keeps their place after losing the connection before the first acknowledgement', async t => {
+  const { hello, open, owner } = await setup(t)
+  const visitor = await open()
+  visitor.send(hello)
+  const { key } = await visitor.route()
+  const session = noticeReader(catalog)(await visitor.next())
+  assert(session?.type === 'session')
+  const room = await owner.state('lobby')
+  const id = room.players.find(player => player.id !== owner.id)!.id
+  visitor.socket.terminate()
+  assert.deepEqual((await owner.state('lobby')).disconnected, [id])
+  const next = await open()
+  next.send({ type: 'recover', key })
+  assert.equal(await next.next(), '{"type":"paired"}')
+  next.send({ type: 'resume', token: session.token })
+  const resumed = await next.room()
+  assert.equal(resumed.id, id)
+  assert.notEqual(resumed.token, session.token)
+  assert.deepEqual(resumed.room, await owner.state('lobby'))
+})
+
 test('a visit survives public pipe loss and rotates its room token without rejoining the party', async t => {
   const { hello, open, owner, server, party } = await setup(t)
   const first = await open()
