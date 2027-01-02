@@ -37,7 +37,7 @@ async function lobbySite(t: TestContext) {
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const heading = (page: Page, name: string) => page.getByRole('heading', { name, exact: true }).waitFor()
 const people = (page: Page, name: string) => page.getByRole('region', { name, exact: true }).getByRole('listitem')
-const answer = (page: Page, name: string) => page.getByRole('radiogroup', { name: 'Your answer' }).getByText(name, { exact: true }).click()
+const answer = (page: Page, name: string) => page.getByRole('radiogroup', { name: 'Your answer' }).getByRole('radio', { name, exact: true }).check()
 
 async function approve(page: Page, origin: string, password: string) {
   const enter = button(page, 'Enter password')
@@ -66,7 +66,10 @@ test(engine + ' takes a party to a protected server from the lobby and brings it
     (http, catalog, source) => attachRooms(http, catalog, source, [], community))
   const origin = 'http://' + host
   const serve = await serveSite(root, [], community)
-  let listed = false, invalid = false
+  let listed = false, invalid = false, visits = 0
+  server.on('upgrade', req => {
+    if (req.url === '/visit?revision=' + catalog.revision) visits++
+  })
   server.on('request', (req, res) => {
     if (req.url === '/servers?gameId=example') listed = true
     void serve(req, res)
@@ -83,6 +86,11 @@ test(engine + ' takes a party to a protected server from the lobby and brings it
   assert(listing)
   await owner.state('lobby')
   const name = serverName(listing.id)
+  const checkOccupancy = (players: number, spectators: number) => {
+    const row = listing.refresh()
+    assert.equal(row?.players, players)
+    assert.equal(row?.spectators, spectators)
+  }
 
   async function open(url: string) {
     const context = await browser.newContext()
@@ -124,12 +132,19 @@ test(engine + ' takes a party to a protected server from the lobby and brings it
     await button(leader, 'Servers').click()
     await button(leader, 'Ask party to visit ' + name).click()
     assert(listed)
-    stage = 'change an unapproved answer'
+    stage = 'receive the group proposal'
+    await heading(leader, 'Visit this server together')
+    await heading(friend, 'Morgan wants to visit a server')
+    stage = 'choose Play as a guest'
     await answer(friend, 'Play')
+    stage = 'receive the first approval prompt'
     await button(friend, 'Enter password').waitFor()
+    stage = 'cancel the first answer'
     await button(friend, 'Cancel').click()
     await button(friend, 'Enter password').waitFor({ state: 'hidden' })
+    stage = 'change to Watch'
     await answer(friend, 'Watch')
+    stage = 'receive the replacement approval prompt'
     await button(friend, 'Enter password').waitFor()
 
     stage = 'approve the player'
@@ -139,8 +154,8 @@ test(engine + ' takes a party to a protected server from the lobby and brings it
     assert(await go.isDisabled())
     stage = 'approve the spectator'
     await approve(friend, community.origin, password)
-    assert.equal(listing.refresh()?.players, 1)
-    assert.equal(listing.refresh()?.spectators, 0)
+    assert.equal(visits, 3)
+    checkOccupancy(1, 0)
     stage = 'confirm the group'
     await go.click()
     for (const page of [leader, friend]) {
@@ -151,8 +166,7 @@ test(engine + ' takes a party to a protected server from the lobby and brings it
       assert.equal(await visitors.filter({ hasText: 'Owner' }).count(), 1)
       assert.equal(await visitors.filter({ hasText: /Robin.*Watching/ }).count(), 1)
     }
-    assert.equal(listing.refresh()?.players, 2)
-    assert.equal(listing.refresh()?.spectators, 1)
+    checkOccupancy(2, 1)
 
     stage = 'recall the party'
     await button(leader, 'Bring everyone back').click()
@@ -161,11 +175,10 @@ test(engine + ' takes a party to a protected server from the lobby and brings it
     await heading(friend, "Morgan's party")
     assert(await invite.inputValue() === link)
     for (const page of [leader, friend]) assert.equal(await people(page, 'Members').count(), 2)
-    assert.equal(listing.refresh()?.players, 1)
-    assert.equal(listing.refresh()?.spectators, 0)
+    checkOccupancy(1, 0)
     stage = 'check browser errors and lobby connections'
     assert(!invalid)
   } catch {
-    throw new Error('Lobby visit failed at ' + stage)
+    throw new Error('Lobby visit failed at ' + stage + ' (visit sockets ' + visits + ', browser error ' + invalid + ')')
   }
 })
