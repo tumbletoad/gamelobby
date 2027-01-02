@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { chromium, firefox, webkit, type Page } from 'playwright-core'
+import { testChannel } from '../play/chromium.ts'
 import { localCommunity } from '../../scripts/community'
 import { stage } from '../../scripts/stage'
 import { createParty, enterName, openGame } from '../app/steps'
@@ -55,7 +56,7 @@ test(engine + ' lists a checked rotation, runs two maps and restores the visitin
     const password = randomBytes(18).toString('hex')
     let failed = false
     step = 'starting the browser'
-    browser = await browserType!.launch({ headless: true, ...(engine === 'chrome' && { channel: 'chrome' }) })
+    browser = await browserType!.launch({ headless: true, ...(engine === 'chrome' && { channel: testChannel() }) })
     async function party(name: string) {
       const context = await browser!.newContext()
       context.setDefaultTimeout(7500)
