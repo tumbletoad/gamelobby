@@ -27,6 +27,8 @@ function placeIn(reading: Element) {
   // A part keeps some distance when the player jumps to it.
   return Math.max(0, places(reading).filter(node => node.getBoundingClientRect().top <= edge + 17).length - 1)
 }
+/** A notice above the text moves all of it, and the reader along with it. */
+const below = (reading: Element, node: Element) => node.getBoundingClientRect().top - reading.getBoundingClientRect().top
 function inView(node: Element, reading: Element) {
   const { top, bottom } = node.getBoundingClientRect(), edge = reading.getBoundingClientRect()
   return bottom > edge.top && top < edge.bottom
@@ -76,13 +78,13 @@ export function GuidePage({ lobby, state, guide, children }: { lobby: Lobby; sta
   const last = body.current?.parentElement, active = last?.ownerDocument.activeElement as HTMLElement | null | undefined, keyboard = !!active && whole.current!.contains(active)
   // What has the keyboard, if the player can see it, and otherwise what stands at the top. At the start of the guide nothing does yet.
   const spots = last ? [active && body.current!.contains(active) && inView(active, last) && active, last.scrollTop > 0 && places(last)[placeIn(last)]]
-    .filter(node => !!node).map(node => ({ node, from: node.getBoundingClientRect().top })) : []
+    .filter(node => !!node).map(node => ({ node, from: below(last!, node) })) : []
   useLayoutEffect(() => {
     const now = body.current?.parentElement
     if (!now) return
     // What they read stays under their eyes. When that is gone, the guide starts again.
     const spot = spots.find(({ node }) => node.isConnected)
-    const moved = spot ? spot.node.getBoundingClientRect().top - spot.from : 0
+    const moved = spot ? below(now, spot.node) - spot.from : 0
     if (moved) now.scrollBy(0, moved)
     else if (!spot && spots.length) now.scrollTo(0, 0)
     // The keyboard stays in the guide too, where Escape closes it. A part that changes places loses it.
