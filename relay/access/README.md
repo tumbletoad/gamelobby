@@ -1,0 +1,61 @@
+# Approve one local visit
+
+This page tests protected visits to a player-hosted server. Use synthetic mailboxes, codes, and passwords only.
+The [operator](service.ts) owns the page and the checks. The player hosting the game receives no credentials.
+
+1. Bind a dedicated HTTP server to `127.0.0.1` on an ephemeral port. Limit connections, header size, and request time.
+   Disable HTTP logging. Route upgrades separately. Serve no lobby, game, or account endpoints on this origin.
+2. Call `createAccessPages({ origin, accounts })` with the exact `http://127.0.0.1:PORT` origin.
+   Route all HTTP requests to `pages.handle`. For account checks, inject [createAccounts](../accounts/service.ts)
+   with in-memory test delivery. Omit it for password-only tests.
+3. Check the listing with [hosting.inspect](../hosting/README.md). For each protected visit, call
+   `pages.issue({ server, choice, signal, approve })`. Bind the callback to the authenticated visitor,
+   listing, and play or watch choice. Keep one live page per visitor. Abort the previous request before issuing a new link.
+   Abort on withdrawal, disconnection, or a change to the visitor, listing, or role.
+   Open servers need no page. Missing requirements or capacity return `undefined`.
+4. Open `origin + '/access#' + challenge` in a new tab with `noopener,noreferrer`. Treat the link as a secret.
+   Only use links you requested on the same machine. A forwarded link approves the sender.
+   The first tab to claim it wins. Reloading or closing the tab requires a new link.
+5. In `approve(accountToken, password, { signal, current })`, use the operator's [visitor API](../hosting/README.md).
+   Unneeded credentials are `undefined`. Follow the cancellation rules below.
+6. Call `pages.close()` on shutdown. Close the listener and account service separately.
+
+## Commit and cancellation
+
+After asynchronous work, recheck the session, role, listing, and proposal deadline. Call `current()` immediately before
+committing, with no intervening await or callback. It checks both clocks, the active attempt, and the HTTP connection.
+It returns false once this attempt finishes, even during a retry. Return `true` only after accepting the visit.
+
+The callback's signal spans password retries. It aborts on terminal failure, expiry, cancellation, shutdown, or a
+disconnect detected during approval. Revoke abandoned grants on abort. Discard any grant from a failed attempt
+before returning `false`. A disconnect can only be detected once the server observes it.
+Keep the original request signal live through the return. Successful approval leaves the callback signal intact.
+The operator must revoke the successful session when the visit ends. The page revokes abandoned sessions.
+
+## Limits
+
+The [page](page.ts) removes the fragment immediately. It claims the challenge once with a random key held in
+tab memory. Each subsequent same-origin JSON POST to `/access` must match that key, step, and turn.
+Responses contain only presentation data or an outcome. The page ignores ambient loopback cookies and rejects Authorization headers.
+Verify the origin before entering details. This assumes a trusted machine and browser.
+
+The first of 90 seconds of elapsed or wall time ends access. Verification and retries share this deadline.
+One visit allows three email address attempts, one code request, five code attempts, and three password attempts.
+Passwords may contain 1 to 128 UTF-16 code units of well-formed text.
+The [account service](../accounts/README.md#limits) allows one delivery per address per 60 seconds and three per
+15 minutes across visits. All addresses share a limit of 60 deliveries per 15 minutes and eight simultaneous deliveries.
+Every code prompt looks the same, including when delivery fails or is suppressed. If no code arrives, wait 60 seconds,
+then open a new link from the lobby. After three requests, wait 15 minutes. A previous link's code cannot unlock a new visit.
+
+At most 64 visits and 16 concurrent submissions can be active. A stalled callback occupies its slot until it settles.
+Issuance allows eight per second with a burst of 64. Page views and valid same-origin POST requests each have
+their own allowance of 32 per second with a burst of 256.
+Bodies must fit in 1,024 bytes and arrive within five seconds.
+
+Run `node --import tsx --test tests/access/service.test.ts` and `npm run check` from the repository root.
+Browser checks need installed Google Chrome or the Firefox or WebKit build matching the project's locked Playwright version.
+The loopback checks exercise HTTP and account verification. To exercise a browser, run
+`node --import tsx tests/access/browser.ts chrome`, then repeat with `firefox` and `webkit`.
+On Chrome and Firefox, `--screenshots` saves private views of the synthetic flow under `.audit/access/`.
+WebKit skips capture because Playwright injects an inline style that the page blocks.
+All three engines check for content security policy violations with or without the flag.
