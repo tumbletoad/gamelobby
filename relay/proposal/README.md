@@ -1,7 +1,7 @@
 # Private party proposals
 
 The trusted operator creates one [proposal](service.ts) per private party.
-Use `createProposal<T>({ catalog, server, leaderId, members, signal, changed, clock? })`.
+Use `createProposal<T>({ catalog, server, leaderId, members, signal, changed, clock?, holdForParty? })`.
 Pass a directory listing and 1 to 64 distinct party UUIDs, including the leader.
 Invalid inputs throw. The optional clock returns elapsed milliseconds.
 
@@ -29,8 +29,26 @@ Only one request per actor can run until it settles, even across answer changes.
 An obsolete result has no effect. A denial or exception sets access to `refused`.
 Only approval returns true. Retry after refusal or expiry.
 
-Grants expire 30 seconds from request start or at an earlier `deadline` in Unix milliseconds.
-Expiry restores `needed`. Both elapsed time and wall time apply.
+By default, grants expire 30 seconds from request start. An earlier `deadline` in Unix
+milliseconds shortens the hold. Expiry restores `needed`. Both elapsed time and wall time apply.
+
+For a group deciding together, the operator can set `holdForParty: true` and request
+`'party'` consent. Both settings belong to the operator. Never read them from a message.
+The grant lasts at most 90 seconds from request start and ends with the original proposal.
+Wrap the exact choice and opaque consent in a private permit. For example, with
+`createProposal<Permit>` and the authenticated actor's visitor, use this approval call.
+
+```ts
+type Permit = Readonly<{ choice: 'play' | 'watch'; consent: Consent }>
+await proposal.approve(actorId, choice, async () => {
+  const consent = await visitor.approve(gate, password, 'party')
+  return consent && Object.freeze({ choice, consent })
+})
+```
+
+Keep no other copy of the permit or consent. Never cache the password. Only redeem
+the permits that the live proposal supplies to the commit callback. A token alone
+cannot establish that the party, proposal, or answer is still current.
 
 `confirm(actorId, commit)` returns `closed` during another commit or after closure.
 Other refusals are `leader` for a nonleader, `waiting` for missing answers,

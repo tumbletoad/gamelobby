@@ -157,6 +157,57 @@ test('64 protected visitors share a source and get one scheduled check each with
   assert.equal(work.calls(), 1 + 64)
 })
 
+test('party consent includes queue time and expires separately from an admitted session', async t => {
+  const work = simulatePasswords(t)
+  const { gate, connect, accounts } = await setup(protectedGate)
+  const guest = connect()
+  for (const invalid of [true, null, 90_000, 'long', ['party']]) {
+    assert.equal(await guest.approve(gate, locked.password, invalid as 'party'), undefined)
+  }
+  assert.equal(work.calls(), 1)
+  const others = Array.from({ length: 8 }, () => connect().approve(gate, locked.password))
+  const cancelled = connect()
+  const queued = [guest, connect(), cancelled, connect('one')].map(v => v.approve(gate, locked.password, 'party'))
+  assert.equal(work.calls(), 9)
+  work.advance(10_000)
+  await Promise.all(others)
+  const [first, second, lost, logout] = await Promise.all(queued)
+  assert.ok(first && second && lost && logout)
+  cancelled.controller.abort()
+  accounts.delete('one')
+  work.advance(79_999)
+  assert.equal(redeemVisits(gate, [first, lost]), undefined)
+  assert.equal(redeemVisits(gate, [first, logout]), undefined)
+  const joined = redeemVisits(gate, [first])
+  assert.ok(joined)
+  assert.equal(redeemVisits(gate, [first]), undefined)
+  work.advance(1)
+  assert.equal(redeemVisits(gate, [second]), undefined)
+  assert.ok(joined[0].current())
+})
+
+test('a queued party hold can expire during another member’s final session check', async t => {
+  const work = simulatePasswords(t)
+  const { gate, connect } = await setup(protectedGate)
+  const others = Array.from({ length: 8 }, () => connect().approve(gate, locked.password))
+  const queued = connect().approve(gate, locked.password, 'party')
+  work.advance(10_000)
+  await Promise.all(others)
+  const first = await queued
+  let final = false
+  const visitors = createVisits(() => {
+    if (final) work.advance(1)
+    return { accountId: id }
+  })
+  t.after(visitors.close)
+  const last = await visitors.visitor('last', new AbortController().signal, 'one')!.approve(gate, locked.password, 'party')
+  assert.ok(first && last)
+  work.advance(79_999)
+  final = true
+  assert.equal(redeemVisits(gate, [first, last]), undefined)
+  assert.ok(redeemVisits(gate, [last]))
+})
+
 test('queued checks expire or cancel before doing work, including on replacement with the same policy', async t => {
   const work = simulatePasswords(t)
   t.mock.timers.enable({ apis: ['setTimeout'] })

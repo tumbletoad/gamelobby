@@ -12,6 +12,7 @@ interface Options {
   signal: AbortSignal
   changed(): void
   clock?: () => number
+  holdForParty?: true
 }
 
 type Choice = ProposalAnswer['choice']
@@ -19,15 +20,16 @@ type Reply<T> = { choice: Choice; refused?: boolean; grant?: { value: T; elapsed
 type Commit<T> = (grants: readonly T[], ids: readonly string[]) => boolean
 
 const lifetimeMs = 90_000
-const grantMs = 30_000
 
 /** One proposal for a fixed private party. The operator authenticates every actor. */
 export function createProposal<T extends object>({
-  catalog, server, leaderId, members, signal, changed, clock = () => performance.now()
+  catalog, server, leaderId, members, signal, changed, clock = () => performance.now(), holdForParty
 }: Options) {
-  if (!validRoster(members) || !members.includes(leaderId) || !validListing(catalog, server)) {
+  if ((holdForParty !== undefined && holdForParty !== true) ||
+      !validRoster(members) || !members.includes(leaderId) || !validListing(catalog, server)) {
     throw new Error('Invalid proposal')
   }
+  const grantMs = holdForParty ? lifetimeMs : 30_000
   const listing = { ...server }
   const roster = new Set(members)
   const id = randomUUID()
@@ -111,9 +113,9 @@ export function createProposal<T extends object>({
     const reply = replies.get(actorId)
     if (!reply || reply.choice === 'pass' || reply.choice !== choice || reply.grant) return false
     const start = Date.now()
-    const wall = Math.min(deadline, start + grantMs)
+    const wall = Math.min(deadline, start + grantMs, expiresAt)
     if (wall <= start) return false
-    const elapsed = clock() + (wall - start)
+    const elapsed = Math.min(clock() + (wall - start), until)
     pending.add(actorId)
     let value: T | undefined
     try {

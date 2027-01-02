@@ -26,6 +26,7 @@ interface Approval {
   wall: number
 }
 
+const partyHoldMs = 90_000
 const lifetimeMs = 30_000
 const digest = (token: string) => createHash('sha256').update(token).digest('hex')
 
@@ -60,6 +61,7 @@ export function createAdmission({ listingId, signal, clock = () => performance.n
   const key = randomBytes(32)
   const scope = randomBytes(12).toString('base64url')
   const pending = new Map<string, Approval>()
+  const requests = new WeakMap<Principal, ReturnType<typeof partyDeadline>>()
   const banned = new Set<string>()
   // A full party must be able to finish password checks inside one approval lifetime.
   const attempt = budget(1, partyLimit)
@@ -126,7 +128,22 @@ export function createAdmission({ listingId, signal, clock = () => performance.n
     return true
   }
 
-  async function approve(principal: Principal, password?: unknown) {
+  function partyDeadline() {
+    return { elapsed: clock() + partyHoldMs, wall: Date.now() + partyHoldMs }
+  }
+
+  // Start the gate's own clocks before the visitor joins the password queue.
+  function partyPrincipal(principal: Principal): Principal {
+    const deadline = partyDeadline()
+    const applicant = { ...principal, current: () =>
+      principal.current() && clock() < deadline.elapsed && Date.now() < deadline.wall }
+    requests.set(applicant, deadline)
+    return applicant
+  }
+
+  async function approve(principal: Principal, password?: unknown, hold?: 'party') {
+    if (hold !== undefined && hold !== 'party') return
+    const deadline = hold === 'party' ? requests.get(principal) ?? partyDeadline() : undefined
     const access = policy
     if (!access || signal.aborted || !principal || typeof principal !== 'object') return
     let subject: string
@@ -145,8 +162,10 @@ export function createAdmission({ listingId, signal, clock = () => performance.n
       if (!hash || !timingSafeEqual(hash, access.proof.hash) || !active(current)) return
     } else if (password !== undefined) return
     if (access !== policy || signal.aborted || banned.has(alias) || prune(alias) >= 4 || pending.size >= 256) return
+    if (deadline && (clock() >= deadline.elapsed || Date.now() >= deadline.wall)) return
     const token = randomBytes(32).toString('base64url')
-    pending.set(digest(token), { alias, current, elapsed: clock() + lifetimeMs, wall: Date.now() + lifetimeMs })
+    const expiry = deadline ?? { elapsed: clock() + lifetimeMs, wall: Date.now() + lifetimeMs }
+    pending.set(digest(token), { alias, current, ...expiry })
     return token
   }
 
@@ -187,7 +206,7 @@ export function createAdmission({ listingId, signal, clock = () => performance.n
   }
 
   return {
-    listingId, setAccess, approve, redeem, ban, close,
+    listingId, setAccess, partyPrincipal, approve, redeem, ban, close,
     // Let queued checks detect replacement even if the next password is identical.
     get accessRevision() { return policy && !signal.aborted ? revision : undefined }
   }

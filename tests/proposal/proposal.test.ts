@@ -2,10 +2,13 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { getEventListeners } from 'node:events'
 import { test, type TestContext } from 'node:test'
+import { createAdmission } from '../../relay/admission/service.ts'
+import { createVisits, redeemVisits, type Consent } from '../../relay/admission/visits.ts'
 import { createProposal } from '../../relay/proposal/service.ts'
 import { serverName } from '../../shared/directory.ts'
 import { validProposal } from '../../shared/proposal.ts'
 import { partyLimit } from '../../shared/protocol.ts'
+import { locked, simulatePasswords } from '../admission/passwords.ts'
 import { catalog } from '../rooms/support.ts'
 
 const leaderId = randomUUID(), a = randomUUID(), b = randomUUID(), outsider = randomUUID()
@@ -17,14 +20,15 @@ const listing = {
 const grant = () => ({ private: randomUUID() })
 const never = () => assert.fail('Unexpected call')
 
-function fixture(t: TestContext, members: readonly string[] = [leaderId]) {
+function fixture<T extends object = ReturnType<typeof grant>>(t: TestContext,
+  members: readonly string[] = [leaderId], holdForParty?: true) {
   const controller = new AbortController()
   let elapsed = 0, changes = 0
   const options = {
-    catalog, server: { ...listing }, members, leaderId, signal: controller.signal,
+    catalog, server: { ...listing }, members, leaderId, signal: controller.signal, holdForParty,
     changed() { changes++ }, clock: () => elapsed
   }
-  const proposal = createProposal<ReturnType<typeof grant>>(options)
+  const proposal = createProposal<T>(options)
   t.after(proposal.end)
   return { ...proposal, controller, options, advance(ms: number) { elapsed += ms }, changes: () => changes }
 }
@@ -174,6 +178,66 @@ test('elapsed time limits pending checks and grants even before timers run', asy
   p.advance(29_500)
   assert.equal(p.confirm(leaderId, never), 'closed')
   assert.equal(p.snapshot(), undefined)
+})
+
+test('eight members can decide over 89 seconds with one password check each', async t => {
+  const work = simulatePasswords(t)
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000 })
+  const members = [leaderId, ...Array.from({ length: 7 }, () => randomUUID())]
+  type Permit = Readonly<{ choice: 'play' | 'watch'; consent: Consent }>
+  const p = fixture<Permit>(t, members, true)
+  const visitors = createVisits(() => undefined)
+  const gate = createAdmission({ listingId: id, signal: p.options.signal })
+  t.after(visitors.close)
+  t.after(gate.close)
+  assert.ok(await gate.setAccess({ accountsOnly: false, password: locked.password }))
+  for (const actor of members) {
+    if (actor !== leaderId) {
+      work.advance(12_800)
+      p.advance(12_800)
+      t.mock.timers.setTime(Date.now() + 12_800)
+    }
+    const visitor = visitors.visitor('shared', p.options.signal)!
+    const choice = actor === leaderId ? 'watch' : 'play'
+    assert.ok(p.answer(actor, choice))
+    assert.ok(await p.approve(actor, choice, async () => {
+      const consent = await visitor.approve(gate, locked.password, 'party')
+      return consent && Object.freeze({ choice, consent })
+    }))
+  }
+  assert.equal(work.calls(), 9)
+  assert.equal(p.confirm(leaderId, (permits, ids) => {
+    assert.deepEqual(ids, members)
+    assert.equal(permits[0].choice, 'watch')
+    return redeemVisits(gate, permits.map(permit => permit.consent))?.length === 8
+  }), 'confirmed')
+})
+
+test('party grants respect shorter deadlines, changed answers, cancellation and the original proposal clocks', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000 })
+  for (const cause of ['cancel', 'abort', 'elapsed', 'wall']) {
+    const p = fixture(t, [leaderId], true)
+    for (const invalid of [false, null, 90_000, 'party']) {
+      assert.throws(() => createProposal({ ...p.options, holdForParty: invalid as true }))
+    }
+    p.answer(leaderId, 'play')
+    assert.ok(await p.approve(leaderId, 'play', async () => grant(), Date.now() + 500))
+    p.advance(500)
+    assert.equal(p.confirm(leaderId, never), 'access')
+    assert.ok(await p.approve(leaderId, 'play', async () => grant()))
+    p.answer(leaderId, 'pass')
+    p.answer(leaderId, 'play')
+    assert.equal(p.confirm(leaderId, never), 'access')
+    t.mock.timers.setTime(Date.now() + 500)
+    assert.ok(await p.approve(leaderId, 'play', async () => grant(), Number.MAX_SAFE_INTEGER))
+    p.advance(89_499)
+    assert.equal(p.snapshot()!.answers[leaderId].access, 'approved')
+    if (cause === 'cancel') assert.ok(p.cancel(leaderId))
+    if (cause === 'abort') p.controller.abort()
+    if (cause === 'elapsed') p.advance(1)
+    if (cause === 'wall') t.mock.timers.setTime(Date.now() + 89_500)
+    assert.equal(p.confirm(leaderId, never), 'closed')
+  }
 })
 
 test('wall time invalidates one grant without admitting the rest or losing their grants', async t => {

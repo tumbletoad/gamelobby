@@ -84,6 +84,31 @@ test('expiry applies to each member through the final session check', async () =
   assert.ok(gate.redeem([b]))
 })
 
+test('only explicit party tokens include password work in a 90-second limit on either clock', async t => {
+  const work = simulatePasswords(t)
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000 })
+  const gate = listing()
+  await gate.setAccess(locked)
+  for (const invalid of [true, null, 90_000, 'long', ['party']]) {
+    assert.equal(await gate.approve(account, locked.password, invalid as 'party'), undefined)
+  }
+  assert.equal(work.calls(), 1)
+  for (const advance of [gate.advance, (ms: number) => t.mock.timers.setTime(Date.now() + ms)]) {
+    const checking = [gate.approve(account, locked.password), gate.approve(account, locked.password, 'party')]
+    advance(10_000)
+    const [normal, party] = await Promise.all(checking)
+    assert.ok(normal && party)
+    advance(30_000)
+    assert.equal(gate.redeem([normal]), undefined)
+    advance(50_000)
+    assert.equal(gate.redeem([party]), undefined)
+    work.advance(90_000)
+    const late = gate.approve(account, locked.password, 'party')
+    advance(90_000)
+    assert.equal(await late, undefined)
+  }
+})
+
 test('the operator must verify the same live session for each member', async () => {
   const gate = listing()
   await gate.setAccess(open)

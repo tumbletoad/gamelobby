@@ -22,6 +22,16 @@ checks inside that operator. Never send them to a device.
    session. The room handles duplicate attendance and disconnection. Call `visits.close()`
    to invalidate every visitor. Close the listing handles separately.
 
+Only the operator can opt into a longer hold for a [party proposal](../proposal/README.md).
+Call `visitor.approve(gate, password, 'party')` inside that proposal's approval request.
+The visitor uses `gate.partyPrincipal(principal)` internally to start the clocks before
+queueing. It passes that principal to `gate.approve(principal, password, 'party')`.
+The 90-second limit starts at each request, including queue time for the visitor
+and password work for the gate. Either elapsed time or wall time expires the hold.
+Only the current answer on the live proposal may use this single-use consent.
+Session checks still apply at redemption. The hold does not limit an admitted visit.
+Omit the flag for ordinary joins. Other values fail, including numeric durations.
+
 | Limit | Per source | Across the operator |
 | --- | ---: | ---: |
 | Live visitors | 128 | 1,024 |
@@ -42,7 +52,7 @@ results are discarded. Transports must independently authenticate connections an
   Omit the password for open access. A password contains 1 to 128 UTF-16 code units of well-formed text.
   Every call immediately revokes outstanding approvals and pending checks. Only the latest call
   can enable joins. Publish matching access flags only after success. A failed update returns `false`.
-- `await gate.approve(principal, password?)` returns a private, single-use token valid for 30 seconds.
+- `await gate.approve(principal, password?)` returns a private, single-use token valid for 30 seconds by default.
   Keep each token with the consenting visitor at the operator. Omit the password on open listings.
 - `gate.redeem([token, ...])` checks 1 to 64 distinct principals together. Success consumes the
   tokens and returns server-local aliases in input order. Approval and redemption both return
