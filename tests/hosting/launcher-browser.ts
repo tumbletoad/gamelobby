@@ -112,6 +112,12 @@ test(engine + ' lists a checked rotation, runs two maps and restores the visitin
     step = 'checking membership'
     await heading(guest, /^Server [a-f0-9]{6}$/).waitFor()
     await owner.getByRole('region', { name: 'On this server' }).getByText('River', { exact: true }).waitFor()
+    const listedMap = () => guest.evaluate(async () => {
+      const response = await fetch('/servers?gameId=signal', { credentials: 'omit' })
+      const { servers } = await response.json()
+      return servers[0].mapId
+    })
+    assert.equal(await listedMap(), 'relay')
 
     step = 'starting Relay'
     await button(owner, 'Launch').click()
@@ -128,6 +134,8 @@ test(engine + ' lists a checked rotation, runs two maps and restores the visitin
     for (let i = 0; i < 3; i++) await tap.click()
     await heading(guest, 'You win').waitFor()
     await heading(owner, 'River wins').waitFor()
+    step = 'listing Double as soon as Relay ends'
+    assert.equal(await listedMap(), 'double')
     step = 'advancing to Double without another launch'
     await Promise.all([owner, guest].map(page => playing(page, 'double')))
     step = 'finishing Double'
@@ -143,6 +151,8 @@ test(engine + ' lists a checked rotation, runs two maps and restores the visitin
       await team.getByRole('row', { name: /River/ }).getByRole('cell', { name: '4', exact: true }).waitFor()
     }
     await button(guest, 'Back to party').waitFor()
+    step = 'listing Relay as soon as Double ends'
+    assert.equal(await listedMap(), 'relay')
     step = 'closing the rotation with a visitor still present'
     await button(owner, 'Close server').click()
     await button(owner, 'Close it for everyone?').press('Enter')

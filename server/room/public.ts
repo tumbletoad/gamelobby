@@ -33,6 +33,7 @@ export interface Visit {
 interface Operator {
   ban(id: string): boolean
   departed(id: string): void
+  rotated?(): void
   ended(): void
 }
 
@@ -86,7 +87,7 @@ export function offerServer(catalog: Catalog, party: Party, owner: Member, route
     const { places } = approved
     let closed = false
     owner.beforeLeave = close
-    party.startServer(id, places)
+    party.startServer(id, places, operator.rotated)
 
     function close() {
       if (closed) return
