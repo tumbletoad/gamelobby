@@ -1181,6 +1181,13 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(guest, 'Ready').click()
     await Promise.all(all.map(page => member(page, 'River', /^Ready$/)))
     assert.deepEqual(files, [])
+
+    // Who becomes the host launches instead, and a key meant for Ready must not do that.
+    await button(guest, 'Not ready').focus()
+    await button(host, 'Leave').click()
+    await button(host, 'Leave the party?').click()
+    await guest.locator('#launch').waitFor()
+    assert.equal(await guest.evaluate(() => document.activeElement?.id), 'launch-status')
   },
 
   /** The first guest lookup must not decide readiness for the next game on a map with the same ID. */
