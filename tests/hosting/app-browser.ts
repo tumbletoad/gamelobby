@@ -5,6 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { chromium, firefox, webkit, type Page } from 'playwright-core'
+import { testChannel } from '../play/chromium.ts'
 import { listenCommunity } from '../../relay/hosting/operator'
 import { Site } from '../../scripts/site'
 import { bundleWeb } from '../../scripts/stage'
@@ -65,7 +66,7 @@ async function approve(page: Page, origin: string, password: string, onRefusal?:
 
 test(engine + ' takes a party to a protected server from the lobby and brings it back', { timeout: 75_000 }, async t => {
   const root = await lobbySite(t)
-  const browser = await browserType!.launch({ headless: true, ...(engine === 'chrome' && { channel: 'chrome' }) })
+  const browser = await browserType!.launch({ headless: true, ...(engine === 'chrome' && { channel: testChannel() }) })
   t.after(() => browser.close())
   const community = await listenCommunity({ catalog })
   t.after(community.close)

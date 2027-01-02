@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { build } from 'esbuild'
 import { chromium, firefox, webkit, type Page } from 'playwright-core'
+import { testChannel } from '../play/chromium.ts'
 import { createAccounts } from '../../relay/accounts/service'
 import { listenCommunity } from '../../relay/hosting/operator'
 import { createDirectoryReader } from '../../server/directory'
@@ -62,7 +63,7 @@ async function check(page: Page) {
 
 test(engine + ' lists, approves and restores visitors without losing the private party', { timeout: 90_000 }, async t => {
   const bundle = await build({ entryPoints: ['tests/hosting/browser-client.ts'], platform: 'browser', bundle: true, write: false })
-  const browser = await browserType!.launch({ headless: true, ...(engine === 'chrome' && { channel: 'chrome' }) })
+  const browser = await browserType!.launch({ headless: true, ...(engine === 'chrome' && { channel: testChannel() }) })
   t.after(() => browser.close())
   const mail: string[] = []
   const accounts = createAccounts({ deliver: async message => { mail.push(message.code) } })
