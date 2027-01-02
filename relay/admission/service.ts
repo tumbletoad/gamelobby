@@ -169,6 +169,10 @@ export function createAdmission({ listingId, signal, clock = () => performance.n
     return token
   }
 
+  function discard(token: string) {
+    return typeof token === 'string' && token.length === 43 && /^[\w-]+$/.test(token) && pending.delete(digest(token))
+  }
+
   function redeem(approvals: readonly string[]) {
     if (!policy || !Array.isArray(approvals) || !approvals.length || approvals.length > partyLimit) return
     prune()
@@ -206,7 +210,7 @@ export function createAdmission({ listingId, signal, clock = () => performance.n
   }
 
   return {
-    listingId, setAccess, partyPrincipal, approve, redeem, ban, close,
+    listingId, setAccess, partyPrincipal, approve, discard, redeem, ban, close,
     // Let queued checks detect replacement even if the next password is identical.
     get accessRevision() { return policy && !signal.aborted ? revision : undefined }
   }

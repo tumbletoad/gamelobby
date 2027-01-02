@@ -14,13 +14,19 @@ checks inside that operator. Never send them to a device.
    connection signal on disconnect. Omit the account token for a new random guest identity.
    An invalid token or exhausted budget returns `undefined`.
 2. On each visitor's consent, call `await visitor.approve(gate, password?)`. Keep the returned
-   opaque object with that visitor. A refusal returns `undefined`. Discard stale objects.
+   opaque object with that visitor. A refusal returns `undefined`. Call `discardVisit(consent)`
+   for each stale result, including one that arrives after its connection closes.
 3. Check roster and capacity, then call `redeemVisits(gate, consents)` with the original objects.
    Failure returns `undefined` without consuming the group. Success returns ordered
    `{ alias, current }` entries. Install the group without yielding. Only the alias may go to the host.
 4. Use `visitor.current()` or the returned `current()` to recheck the same connection and account
    session. The room handles duplicate attendance and disconnection. Call `visits.close()`
    to invalidate every visitor. Close the listing handles separately.
+
+`discardVisit(consent)` removes that exact handle and releases its outstanding token.
+It returns true when it removes a handle. Repeated calls and copies return false.
+Other approvals on the same account or device stay valid. Discarding an approval
+frees its slot without refunding a request or a password check.
 
 Only the operator can opt into a longer hold for a [party proposal](../proposal/README.md).
 Call `visitor.approve(gate, password, 'party')` inside that proposal's approval request.
@@ -54,6 +60,8 @@ results are discarded. Transports must independently authenticate connections an
   can enable joins. Publish matching access flags only after success. A failed update returns `false`.
 - `await gate.approve(principal, password?)` returns a private, single-use token valid for 30 seconds by default.
   Keep each token with the consenting visitor at the operator. Omit the password on open listings.
+- `gate.discard(token)` returns true if it removed that token from this gate's pending entries.
+  Use this only for tokens that the operator holds directly.
 - `gate.redeem([token, ...])` checks 1 to 64 distinct principals together. Success consumes the
   tokens and returns server-local aliases in input order. Approval and redemption both return
   `undefined` on refusal. A failed group consumes no tokens.

@@ -22,6 +22,14 @@ interface Grant {
 const grants = new WeakMap<Consent, Grant>()
 const queueMs = 15_000
 
+export function discardVisit(consent: Consent) {
+  const grant = grants.get(consent)
+  if (!grant) return false
+  grants.delete(consent)
+  grant.gate.discard(grant.token)
+  return true
+}
+
 export function redeemVisits(gate: Gate, consents: readonly Consent[]) {
   if (!Array.isArray(consents) || !consents.length || consents.length > partyLimit) return
   const group: Grant[] = []
@@ -146,7 +154,11 @@ export function createVisits(resolve: Resolve) {
           }
         }
         const token = await gate.approve(applicant, password, hold)
-        if (!token || revision !== gate.accessRevision || !applicant.current()) return
+        if (!token) return
+        if (revision !== gate.accessRevision || !applicant.current()) {
+          gate.discard(token)
+          return
+        }
         const consent = Object.freeze({}) as Consent
         grants.set(consent, { gate, token, current })
         return consent

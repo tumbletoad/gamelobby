@@ -277,6 +277,29 @@ test('pending approvals are bounded per visitor and listing, and expire without 
   assert.ok(await gate.issue(local))
 })
 
+test('discard frees exactly one listing slot for the next visitor', async () => {
+  const gate = listing()
+  const other = listing()
+  await gate.setAccess(open)
+  await other.setAccess(open)
+  const foreign = await other.issue(account)
+  const token = await gate.issue(account)
+  const sibling = await gate.issue(account)
+  for (let i = 0; i < 254; i++) await gate.issue(visitor(i))
+  for (const invalid of [foreign, null, {}, [token], 'x'.repeat(10_000)]) {
+    assert.equal(gate.discard(invalid as string), false)
+  }
+  assert.equal(await gate.approve(local), undefined)
+  assert.ok(gate.discard(token))
+  assert.equal(gate.discard(token), false)
+  assert.equal(gate.redeem([token]), undefined)
+  const next = await gate.issue(local)
+  assert.equal(await gate.approve(visitor(255)), undefined)
+  assert.ok(gate.redeem([sibling, next]))
+  assert.equal(gate.discard(next), false)
+  assert.ok(other.redeem([foreign]))
+})
+
 test('turnover consumes no ban slots and a full ban list preserves existing bans', async () => {
   const gate = listing()
   await gate.setAccess(open)

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { getEventListeners } from 'node:events'
 import { test, type TestContext } from 'node:test'
 import { createAdmission } from '../../relay/admission/service.ts'
-import { createVisits, redeemVisits, type Consent } from '../../relay/admission/visits.ts'
+import { createVisits, discardVisit, redeemVisits, type Consent } from '../../relay/admission/visits.ts'
 import { createProposal } from '../../relay/proposal/service.ts'
 import { serverName } from '../../shared/directory.ts'
 import { validProposal } from '../../shared/proposal.ts'
@@ -21,11 +21,11 @@ const grant = () => ({ private: randomUUID() })
 const never = () => assert.fail('Unexpected call')
 
 function fixture<T extends object = ReturnType<typeof grant>>(t: TestContext,
-  members: readonly string[] = [leaderId], holdForParty?: true) {
+  members: readonly string[] = [leaderId], holdForParty?: true, discard?: (value: T) => void) {
   const controller = new AbortController()
   let elapsed = 0, changes = 0
   const options = {
-    catalog, server: { ...listing }, members, leaderId, signal: controller.signal, holdForParty,
+    catalog, server: { ...listing }, members, leaderId, signal: controller.signal, holdForParty, discard,
     changed() { changes++ }, clock: () => elapsed
   }
   const proposal = createProposal<T>(options)
@@ -139,6 +139,118 @@ test('one pending check per actor survives changes, but its result cannot follow
   p.answer(leaderId, 'watch')
   assert.equal(p.confirm(leaderId, never), 'access')
   assert.deepEqual(p.snapshot()!.answers[leaderId], { choice: 'watch', access: 'needed' })
+})
+
+test('one visitor can switch roles repeatedly without exhausting the four outstanding approvals', async t => {
+  const discard = t.mock.fn(discardVisit)
+  const p = fixture<Consent>(t, [leaderId], true, discard)
+  const visitors = createVisits(() => undefined)
+  const gate = createAdmission({ listingId: id, signal: p.options.signal })
+  t.after(visitors.close)
+  t.after(gate.close)
+  assert.ok(await gate.setAccess({ accountsOnly: false }))
+  const visitor = visitors.visitor('shared', p.options.signal)!
+  for (let i = 0; i < 8; i++) {
+    const choice = i % 2 ? 'watch' : 'play'
+    assert.ok(p.answer(leaderId, choice))
+    assert.equal(discard.mock.callCount(), i)
+    assert.ok(await p.approve(leaderId, choice, () => visitor.approve(gate, undefined, 'party')))
+    assert.ok(p.answer(leaderId, choice))
+    assert.equal(discard.mock.callCount(), i)
+  }
+  assert.equal(p.confirm(leaderId, () => false), 'refused')
+  assert.equal(p.confirm(leaderId, consents => !!redeemVisits(gate, consents)), 'confirmed')
+  assert.equal(discard.mock.callCount(), 7)
+})
+
+test('reset preserves the choice, clears refused access and invalidates pending checks before retry', async t => {
+  const released: unknown[] = []
+  const p = fixture(t, [leaderId, a], true, value => {
+    released.push([value, p.snapshot()?.answers[a]])
+  })
+  assert.equal(p.resetAccess(outsider), false)
+  assert.equal(p.resetAccess(a), false)
+  p.answer(leaderId, 'pass')
+  assert.equal(p.resetAccess(leaderId), false)
+  p.answer(a, 'watch')
+  const needed = { choice: 'watch', access: 'needed' }
+  const first = grant(), stale = grant(), last = grant()
+  assert.ok(await p.approve(a, 'watch', async () => first))
+  assert.ok(p.resetAccess(a))
+  assert.deepEqual(released, [[first, needed]])
+  assert.equal(p.confirm(leaderId, never), 'access')
+  assert.equal(await p.approve(a, 'watch', async () => undefined), false)
+  assert.equal(p.snapshot()!.answers[a].access, 'refused')
+  assert.ok(p.resetAccess(a))
+  assert.deepEqual(p.snapshot()!.answers[a], needed)
+  const pending = p.approve(a, 'watch', async () => stale)
+  assert.ok(p.resetAccess(a))
+  const unused = t.mock.fn(async () => grant())
+  assert.equal(await p.approve(a, 'watch', unused), false)
+  assert.equal(unused.mock.callCount(), 0)
+  assert.equal(await pending, false)
+  assert.deepEqual(released, [[first, needed], [stale, needed]])
+  assert.ok(await p.approve(a, 'watch', async () => last))
+  assert.equal(p.confirm(a, never), 'leader')
+  assert.equal(p.confirm(leaderId, grants => {
+    assert.equal(p.resetAccess(a), false)
+    return grants[0] === last
+  }), 'confirmed')
+  assert.equal(p.resetAccess(a), false)
+  assert.equal(released.length, 2)
+})
+
+test('obsolete requests and expiring grants release exactly once after clearing state', async t => {
+  const released: unknown[] = []
+  const p = fixture(t, [leaderId], undefined, value => {
+    released.push([value, p.snapshot()?.answers[leaderId]])
+  })
+  const first = grant(), expired = grant(), late = grant()
+  p.answer(leaderId, 'play')
+  const stale = p.approve(leaderId, 'play', async () => first)
+  p.answer(leaderId, 'pass')
+  assert.equal(await stale, false)
+  p.answer(leaderId, 'play')
+  assert.ok(await p.approve(leaderId, 'play', async () => expired))
+  p.advance(30_000)
+  assert.equal(p.confirm(leaderId, never), 'access')
+  const delayed = p.approve(leaderId, 'play', async () => late)
+  p.advance(30_000)
+  assert.equal(await delayed, false)
+  p.end()
+  const needed = { choice: 'play', access: 'needed' }
+  assert.deepEqual(released, [[first, { choice: 'pass' }], [expired, needed], [late, needed]])
+})
+
+test('closure drops held and late approvals, including a failed callback after an abort', async t => {
+  for (const cause of ['cancel', 'abort', 'expiry', 'refused', 'confirmed']) {
+    const released: unknown[] = []
+    const p = fixture(t, [leaderId, a], true, value => released.push([value, p.snapshot()]))
+    const held = grant(), late = grant()
+    p.answer(leaderId, 'play')
+    p.answer(a, 'watch')
+    assert.ok(await p.approve(leaderId, 'play', async () => held))
+    const pending = p.approve(a, 'watch', async () => late)
+    if (cause === 'cancel') assert.ok(p.cancel(leaderId))
+    if (cause === 'abort') p.controller.abort()
+    if (cause === 'expiry') {
+      p.advance(90_000)
+      assert.equal(p.snapshot(), undefined)
+    }
+    if (cause === 'refused' || cause === 'confirmed') {
+      p.answer(a, 'pass')
+      assert.equal(p.confirm(leaderId, () => {
+        p.controller.abort()
+        assert.deepEqual(released, [])
+        return cause === 'confirmed'
+      }), cause)
+    }
+    const expected = cause === 'confirmed' ? [] : [[held, undefined]]
+    assert.deepEqual(released, expected)
+    assert.equal(await pending, false)
+    p.end()
+    assert.deepEqual(released, [...expected, [late, undefined]])
+  }
 })
 
 test('a late refusal cannot replace approval for the same actor on a new proposal', async t => {

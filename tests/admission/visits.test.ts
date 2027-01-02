@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createAdmission } from '../../relay/admission/service.ts'
-import { createVisits, redeemVisits, type Consent } from '../../relay/admission/visits.ts'
+import { createVisits, discardVisit, redeemVisits, type Consent } from '../../relay/admission/visits.ts'
 import { listenDirectory } from '../../relay/directory/service.ts'
 import { catalog as sample } from '../rooms/support.ts'
 import { locked, simulatePasswords } from './passwords.ts'
@@ -91,6 +91,51 @@ test('consent is opaque, scoped to the exact handle and redeemed in order once a
   assert.equal(await connect('two').approve(gate), undefined)
   guest.controller.abort()
   assert.deepEqual(joined.map(m => m.current()), [true, false])
+})
+
+test('discard affects only the exact consent and never refunds password checks across devices', async t => {
+  const work = simulatePasswords(t)
+  const { gate, connect } = await setup(locked)
+  const first = connect('one'), second = connect('two')
+  const retained = await second.approve(gate, locked.password)
+  assert.ok(retained)
+  assert.equal(discardVisit(structuredClone(retained)), false)
+  for (let i = 0; i < 4; i++) {
+    const consent = await first.approve(gate, locked.password, 'party')
+    assert.ok(consent)
+    assert.ok(discardVisit(consent))
+    assert.equal(discardVisit(consent), false)
+    assert.equal(redeemVisits(gate, [consent]), undefined)
+  }
+  assert.equal(await second.approve(gate, locked.password), undefined)
+  assert.equal(work.calls(), 6)
+  assert.equal(redeemVisits(gate, [retained])?.[0].current, second.current)
+  assert.equal(discardVisit(retained), false)
+  work.advance(12_000)
+  assert.ok(await first.approve(gate, locked.password))
+})
+
+test('discard never refunds source requests', async t => {
+  simulatePasswords(t)
+  const { gate, connect } = await setup()
+  const guest = connect()
+  for (let i = 0; i < 128; i++) {
+    const consent = await guest.approve(gate)
+    assert.ok(consent && discardVisit(consent))
+  }
+  assert.equal(await connect().approve(gate), undefined)
+  assert.ok(await connect(undefined, 'other').approve(gate))
+})
+
+test('a session lost just after token issuance leaves no outstanding approvals', async () => {
+  const { gate, connect } = await setup()
+  for (let i = 0; i < 4; i++) {
+    const device = connect('one')
+    const pending = device.approve(gate)
+    device.controller.abort()
+    assert.equal(await pending, undefined)
+  }
+  assert.ok(await connect('two').approve(gate))
 })
 
 test('failed account resolution never becomes guest access and logout invalidates that exact session', async () => {

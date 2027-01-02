@@ -1,7 +1,7 @@
 # Private party proposals
 
 The trusted operator creates one [proposal](service.ts) per private party.
-Use `createProposal<T>({ catalog, server, leaderId, members, signal, changed, clock?, holdForParty? })`.
+Use `createProposal<T>({ catalog, server, leaderId, members, signal, changed, discard?, clock?, holdForParty? })`.
 Pass a directory listing and 1 to 64 distinct party UUIDs, including the leader.
 Invalid inputs throw. The optional clock returns elapsed milliseconds.
 
@@ -15,6 +15,10 @@ Invalid inputs throw. The optional clock returns elapsed milliseconds.
   `answer(actorId, choice)` accepts `play`, `watch`, or `pass` and returns a boolean.
   Unanswered members have no entry. Repeating a choice keeps its approval.
   Changing it discards approval. A pass has no access field.
+- If an actor loses their connection before confirmation, call `resetAccess(actorId)`.
+  It preserves a play or watch choice, resets access to `needed`, and invalidates any
+  pending result. The request keeps its slot until it settles. A reset returns false
+  during commit, after closure, or without a play or watch answer.
 - `cancel(actorId)` returns true only for the current leader of an open proposal.
   Call `end()` on roster change, leader change, or shutdown. An abort also ends the proposal.
   It closes after 90 seconds by either elapsed time or wall time.
@@ -26,7 +30,7 @@ Pass a function that returns `Promise<T | undefined>` for that actor and listing
 For example, use `() => visitor.approve(gate, password)` with [Consent](../admission/README.md).
 Keep the original object, password, and session inside the operator.
 Only one request per actor can run until it settles, even across answer changes.
-An obsolete result has no effect. A denial or exception sets access to `refused`.
+An obsolete result cannot restore access. A denial or exception sets access to `refused`.
 Only approval returns true. Retry after refusal or expiry.
 
 By default, grants expire 30 seconds from request start. An earlier `deadline` in Unix
@@ -40,11 +44,21 @@ Wrap the exact choice and opaque consent in a private permit. For example, with
 
 ```ts
 type Permit = Readonly<{ choice: 'play' | 'watch'; consent: Consent }>
+const proposal = createProposal<Permit>({
+  catalog, server, leaderId, members, signal, changed, holdForParty: true,
+  discard: permit => discardVisit(permit.consent)
+})
 await proposal.approve(actorId, choice, async () => {
   const consent = await visitor.approve(gate, password, 'party')
   return consent && Object.freeze({ choice, consent })
 })
 ```
+
+The optional `discard(value)` callback releases unused grants synchronously after
+the proposal clears their state. It covers choice changes, access resets, expiry,
+cancellation, shutdown, and stale results, even after closure. Keep the callback
+synchronous and free of exceptions. A refused commit keeps grants for another try
+while the proposal stays open. A successful commit takes ownership of all its grants.
 
 Keep no other copy of the permit or consent. Never cache the password. Only redeem
 the permits that the live proposal supplies to the commit callback. A token alone
