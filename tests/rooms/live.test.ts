@@ -88,6 +88,55 @@ test('loading reports and readiness use absolute seat indices until the roster c
   assert.equal(last().base, undefined)
 })
 
+test('after everyone is ready, the game only hears about players still away when the worker starts', async t => {
+  const events: string[] = []
+  const host = new Host(match => {
+    events.push('created ' + match.id)
+    return {
+      tickRate: 60, tick() {}, input() {},
+      disconnect(id) { events.push('lost ' + id) },
+      reconnect(id) { events.push('back ' + id) }
+    }
+  }, catalog.games)
+  const peer = (): Peer => ({ rtt: 1, close() {}, write() {} })
+  const member = (): Member => ({ id: randomUUID(), peer: peer(), forget() {} })
+  const leader = member(), early = member(), late = member(), viewer = member()
+  const party = new Party('ABCDEFGH', leader.id, catalog, choice(catalog, 'example', 'solo')!, host)
+  t.after(() => party.dispose())
+  party.add(leader, 'Leader')
+  party.add(early, 'Early')
+  party.add(late, 'Late')
+  party.add(viewer, 'Viewer', undefined, true)
+  party.act(leader.id, { type: 'launch' })
+  const { room } = party
+  const seats = [leader.id, early.id, late.id]
+  const matchId = room.match!.id
+  for (const id of seats) party.act(id, { type: 'ready', matchId })
+
+  // The in-process host has created the game but queues its online report in a microtask.
+  const created = 'created ' + matchId
+  assert.deepEqual(events, [created])
+  party.lost(early)
+  party.resume(early, peer())
+  party.lost(late)
+  party.lost(viewer)
+  assert.equal(room.phase, 'loading')
+  assert.equal(room.startedAt, null)
+  assert.deepEqual(room.ready, seats)
+  assert.deepEqual(events, [created])
+
+  await setImmediate()
+  assert.equal(room.phase, 'playing')
+  assert.deepEqual(room.disconnected, [late.id, viewer.id])
+  assert.deepEqual(events, [created, 'lost ' + late.id])
+  party.resume(late, peer())
+  party.resume(viewer, peer())
+  assert.deepEqual(room.disconnected, [])
+  assert.deepEqual(room.seats, seats)
+  assert.equal(room.match?.id, matchId)
+  assert.deepEqual(events, [created, 'lost ' + late.id, 'back ' + late.id])
+})
+
 test('a refused start returns one full lobby instead of a final loading update', t => {
   const host = new Host(() => ({ tickRate: 60, tick() {}, input() {} }), catalog.games)
   t.mock.method(host, 'open', () => undefined)
