@@ -7,7 +7,12 @@ if (!process.stdin.isTTY || !process.stdout.isTTY || extra !== undefined || mode
   process.exitCode = 1
 } else {
   const quit = new AbortController()
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, () => quit.abort())
+  const stop = () => quit.abort()
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, stop)
+  // A terminal can disappear while readline restores input or the last message is being written.
+  process.stdin.on('error', stop)
+  process.stdout.on('error', stop)
   const root = join(import.meta.dirname, '..')
-  if (!await tryCommunity(root, mode === '--open', process.stdin, console.log, quit.signal)) process.exitCode = 1
+  const write = line => { if (!quit.signal.aborted) console.log(line) }
+  if (!await tryCommunity(root, mode === '--open', process.stdin, write, quit.signal)) process.exitCode = 1
 }

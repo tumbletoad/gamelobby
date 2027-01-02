@@ -9,6 +9,7 @@ export async function tryCommunity(directory: string, open: boolean, source: Rea
   const input = createInterface({ input: source, terminal: true, historySize: 0 })
   const stop = new AbortController()
   const cancel = () => stop.abort()
+  input.on('error', cancel)
   input.once('close', cancel)
   input.once('SIGINT', cancel)
   const signal = AbortSignal.any([quit, stop.signal])
@@ -51,12 +52,12 @@ export async function tryCommunity(directory: string, open: boolean, source: Rea
         write('A build is in progress. Try again when it finishes.')
       } else if (error instanceof Error && error.message.includes('npm run setup')) {
         write('The game tools or SDK changed. Check the packages and run npm run setup again.')
-      } else write('Could not start the local trial. Check the game package and the local build in dist.')
+      } else write('Could not start the local trial. Check the game package and run npm run build again.')
       return false
     }
   } finally {
-    input.close()
-    await trial?.close()
+    try { input.close() }
+    finally { await trial?.close() }
     write('Local trial stopped.')
   }
   return true

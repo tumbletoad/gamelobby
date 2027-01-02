@@ -91,9 +91,13 @@ test('a concurrent build asks the host to wait and leaves its release alone', as
 })
 
 test('the trial refuses damaged code before listening and clears a partial copy', async t => {
-  const { dist, begin, clean } = await release(t)
+  const { root, dist, begin, clean } = await release(t)
   await appendFile(join(dist, 'game-0.mjs'), '\n// changed')
   await assert.rejects(begin(), /Rebuild GameLobby/)
+  const output: string[] = []
+  assert(!await tryCommunity(root, false, new PassThrough(), line => output.push(line), AbortSignal.timeout(6000)))
+  assert(output.some(line => line.includes('npm run build')))
+  assert(!output.join('\n').includes(root))
   await clean()
 })
 
@@ -263,12 +267,23 @@ test('interrupting a terminal prompt stops both listeners and discards the check
   await clean()
 })
 
-test('stopping a trial releases a visiting group and its private connections', async t => {
-  const { begin, clean, catalog } = await release(t)
-  const trial = await begin()
+test('a terminal read error while waiting for the code stops the trial', async t => {
+  const { terminal, clean } = await release(t)
+  const trial = await terminal()
+  await trial.wait('Enter your private party code')
+  trial.input.emit('error', new Error('test terminal disconnected'))
+  assert(await trial.done)
+  await clean()
+})
+
+test('stopping the terminal releases a visiting group and its private connections', async t => {
+  const { terminal, clean, catalog } = await release(t)
+  const trial = await terminal(true)
   const { owner, code } = await trial.create()
-  const ended = await trial.prepare(code)!.publish()
-  assert(ended && !ended.aborted)
+  trial.input.write(code + '\r')
+  await trial.wait('Type OPEN')
+  trial.input.write('OPEN\r')
+  await trial.wait('Listed locally.')
   await owner.state('lobby')
   const [server] = await trial.list()
   const response = await fetch(trial.origin + '/catalog.json')
@@ -305,8 +320,8 @@ test('stopping a trial releases a visiting group and its private connections', a
   assert(visits.every(guest => !players.some(player => player.id === guest.id)))
   const signal = AbortSignal.timeout(3000)
   const closed = [owner, ...players, ...visits].map(client => once(client.socket, 'close', { signal }))
-  await trial.close()
+  trial.quit.abort()
+  assert(await trial.done)
   await Promise.all(closed)
-  assert(ended.aborted)
   await clean()
 })
