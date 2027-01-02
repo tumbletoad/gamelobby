@@ -128,6 +128,8 @@ async function play(browser, base, files) {
   await button(captain, 'End match').click()
   await button(captain, 'End for everyone?').click()
   await choose('Club Pitch')
+  const passes = captain.getByRole('spinbutton', { name: 'Passes to win' })
+  assert.equal(await passes.inputValue(), '8', 'First visit uses Club Pitch’s default')
   await set('Passes to win', '2')
   await start('Launch', paths(pitch.map).filter(path => !cold.includes(path)))
 
@@ -167,10 +169,13 @@ async function play(browser, base, files) {
   assert.equal(await captain.getByLabel('Invite link').inputValue(), invite)
   await personal()
   await marker.locator('option[value="diamond"]:checked').waitFor({ state: 'attached' })
-  assert.equal(await captain.getByRole('spinbutton', { name: 'Passes to win' }).inputValue(), '8')
+  assert.equal(await passes.inputValue(), '2', 'Returning to Club Pitch restores the completed round’s goal')
   await start('Launch', [])
   await guest.waitForFunction(() => document.activeElement?.tagName === 'IFRAME')
   await pass(guest, { key: 'KeyJ', other: captain })
+  await pass(captain, { clickOn: 'pitch', other: guest })
+  await pass(guest, { key: 'KeyJ' })
+  for (const page of players) await results(page, { 'Player 1': ['1', '0', '1'], 'Player 2': ['2', '0', '2'] })
   assert.deepEqual(errors, [])
 }
 
