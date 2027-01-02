@@ -19,6 +19,24 @@ const heading = (page: Page, name: string | RegExp) => page.getByRole('heading',
 const playing = (page: Page, map: string) => page.frameLocator('iframe')
   .locator('body[data-started="true"][data-map="' + map + '"]').waitFor({ timeout: 22_000 })
 
+async function stayInRound(page: Page, expected: string, other: string) {
+  const prompts: string[] = []
+  await page.bringToFront()
+  page.on('dialog', dialog => {
+    prompts.push(dialog.type())
+    void dialog.dismiss()
+  })
+  for (const hash of [other, '#join=ABC']) {
+    await page.evaluate(value => new Promise<void>(resolve => {
+      window.addEventListener('hashchange', () => resolve(), { once: true })
+      location.hash = value
+    }), hash)
+    assert.deepEqual(prompts, ['confirm'])
+    assert(await page.evaluate(() => location.hash) === expected)
+    await playing(page, 'relay')
+  }
+}
+
 test(engine + ' lists a checked rotation, runs two maps and restores the visiting party', { timeout: 85_000 }, async () => {
   const audit = join(import.meta.dirname, '../../.audit')
   await mkdir(audit, { recursive: true })
@@ -97,6 +115,13 @@ test(engine + ' lists a checked rotation, runs two maps and restores the visitin
     step = 'starting Relay'
     await button(owner, 'Launch').click()
     await Promise.all([owner, guest].map(page => playing(page, 'relay')))
+    // Cancelling a different invitation or opening a broken one should restore only a valid private party.
+    const other = ['#join=ABCDEFGH', '#join=HGFEDCBA', '#join=BCDEFGHJ'].find(hash =>
+      hash !== new URL(link).hash && hash !== new URL(home).hash)!
+    step = 'keeping the owner on the server'
+    await stayInRound(owner, '', other)
+    step = 'keeping the visiting party invitation'
+    await stayInRound(guest, new URL(home).hash, other)
     step = 'finishing Relay'
     const tap = guest.frameLocator('iframe').getByText('Tap', { exact: true })
     for (let i = 0; i < 3; i++) await tap.click()
@@ -107,6 +132,8 @@ test(engine + ' lists a checked rotation, runs two maps and restores the visitin
     step = 'finishing Double'
     await tap.click()
     await tap.click()
+    await heading(guest, 'You win').waitFor()
+    await heading(owner, 'River wins').waitFor()
     await button(guest, 'Back to party').waitFor()
     step = 'closing the rotation with a visitor still present'
     await button(owner, 'Close server').click()

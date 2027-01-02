@@ -28,6 +28,11 @@ changed queue needs a new trial. Both listeners use `127.0.0.1` on temporary por
 address on this computer and never forward either port. The trial has no account provider.
 A block ends a guest's visit, but they can use a new guest identity.
 
+With the test browsers installed, run `node --import tsx tests/hosting/launcher-browser.ts chrome`.
+Use `firefox` or `webkit` in place of `chrome` to check another browser. This test builds the
+Signal fixture in a temporary directory. It uses two browser profiles and a separate approval tab
+to check the invitation, password, launch, automatic map change and return to the original party.
+
 ## Connect a local lobby
 
 The optional [community service](operator.ts) combines these interfaces for local testing.
