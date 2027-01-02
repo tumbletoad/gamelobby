@@ -59,6 +59,45 @@ export async function overlappingReleases(browser, base) {
     assert.equal(await held(old), false)
     await update(next)
     assert.equal(requests, 2, 'clearing files also clears the inventory')
+
+    // Two full records and a short tail. Inspect the other tab so the
+    // writer's memory fallback cannot hide an incomplete disk transaction.
+    const large = { ...file, bytes: 32 * 1024 * 1024 + 5 }
+    const store = (abortAt, asset = large) => next.evaluate(async ({ abortAt, asset }) => {
+      const bytes = new Uint8Array(asset.bytes)
+      bytes[0] = 17
+      bytes[bytes.length >> 1] = 23
+      bytes[bytes.length - 1] = 41
+      const writer = await storage.beginWrite('signal')
+      await storage.claim(writer, [[asset]], new AbortController().signal)
+      const put = IDBObjectStore.prototype.put
+      let records = 0
+      IDBObjectStore.prototype.put = function (value, key) {
+        const request = put.call(this, value, key)
+        if (value instanceof ArrayBuffer && ++records === abortAt) this.transaction.abort()
+        return request
+      }
+      try { await storage.remember(asset, bytes.buffer, writer) }
+      finally { IDBObjectStore.prototype.put = put }
+      return records
+    }, { abortAt, asset })
+    const probe = () => old.evaluate(async asset => {
+      const data = await storage.saved(asset)
+      if (!data) return
+      const bytes = new Uint8Array(data)
+      return [data.byteLength, bytes[0], bytes[bytes.length >> 1], bytes[bytes.length - 1]]
+    }, large)
+    assert.equal(await store(2), 2)
+    assert.equal(await probe(), undefined)
+    assert.equal(await old.evaluate(async () => (await storage.inventory()).bytes), 0)
+    await next.evaluate(() => storage.clearPackageCache())
+    assert.equal(await store(0), 3)
+    assert.deepEqual(await probe(), [large.bytes, 17, 23, 41])
+    assert.equal(await old.evaluate(async () => (await storage.inventory()).bytes), large.bytes)
+    await next.evaluate(() => storage.removePackage('signal'))
+    assert.equal(await probe(), undefined)
+    assert.equal(await old.evaluate(async () => (await storage.inventory()).bytes), 0)
+    console.log('PASS  A large file commits and disappears together, including its last partial block.')
     console.log('PASS  A delayed tab and a different release left the current download intact.',
       await next.evaluate(() => isSecureContext) ? 'Secure' : 'HTTP')
   } finally {

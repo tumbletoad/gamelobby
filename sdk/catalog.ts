@@ -1,6 +1,5 @@
 /** A map ships once, with its default rules and any additional modes. */
 export const protocolVersion = 2 as const
-export const packageLimit = 100_000_000
 export const statLimit = 32
 
 export type Value = string | number | boolean

@@ -1,4 +1,3 @@
-import { packageLimit } from '../sdk/catalog'
 import type { PackageGroups } from '../shared/package'
 
 export type Library = Record<string, PackageGroups>
@@ -9,9 +8,8 @@ const hash = /^[a-zA-Z0-9+/]{64}$/
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
 
-function validGroups(groups: unknown): groups is PackageGroups {
+function validGroups(groups: unknown, library = { files: new Map<string, number>(), bytes: 0 }): groups is PackageGroups {
   return record(groups) && Object.hasOwn(groups, '') && Object.entries(groups).every(([map, files]) => {
-    let total = 0
     const seen = new Set<string>()
     return (!map || id.test(map)) && Array.isArray(files) && files.length > 0 &&
       files.every(pair => {
@@ -20,15 +18,19 @@ function validGroups(groups: unknown): groups is PackageGroups {
         if (typeof digest !== 'string' || !hash.test(digest) || seen.has(digest)) return false
         if (!Number.isSafeInteger(bytes) || bytes <= 0) return false
         seen.add(digest)
-        total += bytes
-        return total <= packageLimit
+        const previous = library.files.get(digest)
+        if (previous !== undefined) return previous === bytes
+        library.files.set(digest, bytes)
+        library.bytes += bytes
+        return Number.isSafeInteger(library.bytes)
       })
   })
 }
 
 export function validLibrary(value: unknown): value is Library {
+  const library = { files: new Map<string, number>(), bytes: 0 }
   return record(value) && Object.keys(value).length > 0 &&
-    Object.entries(value).every(([game, groups]) => id.test(game) && validGroups(groups))
+    Object.entries(value).every(([game, groups]) => id.test(game) && validGroups(groups, library))
 }
 
 export function installs(value: unknown): Installs {

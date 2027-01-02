@@ -1,4 +1,3 @@
-import { packageLimit } from '../sdk/catalog'
 import { groupFiles, type Resource } from '../shared/package'
 import { digests, installs, legacyMaps, summarize, unreferenced, validLibrary, type Installs } from './package-index'
 import { fileIndexDigest } from './release'
@@ -34,12 +33,27 @@ function run<T>(db: IDBDatabase, mode: IDBTransactionMode, action: (files: IDBOb
   })
 }
 
-// Some WebKit contexts reject IndexedDB writes of Blob values. Store raw
-// ArrayBuffers and count their lengths from the keys without reading the data.
+// Some WebKit contexts reject Blob values, and a single large ArrayBuffer can
+// exceed the browser's record size. Keep the original key for the first block
+// and old whole files. All continuations share its transaction and digest.
 const key = ({ digest, bytes }: Resource) => [digest, bytes]
+const blockBytes = 16 * 1024 * 1024
 
-// If storage is blocked or out of quota, keep at most a core and a map in
-// memory. A failed cache write must never prevent a match.
+function putFile(files: IDBObjectStore, file: Resource, bytes: ArrayBuffer) {
+  const first = key(file)
+  if (bytes.byteLength <= blockBytes) return files.put(bytes, first)
+  // Schedule the next block only once the previous copy has left the renderer.
+  function write(offset: number) {
+    const end = Math.min(offset + blockBytes, bytes.byteLength)
+    const request = files.put(bytes.slice(offset, end), offset ? [...first, offset] : first)
+    if (end < bytes.byteLength) request.onsuccess = () => write(end)
+  }
+  write(0)
+}
+
+// If the browser denies a disk write, retain recent files in a bounded RAM
+// cache. This budget does not apply to persistent storage or the live match.
+const fallbackMemoryBytes = 200_000_000
 const memory = new Map<string, ArrayBuffer>()
 let used = 0
 /** A partial transfer can displace a complete map before it finishes or gets cancelled. */
@@ -271,8 +285,31 @@ export async function saved(file: Resource): Promise<ArrayBuffer | undefined> {
   }
   const db = await open()
   if (!db) return
-  const result = await run(db, 'readonly', files => files.get(key(file))).catch(() => undefined)
-  if (result instanceof ArrayBuffer) return result
+  let result: ArrayBuffer | undefined
+  const first = key(file)
+  return run(db, 'readonly', files => {
+    const read = files.get(first)
+    read.onsuccess = () => {
+      const start = read.result
+      if (!(start instanceof ArrayBuffer)) return
+      if (start.byteLength === file.bytes) { result = start; return }
+      if (start.byteLength !== blockBytes || file.bytes <= blockBytes) return
+      const joined = new Uint8Array(file.bytes)
+      joined.set(new Uint8Array(start))
+      function next(offset: number) {
+        const part = files.get([...first, offset])
+        part.onsuccess = () => {
+          const bytes = part.result
+          if (!(bytes instanceof ArrayBuffer) || bytes.byteLength !== Math.min(blockBytes, file.bytes - offset)) return
+          joined.set(new Uint8Array(bytes), offset)
+          if (offset + bytes.byteLength === file.bytes) result = joined.buffer
+          else next(offset + bytes.byteLength)
+        }
+      }
+      next(blockBytes)
+    }
+    return read
+  }).then(() => result, () => undefined)
 }
 
 export async function remember(file: Resource, bytes: ArrayBuffer, write: CacheWrite, signal?: AbortSignal) {
@@ -285,11 +322,11 @@ export async function remember(file: Resource, bytes: ArrayBuffer, write: CacheW
     const written = await run(db, 'readwrite', files => {
       const current = files.get(write.key)
       current.onsuccess = () => {
-        if (current.result === write.token && local.get(write.key) === write.local) files.put(bytes, key(file))
+        if (current.result === write.token && local.get(write.key) === write.local) putFile(files, file, bytes)
         else {
           const read = files.get(ownerKey)
           read.onsuccess = () => {
-            if (!unreferenced([file.digest], installs(read.result)).size) files.put(bytes, key(file))
+            if (!unreferenced([file.digest], installs(read.result)).size) putFile(files, file, bytes)
           }
         }
       }
@@ -297,12 +334,13 @@ export async function remember(file: Resource, bytes: ArrayBuffer, write: CacheW
     }).then(() => true, () => false)
     if (written || signal?.aborted) return
   }
+  if (bytes.byteLength > fallbackMemoryBytes) return
   if (local.get(write.key) !== write.local && unreferenced([file.digest], fallback).size) return
   used -= memory.get(file.digest)?.byteLength ?? 0
   memory.set(file.digest, bytes)
   used += bytes.byteLength
   for (const [hash, entry] of memory) {
-    if (used <= 2 * packageLimit) break
+    if (used <= fallbackMemoryBytes) break
     memory.delete(hash)
     memoryEvictions++
     used -= entry.byteLength
@@ -312,7 +350,7 @@ export async function remember(file: Resource, bytes: ArrayBuffer, write: CacheW
 function diskSizes(keys: IDBValidKey[]) {
   const sizes = new Map<string, number>()
   for (const pair of keys) {
-    if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'number' &&
+    if (Array.isArray(pair) && pair.length === 2 && typeof pair[0] === 'string' && typeof pair[1] === 'number' &&
         Number.isSafeInteger(pair[1]) && pair[1] > 0) sizes.set(pair[0], pair[1])
   }
   return sizes

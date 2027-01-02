@@ -86,6 +86,44 @@ test('preload budgets serial requests, verifies shared files once and reuses a c
   assert.deepEqual(requests, [manifest])
 })
 
+test('foreground downloads retry a silent read but accept continuous progress beyond ten minutes', async t => {
+  const started = gate()
+  const text = 'x'.repeat(35)
+  const target = fileURL(digest(text))
+  let stream!: ReadableStreamDefaultController<Uint8Array>
+  let cancelled = 0, calls = 0
+  const { requests } = fixture(t, url => {
+    if (url === '/cores.json') return Promise.resolve(Response.json({ sample: [file(text)] }))
+    if (url !== target) return
+    calls++
+    return Promise.resolve(new Response(new ReadableStream<Uint8Array>({
+      start(controller) { stream = controller; started.resolve() },
+      cancel() { cancelled++ }
+    })))
+  })
+  // Make fixed AbortSignal deadlines advance with the same clock as stalled reads.
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => {
+    const fixed = new AbortController()
+    setTimeout(() => fixed.abort(new DOMException('Deadline', 'TimeoutError')), ms)
+    return fixed.signal
+  })
+  const loading = saveCore('sample', signal)
+  await Promise.race([loading, started.promise])
+  await timers.setImmediate()
+  t.mock.timers.tick(30_000)
+  await timers.setImmediate()
+  assert.equal(cancelled, 1)
+  assert.equal(calls, 2)
+  for (const byte of new TextEncoder().encode(text)) {
+    t.mock.timers.tick(20_000)
+    stream.enqueue(Uint8Array.of(byte))
+    await timers.setImmediate()
+  }
+  stream.close()
+  await loading
+  assert.deepEqual(requests, ['/cores.json', target, target])
+})
+
 test('a stalled map restarts without rereading the core or counting the prefix twice', async t => {
   const started = gate()
   let stall = true
@@ -132,8 +170,8 @@ test('cancelling the request allowance sends no descriptor', async t => {
   t.mock.timers.tick(1)
 })
 
-for (const stage of ['headers', 'descriptor', 'file']) {
-  test('a stalled preload retries once and releases both attempts at ' + stage, async t => {
+for (const stage of ['headers', 'descriptor', 'file']) for (const kind of ['preload', 'download']) {
+  test('a stalled ' + kind + ' retries once and releases both attempts at ' + stage, async t => {
     const target = stage === 'file' ? fileURL(core[0].digest) : manifest
     const attempts: AbortSignal[] = []
     const streams: ReadableStream[] = []
@@ -152,7 +190,7 @@ for (const stage of ['headers', 'descriptor', 'file']) {
       streams.push(body)
       return Promise.resolve(new Response(body, { headers: init.headers }))
     })
-    const failed = assert.rejects(preload(choice, 32, signal), /timed out/)
+    const failed = assert.rejects(kind === 'preload' ? preload(choice, 32, signal) : download(choice, signal), /timed out/)
     for (let i = 0; i < 2; i++) {
       await timers.setImmediate()
       assert.equal(attempts.length, i + 1)

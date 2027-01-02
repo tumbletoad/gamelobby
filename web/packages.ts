@@ -1,6 +1,4 @@
 import type { Assets } from '../sdk/connect'
-import { packageLimit } from '../sdk/catalog'
-import { loadingLimitMs } from '../shared/protocol'
 import { fileURL, playURL, preloadHeader, validPreloadRate, type LaunchFiles, type Resource } from '../shared/package'
 import { fileIndexDigest } from './release'
 import { beginWrite, claim, clearPackageCache as clearFiles, inventory, packageInventory as list,
@@ -21,7 +19,7 @@ function validate(files: Resource[]) {
         typeof digest !== 'string' || !/^[a-zA-Z0-9+/]{64}$/.test(digest)) throw new VerificationError('Invalid package')
     paths.add(path)
     total += bytes
-    if (total > packageLimit) throw new VerificationError('Package exceeds 100 MB')
+    if (!Number.isSafeInteger(total)) throw new VerificationError('Invalid package size')
   }
 }
 
@@ -68,25 +66,32 @@ async function readBody(body: ReadableStream<Uint8Array>, signal: AbortSignal, r
   }
 }
 
-async function backgroundFetch(url: string, rate: number, signal: AbortSignal,
-    receive: (chunk: Uint8Array) => void, check?: (response: Response) => void) {
-  // Budget another KiB per request for overhead, even across tiny files.
-  await wait(Math.ceil(1000 / rate), signal)
+async function fetchBody(url: string, rate: number | undefined, signal: AbortSignal,
+    receive: (chunk: Uint8Array) => void, check?: (response: Response) => void, offset = 0) {
+  // Budget another KiB per paced request for overhead, even across tiny files.
+  if (rate) await wait(Math.ceil(1000 / rate), signal)
   signal.throwIfAborted()
-  // A large file at the lowest rate can take nearly an hour. Bound each
-  // silence instead, starting before headers and including the last read.
+  // Bound silence from the request through the final read. An active transfer
+  // can take longer than a match, even on an unthrottled connection.
   const idle = new AbortController()
   const attempt = AbortSignal.any([signal, idle.signal])
-  const deadline = () => setTimeout(() => idle.abort(new IncompleteFile('Preload timed out')), 30_000)
+  const deadline = () => setTimeout(() => idle.abort(new IncompleteFile(rate ? 'Preload timed out' : 'Download timed out')), 30_000)
   let timer = deadline()
   try {
-    const response = await fetch(url, { ...request, signal: attempt, priority: 'low', cache: 'no-store',
-      headers: { [preloadHeader]: String(rate) } })
+    const headers: HeadersInit | undefined = rate ? { [preloadHeader]: String(rate) } :
+      offset ? { Range: 'bytes=' + offset + '-' } : undefined
+    const response = await fetch(url, { ...request, signal: attempt, cache: 'no-store', headers,
+      ...(rate && { priority: 'low' }) })
     try {
       attempt.throwIfAborted()
-      if (response.status !== 200) throw new Error('Preload failed (HTTP ' + response.status + ')')
-      if (response.headers.get(preloadHeader) !== String(rate)) throw new VerificationError('Host did not confirm the preload rate')
-      if (!response.body) throw new IncompleteFile('Missing preload body')
+      if (rate) {
+        if (response.status !== 200) throw new Error('Preload failed (HTTP ' + response.status + ')')
+        if (response.headers.get(preloadHeader) !== String(rate)) throw new VerificationError('Host did not confirm the preload rate')
+      } else if (response.status !== 200) {
+        if (response.status !== 206) throw new Error('Download failed (HTTP ' + response.status + ')')
+        if (!offset) throw new VerificationError('Unexpected file range')
+      }
+      if (!response.body) throw new IncompleteFile('Missing response body')
       check?.(response)
     } catch (error) {
       void response.body?.cancel().catch(() => {})
@@ -153,7 +158,9 @@ async function verified(file: Resource, signal: AbortSignal, progress: (n: numbe
     }
   }
   if (!file.bytes) throw new VerificationError('File did not pass verification')
-  const buffer = new Uint8Array(file.bytes)
+  // A descriptor is not proof of the file's length. Reserve more space only
+  // as bytes actually arrive, and keep the prefix for a range retry.
+  let buffer = new Uint8Array(Math.min(file.bytes, 64 * 1024))
   let reported = 0
   let canResume = false
   await retryDrop(signal, async () => {
@@ -161,7 +168,13 @@ async function verified(file: Resource, signal: AbortSignal, progress: (n: numbe
     const url = fileURL(file.digest)
     let written = 0
     function append(value: Uint8Array) {
-      if (written + value.byteLength > file.bytes) throw new VerificationError('Oversized file')
+      const end = written + value.byteLength
+      if (end > file.bytes) throw new VerificationError('Oversized file')
+      if (end > buffer.length) {
+        const next = new Uint8Array(Math.min(file.bytes, Math.max(buffer.length * 2, end)))
+        next.set(buffer.subarray(0, written))
+        buffer = next
+      }
       buffer.set(value, written)
       written += value.byteLength
       if (written > reported) {
@@ -169,24 +182,18 @@ async function verified(file: Resource, signal: AbortSignal, progress: (n: numbe
         reported = written
       }
     }
-    if (rate) await backgroundFetch(url, rate, signal, append)
-    else {
-      const headers = offset ? { Range: 'bytes=' + offset + '-' } : undefined
-      const response = await fetch(url, { ...request, signal, cache: 'no-store', headers })
+    await fetchBody(url, rate, signal, append, response => {
       const partial = response.status === 206
-      if (!response.body || (!partial && response.status !== 200)) throw new Error('Download failed')
       // A server can ignore Range and send the full file. Replace the old
       // prefix in that case, without counting its progress twice.
       const plain = !response.headers.has('content-encoding')
       if (partial && (!offset || !plain ||
           response.headers.get('content-range') !== `bytes ${offset}-${file.bytes - 1}/${file.bytes}`)) {
-        void response.body.cancel().catch(() => {})
         throw new VerificationError('Unexpected file range')
       }
-      canResume = plain && response.headers.get('accept-ranges') === 'bytes'
+      canResume = !rate && plain && response.headers.get('accept-ranges') === 'bytes'
       written = partial ? offset : 0
-      await readBody(response.body, signal, append)
-    }
+    }, offset)
     // Firefox can finish a truncated gzip stream with done: true. We still
     // know how many decoded bytes a complete file must contain.
     if (written !== file.bytes) throw new IncompleteFile('Incomplete file')
@@ -249,11 +256,14 @@ function sharedRead(file: Resource, signal: AbortSignal, progress: Progress, wri
 // Use the very same file list to measure space, report progress and prepare a launch.
 function filesToRead(groups: Resource[][]) {
   const unique = new Map<string, { file: Resource; names: Name[]; later: boolean }>()
+  let total = 0
   for (const [index, group] of groups.entries()) {
-    validate(group) // Enforce each package limit before counting repeated files once on the wire.
+    validate(group)
     for (const file of group) {
       let entry = unique.get(file.digest)
       if (!entry) {
+        total += file.bytes
+        if (!Number.isSafeInteger(total)) throw new VerificationError('Invalid download size')
         entry = { file, names: [], later: true }
         unique.set(file.digest, entry)
       }
@@ -277,7 +287,7 @@ async function transfer({ write, groups, rate }: { write: CacheWrite; groups: Re
   const queue = filesToRead(groups)
   let needed = queue.filter(entry => !entry.later).length
   if (needed < queue.length) {
-    // Start the large transfers first so all six connections keep working.
+    // Start the large transfers first to keep the connections busy.
     queue.sort((a, b) => Number(a.later) - Number(b.later) || b.file.bytes - a.file.bytes)
   } else prepare = undefined
   const total = queue.reduce((bytes, { file }) => bytes + file.bytes, 0)
@@ -315,7 +325,9 @@ async function transfer({ write, groups, rate }: { write: CacheWrite; groups: Re
     }
   }
   try {
-    await Promise.all(Array.from({ length: rate ? 1 : Math.min(queue.length, 6) }, load))
+    // Leave room for verification and decoding when individual assets are large.
+    const parallel = rate ? 1 : queue.some(({ file }) => file.bytes > 32 * 1024 * 1024) ? 2 : 6
+    await Promise.all(Array.from({ length: Math.min(queue.length, parallel) }, load))
     signal.throwIfAborted()
     if (!rate) onProgress?.(1)
   } finally {
@@ -352,21 +364,19 @@ function checkRelease(response: Response) {
   }
 }
 
+async function readIndex(url: string, signal: AbortSignal, rate?: number) {
+  const decoder = new TextDecoder()
+  let text = ''
+  await fetchBody(url, rate, signal, chunk => { text += decoder.decode(chunk, { stream: true }) }, checkRelease)
+  return JSON.parse(text + decoder.decode())
+}
+
 async function launchFiles({ gameId, mapId }: Selection, signal: AbortSignal, rate?: number) {
   const route = playURL(gameId, mapId)
   const files: LaunchFiles = await retryDrop(signal, async () => {
     const url = route + 'package.json'
     try {
-      if (rate) {
-        const decoder = new TextDecoder()
-        let text = ''
-        await backgroundFetch(url, rate, signal, chunk => { text += decoder.decode(chunk, { stream: true }) }, checkRelease)
-        return JSON.parse(text + decoder.decode())
-      }
-      const descriptor = await fetch(url, { ...request, signal, cache: 'no-store' })
-      if (!descriptor.ok) throw new Error('Game package not found')
-      checkRelease(descriptor)
-      return await descriptor.json()
+      return await readIndex(url, signal, rate)
     } catch (error) {
       signal.throwIfAborted()
       if (error instanceof SyntaxError) throw new VerificationError('Invalid file list')
@@ -442,10 +452,7 @@ async function prepare(selection: Selection, signal: AbortSignal, onProgress?: (
 
 // The settings page needs a small inventory of current cores, never a map choice or any game code.
 async function coreFiles(signal: AbortSignal): Promise<Record<string, Resource[]>> {
-  const response = await fetch('/cores.json', { ...request, signal, cache: 'no-store' })
-  if (!response.ok) throw new Error('Game list unavailable')
-  checkRelease(response)
-  const cores = await response.json()
+  const cores = await readIndex('/cores.json', signal)
   if (!cores || typeof cores !== 'object' || Array.isArray(cores)) throw new Error('Invalid game list')
   for (const files of Object.values(cores)) validate(files as Resource[])
   return cores
@@ -476,9 +483,7 @@ export async function preload({ gameId, mapId }: Selection, kibPerSecond: number
 async function save(current: Save, cancel: AbortSignal, onProgress?: (fraction: number) => void) {
   cancel.throwIfAborted()
   const { controller, gameId, rate } = current
-  const signals = [controller.signal, cancel]
-  if (!rate) signals.push(AbortSignal.timeout(loadingLimitMs))
-  const signal = AbortSignal.any(signals)
+  const signal = AbortSignal.any([controller.signal, cancel])
   const previous = replaceSave(gameId, signal)
   current.core = previous.core
   saving = current

@@ -112,12 +112,34 @@ test('an absent or invalid map descriptor cannot claim that a map is stored', as
     () => Response.json({ core, map: [] }),
     () => Response.json({ core, map: [resource('', '')] }),
     () => Response.json({ core, map: [{ ...core[0], bytes: 8 }] }),
-    () => Response.json({ core, map: [{ ...core[0], bytes: 100_000_001 }] })
+    () => Response.json({ core, map: [{ ...resource('', 'map'), bytes: Number.MAX_SAFE_INTEGER + 1 }] }),
+    () => Response.json({ core, map: [{ ...resource('', 'map'), bytes: Number.MAX_SAFE_INTEGER }] })
   ]) {
     assert.equal((await packageStorage(river)).remaining, null)
     await assert.rejects(save(), VerificationError)
   }
   assert.deepEqual((await packageStorage()).cores, ['sample'])
+})
+
+test('large descriptors count shared bytes once without reserving the advertised memory before a response', async t => {
+  t.after(clearPackageCache)
+  const script = resource('', 'core'), path = resource('scenery', 'mesh')
+  const core = [script, { ...path, bytes: 5_000_000_000 }]
+  const map = [resource('', 'map'), { ...core[1], path: 'copy' }]
+  let requests = 0
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url.endsWith('package.json')) return Response.json({ core, map })
+    if (url === '/cores.json') return Response.json({ sample: core })
+    if (url === fileURL(path.digest)) {
+      requests++
+      return new Response(null, { status: 404 })
+    }
+    return new Response(url === fileURL(script.digest) ? 'core' : 'map')
+  })
+  assert.equal((await packageStorage(river)).remaining, 5_000_000_007)
+  core[1].bytes = map[1].bytes = Number.MAX_SAFE_INTEGER - 7
+  await assert.rejects(download(river, new AbortController().signal), /Download failed/)
+  assert.equal(requests, 1)
 })
 
 test('a missing index does not turn a completed download into an empty inventory', async t => {
