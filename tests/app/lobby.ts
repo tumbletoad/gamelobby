@@ -4975,14 +4975,16 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         await page.waitForFunction(count => document.querySelectorAll('.undo').length === count, resets + 2)
         assert.ok(Math.abs(await end() - before) < 0.1, 'the key keeps its place')
         // The same key where there is nothing to undo.
-        const [beside, alone] = await key.evaluate(node => {
+        const { beside, alone, over } = await key.evaluate(node => {
           const size = () => { const { x, width } = node.getBoundingClientRect(); return [x, width] }, undo = node.closest('.cell')!.querySelector('.undo')!, beside = size(), none = document.createElement('i')
+          const a = node.getBoundingClientRect(), b = undo.getBoundingClientRect(), over = a.right > b.left && b.right > a.left && a.bottom > b.top && b.bottom > a.top
           undo.replaceWith(none)
           const alone = size()
           none.replaceWith(undo)
-          return [beside, alone]
+          return { beside, alone, over }
         })
         assert.deepEqual(beside, alone, 'the way back takes no room from the key')
+        assert.ok(!over, 'the way back lies beside the key')
       }
       await edit(page.locator('#every-sensitivity'), '2.5', page.locator('#every-jump'), 'KeyJ')
       await check('controls of every shooter with a choice')
