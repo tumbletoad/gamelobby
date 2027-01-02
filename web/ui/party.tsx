@@ -135,7 +135,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
           <Confirm kind="quiet" icon="leave" ask="Leave the party?" onConfirm={lobby.leave}>Leave</Confirm>
           {isHost && !resting && <Confirm icon="stop" ask="End for everyone?" disabled={!online} onConfirm={() => lobby.send({ type: 'return' })}>End match</Confirm>}
           {isHost && coming && <Button id="stop" disabled={!online} onClick={() => lobby.send({ type: 'auto-next', enabled: false })}>Stop</Button>}
-          {!isHost && seated && open && <Button key={`${ready} ${readyKey}`} id="ready" kind={ready ? 'plain' : 'primary'} icon={ready ? undefined : 'check'} disabled={!ready && !!paused} onClick={() => lobby.readyUp(!ready, readyKey)}>{ready ? 'Not ready' : 'Ready'}</Button>}
+          {!isHost && seated && open && <Button key={`${ready} ${readyKey}`} id="ready" kind={ready ? 'plain' : 'primary'} icon={ready ? undefined : 'check'} disabled={!ready && !!paused} onClick={clickOnce(() => lobby.readyUp(!ready, readyKey))}>{ready ? 'Not ready' : 'Ready'}</Button>}
           {isHost && resting && (
             <Button key={launchKey} id="launch" kind="primary" icon="play" disabled={!!blocker} onClick={() => lobby.launch(launchKey)}>
               {coming ? 'Launch now' : sameSetup(room) ? 'Rematch' : 'Launch'}
