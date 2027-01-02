@@ -27,7 +27,7 @@ async function fixture(t: TestContext) {
     return { bearer, signal: controller.signal, revoke: () => controller.abort() }
   }
   let time = 0
-  const { origin, open, close } = await listenDirectory({
+  const { origin, open, reserve, close } = await listenDirectory({
     catalog, approve: bearer => approvals.get(bearer)?.signal, now: () => time
   })
   t.after(close)
@@ -44,8 +44,56 @@ async function fixture(t: TestContext) {
     return response.json()
   }
   const list = (gameId = filter.gameId, modeId?: string) => listServers(origin, catalog, { gameId, modeId })
-  return { origin, open, close, approve, host, write, publish, list, advance(ms: number) { time += ms } }
+  return { origin, open, reserve, close, approve, host, write, publish, list, advance(ms: number) { time += ms } }
 }
+
+test('a reservation stays private until a successful operator renewal publishes its new snapshot', async t => {
+  const { reserve, open, host, write, list, advance } = await fixture(t)
+  const invalid = { ...publication, revision: 'b'.repeat(64) }
+  assert.equal(reserve(host.signal, invalid), undefined)
+  const lease = reserve(host.signal, publication)
+  assert(lease)
+  assert.equal(lease.current(), undefined)
+  assert.deepEqual(await list(), { ok: true, servers: [] })
+  assert.equal(open(host.signal, publication), undefined)
+  assert.equal(reserve(host.signal, publication), undefined)
+  assert.equal((await write('POST', '/servers', publication)).status, 409)
+  const path = '/servers/' + lease.id
+  assert.equal((await write('PUT', path, publication)).status, 404)
+  assert.equal((await write('DELETE', path)).status, 404)
+  advance(refreshWindowMs - 1)
+  assert(!lease.renew(invalid))
+  assert.equal(lease.current(), undefined)
+  assert.deepEqual(await list(), { ok: true, servers: [] })
+  const server = { ...details, players: 5, modeId: 'pairs' }
+  assert(lease.renew({ ...publication, server }))
+  advance(1)
+  const row = { ...server, id: lease.id, name: 'Server ' + lease.id.slice(0, 6) }
+  assert.deepEqual(lease.current(), row)
+  assert.deepEqual(await list('example', 'pairs'), { ok: true, servers: [row] })
+})
+
+test('expired, withdrawn and revoked reservations cannot be published', async t => {
+  const { reserve, host, advance, list } = await fixture(t)
+  const expired = reserve(host.signal, publication)
+  assert(expired)
+  advance(refreshWindowMs - 1)
+  assert(!expired.renew({ ...publication, server: { ...details, players: 9 } }))
+  advance(1)
+  assert(!expired.renew(publication))
+  assert(expired.signal.aborted)
+  const withdrawn = reserve(host.signal, publication)
+  assert(withdrawn)
+  withdrawn.close()
+  assert(withdrawn.signal.aborted)
+  const revoked = reserve(host.signal, publication)
+  assert(revoked)
+  assert(!withdrawn.renew(publication))
+  host.revoke()
+  assert(revoked.signal.aborted)
+  assert(!revoked.renew(publication))
+  assert.deepEqual(await list(), { ok: true, servers: [] })
+})
 
 test('operator and HTTP hosts share one directory but cannot take over each other’s listings', async t => {
   const { open, host, approve, publish, write, list } = await fixture(t)
@@ -273,7 +321,7 @@ test('reject private fields, arbitrary strings, invalid counts and unsupported s
 })
 
 test('loopback HTTP limits routes, origins, request size and capacity', async t => {
-  const { origin, open, write, publish, approve, list, advance } = await fixture(t)
+  const { origin, open, reserve, write, publish, approve, list, advance } = await fixture(t)
   assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/)
   for (const path of ['/servers', '/servers?gameId=example&gameId=other', '/servers?gameId=example&code=x',
     '/catalog.json', '/join', '/ws', '/games/example.js']) {
@@ -283,13 +331,15 @@ test('loopback HTTP limits routes, origins, request size and capacity', async t 
     headers: { Origin: 'https://example.invalid' }
   })).status, 403)
   assert.equal((await write('POST', '/servers', 'x'.repeat(1024))).status, 413)
-  const lease = open(approve().signal, publication)
+  const lease = reserve(approve().signal, publication)
   assert(lease)
-  const rows = [lease.current()]
+  const rows = []
   for (let i = 1; i < serverLimit; i++) rows.push(await publish(approve()))
   assert.deepEqual(await list(), { ok: true, servers: rows })
   assert.equal(open(approve().signal, publication), undefined)
   assert.equal((await write('POST', '/servers', publication)).status, 429)
+  assert(lease.renew(publication))
+  assert.deepEqual(await list(), { ok: true, servers: [lease.current(), ...rows] })
   advance(refreshWindowMs)
   await publish()
   assert.deepEqual(await list('example', 'pairs'), { ok: true, servers: [] })

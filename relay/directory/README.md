@@ -6,7 +6,7 @@ This service runs separately from the invitation relay. It has no join route, ga
 ## Local API
 
 [`listenDirectory({ catalog, approve })`](service.ts) takes the trusted catalog for one release.
-It listens on an unused HTTP port on `127.0.0.1` and returns `{ origin, open, close }`.
+It listens on an unused HTTP port on `127.0.0.1` and returns `{ origin, open, reserve, close }`.
 Await `close()` to discard the listings and end open connections.
 
 The caller supplies `approve(bearer)`. It returns `undefined` for an unknown credential and the same
@@ -28,19 +28,24 @@ The call returns a `DirectoryLease` synchronously or `undefined` on refusal.
 HTTP and operator listings share the directory, its request budget, and one slot per approval.
 Each can update or withdraw only listings it created.
 
+Use `reserve(owner, publication)` when the operator needs a listing ID before it can advertise the server.
+A reservation uses the same approval, capacity, validation, request budget, and 30-second deadline as `open`.
+It stays out of queries until the first successful `renew(publication)` publishes the supplied snapshot under the reserved ID.
+Finish any required checks before renewing. Close the lease if a check fails.
+
 - `id` identifies this listing for its lifetime.
-- `current()` returns a copy of the public row or `undefined` once the lease ends.
+- `current()` returns a copy of the public row or `undefined` before publication or after the lease ends.
 - `renew(publication)` replaces the row and restarts the 30-second lease. Failure returns `false` and leaves the deadline unchanged.
 - `close()` withdraws this listing. Repeated calls leave later listings alone.
 - `signal` aborts on withdrawal, expiry, owner revocation, or service shutdown, even without requests.
 
-The directory removes the listing before notifying abort listeners. Only a fresh `open` can create another operator listing.
+The directory frees the slot before notifying abort listeners. A new lease always gets a new ID.
 
 ## HTTP contract
 
 | Request | Result |
 | --- | --- |
-| `GET /servers?gameId=example` | `200` with `{ revision, servers }` in publication order, across all modes |
+| `GET /servers?gameId=example` | `200` with `{ revision, servers }` in registration order, across all modes |
 | `GET /servers?gameId=example&modeId=pairs` | Only servers running that alternative mode |
 | `POST /servers` | `201` with a new listing, one per approval |
 | `PUT /servers/{id}` | `200` with the replacement listing, keeping its ID and renewing its lease |
