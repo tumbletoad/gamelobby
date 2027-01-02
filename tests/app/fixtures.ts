@@ -97,7 +97,7 @@ export const catalog: Catalog = {
 }
 
 const game = catalog.games[0]!
-const names = ['Morgan', 'River', 'Kit', 'Ash', 'Wilhelmina Oosterhuis-V.', 'Sol', 'Noor', 'Jules']
+const names = ['Morgan', 'River', 'Kit', 'Ash', 'Wilhelmina Oosterhuis-V.', 'Sol', 'Noor', 'Jules', 'Juniper', 'Robin', 'Sasha', 'Toni']
 const people = (count: number, teams = true): Player[] => names.slice(0, count).map((name, index) => ({
   id: `p${index}`, name, team: teams ? (index % 2 ? 'flood' : 'ebb') : null, settings: defaults(game.playerSettings)
 }))
@@ -463,6 +463,9 @@ export const states: Record<string, State> = {
   // Every game is for two or for four.
   'party-empty-few': inParty(gathering(3), { ...hosting, catalog: { ...sizes, games: sizes.games.slice(1) } }),
   'party-empty-guest': inParty(gathering(3), { selfId: 'p1' }),
+  // The longest list without a tab stop of its own, and one that scrolls.
+  'party-nine': inParty(room(9), { selfId: 'p3' }),
+  'party-dozen': inParty(room(12), { selfId: 'p3' }),
   'party-sitting': inParty(room(8, 'sluice', { seats: ['p0', 'p1', 'p3', 'p4', 'p5', 'p7'], sittingOut: ['p2'], disconnected: ['p6'] }), { ...hosting, catalog: sixPlaces }),
   // Eight friends on a map for six. One waits for a place and one sits out.
   'party-overflow': inParty(full, { selfId: 'p6', catalog: sixPlaces }),

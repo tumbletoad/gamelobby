@@ -1327,8 +1327,12 @@ img {
 }
 
 .members ul {
-  max-height: 23.75rem;
   padding: 0 1rem 0.625rem;
+}
+
+/* Only a list that the keyboard can reach scrolls by itself. */
+.members ul[tabindex] {
+  max-height: 23.75rem;
   overflow: auto;
 }
 
@@ -3200,11 +3204,6 @@ kbd {
 
   .members li > .asking {
     grid-column: 1 / -1;
-  }
-
-  /* Nine of these fit, and a longer list is one that the keyboard can reach. */
-  .members ul {
-    max-height: 42rem;
   }
 
   /* The words need the room more than they need to end level. */
