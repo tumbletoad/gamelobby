@@ -4,6 +4,7 @@ import type { Game, Settings } from '../../sdk/index'
 import { keyOf, placeIn as spotFor, shownIn } from '../documents'
 import { choicesAsSections, guideDocument, hasGuide, mapParts, type Guide, type Section as Written } from '../guide'
 import { playsIn, type Lobby, type State } from '../lobby'
+import { themeOf } from '../profile'
 import { findGame, type GameMap } from '../rules'
 import { followScale, remOf, roomIn } from '../scale'
 import { Button, Notice } from './controls'
@@ -61,7 +62,7 @@ export function GuideWindow({ lobby, state, guide, page }: { lobby: Lobby; state
   const document = guideDocument(page)
   useLayoutEffect(() => {
     if (!document) return
-    document.documentElement.dataset.theme = state.profile.theme
+    document.documentElement.dataset.theme = themeOf(state.profile)
     document.title = `${findGame(state.catalog, guide.gameId)?.name ?? 'Game'} guide · GameLobby`
     render(<GuidePage lobby={lobby} state={state} guide={guide} />, document.body)
     // As in the panel, the keys read on and Escape closes it. This also holds after the window loads again.

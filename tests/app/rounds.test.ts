@@ -48,6 +48,36 @@ test('a waiting organizer sends profile edits once on return and keeps device se
   ])
 })
 
+for (const source of ['this device', 'the account']) {
+  test(`a choice from ${source} during reconnection reaches the party once when it comes back`, t => {
+    const { room, selfId } = states['party-organizer']!
+    assert.ok(room)
+    const returned = { ...room, phase: 'lobby' as const, match: null, startedAt: null, ready: [] }
+    Object.assign(globalThis, { window: new EventTarget(), location: new URL('http://localhost/#join=' + room.code) })
+    t.after(() => {
+      Reflect.deleteProperty(globalThis, 'window')
+      Reflect.deleteProperty(globalThis, 'location')
+    })
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const lobby = new Lobby(catalog, () => {})
+    t.after(() => lobby['windows'].close())
+    const sent: Command[] = []
+    t.mock.method(lobby, 'send', (command: Command) => { if (lobby.state.link === 'online') sent.push(command) })
+    const resume = () => lobby['receive']({ type: 'state', selfId, room: returned })
+    resume()
+    sent.length = 0
+    lobby['interrupt']()
+    if (source === 'this device') lobby.personalize('arena', 'suit', 'banded')
+    else lobby['take'](profile => ({ ...profile, games: { arena: { player: { suit: 'banded' } } } }))
+    assert.equal(lobby.state.profile.games.arena?.player?.suit, 'banded')
+    resume()
+    resume()
+    assert.deepEqual(sent.filter(command => command.type === 'setting'), [
+      { type: 'setting', scope: 'player', id: 'suit', value: 'banded' }
+    ])
+  })
+}
+
 for (const timing of ['before', 'after'] as const) {
   test(timing === 'before' ? 'Watch changes the retry while its socket opens' : 'Watch waits for an answer once a normal join is sent', async t => {
     const { room } = states['party-countdown-out']!

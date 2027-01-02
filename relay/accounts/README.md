@@ -1,6 +1,6 @@
 # Optional email accounts on loopback
 
-This experiment checks control of a mailbox. It has no default listener, mail provider, sign-in page, or connection to a game. The existing lobby and desktop app work offline as before.
+This experiment checks control of a mailbox, except in a local trial that prints its codes in a terminal. It has no default listener, mail provider, or connection to a game. The lobby and desktop app work offline as before. The lobby shows [sign-in and sync settings](#in-the-app) only on a page whose host announces the service. The desktop app never does.
 
 ## Run the checks
 
@@ -43,7 +43,7 @@ Every body has a `type` field. Success uses HTTP 200. Invalid input, bad codes, 
 
 Sync is off by default. To enable it, pass a trusted `SyncCatalog` as `listenAccounts({ deliver, sync })` and `accountClient(origin, sync)`. Each side supplies its own reviewed `games` and a per-game `fields` allowlist. For example, the synthetic Signal manifest uses `fields: { signal: { player: ['badge'], local: ['tap'] } }`. Review each portable field explicitly. Never derive the list from every local setting. Signing in alone transfers no preferences. Nothing reads, writes, or merges a device profile automatically.
 
-Each method on the session closure sends a bearer-authenticated `POST /accounts/settings`. The response is `{ type: 'settings', version, preferences }`. A new account starts at version zero with `{}`.
+Each method on the session closure sends a bearer-authenticated `POST /accounts/settings`. The response is `{ type: 'settings', version, preferences, reviewed }`. A new account starts at version zero with `{}`. `reviewed` names every game the service knows, each with the `player` and `local` fields it reviews. Anything outside it may have a stored value that the service cannot show, so its absence says nothing about the player's choice. The service does not start with a catalog whose list takes more than 16 KiB.
 
 | Method | Body type | Effect |
 | --- | --- | --- |
@@ -54,10 +54,21 @@ Each method on the session closure sends a bearer-authenticated `POST /accounts/
 Both writes require the exact version and advance it by one. A stale write returns HTTP 409 with `{ type: 'conflict' }`. Read again and reconcile the intended change. After a lost response, check the current state before retrying. The [conditional SQLite write](settings.ts) checks the version again when it commits. Erase leaves local copies, backups, and the account itself intact.
 
 - `theme` accepts `system`, `light`, or `dark`. A patch can use `null` to remove it.
-- `games[gameId].player` and `.local` contain sparse, manifest-validated overrides. Set one override to `null` to remove it. Each endpoint hides values its catalog cannot use. Omitted values survive a write, including overrides from another catalog.
+- `games[gameId].player` and `.local` contain sparse, manifest-validated overrides. Set one override to `null` to remove it. Each endpoint leaves out fields its catalog does not review. For a stored value that a reviewed field does not accept, a read returns `null`. That is not the same as no override, so do not replace it as if it were the default. Omitted values survive a write, including overrides from another catalog.
 - `favorites` reads as unique game IDs, newest last. Patch with `{ favorites: { add: ['signal'], remove: ['orbit'] } }`. Both lists are optional, disjoint, and restricted to known games. Additions move to the end in order.
-- The wire limit is 16 KiB each way. Each patch and the combined stored document can use up to 12 KiB of compact ASCII JSON. Limits are 128 favorites, 32 games with overrides, and 32 player and 96 local fields per game. String values use up to 64 ASCII letters, digits, underscores, or hyphens.
+- A request can use up to 16 KiB, a response up to 32 KiB. Each patch and the combined stored document can use up to 12 KiB of compact ASCII JSON, where a value shorter than `null` counts as `null`. A file from an earlier build of this experiment can hold a document over that size. It then reads as `invalid`, so start those tests with a new file. Limits are 128 favorites, 32 games with overrides, and 32 player and 96 local fields per game. String values use up to 64 ASCII letters, digits, underscores, or hyphens.
 - Names, history, sharing, addresses, device and graphics choices, credentials, saves, and party state stay out. Shared control profiles need their own validated fields in a later revision. Reserved profile keys are invalid game IDs.
+
+## In the app
+
+A host that serves `/accounts` at the page's own origin adds the header `X-GameLobby-Accounts` to `/catalog.json`. Its value says how a code reaches the player: `mail`, or `terminal` for a local trial that prints codes where it was started. The page then tells the player where to look. Any other value counts as no account service. [web/main.ts](../../web/main.ts) then creates the client and hands it to the lobby. Settings then has a part called Account. Without the header the app shows nothing about accounts. No host in this repository sends it. The [app check](../../tests/app/lobby.ts) adds it in front of the loopback service. Run `npm run test:app -- --only=account`.
+
+- [shared/sync.ts](../../shared/sync.ts) holds the reviewed list of fields. The page uses it, and an operator can use the same one.
+- [web/account.ts](../../web/account.ts) compares three values per field: this device, the account, and the last value that an answer of the account showed on both sides. Only a field that changed in this window alone goes along. The player answers for every other difference before anything changes. That includes a change from another window, and a write without an answer that left the sides unequal. Two windows can show two players. An answer about what others see of a player applies to its own window, and leaves what another window stored there since.
+- A value that this version of the page or of the service does not know reads as `null`, and so does every field the service does not review. Favorites need a service that knows every game of the page. The page leaves that field out of the comparison, names it, and never replaces it.
+- The choice to sync belongs to one sign-in in one window. It is stored nowhere. The player makes it again after each sign-in.
+- An erase counts as done only after the service confirms the latest one for that account. Until then the page says so, also after the sign-in ended. An erase that was not sent before the sign-out is never sent after it.
+- The app keeps the address, codes, and credentials in closures. They never enter its state, storage, or links.
 
 ## Limits
 
@@ -70,7 +81,7 @@ Both writes require the exact version and advance it by one. A stale write retur
 
 ## Before public use
 
-This single-process fixture trusts the machine and its clock. Loopback HTTP cannot authenticate an operator or protect against hostile local software. A public service needs HTTPS on a dedicated trusted origin, an isolated account UI, protected key storage, and a reviewed mail provider. Add shared atomic challenge consumption and revocation, per-source abuse protection, alias and spam controls, delivery monitoring without secrets, retention and deletion policies, and key recovery. No provider, deployment, app integration, or game admission is included.
+This single-process fixture trusts the machine and its clock. Loopback HTTP cannot authenticate an operator or protect against hostile local software. A public service needs HTTPS on a dedicated trusted origin, an isolated account UI, protected key storage, and a reviewed mail provider. Add shared atomic challenge consumption and revocation, per-source abuse protection, alias and spam controls, delivery monitoring without secrets, retention and deletion policies, and key recovery. No provider, deployment, or game admission is included.
 
 Email proves mailbox access at a point in time. Mailbox compromise, reassignment, forwarding, or phishing can transfer access. [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html#out-of-band) excludes email as an out-of-band authenticator. This flow makes no assurance-level or unique-person claim.
 

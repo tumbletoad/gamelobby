@@ -110,7 +110,7 @@ test('only the configured local lobby offers visits to its own page', async t =>
     Reflect.deleteProperty(globalThis, 'location')
     Reflect.deleteProperty(globalThis, 'window')
   })
-  let relay = false, redirect = false, target = community.origin
+  let relay = false, redirect = false, target = community.origin, accounts = ''
   t.mock.method(globalThis, 'fetch', async (path: string) => {
     assert.equal(path, resource)
     const response = await read(lobby + path)
@@ -119,22 +119,33 @@ test('only the configured local lobby offers visits to its own page', async t =>
     const headers = new Headers(response.headers)
     headers.set(header, target)
     if (relay) headers.set('X-GameLobby-Relay', '1')
+    if (accounts) headers.set('X-GameLobby-Accounts', accounts)
     Object.defineProperties(response, { headers: { value: headers }, redirected: { value: redirect } })
     return response
   })
   assert.equal((await fetchCatalog()).directory, community.origin)
+  assert.equal((await fetchCatalog()).accounts, undefined)
+  // A page can have both, and it only takes a way for codes that it can explain.
+  for (const [value, route] of [['mail', 'mail'], ['terminal', 'terminal'], ['1', undefined], ['Mail', undefined], ['mail, terminal', undefined]] as const) {
+    accounts = value
+    const found = await fetchCatalog()
+    assert.deepEqual([found.directory, found.accounts], [community.origin, route])
+  }
+  accounts = 'mail'
   for (target of [lobby, 'https://example.invalid', community.origin + '/', community.origin + ', ' + lobby]) {
     assert.equal((await fetchCatalog()).directory, undefined)
   }
   target = community.origin
   relay = true
   assert.equal((await fetchCatalog()).directory, undefined)
+  assert.equal((await fetchCatalog()).accounts, undefined, 'a relay has no accounts')
   relay = false
   redirect = true
   assert.equal((await fetchCatalog()).directory, undefined)
   redirect = false
   Object.assign(page.window, { gamelobby: {} })
   assert.equal((await fetchCatalog()).directory, undefined)
+  assert.equal((await fetchCatalog()).accounts, undefined, 'the desktop app has no accounts')
 })
 
 test('a loopback connection cannot read listings through a wildcard listener', async t => {

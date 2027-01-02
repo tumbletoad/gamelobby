@@ -3,6 +3,7 @@ import { placeIn, shownIn } from '../documents'
 import { focusGame } from '../frame'
 import { serverName } from '../../shared/directory'
 import { playsIn, type Lobby, type State } from '../lobby'
+import { themeOf } from '../profile'
 import { followScale } from '../scale'
 import { Documents, useRoom, type Turn } from './documents'
 import { Games } from './games'
@@ -36,7 +37,7 @@ export function App({ lobby, state }: { lobby: Lobby; state: State }) {
   const company = room && (room.publicServer ? serverName(room.publicServer.id) : `Party of ${room.players.length}`)
 
   useLayoutEffect(() => {
-    document.documentElement.dataset.theme = profile.theme
+    document.documentElement.dataset.theme = themeOf(profile)
   }, [profile.theme])
   useLayoutEffect(() => followScale(window, profile.scale, lobby.setBar), [profile.scale])
   const size = useRoom(profile.scale)

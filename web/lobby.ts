@@ -1,6 +1,8 @@
 import type { Catalog, Settings, Value } from '../sdk/index'
 import { advanceDelay, selectionKey, validName, type Command, type DownloadStatus, type Event, type Room, type VisitCommand } from '../shared/protocol'
+import type { CodeRoute } from '../shared/accounts'
 import type { DesktopBridge, Internet, Sharing } from '../desktop/bridge'
+import { createAccount, type Account, type AccountView, type Client } from './account'
 import { fetchCatalog } from './catalog'
 import { attend, close, fitLayout, follow, keyOf, move, noDocuments, open, show, shownIn, type Doc, type Documents, type Layout } from './documents'
 import { openGuidePage, type Guide } from './guide'
@@ -12,7 +14,8 @@ import { askAgain, redeem } from './network/internet'
 import { VerificationError, clearPackageCache, packageInventory, preload, removePackage, saveCore } from './packages'
 import { inventory, memoryEvictions, packageInventory as heldPackages } from './storage'
 import { focusGame, mountGame, type LoadFailure } from './frame'
-import { fitSettings, found, loadProfile, profileKey, saveProfile, type Profile } from './profile'
+import { fitSettings, found, loadProfile, profileKey, readProfile, saveProfile, themeOf, type Profile } from './profile'
+import { Pending, edited } from './pending'
 import { apply, choose, findHeld, markPlayer, valuesOf, type Choices, type Edits } from './bindings'
 import { addRound, clearRounds, isHistory, keepHistory, keepsHistory, loadRounds, roundOf, type Round } from './rounds'
 import { takeOlder } from './older'
@@ -23,7 +26,7 @@ import { codeIn, findGame, findMap, guestLink, loadAdvice, passLink, readInvitat
 
 export type Page = 'games' | 'servers' | 'party' | 'history' | 'settings'
 
-export type SectionId = 'general' | 'controls' | 'games' | 'downloads'
+export type SectionId = 'general' | 'account' | 'controls' | 'games' | 'downloads'
 
 export interface State {
   catalog: Catalog
@@ -119,6 +122,8 @@ export interface State {
   stranded: string
   /** The party that stays together while this player is on a server. */
   home: { room: Room; selfId: string; link: State['link'] } | null
+  /** Null when this page has no account service, and then nothing tells of one. */
+  account: AccountView | null
 }
 
 type Connection = ReturnType<typeof connectRoom>
@@ -246,18 +251,23 @@ export class Lobby {
   private warned = false
   /** A round was lost for good, so no later change makes up for the warning. */
   private roundLost = false
-  /** Somebody was here before this page opened. */
-  private readonly known: boolean
-  /** Changes of this window that are not stored yet, in order. */
-  private unstored: ((profile: Profile) => Profile)[] = []
+  /** Somebody was here before this page opened. Undefined until storage lets this window look for the first time. */
+  private known?: boolean
+  private readonly pending = new Pending()
+  /** What this window last found in storage or stored there, if it ever could. */
+  private seen?: Profile
+  /** Storage was blocked when this window last looked, so it can have missed what another one stored. */
+  private blind = false
   /** Switched off here, but this browser could not save that. */
   private optedOut = false
   private readonly windows = new BroadcastChannel('gamelobby.files')
   /** Where friends reach the host this page is connected to. */
   private hostOrigin = location.origin
+  /** It knows nothing of a party, and the party nothing of it. */
+  readonly account: Account | null
 
   /** A page from a relay passes the secret of its link, or an empty text when it has none. */
-  constructor(catalog: Catalog, private readonly changed: () => void, private readonly link?: string, updated = false, private readonly directory?: string) {
+  constructor(catalog: Catalog, private readonly changed: () => void, private readonly link?: string, updated = false, private readonly directory?: string, accounts?: Client, codes?: CodeRoute) {
     const desktop = window.gamelobby ?? null
     const broken = isCutOff(location.hash, link !== undefined)
     // A broken link can arrive while the page starts. It replaces the one before it here too.
@@ -266,14 +276,19 @@ export class Lobby {
     // A relay takes one-use links only. Anything else in its address means nothing.
     if (guest && location.hash || broken) history.replaceState(null, '', location.pathname)
     const older = takeOlder(catalog.games), rounds = loadRounds(), loaded = loadProfile(), stored = app?.trouble ? 'damaged' : found()
-    this.known = stored !== 'nothing' || rounds.some(({ game }) => game === 'Arena')
     this.state = {
       catalog, page: invited || guest ? 'party' : 'games', view: firstView, section: 'general', places: {}, origin: null, before: {}, profile: loaded, rounds, recording: keepsHistory(), cleared: false, unsaved: false, link: 'offline', room: null, due: null, counted: '', selfId: '', invited, waiting: false, pasted: '',
-      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : app?.trouble ? unreadable : older ? historyOff : '', offer: '', progress: 0, preparation: null, started: false, prepared: false, raw: {}, ahead: null, saving: null, cores: [], kept: {}, keptBytes: null, fleeting: false, ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', guide: null, documents: noDocuments, servers: directory ? { gameId: '', list: null, looking: false, problem: '', filters: anyServer } : null, internet: null, created: false, guest, elsewhere: '', going: null, stranded: '', home: null
+      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : app?.trouble ? unreadable : older ? historyOff : '', offer: '', progress: 0, preparation: null, started: false, prepared: false, raw: {}, ahead: null, saving: null, cores: [], kept: {}, keptBytes: null, fleeting: false, ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', guide: null, documents: noDocuments, servers: directory ? { gameId: '', list: null, looking: false, problem: '', filters: anyServer } : null, internet: null, created: false, guest, elsewhere: '', going: null, stranded: '', home: null, account: null
     }
+    // Also when the app could not read what there was.
+    if (stored === 'damaged') this.known = true
+    this.seen = readProfile()
+    this.blind = !this.seen
     this.state.profile = this.current(loaded)
     // Stored at once, because later a new player of Arena looks like an old one. What nobody could read stays as it is until the player changes something.
     if (stored !== 'damaged' && this.state.profile !== loaded) saveProfile(this.current)
+    this.account = accounts ? createAccount(accounts, catalog.games, { read: () => this.state.profile, refresh: this.catchUp, write: this.take }, account => this.set({ account }), codes) : null
+    this.state.account = this.account?.view() ?? null
     window.addEventListener('hashchange', () => {
       // On a server this is about the party that waits.
       const room = this.state.home?.room ?? this.state.room
@@ -322,7 +337,7 @@ export class Lobby {
       void desktop.sharing().then(sharing => this.setSharingState(sharing))
       desktop.internet?.onChange(internet => this.set({ internet }))
       void desktop.internet?.state().then(internet => this.set({ internet }))
-      desktop.setTheme(this.state.profile.theme)
+      desktop.setTheme(themeOf(this.state.profile))
     }
   }
 
@@ -487,30 +502,68 @@ export class Lobby {
     if (patch.name === this.state.profile.name) return
     if (patch.name !== undefined) this.renaming(patch.name)
     this.change(profile => ({ ...profile, ...patch }))
-    if (patch.theme) this.state.desktop?.setTheme(patch.theme)
+    if (patch.theme) this.state.desktop?.setTheme(themeOf(this.state.profile))
     if (patch.ahead !== undefined) this.prepare(this.confirmed)
   }
 
   /** The app draws the buttons of its window in the bar at the top of the page. */
   readonly setBar = (height: number) => this.state.desktop?.setBar(height)
 
-  /** What is stored, with what this window could not store yet. */
-  private readonly current = (stored: Profile) => this.unstored.reduce((profile, change) => change(profile), markPlayer(stored, this.known))
+  /** What is stored, with who played Arena before it changed. Somebody who was new stays so, also when another window or the browser removes all of it. */
+  private readonly marked = (stored: Profile) => {
+    const now = this.known === undefined && readProfile()
+    if (now) this.known = now.games.arena?.aim ? now.games.arena.aim === 'old' : found() !== 'nothing' || loadRounds().some(({ game }) => game === 'Arena')
+    return markPlayer(stored, !!this.known)
+  }
+  /** With what this window could not store yet. */
+  private readonly current = (stored: Profile) => this.pending.onto(this.marked(stored))
 
-  /** What shows here changes in any case. Only this window's own changes reach storage, not the rest of its view. */
-  private change(change: (profile: Profile) => Profile) {
-    this.unstored.push(change)
-    const kept = saveProfile(this.current)
-    if (kept) this.unstored = []
-    this.set({ profile: change(this.state.profile) })
-    this.saved(kept)
+  /** What shows here changes in any case. Only this window's own changes reach storage, not the rest of its view. An `answer` is about what
+   *  shows, so it changes nothing that is not like that in storage. */
+  private change(change: (profile: Profile) => Profile, answer = false) {
+    const { profile: shown } = this.state
+    let found: Profile | undefined, newer = false
+    // The player knows that something waits. Without that, a dismissed warning was about something else, such as a round.
+    const told = () => this.warned && !this.pending.empty
+    let quiet = told()
+    const edit = (stored: Profile, unsure = false) => {
+      const before = this.current(stored), from = answer ? shown : before, to = change(from)
+      this.pending.add(edited(from, to, before), to, stored, unsure)
+      return this.current(stored)
+    }
+    const kept = saveProfile(stored => {
+      found = stored
+      newer = this.pending.settle(stored)
+      quiet = told()
+      return this.seen = edit(stored)
+    })
+    if (!found) edit(this.seen ?? shown, !this.seen && !answer)
+    else {
+      newer ||= this.blind
+      if (!kept) this.seen = found
+    }
+    this.blind = !found
+    if (kept) this.pending.clear()
+    this.set({ profile: change(shown) })
+    this.saved(kept || !!found && this.pending.empty, false, quiet)
+    this.account?.changed()
+    // Something that shows here is not what counts any more.
+    if (newer) this.takeOver()
+  }
+  /** What the player chose to take from their account. It reaches the party and a running game like a choice made here. */
+  private readonly take = (change: (profile: Profile) => Profile) => {
+    // Another window can be another player, so its choice of what others see differs from the one this player answered about. That one stays stored.
+    this.change(change, true)
+    this.state.desktop?.setTheme(themeOf(this.state.profile))
+    this.retune()
+    if (this.confirmed?.phase === 'lobby') this.sync(this.confirmed)
   }
 
   /** A change that is kept takes along every one before it. */
-  private saved(kept: boolean, round = false) {
+  private saved(kept: boolean, round = false, quiet = this.warned) {
     if (round && !kept) this.roundLost = true
     if (!kept) {
-      if (!this.warned) this.set({ unsaved: true })
+      if (!quiet) this.set({ unsaved: true })
       return
     }
     this.warned = false
@@ -841,7 +894,7 @@ export class Lobby {
   /** Show the edit at once. An error restores what the server last confirmed. A field that was drawn for other rules comes too late:
    *  leaving the page can make it settle on what was typed. */
   readonly configure = (scope: Edit['scope'], id: string, value: Value, drawn?: Room) => {
-    if (this.confirmed?.phase !== 'lobby' || drawn && !sameRound(drawn, this.confirmed)) return
+    if (this.state.link !== 'online' || this.confirmed?.phase !== 'lobby' || drawn && !sameRound(drawn, this.confirmed)) return
     this.edits.set(scope + ' ' + id, { scope, id, value, until: performance.now() + editWindow })
     this.set({ room: this.edited(this.confirmed) })
     this.send({ type: 'setting', scope, id, value })
@@ -874,12 +927,28 @@ export class Lobby {
   }
 
   /** What others see stays as it is here, because two windows can be two players of one party. */
-  private takeOver() {
-    const { profile: shown } = this.state, now = this.current(loadProfile())
+  private stored(): Profile {
+    const { profile: shown } = this.state, found = readProfile()
+    // Blocked storage is no change. What shows here is what the player goes by.
+    this.blind = !found
+    if (!found) return shown
+    this.seen = found
+    const waited = !this.pending.empty
+    this.pending.settle(found)
+    // Nothing of this window waits any more. A warning that was dismissed has had its use too, so the next one shows again.
+    if ((waited || this.state.unsaved) && this.pending.empty) this.saved(true)
+    const now = this.current(found)
     const games = Object.fromEntries(Object.entries(now.games).map(([id, kept]) => [id, { ...kept, player: shown.games[id]?.player }]))
-    this.set({ profile: { ...now, name: shown.name, games } })
+    return { ...now, name: shown.name, games }
+  }
+  /** Another window may have stored something just now, and the browser has not told this one yet. */
+  private readonly catchUp = () => { if (JSON.stringify(this.stored()) !== JSON.stringify(this.state.profile)) this.takeOver() }
+  private takeOver() {
+    const { ahead } = this.state.profile
+    this.set({ profile: this.stored() })
     this.retune()
-    if (now.ahead !== shown.ahead) this.prepare(this.confirmed)
+    if (this.state.profile.ahead !== ahead) this.prepare(this.confirmed)
+    this.account?.changed(true)
   }
 
   private revert(problem = '') {
@@ -1412,7 +1481,10 @@ export class Lobby {
     if (this.optedOut || !keepsHistory()) return this.set({ offer: this.told() ? '' : result.match.id })
     const round = roundOf(this.state.catalog, result, this.state.selfId, Date.now())
     if (!round) return
-    const kept = addRound(round)
+    // Storage may have opened since the start. Who was here before is settled first, or this round would make a new player of Arena look like an old one.
+    if (!app?.trouble && found() === 'nothing' && !this.pending.empty) this.change(profile => profile)
+    // Where all of that does not fit, who was here still can. Without it the round is not worth what it would do.
+    const told = app?.trouble || found() !== 'nothing' || saveProfile(this.marked), kept = told && addRound(round)
     if (kept) this.set({ rounds: loadRounds() })
     this.saved(kept, true)
   }
@@ -1421,8 +1493,12 @@ export class Lobby {
 
   /** Only the room says which game it plays. Bring this device's choices for that one, whenever the room can take them. */
   private sync(room: Room) {
+    // During a reconnect the room on screen is the last one we heard. A local
+    // choice still goes into the profile, ready for the first live room.
+    if (this.state.link !== 'online') return
     this.synced = true
-    const self = this.self()
+    // With what is on its way there, or the answer to that would undo a choice made since.
+    const self = this.edited(room).players.find(player => player.id === this.state.selfId)
     const name = this.state.profile.name.trim()
     if (!room.publicServer && self && self.name !== name && validName(name)) this.send({ type: 'rename', name })
     if (!room.gameId) return

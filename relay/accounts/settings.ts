@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import {
-  preferences, settingsRequest, settingsVersion, type PreferenceChanges, type Preferences,
+  preferences, reviewedBy, settingsRequest, settingsVersion, type PreferenceChanges, type Preferences,
   type SettingsReply, type SyncCatalog
 } from '../../shared/accounts'
 
@@ -30,7 +30,9 @@ function apply(current: Preferences, changes: PreferenceChanges) {
   if (!Object.keys(games).length) delete current.games
 }
 
-export function syncedSettings(db: DatabaseSync, sync: SyncCatalog) {
+export function syncedSettings(db: DatabaseSync, catalog: SyncCatalog) {
+  // What a reply says about the catalog and what the service accepts have to be the same one, also when the caller changes theirs.
+  const sync = structuredClone(catalog)
   db.exec(`
     CREATE TABLE IF NOT EXISTS preferences (
       account TEXT PRIMARY KEY REFERENCES identities(id),
@@ -38,6 +40,7 @@ export function syncedSettings(db: DatabaseSync, sync: SyncCatalog) {
       data TEXT NOT NULL CHECK(length(data) <= 12288)
     ) STRICT
   `)
+  const reviewed = reviewedBy(sync)
   const read = db.prepare('SELECT version, data FROM preferences WHERE account = ?')
   // Two operators can share a file. Check the version again inside the write.
   const write = db.prepare(`
@@ -63,6 +66,6 @@ export function syncedSettings(db: DatabaseSync, sync: SyncCatalog) {
       if (!write.run(accountId, version + 1, JSON.stringify(current), version).changes) return { type: 'conflict' }
       version++
     }
-    return { type: 'settings', version, preferences: visible }
+    return { type: 'settings', version, preferences: visible, reviewed }
   }
 }

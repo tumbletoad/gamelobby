@@ -131,7 +131,7 @@ The automated Chromium checks use this shell on Windows so a game can capture an
 | `npm run pack:party -- ../gamelobby-arena --trust-game arena` | [Create a separate host](docs/integration.md#pack-a-party-for-friends) for a selection of games you trust |
 | `npm run try:game -- ../gamelobby-arena --trust-game arena --verify` | [Check two launches](docs/integration.md#try-your-game-in-a-private-party), a guest reconnect and file reuse in headless Chrome |
 | `npm test` | Schema, packaging, parties, simulation and networking |
-| `npm run test:app` | Live lobby flows, settings, invitations, recovery, local history, confirmations and slow loading |
+| `npm run test:app` | Live lobby flows, settings, [optional account sync](relay/accounts/README.md#in-the-app), invitations, recovery, local history, confirmations and slow loading |
 | `npm run test:network` | Browser transport interruption, resumption, host transfer and a background tab |
 | `npm run test:relay` | Two guests, release changes and reconnection over a temporary local HTTPS relay |
 | `npm run test:accounts` | [Optional local accounts](relay/accounts/README.md), preference sync between two browser contexts, stale writes and sign-out |

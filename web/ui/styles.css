@@ -365,6 +365,10 @@ b {
   --told: 12.75rem;
 }
 
+.content:has(> .unsaved ~ .unsaved ~ .unsaved ~ .unsaved) {
+  --told: 17rem;
+}
+
 .scroll {
   flex: 1;
   min-height: 0;

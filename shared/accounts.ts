@@ -2,9 +2,15 @@ import { accepts, type GameDefinition, type Value } from '../sdk/catalog'
 import { record } from './protocol'
 
 export const accountPath = '/accounts'
+/** On the catalog of a page that has an account service at its own address. It says how a code reaches the player: a local trial sends no mail. */
+export const accountsHeader = 'X-GameLobby-Accounts'
+export type CodeRoute = 'mail' | 'terminal'
+export const codeRoute = (value: string | null): CodeRoute | undefined => value === 'mail' || value === 'terminal' ? value : undefined
 export const accountBytes = 1024
 export const settingsPath = accountPath + '/settings'
 export const settingsBytes = 16 * 1024
+/** A snapshot of up to 12 KiB goes along with up to 16 KiB of what the service reviews. */
+export const snapshotBytes = 32 * 1024, reviewedBytes = 16 * 1024
 export const sessionMs = 8 * 60 * 60 * 1000
 const clockSkewMs = 2 * 60 * 1000
 
@@ -75,20 +81,23 @@ export interface SyncCatalog {
 type Theme = 'system' | 'dark' | 'light'
 type Scope = 'player' | 'local'
 type Overrides<Reset> = Partial<Record<Scope, Record<string, Value | Reset>>>
-interface Choices<Reset, Favorites> {
+interface Choices<Reset, Favorites, Hidden = Reset> {
   theme?: Theme | Reset
-  games?: Record<string, Overrides<Reset>>
+  games?: Record<string, Overrides<Hidden>>
   favorites?: Favorites
 }
 type FavoriteChanges = { add?: string[]; remove?: string[] }
-export type Preferences = Choices<never, string[]>
+/** A null inside `games` is a stored choice that the reader's catalog does not accept. It differs from no choice, so that nobody replaces it unaware. */
+export type Preferences = Choices<never, string[], null>
 export type PreferenceChanges = Choices<null, FavoriteChanges>
+/** The games a service knows and the fields it reviews. A field outside this is not without a choice there: the service cannot tell. */
+export type Reviewed = Record<string, Partial<Record<Scope, string[]>>>
 export type SettingsRequest =
   | { type: 'read' }
   | { type: 'update'; version: number; changes: PreferenceChanges }
   | { type: 'erase'; version: number }
 export type SettingsReply =
-  | { type: 'settings'; version: number; preferences: Preferences }
+  | { type: 'settings'; version: number; preferences: Preferences; reviewed: Reviewed }
   | { type: 'invalid' | 'busy' | 'conflict' }
 
 export function settingsVersion(value: unknown): value is number {
@@ -102,6 +111,25 @@ function scalar(value: unknown): value is Value {
 
 function gameId(id: unknown): id is string {
   return typeof id === 'string' && /^[a-z][a-z0-9-]{0,47}$/.test(id) && !(id in Object.prototype)
+}
+
+const fieldId = (id: unknown): id is string => typeof id === 'string' && /^[a-z][a-zA-Z0-9-]{0,47}$/.test(id) && !(id in Object.prototype)
+const fieldLimit = { player: 32, local: 96 }
+
+/** What goes along with every snapshot, so it has to fit beside the largest one. */
+export function reviewedBy({ games, fields }: SyncCatalog): Reviewed {
+  const result: Reviewed = Object.fromEntries(games.map(game => [game.id, Object.fromEntries((['player', 'local'] as const).flatMap(scope => {
+    const ids = game[`${scope}Settings`].map(({ id }) => id).filter(id => fields[game.id]?.[scope]?.includes(id))
+    return ids.length ? [[scope, ids]] : []
+  }))]))
+  if (!reviewed(result)) throw new RangeError('The sync catalog names too many games or fields')
+  return result
+}
+
+function reviewed(value: unknown): value is Reviewed {
+  return record(value) && Object.entries(value).every(([id, scopes]) => gameId(id) && record(scopes) && Object.entries(scopes).every(([scope, ids]) =>
+    (scope === 'player' || scope === 'local') && Array.isArray(ids) && ids.length <= fieldLimit[scope] && ids.every(fieldId) && new Set(ids).size === ids.length)) &&
+    JSON.stringify(value).length <= reviewedBytes
 }
 
 type Mode = 'stored' | 'read' | 'patch'
@@ -131,26 +159,26 @@ function overrides(id: string, game: unknown, mode: Mode, sync?: SyncCatalog) {
   for (const scope of ['player', 'local'] as const) {
     if (!Object.hasOwn(game, scope)) continue
     const values = game[scope]
-    if (!record(values) || Object.keys(values).length > (scope === 'player' ? 32 : 96)) return
+    if (!record(values) || Object.keys(values).length > fieldLimit[scope]) return
     const fields = scope === 'player' ? manifest?.playerSettings : manifest?.localSettings
     for (const [key, entry] of Object.entries(values)) {
-      if (!/^[a-z][a-zA-Z0-9-]{0,47}$/.test(key) || key in Object.prototype ||
-          !(scalar(entry) || (patch && entry === null))) return
+      if (!fieldId(key) ||
+          !(scalar(entry) || (mode !== 'stored' && entry === null))) return
       const field = fields?.find(f => f.id === key)
-      if (mode !== 'stored' && (!field || !allowed?.[scope]?.includes(key) ||
-          (entry !== null && !accepts(field, entry)))) {
-        if (patch) return
-        continue
-      }
+      const reviewed = field && allowed?.[scope]?.includes(key)
+      const fits = mode === 'stored' || (reviewed && (entry === null || accepts(field, entry)))
+      if (patch && !fits) return
+      if (!fits && !reviewed) continue
       const group = result[scope] ??= {}
-      group[key] = entry
+      group[key] = fits ? entry : null
     }
   }
   return result
 }
 
 // Keep older settings on disk when the installed catalog changes. Only return
-// values the current catalog accepts. Writes must match every field or fail.
+// values the current catalog accepts, and null for the others in a reviewed
+// field. Writes must match every field or fail.
 export function preferences(value: unknown, mode: 'stored' | 'read', sync?: SyncCatalog): Preferences | undefined
 export function preferences(value: unknown, mode: 'patch', sync: SyncCatalog): PreferenceChanges | undefined
 export function preferences(value: unknown, mode: Mode, sync?: SyncCatalog) {
@@ -178,8 +206,11 @@ export function preferences(value: unknown, mode: Mode, sync?: SyncCatalog) {
     }
   }
   if (patch && !Object.keys(result).length) return
-  // The accepted alphabet is ASCII. Leave room for the wire envelope.
-  if (JSON.stringify(result).length <= 12 * 1024) return result
+  // The accepted alphabet is ASCII. Leave room for the wire envelope. A value that
+  // is shorter than null counts as null, so what fits in storage also fits when a
+  // catalog cannot read it.
+  const size = JSON.stringify(result, (_, entry) => typeof entry !== 'object' && JSON.stringify(entry).length < 4 ? null : entry).length
+  if (size <= 12 * 1024) return result
 }
 
 export function settingsRequest(value: unknown, sync: SyncCatalog): SettingsRequest | undefined {
@@ -202,9 +233,9 @@ export function settingsReply(value: unknown, status: number, input: SettingsReq
   if (size === 1 && type === 'busy' && status === 429) return { type }
   if (size === 1 && type === 'invalid' && status === 400) return { type }
   if (size === 1 && type === 'conflict' && status === 409 && input.type !== 'read') return { type }
-  if (size !== 3 || status !== 200 || type !== 'settings' || !settingsVersion(version) ||
+  if (size !== 4 || status !== 200 || type !== 'settings' || !settingsVersion(version) || !reviewed(value.reviewed) ||
       (input.type !== 'read' && version !== input.version + 1)) return
   if (input.type === 'erase' && (!record(value.preferences) || Object.keys(value.preferences).length)) return
   const visible = preferences(value.preferences, 'read', sync)
-  if (visible) return { type, version, preferences: visible }
+  if (visible) return { type, version, preferences: visible, reviewed: value.reviewed }
 }
