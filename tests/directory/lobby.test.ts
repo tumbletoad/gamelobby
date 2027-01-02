@@ -7,7 +7,9 @@ import { connect } from 'node:net'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test, type TestContext } from 'node:test'
 import { listenDirectory } from '../../relay/directory/service.ts'
+import { listenCommunity } from '../../relay/hosting/operator.ts'
 import { serveSite } from '../../server/assets.ts'
+import { fetchCatalog } from '../../web/catalog.ts'
 import { listServers } from '../../web/network/directory.ts'
 import { catalog as sample } from '../rooms/support.ts'
 
@@ -25,8 +27,15 @@ async function site(t: TestContext) {
   const root = pathToFileURL(await mkdtemp(fileURLToPath(new URL('./site-', import.meta.url))) + '/')
   const routes = new URL('routes.json', root)
   const page = { file: 'routes.json', type: 'text/html', bytes: 0, stored: 0, gzip: false, immutable: false }
-  await writeFile(routes, JSON.stringify({ '/': page, '/game': { ...page, hashes: ['example'] } }))
+  const json = new URL('catalog.json', root)
+  const data = JSON.stringify(catalog)
+  await writeFile(json, data)
+  await writeFile(routes, JSON.stringify({
+    '/': page, '/game': { ...page, hashes: ['example'] },
+    '/catalog.json': { ...page, file: 'catalog.json', type: 'application/json', bytes: Buffer.byteLength(data) }
+  }))
   t.after(async () => {
+    await unlink(json)
     await unlink(routes)
     await rmdir(root)
   })
@@ -66,6 +75,66 @@ test('directory reads require opt-in and leave the lobby and game policies uncha
   assert(original?.includes("connect-src 'self' blob:;"))
   assert.equal(await policy(lobby), original)
   assert.equal(await policy(lobby + '/game'), await policy(plain + '/game'))
+})
+
+test('only the configured local lobby offers visits to its own page', async t => {
+  const root = await site(t)
+  const community = await listenCommunity({ catalog })
+  t.after(community.close)
+  const ordinary = await listen(t, await serveSite(root))
+  const listingOnly = await listen(t, await serveSite(root, [], { catalog, origin: community.origin }))
+  const server = createServer(await serveSite(root, [], community))
+  const lobby = await listen(t, server)
+  const header = 'GameLobby-Operator'
+  async function announced(url: string, headers?: Record<string, string>) {
+    const response = await fetch(url, { headers })
+    await response.body?.cancel()
+    return response.headers.get(header)
+  }
+  const resource = '/catalog.json'
+  assert.equal(await announced(ordinary + resource), null)
+  assert.equal(await announced(listingOnly + resource), null)
+  assert.equal(await announced(lobby + '/'), null)
+  assert.equal(await announced(lobby + resource, { Origin: community.origin }), null)
+  assert.equal(await announced(lobby + resource), community.origin)
+  const bound = server.address()
+  assert(bound && typeof bound === 'object')
+  const wildcard = t.mock.method(server, 'address', () => ({ ...bound, address: '0.0.0.0' }))
+  assert.equal(await announced(lobby + resource), null)
+  wildcard.mock.restore()
+
+  const read = globalThis.fetch
+  const page = { location: new URL(lobby), window: {} }
+  Object.assign(globalThis, page)
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'location')
+    Reflect.deleteProperty(globalThis, 'window')
+  })
+  let relay = false, redirect = false, target = community.origin
+  t.mock.method(globalThis, 'fetch', async (path: string) => {
+    assert.equal(path, resource)
+    const response = await read(lobby + path)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    // Keep the response body and address, but supply a different operator announcement.
+    const headers = new Headers(response.headers)
+    headers.set(header, target)
+    if (relay) headers.set('X-GameLobby-Relay', '1')
+    Object.defineProperties(response, { headers: { value: headers }, redirected: { value: redirect } })
+    return response
+  })
+  assert.equal((await fetchCatalog()).directory, community.origin)
+  for (target of [lobby, 'https://example.invalid', community.origin + '/', community.origin + ', ' + lobby]) {
+    assert.equal((await fetchCatalog()).directory, undefined)
+  }
+  target = community.origin
+  relay = true
+  assert.equal((await fetchCatalog()).directory, undefined)
+  relay = false
+  redirect = true
+  assert.equal((await fetchCatalog()).directory, undefined)
+  redirect = false
+  Object.assign(page.window, { gamelobby: {} })
+  assert.equal((await fetchCatalog()).directory, undefined)
 })
 
 test('a loopback connection cannot read listings through a wildcard listener', async t => {

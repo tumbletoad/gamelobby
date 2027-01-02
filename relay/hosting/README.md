@@ -20,8 +20,9 @@ The normal lobby can still run by itself. Use a single trusted installation and 
    Keep this listener separate from raw port forwarders, including the desktop LAN forwarder.
    A forwarded connection can look local to the lobby.
 3. Use `community.publish(owner, offer, access)` as described below. Keep the owner approval signal
-   and local owner key in the trusted host. Supply `community.origin` to the lobby from trusted
-   configuration. Listings cannot direct the browser to a different operator.
+   and local owner key in the trusted host. The site gives its own browser the configured operator
+   origin on `/catalog.json`. A directory without visitor support leaves the Servers page hidden.
+   Listings cannot direct the browser to a different operator.
 4. The lobby handles [visitor connections](../../docs/networking.md#open-a-visitor-connection)
    and reads the directory on behalf of the browser. The socket goes directly to the in-process
    operator without forwarding the HTTP request. Cookies can span local ports. The access page
