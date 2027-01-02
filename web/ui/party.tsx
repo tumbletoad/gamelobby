@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Catalog, Game } from '../../sdk/index'
-import { queueLimit, selectedRoom, type Result, type Room, type SelectedRoom, type TeamPolicy } from '../../shared/protocol'
+import { queueLimit, selectedRoom, selectionKey, type Result, type Room, type SelectedRoom, type TeamPolicy } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
 import { fitSettings } from '../profile'
 import { askable, company, contenders, fallback, findGame, findMap, inputCaution, launchBlocker, modeName, partyFields, partySizes, pausedAdvice, players as playerCount, seatCap, teamsAreDrawn, unevenTeams, unfit, type GameMap } from '../rules'
@@ -61,6 +61,8 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
   const missing = fallback(catalog, map, room.modePreference)
   // Who wanted this, when it was somebody else than the host, who usually picks.
   const { id: entry, addedById, addedBy } = room.queue[0]!, waiting = room.queue.length - 1, picker = addedById === room.hostId ? '' : addedById === selfId ? 'you' : addedBy
+  // A press on the old round must not activate its replacement when the host lets go.
+  const launchKey = selectionKey(room, { type: 'launch' })
   const uneven = blocker ? '' : unevenTeams(room, game, map, selfId)
   return (
     <>
@@ -82,7 +84,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
               <div class="row actions">
                 {isHost && <Button icon="swap" disabled={!open || coming} onClick={() => setPicking(turn => turn + 1)}>{catalog.games.length > 1 ? 'Change game or map' : 'Change map'}</Button>}
                 {isHost && askable(catalog).length > 0 && <Button kind="quiet" disabled={!open} onClick={() => { setTab('match'); setTimeout(showMode) }}>Change mode</Button>}
-                {(isHost || addedById === selfId) && <Button kind="quiet" label={isHost && waiting ? `Skip ${map.name}` : `Remove ${map.name} from the queue`} disabled={!open || coming} onClick={() => lobby.send({ type: 'queue-remove', id: entry })}>{isHost && waiting ? 'Skip' : 'Remove'}</Button>}
+                {(isHost || addedById === selfId) && <Button key={entry} kind="quiet" label={isHost && waiting ? `Skip ${map.name}` : `Remove ${map.name} from the queue`} disabled={!open || coming} onClick={() => lobby.send({ type: 'queue-remove', id: entry })}>{isHost && waiting ? 'Skip' : 'Remove'}</Button>}
                 <GuideButton lobby={lobby} state={state} game={game} map={map} />
                 {!state.desktop && <PartyDownload lobby={lobby} state={state} game={game} map={map} />}
               </div>
@@ -130,7 +132,7 @@ export function Party({ lobby, state, room }: { lobby: Lobby; state: State; room
           {isHost && !resting && <Confirm icon="stop" ask="End for everyone?" disabled={!online} onConfirm={() => lobby.send({ type: 'return' })}>End match</Confirm>}
           {isHost && coming && <Button disabled={!online} onClick={() => lobby.send({ type: 'auto-next', enabled: false })}>Stop</Button>}
           {isHost && resting && (
-            <Button kind="primary" icon="play" disabled={!!blocker} onClick={lobby.launch}>
+            <Button key={launchKey} kind="primary" icon="play" disabled={!!blocker} onClick={() => lobby.launch(launchKey)}>
               {coming ? 'Launch now' : sameSetup(room) ? 'Rematch' : 'Launch'}
             </Button>
           )}

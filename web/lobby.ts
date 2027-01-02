@@ -858,9 +858,9 @@ export class Lobby {
     this.set({ paused: '' })
   }
 
-  readonly launch = () => {
+  readonly launch = (expected: string) => {
     this.launching = 'sent'
-    this.send({ type: 'launch' })
+    this.send({ type: 'launch', expected })
   }
 
   private closeGame() {

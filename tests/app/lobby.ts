@@ -633,6 +633,24 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await stage('Relay')
     await guest.getByText('Everyone can add a game.').waitFor()
 
+    // A guest can replace the selected game between the host pressing a button and letting go.
+    for (const action of ['Launch', 'Remove Relay from the queue']) {
+      await openGame(guest, 'Signal')
+      const current = button(host, action)
+      assert.ok(await current.isEnabled())
+      await current.hover()
+      const held = await current.elementHandle()
+      await host.mouse.down()
+      await button(guest, 'Play Double next').click()
+      await stage('Double')
+      await host.mouse.up()
+      assert.equal(await held.evaluate(node => node.isConnected), false, action + ' belongs to the old round')
+      await held.dispose()
+      await guest.locator('.stage').getByRole('button', { name: 'Remove Double from the queue' }).click()
+      await stage('Relay')
+      await agree()
+    }
+
     // The host can take the only round back. A list of maps that was open then does not return with the next one.
     await button(host, 'Remove Relay from the queue').click()
     await guest.locator('.stage').waitFor({ state: 'detached' })
