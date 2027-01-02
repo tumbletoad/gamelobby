@@ -362,7 +362,7 @@ export class Lobby {
     const { signal } = this.lookup = new AbortController()
     const previous = same ? servers.list : null
     this.set({ servers: { gameId, list: previous, looking: true, problem: previous?.length ? servers.problem : '', filters: same ? servers.filters : { ...servers.filters, modeId: '' } } })
-    const answer = await listServers(this.directory!, this.state.catalog, { gameId }, signal)
+    const answer = await listServers(location.origin, this.state.catalog, { gameId }, signal)
     const problem = answer.ok ? '' : answer.reason
     if (signal.aborted || problem === 'cancelled') return
     const current = this.state.servers!
