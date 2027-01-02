@@ -18,6 +18,15 @@ export function localLobby({ headers, headersDistinct, socket }: IncomingMessage
     headersDistinct.host?.length === 1 && headers.host === '127.0.0.1:' + bound.port
 }
 
+export function localRead(req: IncomingMessage) {
+  const { headers, headersDistinct } = req
+  const lobby = 'http://' + headers.host
+  return (headers.origin === undefined || headersDistinct.origin?.length === 1 && headers.origin === lobby) &&
+    (headers['sec-fetch-site'] ?? 'same-origin') === 'same-origin' &&
+    (headers.referer === undefined || headersDistinct.referer?.length === 1 && URL.parse(headers.referer)?.origin === lobby) &&
+    headers.authorization === undefined && headers['proxy-authorization'] === undefined
+}
+
 function reply(res: ServerResponse, status: number, body = '') {
   res.writeHead(status, {
     'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
@@ -68,11 +77,7 @@ export function createDirectoryReader({ origin, catalog }: Community) {
     const { headers, url = '' } = req
     const lobby = 'http://' + headers.host
     if (!localLobby(req) || lobby === origin) return reply(res, 421)
-    if ((headers.origin !== undefined && headers.origin !== lobby) ||
-        (headers['sec-fetch-site'] ?? 'same-origin') !== 'same-origin' ||
-        (headers.referer !== undefined && (req.headersDistinct.referer?.length !== 1 ||
-          URL.parse(headers.referer)?.origin !== lobby)) ||
-        headers.authorization !== undefined || headers['proxy-authorization'] !== undefined) return reply(res, 403)
+    if (!localRead(req)) return reply(res, 403)
     const match = /^\/servers\?gameId=([^&]+)(?:&modeId=([^&]+))?$/.exec(url)
     if (req.method !== 'GET' || !match || (headers['content-length'] ?? '0') !== '0' ||
         headers['transfer-encoding'] !== undefined || headers['content-encoding'] !== undefined) return reply(res, 400)

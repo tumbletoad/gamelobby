@@ -20,8 +20,9 @@ The normal lobby can still run by itself. Use a single trusted installation and 
    Keep this listener separate from raw port forwarders, including the desktop LAN forwarder.
    A forwarded connection can look local to the lobby.
 3. Use `community.publish(owner, offer, access)` as described below. Keep the owner approval signal
-   and local owner key in the trusted host. Supply `community.origin` to the lobby from trusted
-   configuration. Listings cannot direct the browser to a different operator.
+   and local owner key in the trusted host. The site gives its own browser the configured operator
+   origin on `/catalog.json`. A directory without visitor support leaves the Servers page hidden.
+   Listings cannot direct the browser to a different operator.
 4. The lobby handles [visitor connections](../../docs/networking.md#open-a-visitor-connection)
    and reads the directory on behalf of the browser. The socket goes directly to the in-process
    operator without forwarding the HTTP request. Cookies can span local ports. The access page
@@ -36,6 +37,21 @@ Each access page calls
 `settled(approved)` once. The page revokes abandoned sessions. After approval, the operator
 revokes the account session when the visit ends or a pending party approval is withdrawn.
 The [operator tests](../../tests/hosting/operator.test.ts) exercise these paths with the Example game.
+
+Run `node --import tsx tests/hosting/browser.ts chrome`. On Windows, install the
+[Chromium headless shell](../../README.md#develop-and-test) first. Other systems use Chrome
+by default. Use `firefox` or `webkit` with the matching Playwright browser.
+The [browser exercise](../../tests/hosting/browser.ts)
+uses independent contexts, a synthetic game and an in-memory inbox. It drops one connection in
+the lobby, then disconnects a spectator and a player during a match. It checks which game packets
+each receives and starts a private round after the group returns from the public rotation.
+It needs no running lobby or email account.
+
+Run `node --import tsx tests/hosting/app-browser.ts chrome` to try a protected group visit through
+the [bundled lobby](../../tests/hosting/app-browser.ts). Two friends use an invitation and the
+Servers page. Each approves in a separate tab. When one changes from Play to Watch, they need
+fresh approval before the leader can confirm. Both return to the original private party.
+The same browser choices apply. This check stays in the lobby throughout.
 
 ## Publish
 

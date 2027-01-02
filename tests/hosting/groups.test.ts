@@ -153,6 +153,30 @@ test('the leader can stay home, send friends together and recall them without lo
   assert.equal((await owner.state('lobby')).players.length, 1)
 })
 
+test('a personal return can reach the party after the public connection has already left', async t => {
+  const { leader, clients, propose, home, approve, owner } = await setup(t, 2)
+  const friend = clients[1]
+  const id = await propose()
+  leader.send({ type: 'answer', id, choice: 'pass' })
+  await home()
+  const { guest } = await approve(friend, id)
+  leader.send({ type: 'confirm', id })
+  await state([owner, guest], 'lobby')
+  assert.deepEqual((await home()).visiting?.members, [friend.id])
+  guest.send({ type: 'leave' })
+  assert(!(await home()).visiting)
+  friend.send({ type: 'back', id })
+  assert.deepEqual(await friend.drain(), [], 'the player is home already')
+
+  const next = await propose()
+  friend.send({ type: 'back', id })
+  assert.deepEqual(await friend.drain(), [], 'the earlier return does not disturb the next invitation')
+  await leader.rejected({ type: 'back', id, all: true })
+  await friend.rejected({ type: 'back', id, all: true })
+  leader.send({ type: 'cancel-proposal', id: next })
+  assert(!(await home()).proposal)
+})
+
 test('changing a choice discards the old permission even on a return to the same role', async t => {
   const { leader, propose, answer, visitor, home, pipe } = await setup(t, 1)
   const id = await propose()

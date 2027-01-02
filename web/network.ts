@@ -7,7 +7,8 @@ import {
 import { noticeReader } from './network/validate'
 import { guestRoute, type Admission } from './network/internet'
 import { isVisitCommand, visitCommand } from '../shared/proposal'
-import { invitation, type Destination, type VisitInvitation, type VisitEntry } from './network/visits'
+import { visitEnded, visitFailure } from '../shared/visit'
+import { invitation, visitProblems, visitRoute, type Destination, type VisitEntry, type VisitInvitation } from './network/visits'
 export type { VisitInvitation, VisitEntry } from './network/visits'
 
 export interface Handlers {
@@ -15,28 +16,36 @@ export interface Handlers {
   onReconnecting?(): void
   onEvent(event: Event): void
   onClose(reason: string, cause?: 'internet-expired' | 'internet-stopped'): void
-  /** The operator lets this member in with the party. Only on the private connection, and only for their latest answer. */
+  /** One invitation for the latest answer on the private connection. */
   onVisit?(invitation: VisitInvitation): void
 }
-export interface VisitHandlers extends Handlers {
-  /** Where this player shows the operator a password or an account. Nothing once that is over. */
-  onAccess?(url: string | undefined): void
-}
 
-// Stands in for the transport of the networking lead.
-export function connectVisit(origin: string, catalog: Catalog, handlers: VisitHandlers, entry: VisitEntry) {
-  return connectRoom(catalog, handlers, { url: `${origin}/visit?${'invitation' in entry ? entry.invitation.id : entry.server.id}` })
+export interface VisitHandlers extends Handlers {
+  /** The operator's sign-in page while approval is pending. */
+  onAccess?(url: string | undefined): void
 }
 
 const utf8 = new TextEncoder()
 const lostParty = 'Connection lost. Open the invitation to join again.'
+const lostServer = 'The connection to the server was lost.'
+
+export function connectVisit(operatorOrigin: string, catalog: Catalog, handlers: VisitHandlers, entry: VisitEntry) {
+  return connect(catalog, handlers, visitRoute(operatorOrigin, catalog, entry, url => handlers.onAccess?.(url)))
+}
 
 export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string | { url?: string; admission?: Admission }) {
   const { url, admission } = typeof route === 'string' ? { url: route } : route ?? {}
+  return connect(catalog, handlers, { url, admission })
+}
+
+function connect(catalog: Catalog, handlers: Handlers, route: {
+  url?: string; admission?: Admission; problem?: string; visit?: ReturnType<typeof visitRoute>['visit']
+}) {
+  const { url, admission, visit, problem } = route
+  let lost = visit ? lostServer : lostParty
   const guest = admission !== undefined && url === undefined ? guestRoute(admission, catalog.revision) : undefined
   let socket: WebSocket | undefined
-  let paired = false
-  let lost = lostParty
+  let channel: 'pending' | 'resuming' | 'ready' = 'pending'
   let closed = false
   let token: string | undefined
   let identity: { selfId: string; code: string } | undefined
@@ -55,6 +64,7 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
   let downloadTimer: ReturnType<typeof setTimeout> | undefined
   let latestDownload: string | undefined
   let lastMessage = performance.now()
+  const visitDeadline = lastMessage + 95_000
   // Absorb a short render hitch without forwarding unbounded high-refresh input.
   const allowInput = allowance(inputRate, 30)
 
@@ -68,7 +78,7 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
   // single trailing update so it cannot consume the room command budget.
   function sendDownload() {
     downloadTimer = undefined
-    if (!latestDownload || !paired || deadline || socket?.readyState !== WebSocket.OPEN) return
+    if (!latestDownload || channel !== 'ready' || deadline || socket?.readyState !== WebSocket.OPEN) return
     socket.send(latestDownload)
     latestDownload = undefined
     downloadTimer = setTimeout(sendDownload, 250)
@@ -81,7 +91,8 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
   }
 
   function releaseSeat() {
-    if (paired && socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'leave' }))
+    // Once resume is on the wire, the host may already have restored the seat.
+    if (channel !== 'pending' && socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'leave' }))
   }
 
   function stop(reason?: string, cause?: 'internet-expired' | 'internet-stopped') {
@@ -95,18 +106,25 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
       window.removeEventListener('online', online)
     }
     if (reason === undefined) releaseSeat()
-    socket?.close()
+    // Admission may already have taken a place while the first session is in flight.
+    // Before that session we cannot send a room command.
+    if (reason === undefined && visit && !token && socket?.readyState === WebSocket.OPEN) socket.close(visitEnded)
+    else socket?.close()
     socket = undefined
     token = undefined
+    visit?.close()
     if (reason) handlers.onClose(reason, cause)
   }
 
   function send(command: Command) {
     if (closed) return
+    if (command.type === 'leave') return stop()
+    if (visit && (!identity || command.type === 'join' || command.type === 'create' || isVisitCommand(command))) return
     if (isVisitCommand(command)) {
       const clean = visitCommand(catalog, command)
-      if (!clean || !paired || deadline || socket?.readyState !== WebSocket.OPEN) return
+      if (!clean || channel !== 'ready' || deadline || socket?.readyState !== WebSocket.OPEN) return
       command = clean
+      if (command.type === 'cancel-proposal' && requested?.id === command.id) requested = undefined
       if (command.type === 'answer') {
         // A play -> pass -> play change may cross the first ticket on the wire.
         if (command.choice !== 'pass') command.request = ++request
@@ -114,7 +132,6 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
           { ...proposal, choice: command.choice } : undefined
       }
     }
-    if (command.type === 'leave') return stop()
     if (command.type === 'watching') {
       if (!active?.spectator || phase !== 'playing' || active.id !== command.matchId || typeof command.active !== 'boolean') return
       active.watching = command.active
@@ -127,7 +144,7 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
       else if ('percent' in command && (!pending ||
         'percent' in pending && advancesLoading(loadingReport(pending), loadingReport(command)))) pending = command
     }
-    if (!paired || deadline || socket?.readyState !== WebSocket.OPEN) return
+    if (channel !== 'ready' || deadline || socket?.readyState !== WebSocket.OPEN) return
     if (command.type === 'data') {
       const { payload } = command
       if (phase !== 'playing' || active?.id !== command.matchId ||
@@ -162,7 +179,7 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
     }
   }
 
-  function recover() {
+  function recover(now = performance.now()) {
     if (closed) return
     requested = undefined
     forgetDownload()
@@ -172,7 +189,6 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
     // The host sends the credential just before the first state. A route
     // can fail between those messages, after the seat has already been made.
     if (!token) return stop(lost)
-    const now = performance.now()
     if (!deadline) {
       deadline = now + reconnectWindow
       handlers.onReconnecting?.()
@@ -186,9 +202,17 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
     retry = setTimeout(open, delay)
   }
 
+  function session(next: string) {
+    token = next
+    // The reply itself may be lost during a route change. Retire the old
+    // credential only after we have stored its replacement in this page.
+    if (deadline && socket?.readyState === WebSocket.OPEN) socket.send('{"type":"session-ack"}')
+  }
+
   function receive(data: unknown, read: ReturnType<typeof noticeReader>) {
     lastMessage = performance.now()
     if (data instanceof ArrayBuffer) {
+      if (visit && (!identity || deadline)) return stop(lost)
       if (!active || phase !== 'playing' || deadline || active.spectator && !active.watching) return
       const payload = readPacket(active.header, new Uint8Array(data), active.spectator ? spectatorLimit : snapshotLimit)
       if (payload) handlers.onEvent({ type: 'data', sender: 'server', matchId: active.id, payload })
@@ -196,6 +220,8 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
     }
     const event = typeof data === 'string' && read(data)
     if (!event) return stop('The host sent an invalid message. Reload GameLobby.')
+    if (visit && (event.type === 'session' || event.type === 'visit' ||
+        (!identity || deadline) && event.type !== 'state')) return stop(lost)
     if (event.type === 'pulse') return
     if (event.type === 'visit') {
       if (requested && requested.id === event.id && request === event.request && !deadline) {
@@ -205,13 +231,7 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
       }
       return
     }
-    if (event.type === 'session') {
-      token = event.token
-      // The reply itself may be lost during a route change. Retire the old
-      // credential only after we have stored its replacement in this page.
-      if (deadline && socket?.readyState === WebSocket.OPEN) socket.send('{"type":"session-ack"}')
-      return
-    }
+    if (event.type === 'session') return session(event.token)
     if (event.type === 'error') {
       if (deadline) return stop(lost)
       if (!identity || event.code === 'removed') stop()
@@ -219,11 +239,15 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
       return
     }
     const { room, selfId } = event
+    const arriving = !identity && !deadline
+    if (visit && !visit.accepts(room, selfId, arriving)) {
+      return stop('The server, your name or your role changed. Check the listing again.')
+    }
     if (!token || identity && (identity.selfId !== selfId || identity.code !== room.code)) {
-      return stop('The host changed your seat. Join the party again.')
+      return stop(visit ? lost : 'The host changed your seat. Join the party again.')
     }
     identity ??= { selfId, code: room.code }
-    lost = room.publicServer ? 'The connection to the server was lost.' : lostParty
+    lost = room.publicServer ? lostServer : lostParty
     proposal = room.proposal && {
       id: room.proposal.id, server: { ...room.proposal.server }, name: room.players.find(p => p.id === selfId)!.name
     }
@@ -258,7 +282,7 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
     handlers.onEvent(event)
     // A resumed state may be the first one the app has seen. Install the
     // seat before the open callback decides whether it needs to join.
-    if (resumed && !closed) handlers.onOpen()
+    if ((resumed || visit && arriving) && !closed) handlers.onOpen()
   }
 
   // Only try an online hint when backoff reaches the deadline. Keep the
@@ -271,9 +295,10 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
 
   function open() {
     if (closed || socket) return
+    if (problem) return stop(problem)
     if (admission !== undefined && !guest) return stop('This invitation is no longer valid. Ask for a new link.')
     if (deadline && performance.now() >= deadline) return stop(lost)
-    paired = false
+    channel = 'pending'
     let ws: WebSocket
     try {
       const target = guest ? new URL(guest.url) : url ? new URL(url) : new URL('/ws', location.href)
@@ -282,17 +307,19 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
       target.searchParams.set('revision', catalog.revision)
       ws = socket = new WebSocket(target)
     } catch {
-      return stop('Cannot connect to that host. Check the invitation.')
+      return stop(visit ? lost : 'Cannot connect to that host. Check the invitation.')
     }
     lastMessage = performance.now()
     ws.binaryType = 'arraybuffer'
     function ready() {
-      paired = true
+      // Visits must receive a fresh session before accepting room traffic.
+      channel = visit ? 'resuming' : 'ready'
       if (token) ws.send(JSON.stringify({ type: 'resume', token }))
       else handlers.onOpen()
     }
     ws.onopen = () => {
       if (socket !== ws) return
+      if (visit) return ws.send(visit.hello(!!token))
       if (!guest) return ready()
       // The relay admission and the host's seat token are independent.
       // Never send a room command until the scoped host pipe is connected.
@@ -301,7 +328,20 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
     const read = noticeReader(catalog)
     ws.onmessage = ({ data }) => {
       if (socket !== ws) return
-      if (paired) return receive(data, read)
+      if (channel === 'ready') return receive(data, read)
+      if (visit) {
+        lastMessage = performance.now()
+        if (!token && lastMessage >= visitDeadline) return stop(lost)
+        const reply = visit.receive(data)
+        if (!reply) return stop(lost)
+        if (reply === 'pending') return
+        if (reply === 'resume') return ready()
+        if (reply.token === token) return stop(lost)
+        channel = 'ready'
+        session(reply.token)
+        visit.clearAccess()
+        return
+      }
       if (!guest?.paired(data)) return stop(lost)
       lastMessage = performance.now()
       ready()
@@ -309,6 +349,9 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
     ws.onclose = ({ code }) => {
       if (socket !== ws) return
       if (code === 4001) return stop(revisionChanged)
+      if (visit && code === visitEnded) return stop('The visit ended.')
+      if (visit && token && (code === visitFailure.busy || code === visitFailure.reconnecting)) return recover()
+      if (visit && visitProblems[code]) return stop(visitProblems[code])
       if (guest && code === sharingExpired) return stop('Internet sharing expired. Ask the host for a new link.', 'internet-expired')
       if (guest && code === sharingStopped) return stop('The host stopped Internet sharing.', 'internet-stopped')
       if (code === 4002 || code === 1008 || code === 1009) return stop(lost)
@@ -319,12 +362,13 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
   // A black-holed route can leave a WebSocket apparently open for minutes.
   const watchdog = setInterval(() => {
     const now = performance.now()
+    if (visit && !token && now >= visitDeadline) return stop(lost)
     if (deadline && now >= deadline) {
       // The host may have resumed the seat but its reply never reached us.
-      if (lastChance === 'used') releaseSeat()
+      if (visit || lastChance === 'used') releaseSeat()
       return stop(lost)
     }
-    if (socket && now - lastMessage > (deadline ? 3000 : 10_000)) recover()
+    if (socket && now - lastMessage > (deadline ? 3000 : 10_000)) recover(now)
   }, 1000)
   if (typeof window !== 'undefined') {
     window.addEventListener('pagehide', pageHidden)

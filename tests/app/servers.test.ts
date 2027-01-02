@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
 import { test } from 'node:test'
 import { listenDirectory } from '../../relay/directory/service'
+import { createDirectoryReader } from '../../server/directory'
 import { catalog as sample } from '../rooms/support'
 import type { Proposal } from '../../shared/proposal'
 import type { Room } from '../../shared/protocol'
@@ -19,6 +22,20 @@ const catalog = { ...sample, revision: 'a'.repeat(64), games: sample.games.map(g
 test('a temporary outage keeps the last list but an incompatible or unreadable reply clears it', async t => {
   const service = await listenDirectory({ catalog, approve: () => undefined })
   t.after(service.close)
+  // The browser reads the list from its own lobby. Only the access page opens on the operator port.
+  const requests: string[] = []
+  const read = createDirectoryReader({ catalog, origin: service.origin })
+  const site = createServer((req, res) => {
+    requests.push(req.url!)
+    void read(req, res)
+  }).listen(0, '127.0.0.1')
+  t.after(() => new Promise<void>(resolve => site.close(() => resolve())))
+  await once(site, 'listening')
+  const address = site.address()
+  assert(address && typeof address === 'object')
+  const previous = location
+  Object.assign(globalThis, { location: new URL('http://127.0.0.1:' + address.port) })
+  t.after(() => { Object.assign(globalThis, { location: previous }) })
   const lobby = new Lobby(catalog, () => {}, undefined, false, service.origin)
   const server = { gameId: 'example', mapId: 'solo', version: '1.2.3', players: 2, places: 8, space: 59, spectators: 3, password: true, accountsOnly: false }
   const lease = service.open(new AbortController().signal, { public: true, revision: catalog.revision, server })!
@@ -30,6 +47,7 @@ test('a temporary outage keeps the last list but an incompatible or unreadable r
   // The first question is still on its way, and its answer comes too late to matter.
   await lobby.findServers('example')
   assert.deepEqual([names(), lobby.state.servers!.looking, lobby.state.servers!.problem], [[lease.id], false, ''])
+  assert(requests.includes('/servers?gameId=example'), 'the lobby must read the listing on behalf of the page')
   lobby.filterServers({ ...anyServer, open: true, modeId: 'pairs' })
 
   for (const [status, reason] of [[409, 'incompatible'], [200, 'invalid']] as const) {

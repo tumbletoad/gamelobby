@@ -49,7 +49,8 @@ async function setup(t: TestContext, access: Access = { accountsOnly: false }, s
   const mail: string[] = []
   const tokens: string[] = []
   let revoked = 0
-  const accounts = createAccounts({ deliver: async message => { mail.push(message.code) } })
+  let elapsed = 0
+  const accounts = createAccounts({ deliver: async message => { mail.push(message.code) }, clock: () => performance.now() + elapsed })
   const operator = await listenCommunity({ catalog, accounts: {
     resolve: accounts.resolve,
     handle(value, token) {
@@ -96,10 +97,11 @@ async function setup(t: TestContext, access: Access = { accountsOnly: false }, s
     assert(room.proposal)
     return room.proposal.id
   }
-  async function answer(client: Client, id: string, choice: 'play' | 'watch') {
-    client.send({ type: 'answer', id, choice, request: 1 })
+  async function answer(client: Client, id: string, choice: 'play' | 'watch', request = 1) {
+    client.send({ type: 'answer', id, choice, request })
     const event = await client.next()
     assert(!(event instanceof Uint8Array) && event.type === 'visit')
+    assert.equal(event.request, request)
     const room = await home()
     const name = room.players.find(player => player.id === client.id)!.name
     return { ...hello, choice, name, party: { id, ticket: event.ticket } }
@@ -118,7 +120,7 @@ async function setup(t: TestContext, access: Access = { accountsOnly: false }, s
     return { prompt, submit: (step: string, turn: number, value: string, status?: number) => post({ step, turn, value }, status) }
   }
   return { raw, open, accounts, tokens, mail, page, operator, host, owner, party, hello, server,
-    propose, home, answer, games, desktop, revocations: () => revoked }
+    propose, home, answer, games, desktop, revocations: () => revoked, advanceMailbox: () => { elapsed += 60_001 } }
 }
 
 test('the lobby accepts its own origin only and binds each route to its exact release and operator', async t => {
@@ -181,6 +183,43 @@ test('every party pipe needs the local origin, including a member who reconnects
   leader.send({ type: 'propose', server })
   assert((await home()).proposal)
   assert.equal(start.mock.callCount(), 1)
+})
+
+test('cancelling just as the server admits a visitor frees the place without a reconnect wait', async t => {
+  const { hello, open, owner } = await setup(t)
+  const visitor = await open()
+  visitor.send(hello)
+  const { key } = await visitor.route()
+  assert.equal((await owner.state('lobby')).players.length, 2)
+  // The visitor has not consumed the session or sent a room command yet.
+  visitor.socket.close(4002)
+  const room = await owner.state('lobby')
+  assert.equal(room.players.length, 1)
+  assert.deepEqual(room.disconnected, [])
+  const stale = await open()
+  stale.send({ type: 'recover', key })
+  assert.equal(await stale.closing, visitFailure.gone)
+})
+
+test('a visitor keeps their place after losing the connection before the first acknowledgement', async t => {
+  const { hello, open, owner } = await setup(t)
+  const visitor = await open()
+  visitor.send(hello)
+  const { key } = await visitor.route()
+  const session = noticeReader(catalog)(await visitor.next())
+  assert(session?.type === 'session')
+  const room = await owner.state('lobby')
+  const id = room.players.find(player => player.id !== owner.id)!.id
+  visitor.socket.terminate()
+  assert.deepEqual((await owner.state('lobby')).disconnected, [id])
+  const next = await open()
+  next.send({ type: 'recover', key })
+  assert.equal(await next.next(), '{"type":"paired"}')
+  next.send({ type: 'resume', token: session.token })
+  const resumed = await next.room()
+  assert.equal(resumed.id, id)
+  assert.notEqual(resumed.token, session.token)
+  assert.deepEqual(resumed.room, await owner.state('lobby'))
 })
 
 test('a visit survives public pipe loss and rotates its room token without rejoining the party', async t => {
@@ -252,6 +291,37 @@ test('group tickets are single-use, bound to name and choice, and recalled toget
   assert.equal((await home()).visiting, undefined)
 })
 
+test('a refused party member can request the same role again and retry the password in the new tab', async t => {
+  const { party: { leader }, home, propose, answer, open, page, owner } = await setup(t, { accountsOnly: false, password })
+  const id = await propose()
+  const first = await open()
+  first.send(await answer(leader, id, 'play'))
+  const old = await page((await first.route(true)).challenge!)
+  assert((await old.submit('password', 1, 'wrong')).retry)
+  assert.equal((await home()).proposal?.answers[leader.id].access, 'refused')
+  await leader.rejected({ type: 'confirm', id })
+
+  const next = await open()
+  next.send(await answer(leader, id, 'play', 2))
+  assert.equal(await first.closing, visitFailure.closed)
+  await old.submit('password', 2, password, 410)
+  const { submit } = await page((await next.route(true)).challenge!)
+  assert((await submit('password', 1, 'wrong again')).retry)
+  assert.equal((await home()).proposal?.answers[leader.id].access, 'refused')
+  assert((await submit('password', 2, 'still wrong')).retry)
+  await leader.rejected({ type: 'confirm', id })
+  assert.deepEqual(await owner.drain(), [])
+
+  assert.equal((await submit('password', 3, password)).step, 'approved')
+  assert.equal(await next.next(), '{"type":"waiting"}')
+  assert.equal((await home()).proposal?.answers[leader.id].access, 'approved')
+  assert.deepEqual(await owner.drain(), [])
+  leader.send({ type: 'confirm', id })
+  assert.deepEqual((await home()).visiting?.members, [leader.id])
+  const visitor = await next.room()
+  assert.deepEqual((await owner.state('lobby')).seats, [owner.id, visitor.id])
+})
+
 test('the operator holds a verified session through password retry, recovery and departure', async t => {
   const { open, hello, tokens, mail, page, accounts, owner, revocations } = await setup(t, { accountsOnly: true, password })
   const channel = await open()
@@ -285,6 +355,64 @@ test('the operator holds a verified session through password retry, recovery and
   assert.equal(await restored.closing, 4002)
   assert.equal(accounts.resolve(tokens[0]), undefined)
   assert.equal(revocations(), 1)
+})
+
+test('blocking a player during a public round ends their visit and keeps their private party', async t => {
+  const { open, owner, party, home, propose, answer, tokens, mail, page, accounts, hello, advanceMailbox, revocations, games } =
+    await setup(t, { accountsOnly: true }, 2)
+  const [leader, other] = party.clients
+  const id = await propose()
+  leader.send({ type: 'answer', id, choice: 'pass' })
+  await home()
+  const guest = await open()
+  guest.send(await answer(other, id, 'play'))
+  const { key, challenge } = await guest.route(true)
+  const approval = await page(challenge!)
+  await approval.submit('email', 1, address)
+  assert.equal((await approval.submit('code', 2, mail[0])).step, 'approved')
+  assert.equal(await guest.next(), '{"type":"waiting"}')
+  assert.equal((await home()).proposal?.answers[other.id].access, 'approved')
+  leader.send({ type: 'confirm', id })
+  assert.deepEqual((await home()).visiting?.members, [other.id])
+  const seat = await guest.room()
+  assert.notEqual(seat.id, other.id)
+  assert.deepEqual((await owner.state('lobby')).seats, [owner.id, seat.id])
+
+  owner.send({ type: 'launch' })
+  const matchId = (await owner.state('loading')).match!.id
+  owner.send({ type: 'ready', matchId })
+  await owner.state('loading')
+  guest.send({ type: 'ready', matchId })
+  await owner.state('loading')
+  await owner.state('playing')
+  owner.send({ type: 'remove', playerId: seat.id })
+  assert.equal(await guest.closing, 4002)
+  const remaining = await owner.state('playing')
+  assert.deepEqual(remaining.seats, [owner.id])
+  assert.equal(remaining.match?.id, matchId)
+  assert.deepEqual(games[0].events, ['lost ' + seat.id])
+  assert(!accounts.resolve(tokens[0]))
+  const back = await home()
+  assert.equal(back.visiting, undefined)
+  assert.equal(back.code, party.code)
+  assert.deepEqual(back.seats, [leader.id, other.id])
+
+  const recovery = await open()
+  recovery.send({ type: 'recover', key })
+  assert.equal(await recovery.closing, visitFailure.gone)
+  // Sign in again with a fresh session and a different name and role on the same rotation.
+  advanceMailbox()
+  const again = await open()
+  again.send({ ...hello, choice: 'watch', name: 'Another' })
+  const retry = await page((await again.route(true)).challenge!)
+  await retry.submit('email', 1, address)
+  assert.equal(mail.length, 2)
+  await retry.submit('code', 2, mail[1], 403)
+  assert.equal(await again.closing, visitFailure.refused)
+  assert.equal(tokens.length, 2)
+  assert(!accounts.resolve(tokens[1]))
+  assert.equal(revocations(), 2)
+  assert.deepEqual(await owner.drain(), [])
 })
 
 test('a map change during sign-in ends the old route instead of asking for a password retry', async t => {

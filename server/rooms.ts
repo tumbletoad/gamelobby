@@ -3,6 +3,7 @@ import type { IncomingMessage, Server } from 'node:http'
 import { WebSocket, WebSocketServer } from 'ws'
 import type { Catalog } from '../sdk/catalog'
 import { isVisitCommand } from '../shared/proposal'
+import { visitEnded } from '../shared/visit'
 import {
   allowance, inputLimit, inputRate, partyLimit, reconnectWindow, record, revisionChanged, validName, type Control, type ErrorEvent
 } from '../shared/protocol'
@@ -133,9 +134,11 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
     socket.once('close', code => {
       clearTimeout(idle)
       if (closed || !seat || seat.member.peer !== peer) return
+      // Only a visitor socket can cancel an admission with a close frame.
+      const cancelled = code === visitEnded && !!scope?.party.room.publicServer
       // Firefox can send Going Away before pagehide. A discarded document
       // cannot use its former in-memory credential to reconnect.
-      if (blocked || code === 1001) seat.party.remove(seat.member)
+      if (blocked || code === 1001 || cancelled) seat.party.remove(seat.member)
       else seat.party.lost(seat.member)
     })
 

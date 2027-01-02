@@ -20,20 +20,20 @@ async function open() {
   let { link, updated } = takeLink()
   // The link leaves the address bar at once, also when it arrives while the page still starts. Nothing uses it before the player joins.
   const take = () => { link = takeLink().link || link }
-  let start = { catalog: noGames, relay: true }
+  let start: Awaited<ReturnType<typeof fetchCatalog>> = { catalog: noGames, relay: true }
   if (!link) {
     window.addEventListener('hashchange', take)
     start = await fetchCatalog().finally(() => window.removeEventListener('hashchange', take))
     // The answer can arrive before the news of a link that is already there.
     take()
   }
-  const { catalog, relay } = start
+  const { catalog, relay, directory } = start
   let queued = false
   const lobby: Lobby = new Lobby(relay ? noGames : catalog, () => {
     if (queued) return
     queued = true
     queueMicrotask(draw)
-  }, relay ? link : undefined, updated)
+  }, relay ? link : undefined, updated, directory)
   function draw() {
     queued = false
     render(h(App, { lobby, state: lobby.state }), root)

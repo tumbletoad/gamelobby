@@ -18,6 +18,7 @@ export interface VisitRoute { type: 'route'; key: string; challenge?: string }
 export const visitEnvelope = 4096
 export const visitWaiting = '{"type":"waiting"}'
 export const visitPulse = '{"type":"pulse"}'
+export const visitEnded = 4002
 
 // The browser never displays free text from a socket close frame.
 export const visitFailure = {
