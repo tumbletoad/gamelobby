@@ -6,6 +6,8 @@ import { modeName, type GameMap } from './rules'
 export interface Guide {
   gameId: string
   mapId?: string
+  /** Counts what the player opened. That starts at the top, and what the party chooses after it does not. */
+  opened?: number
   /** The window it moved to. Otherwise it is a panel in the lobby. */
   page?: Window
   /** The browser refused to open that window. */

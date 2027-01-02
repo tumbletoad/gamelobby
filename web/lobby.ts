@@ -270,8 +270,10 @@ export class Lobby {
 
   /** One window holds the guide. Once it is there, every guide opens in it. */
   readonly openGuide = (gameId: string, mapId?: string) => {
-    const last = this.state.guide?.page, page = last?.closed ? undefined : last
-    this.set({ guide: { gameId, mapId, page } })
+    const { guide } = this.state, last = guide?.page, page = last?.closed ? undefined : last
+    // The same one only comes forward.
+    const opened = (guide?.opened ?? 0) + (guide?.gameId === gameId && guide.mapId === mapId ? 0 : 1)
+    this.set({ guide: { gameId, mapId, opened, page } })
     // Before the other window comes forward, so a running game has the keyboard when the player returns.
     if (page && this.state.room?.phase === 'playing') {
       focusGame()

@@ -4814,7 +4814,23 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     const further = await detach()
     await further.waitForFunction(() => document.querySelector('.reading')?.scrollTop)
     assert.equal(await further.evaluate(top), 'Sound 12')
-    await further.close()
+    // The keys go on there, without a click or a Tab.
+    const from = await further.evaluate(() => document.querySelector('.reading')!.scrollTop)
+    await further.keyboard.press('PageDown')
+    await further.waitForFunction(from => document.querySelector('.reading')!.scrollTop > from, from)
+    // The window is gone before the key is up again.
+    await Promise.all([further.waitForEvent('close'), further.keyboard.press('Escape').catch(() => {})])
+    // In a low window the way to that button leads past nothing that scrolls.
+    await zoe.setViewportSize({ width: 720, height: 340 })
+    await button(zoe, 'Guide').click()
+    await panel.getByRole('heading', { name: 'Sound 12', exact: true }).evaluate(name => name.closest('li')!.scrollIntoView())
+    await panel.locator('.reading').focus()
+    await reach('Open in a window', backwards)
+    const [low] = await Promise.all([zoe.waitForEvent('popup'), press('Enter')])
+    await low.waitForFunction(() => document.querySelector('.reading')?.scrollTop)
+    assert.equal(await low.evaluate(top), 'Sound 12')
+    await low.close()
+    await zoe.setViewportSize({ width: 1280, height: 800 })
     // Also in a later part of a map, which has parts of its own.
     await button(zoe, 'Guide').click()
     const cliffs = () => { const { top } = document.querySelector('.reading')!.getBoundingClientRect(); return [...document.querySelectorAll('.this-map h3')].filter(name => name.getBoundingClientRect().top <= top + 1).at(-1)?.textContent }
@@ -4957,6 +4973,33 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await part('Double').waitFor({ state: 'detached' })
       assert.ok(await below('Listen') < height && await below('Listen') > 0, `the guide starts again in ${at} window`)
       await escapes(`at the end in ${at} window`)
+
+      // What the keyboard is on stays too, also when nothing has scrolled yet.
+      if (at === 'a narrow') {
+        await read()
+        await part('Sounds').click()
+        assert.equal(await zoe.evaluate(() => document.querySelector('.guide-panel .reading')!.scrollTop), 0)
+        const first = await below('Sounds')
+        await chooseMap(ada, 'Double', echo)
+        await part('Double').waitFor()
+        assert.ok(Math.abs(await below('Sounds') - first) <= 1, `the heading goes from ${first} to ${await below('Sounds')}`)
+        assert.equal(await place(), 'Sounds')
+        await press('Escape')
+      }
+
+      // From the library the guide goes along with the party, and the reader goes on.
+      await chooseMap(ada, 'Relay', signal)
+      await button(await openGame(zoe, 'Echo'), 'Guide').click()
+      await goTo('Sounds')
+      await part('Sound 12').evaluate(name => name.closest('li')!.scrollIntoView())
+      const inLibrary = await below('Sound 12')
+      await chooseMap(ada, 'Double', echo)
+      await panel.getByText('On this map').waitFor()
+      assert.ok(Math.abs(await below('Sound 12') - inLibrary) <= 1, `the choice of the party moves the page from ${inLibrary} to ${await below('Sound 12')} in ${at} window`)
+      assert.equal(await place(), 'Sounds')
+      await press('Escape')
+      await panel.waitFor({ state: 'detached' })
+      await zoe.locator('.rail .party').click()
     }
   },
 

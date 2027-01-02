@@ -317,12 +317,9 @@
 
 /* A long name would leave nothing to read below it. */
 @media (max-height: 360px) {
-  .guide {
-    overflow: auto;
-  }
-
-  .reading {
-    flex: none;
-    overflow: visible;
+  .guide h1 {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
