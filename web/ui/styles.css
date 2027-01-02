@@ -2553,15 +2553,22 @@ kbd {
   }
 }
 
-/* Five tabs beside the page need a little less air in a low window. */
-@container app (min-width: 32.5625rem) and (min-height: 22.5rem) and (max-height: 24.75rem) {
+/* Beside the page the tabs scroll by themselves where a finger needs more height than there is. */
+@container app (width > 32.5rem) and (height <= 27.5rem) {
+  .rail {
+    overflow: auto;
+  }
+}
+
+/* Five tabs need a little less air in a low window. */
+@container app (width > 32.5rem) and (height >= 22.5rem) and (height <= 24.75rem) {
   .rail:has(.servers) button {
     padding-block: 0.3125rem 0.1875rem;
   }
 }
 
 /* With their names alone all tabs fit. In an even lower window they scroll by themselves, or they would take the whole window along. */
-@container app (max-height: 20rem) or ((min-width: 32.5625rem) and (max-height: 22.4375rem)) {
+@container app (height <= 20rem) or ((width > 32.5rem) and (height < 22.5rem)) {
   .rail {
     overflow: auto;
   }

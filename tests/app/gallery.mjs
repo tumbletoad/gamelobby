@@ -157,7 +157,7 @@ function measure() {
     Math.abs(text.top - icon.bottom - tabs[0][3].top + tabs[0][2].bottom) > 0.5) ||
     tabs.slice(1).some(([tab, box], i) => across ? Math.abs(box.top - tabs[0][1].top) > 0.5 : !tab.matches('.settings') && Math.abs(box.top - tabs[i][1].bottom - size(4)) > 0.5)) lost.push('the tabs alike')
   const rail = scope.querySelector('.rail')
-  if (rail && getComputedStyle(rail).overflowY === 'visible') for (const [tab, box] of tabs) {
+  if (rail) for (const [tab, box] of tabs) {
     if (box.bottom > rail.getBoundingClientRect().bottom + 1) lost.push('the whole tab ' + tab.textContent)
   }
   // The last row of a result comes out from under the launch bar.

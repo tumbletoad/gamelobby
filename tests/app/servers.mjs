@@ -121,6 +121,23 @@ try {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `no sideways scrolling at ${width}`)
     await page.context().close()
   }
+  // The five tabs beside the page stay whole in a low window at every scale. Only a finger may have to scroll them.
+  for (const [width, height, scale, finger] of [[640, 360, 100], [640, 359, 100], [640, 321, 100], [800, 395, 110], [651, 460, 125], [660, 449, 125], [660, 450, 125],
+    ...engine === 'firefox' ? [] : [[640, 280, 75, true], [640, 298, 75, true], [640, 360, 100, true]]]) {
+    const page = await open({ viewport: { width, height }, ...finger && { hasTouch: true, isMobile: true } }, scale), what = `${width} x ${height} at ${scale}%${finger ? ' for a finger' : ''}`
+    const seen = await page.locator('.rail').evaluate(async rail => {
+      const tabs = [...rail.querySelectorAll('button')], scrolls = rail.scrollHeight - rail.clientHeight > 1, lost = []
+      for (const tab of tabs) {
+        tab.scrollIntoView({ block: 'nearest' })
+        const box = tab.getBoundingClientRect(), frame = rail.getBoundingClientRect()
+        if (box.top < frame.top - 1 || box.bottom > frame.bottom + 1 || box.bottom > innerHeight + 1) lost.push(tab.textContent)
+      }
+      return { tabs: tabs.length, scrolls, lost }
+    })
+    assert.deepEqual([seen.tabs, seen.lost], [5, []], what)
+    assert.ok(finger || !seen.scrolls, `the tabs scroll in ${what}`)
+    await page.context().close()
+  }
   // A finger finds every control, also at the smallest scale.
   for (const width of engine === 'firefox' ? [] : [1280, 390]) {
     const page = await open({ viewport: { width, height: 800 }, hasTouch: true, isMobile: true }, 75)
