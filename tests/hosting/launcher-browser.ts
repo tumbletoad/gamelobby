@@ -68,8 +68,10 @@ test(engine + ' lists a checked rotation, runs two maps and restores the visitin
     assert(rotation)
     const end = await rotation.publish(password)
     assert(end && !end.aborted)
+    step = 'checking the old invitation'
     await heading(owner, 'Your server').waitFor()
     assert(!owner.url().includes('#join='))
+    step = 'checking the order of the rotation'
     const order = owner.getByRole('region', { name: 'Rotation' }).getByRole('listitem')
     assert.equal(await order.count(), 2)
     assert((await order.first().innerText()).includes('Relay'))
@@ -106,12 +108,13 @@ test(engine + ' lists a checked rotation, runs two maps and restores the visitin
     await tap.click()
     await tap.click()
     await button(guest, 'Back to party').waitFor()
+    step = 'closing the rotation with a visitor still present'
+    await button(owner, 'Close server').click()
+    await button(owner, 'Close it for everyone?').press('Enter')
     step = 'recovering the invitation'
-    await button(guest, 'Back to party').click()
-    await button(guest, 'Leave the server?').press('Enter')
     await guest.getByRole('heading', { name: 'Your party', level: 1, exact: true }).waitFor()
     assert(await guest.getByLabel('Invite link').inputValue() === home)
-    assert(!end.aborted && !failed)
+    assert(end.aborted && !failed)
   } catch {
     // Omit invitation links, page content and approval URLs, even on timeout.
     throw new Error('Local rotation failed while ' + step)
