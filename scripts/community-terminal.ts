@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline/promises'
 import type { Readable } from 'node:stream'
 import { localCommunity } from './community'
 
-export async function tryCommunity(directory: string, open: boolean, source: Readable,
+export async function tryCommunity(directory: string, mode: '--open' | '--accounts' | undefined, source: Readable,
     write: (line: string) => void, quit: AbortSignal) {
   // No echo, shell arguments or history for the code and temporary password.
   const input = createInterface({ input: source, terminal: true, historySize: 0 })
@@ -20,7 +20,15 @@ export async function tryCommunity(directory: string, open: boolean, source: Rea
   let trial: Awaited<ReturnType<typeof localCommunity>> | undefined
   try {
     write('Checking the local release. Press Ctrl+C to stop.')
-    trial = await localCommunity(directory)
+    const accounts = mode === '--accounts'
+    if (accounts) {
+      write('Accounts on this computer only. Use a made-up address ending in @example.test. No mail is sent.')
+      write('Codes appear here. Keep this terminal private and request one code at a time.')
+      write('Try Settings → Account in the lobby. Stopping this trial erases the accounts and their synced settings.')
+    }
+    trial = await localCommunity(directory, accounts ? digits => {
+      if (!signal.aborted) write('Trial sign-in code ' + digits)
+    } : undefined)
     signal.throwIfAborted()
     write('Open ' + trial.origin + ' on this computer. Use a test name and create the first party.')
     write('Stay alone and add maps to the queue. Terminal input stays hidden.')
@@ -38,7 +46,9 @@ export async function tryCommunity(directory: string, open: boolean, source: Rea
     const { gameId, mapId, places } = rotation.info
     write('The rotation starts on ' + gameId + '/' + mapId + ' with room for ' + places + '.')
     let password
-    if (open) {
+    if (accounts) {
+      if (await ask('Type LIST to let visitors with a trial account join without a server password.') !== 'LIST') throw new Error()
+    } else if (mode === '--open') {
       if (await ask('Type OPEN to let local guests join without a password.') !== 'OPEN') throw new Error()
     } else {
       password = await ask('Enter a temporary test password to list the rotation. Do not reuse a real password.')

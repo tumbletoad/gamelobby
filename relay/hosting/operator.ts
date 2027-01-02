@@ -3,7 +3,7 @@ import { addAbortListener } from 'node:events'
 import { WebSocket, type RawData } from 'ws'
 import type { Catalog } from '../../sdk/catalog'
 import { validVisitHello, visitEnvelope, visitFailure, visitPulse, visitWaiting, type VisitRequest } from '../../shared/visit'
-import { createAccessPages } from '../access/service'
+import { createAccessPages, type AccessAccounts } from '../access/service'
 import type { createAccounts } from '../accounts/service'
 import { listenDirectory } from '../directory/service'
 import { handshakeMs, paired } from '../wire'
@@ -13,7 +13,7 @@ import { createHosting, type Permit } from './service'
 
 interface Options {
   catalog: Catalog
-  accounts?: Pick<ReturnType<typeof createAccounts>, 'resolve' | 'handle'>
+  accounts?: AccessAccounts & Pick<ReturnType<typeof createAccounts>, 'resolve'>
 }
 
 type Failure = keyof typeof visitFailure

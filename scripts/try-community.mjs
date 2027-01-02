@@ -2,8 +2,9 @@ import { join } from 'node:path'
 import { tryCommunity } from './community-terminal.ts'
 
 const [mode, extra] = process.argv.slice(2)
-if (!process.stdin.isTTY || !process.stdout.isTTY || extra !== undefined || mode !== undefined && mode !== '--open') {
-  console.error('Use an interactive terminal to run node --import tsx scripts/try-community.mjs [--open]')
+if (!process.stdin.isTTY || !process.stdout.isTTY || extra !== undefined ||
+    mode !== undefined && mode !== '--open' && mode !== '--accounts') {
+  console.error('Use an interactive terminal to run node --import tsx scripts/try-community.mjs [--open | --accounts]')
   process.exitCode = 1
 } else {
   const quit = new AbortController()
@@ -16,5 +17,5 @@ if (!process.stdin.isTTY || !process.stdout.isTTY || extra !== undefined || mode
   process.stdout.on('error', stop)
   const root = join(import.meta.dirname, '..')
   const write = line => { if (!quit.signal.aborted) console.log(line) }
-  if (!await tryCommunity(root, mode === '--open', process.stdin, write, quit.signal)) process.exitCode = 1
+  if (!await tryCommunity(root, mode, process.stdin, write, quit.signal)) process.exitCode = 1
 }

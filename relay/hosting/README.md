@@ -27,13 +27,41 @@ checks the release against the checkout and serves a private copy. Normal launch
 
 The terminal can approve only the original local creator of the first party. A new owner or
 changed queue needs a new trial. Both listeners use `127.0.0.1` on temporary ports. Keep the
-address on this computer and never forward either port. The trial has no account provider.
+address on this computer and never forward either port. Neither mode above runs an account service.
 A block ends a guest's visit, but they can use a new guest identity.
 
-With the test browsers installed, run `node --import tsx tests/hosting/launcher-browser.ts chrome`.
+Run `node --import tsx tests/hosting/launcher-browser.ts chrome`. The [test browser](../../README.md#develop-and-test)
+is the Chromium headless shell on Windows and defaults to installed Chrome elsewhere.
 Use `firefox` or `webkit` in place of `chrome` to check another browser. This test builds the
 Signal fixture in a temporary directory. It uses two browser profiles and a separate approval tab
 to check the invitation, password, launch, automatic map change and return to the original party.
+
+## Try an account-only rotation
+
+Run `node --import tsx scripts/try-community.mjs --accounts` in a private interactive terminal
+instead of either mode above. Use the same checked build. Anyone who can read the terminal can
+read the trial codes. Do not share or record it. The launcher accepts no other flag with this one.
+
+1. Open the printed address. You can try **Settings → Account** before creating a party.
+   Use a made-up address ending in `@example.test`. The terminal prints eight digits without the
+   address. Make one request at a time. The trial sends no mail and verifies no real identity.
+2. To copy settings, turn on **Sync settings on this device** and choose which differences to keep.
+   Open the same lobby in another browser profile and sign in again to check the result.
+   Sign-in alone copies nothing. Each window makes its own sync choice.
+3. To list a server, create the first party and enter its private code in the terminal as above.
+   Check the rotation and type `LIST`. Visitors must sign in. There is no server password in this mode.
+4. In another profile choose **Servers**, join the server and choose **Sign in**.
+   Approve only a visit you requested yourself. The separate tab asks for its own code even
+   if you signed in to Settings. Both use the same [delivery limits](../accounts/README.md#limits).
+   Wait a minute between requests for one address. After three codes in 15 minutes, wait 15 minutes
+   before opening a fresh link. Codes for Settings and other windows count too.
+5. Press Ctrl+C to stop the trial. It forgets accounts, synced settings and all sessions.
+   A browser keeps the local settings you chose. Clear the terminal history of displayed output
+   before sharing your screen.
+
+Run `node --import tsx tests/hosting/launcher-browser.ts chrome --accounts` for the two-profile
+check. It waits out the real delivery limit and confirms that the visitor can still read settings
+after a visit with the same account. Erasing the account copy leaves the applied theme in the second profile.
 
 ## Connect a local lobby
 

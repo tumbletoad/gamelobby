@@ -7,7 +7,9 @@ The [operator](service.ts) owns the page and the checks. The player hosting the 
    Disable HTTP logging. Route upgrades separately. Serve no lobby, game, or account endpoints on this origin.
 2. Call `createAccessPages({ origin, accounts })` with the exact `http://127.0.0.1:PORT` origin.
    Route all HTTP requests to `pages.handle`. For account checks, inject [createAccounts](../accounts/service.ts)
-   with in-memory test delivery. Omit it for password-only tests.
+   with in-memory test delivery. The [terminal trial](../hosting/README.md#try-an-account-only-rotation)
+   supplies its own adapter and names the terminal in the prompt. A rejected address stays in the
+   field for correction. Omit the adapter for password-only tests.
 3. Check the listing with [hosting.inspect](../hosting/README.md). For each protected visit, call
    `pages.issue({ server, choice, signal, approve })`. Bind the callback to the authenticated visitor,
    listing, and play or watch choice. Keep one live page per visitor. Abort the previous request before issuing a new link.
@@ -60,7 +62,7 @@ The first of 90 seconds of elapsed or wall time ends access. Verification and re
 One visit allows three email address attempts, one code request, five code attempts, and three password attempts.
 Passwords may contain 1 to 128 UTF-16 code units of well-formed text.
 The [account service](../accounts/README.md#limits) allows one delivery per address per 60 seconds and three per
-15 minutes across visits. All addresses share a limit of 60 deliveries per 15 minutes and eight simultaneous deliveries.
+15 minutes across visits and Settings. All addresses share a limit of 60 deliveries per 15 minutes and eight simultaneous deliveries.
 Every code prompt looks the same, including when delivery fails or is suppressed. If no code arrives, wait 60 seconds,
 then open a new link from the lobby. After three requests, wait 15 minutes. A previous link's code cannot unlock a new visit.
 

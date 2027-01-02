@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { soloApprovalMs } from '../admission/service'
 
-// Keep the document independent of all listing, account and build-time data.
+// Neither the document nor its script includes a listing, address or credential.
 const clear = "history.replaceState(null, '', '/access')"
 const busy = 'The operator is busy. Wait a moment, then open a new link from the lobby.'
 const script = `
@@ -56,6 +56,7 @@ async function readReply(response, previous, retries) {
 }
 
 addEventListener('DOMContentLoaded', () => {
+  const terminal = document.documentElement.hasAttribute('data-terminal')
   const find = id => document.getElementById(id)
   const form = find('visit')
   const input = find('value')
@@ -79,7 +80,8 @@ addEventListener('DOMContentLoaded', () => {
     title.classList.add('outcome')
     title.classList.toggle('approved', heading === 'Visit approved')
     title.textContent = heading
-    note.textContent = prompt ? destination(prompt) + ' — ' + detail : detail
+    note.removeAttribute('role')
+    note.textContent = prompt ? destination(prompt) + '. ' + detail : detail
     prompt = undefined
     title.focus()
   }
@@ -108,8 +110,8 @@ addEventListener('DOMContentLoaded', () => {
       })
       if (!tab) return
       if (response.status === 409) return expired()
-      if (response.status === 403) return finish('Visit declined',
-        (prompt && retries === lastRetry(prompt.step) ? 'No attempts left. ' : 'Access was not granted. ') + back)
+      // The server can decline even a valid final code.
+      if (response.status === 403) return finish('Visit declined', 'Access was not granted. ' + back)
       if (response.status === 429) return finish('Try again shortly', '${busy}')
       const data = await readReply(response, prompt, retries)
       if (!tab) return
@@ -122,6 +124,7 @@ addEventListener('DOMContentLoaded', () => {
       }
       if (!data) return finish('Couldn’t check access', back)
       if (data.step === 'approved') return finish('Visit approved', 'Close this tab and return to the lobby to continue.')
+      const repeated = data.step === prompt?.step
       prompt = data
       retries = data.retry ? retries + 1 : 0
       clearTimeout(timer)
@@ -135,17 +138,22 @@ addEventListener('DOMContentLoaded', () => {
       if (waiting(data.step)) {
         find('field').hidden = true
         find('rule').textContent = 'Up to 30 seconds to retry, within the original 90-second limit.'
-        note.textContent = data.step === 'full' ? 'The server is full.' : 'The host is reconnecting.'
-        find('help').textContent = 'Your approval still works for this visit. A place is not reserved.'
+        note.setAttribute('role', 'status')
+        note.textContent = data.step === 'full'
+          ? repeated ? 'The server is still full.' : 'The server is full.'
+          : repeated ? 'The host is still reconnecting.' : 'The host is reconnecting.'
+        find('help').textContent = 'Your approval still works for this visit. No place is held for you.'
         button.textContent = 'Try again'
         button.focus()
         return
       }
       const email = data.step === 'email'
       const code = data.step === 'code'
-      note.textContent = email ? 'Sign in with a test email address.' :
-        code ? 'Enter the eight digits from the test inbox.' : 'Use the password the host shared with you.'
-      find('help').textContent = code ? 'No code? Wait 60 seconds, then get a new link from the lobby.' : ''
+      note.textContent = 'Use the password the host shared with you.'
+      if (email) note.textContent = terminal ? 'Use a made-up address ending in @example.test.' : 'Sign in with a test email address.'
+      if (code) note.textContent = terminal ? 'Enter the eight digits shown in the trial terminal.' : 'Enter the eight digits from the test inbox.'
+      find('help').textContent = code ? 'No code? Wait a minute, then get a new link. After 3 codes, wait 15 minutes.' +
+        (terminal ? ' Codes for Settings count too.' : '') : ''
       find('label').textContent = email ? 'Email address' : code ? 'Sign-in code' : 'Server password'
       input.type = email ? 'email' : code ? 'text' : 'password'
       input.inputMode = email ? 'email' : code ? 'numeric' : 'text'
@@ -162,7 +170,7 @@ addEventListener('DOMContentLoaded', () => {
       if (data.retry) {
         if (email) input.value = body.value
         input.setAttribute('aria-invalid', 'true')
-        error.textContent = (email ? 'Use a format like name@example.test.' :
+        error.textContent = (email ? (terminal ? 'Try a name ending in @example.test.' : 'Use a format like name@example.test.') :
           code ? 'That code didn’t work.' : 'Access denied. Try again.') +
           (retries === lastRetry(data.step) ? ' One try left.' : '')
       } else input.removeAttribute('aria-invalid')
@@ -252,8 +260,8 @@ ${icon}
 <body><main><h1>Try again shortly</h1><p>${busy}</p></main></body></html>`
 
 // GameLobby mark from web/ui/shell.tsx.
-export const html = `<!doctype html>
-<html lang="en"><head>
+export const html = (terminal = false) => `<!doctype html>
+<html lang="en"${terminal ? ' data-terminal' : ''}><head>
 <meta charset="utf-8"><script>${script}</script>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 ${icon}
@@ -274,12 +282,12 @@ ${icon}
   </header>
   <h1 id="title" tabindex="-1" aria-describedby="note">Server access</h1>
   <p id="note"></p>
-  <noscript><p>JavaScript is required to approve a visit. Close this tab and open a new link from your lobby with JavaScript enabled. Keep the link private.</p></noscript>
+  <noscript><p>JavaScript is required to approve a visit. Do not share this page's address. Close this tab and open a new link from your lobby with JavaScript enabled.</p></noscript>
   <form hidden id="visit" aria-labelledby="title" autocomplete="off" method="post">
     <span id="rule" hidden>You have 90 seconds from the time you request the link.</span>
     <div id="field">
       <label id="label" for="value"></label>
-      <input required id="value" aria-describedby="title note error help rule warning" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <input required id="value" aria-describedby="note error help rule warning" autocomplete="off" autocapitalize="off" spellcheck="false">
       <p id="error" role="alert"></p>
     </div>
     <button id="continue" type="submit" aria-describedby="title note help rule warning">Continue</button>

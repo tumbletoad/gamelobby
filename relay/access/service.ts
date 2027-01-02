@@ -9,9 +9,11 @@ import { soloApprovalMs } from '../admission/service'
 import { budget } from '../operator-limits'
 import { busyHtml, html, policy } from './page'
 
+export type AccessAccounts = Pick<ReturnType<typeof createAccounts>, 'handle'> & { terminal?: true }
+
 interface Options {
   origin: string
-  accounts?: Pick<ReturnType<typeof createAccounts>, 'handle'>
+  accounts?: AccessAccounts
 }
 
 type Wait = 'full' | 'reconnecting'
@@ -73,6 +75,7 @@ async function read(req: IncomingMessage, length: number) {
 
 /** Mount only on the trusted operator's dedicated loopback origin. */
 export function createAccessPages({ origin, accounts }: Options) {
+  const page = html(accounts?.terminal)
   const host = new URL(origin).host
   if (origin !== 'http://' + host || !/^127\.0\.0\.1:[1-9]\d{0,4}$/.test(host)) {
     throw new Error('Expected a dedicated loopback origin')
@@ -165,6 +168,7 @@ export function createAccessPages({ origin, accounts }: Options) {
         const request = accountRequest({ type: 'request', email: value })
         if (!request) return prompt(true)
         const result = accounts?.handle(request)
+        if (result?.type === 'invalid') return prompt(true)
         if (result?.type !== 'pending' || !opaque(result.challenge)) return end(503)
         visit.pending = result.challenge
         visit.step = 'code'
@@ -241,7 +245,7 @@ export function createAccessPages({ origin, accounts }: Options) {
     if (req.method === 'GET' && !h['content-length']) {
       const busy = closed || !views() || active >= 16
       res.writeHead(busy ? 429 : 200, { 'Content-Type': 'text/html; charset=utf-8' })
-      res.end(busy ? busyHtml : html)
+      res.end(busy ? busyHtml : page)
       return
     }
     const length = Number(req.headers['content-length'])
