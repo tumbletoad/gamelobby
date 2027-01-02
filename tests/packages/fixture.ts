@@ -117,7 +117,7 @@ export async function makeFixture(root: string, game: string | GameDefinition = 
   })
   await writeFile(join(dist, 'core/media/fixture.bin'), id + ' core')
   await writeFile(join(dist, 'authority.mjs'), authority)
-  const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+X1VrXwAAAABJRU5ErkJggg==', 'base64')
+  const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAEBgIApD5fRAAAAABJRU5ErkJggg==', 'base64')
   await writeFile(join(art, manifest.image), pixel)
   for (const { id, image } of manifest.maps) {
     await writeFile(join(art, image), pixel)
