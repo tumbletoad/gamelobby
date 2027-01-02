@@ -17,8 +17,8 @@ const hints: Partial<Record<string, string>> = {
 const about = (field: Setting, name: Name) => hints[sharedIn(field) ?? ''] ?? (field.description && addsTo(said(name), field.description) ? field.description : undefined)
 const list = new Intl.ListFormat('en-GB')
 const several = (names: string[], what = 'games') => names.length > 3 ? `${names.length} ${what}` : list.format(names)
-/** Whatever leaves the page with a press hands the keyboard to the control it was about. */
-const focus = (id: string, preventScroll = true) => setTimeout(() => document.getElementById(id)?.focus({ preventScroll }))
+/** Follow the lobby's queued draw before the next press can move focus elsewhere. */
+const focus = (id: string, preventScroll = true) => queueMicrotask(() => document.getElementById(id)?.focus({ preventScroll }))
 
 /** A place for one value. Empty says that it comes from elsewhere. What the player chose has a way back beside it. */
 function Cell({ id, field, label, value, empty, chosen, derived, undo, plain, about, onChange }: {

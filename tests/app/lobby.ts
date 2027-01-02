@@ -4637,7 +4637,16 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     // Both of them follow the kind, so its page solves it for all, and says so.
     await go('Shooters')
     await press('Jump in every shooter', 'KeyL')
-    await button(page, 'Give B to Crouch in every shooter').first().click()
+    // Move on as soon as the repair is drawn. It must not take the keyboard back on the next turn.
+    const keepsFocus = await button(page, 'Give B to Crouch in every shooter').first().evaluate(async repair => {
+      ;(repair as HTMLButtonElement).click()
+      await Promise.resolve()
+      const dpi = document.getElementById('mouse-dpi')!
+      dpi.focus()
+      await new Promise(resolve => setTimeout(resolve, 0))
+      return document.activeElement === dpi
+    })
+    assert.ok(keepsFocus, 'the next field keeps the keyboard after a repair')
     await shows('Crouch in every shooter', 'B')
     assert.equal(await page.getByText('Same key as').count(), 0)
     const aim = page.getByRole('spinbutton', { name: 'Mouse sensitivity in every shooter' })
