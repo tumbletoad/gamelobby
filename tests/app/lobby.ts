@@ -1080,6 +1080,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         assert.deepEqual([await button(third, 'Watch').count(), await button(third, 'Join round').count()], [1, 1], `${name} held through a new map does nothing`)
       }
       await button(third, 'Watch').click()
+      await host.locator('.members li', { hasText: 'Kit' }).getByText('Watching').waitFor()
       assert.equal(await host.getByRole('combobox', { name: 'Move Kit' }).count(), 0, 'only Kit decides to play again')
       await button(host, 'Sit out').click()
       await button(host, 'Watch').click()
