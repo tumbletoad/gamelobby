@@ -1281,9 +1281,9 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await page.waitForTimeout(300)
     await files.locator('.setting', { hasText: 'Signal' }).getByText('Downloaded', { exact: true }).waitFor()
     // One finishes, the next starts, and the network goes before anyone could look.
-    let lists = 0
+    let lists = 0, gone = false
     const held: (() => Promise<void>)[] = []
-    await page.route('**/cores.json', route => ++lists === 1 ? route.continue() : void held.push(() => route.abort()))
+    await page.route('**/cores.json', route => ++lists === 1 ? route.continue() : gone ? route.abort() : void held.push(() => route.abort()))
     await page.reload()
     await button(page, 'Settings').click()
     await button(page, 'Download Orbit').waitFor()
@@ -1294,6 +1294,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await files.locator('.setting', { hasText: 'Signal' }).getByText('Downloaded', { exact: true }).waitFor()
     await button(page, 'Download Orbit').click()
     await button(page, 'Cancel the Orbit download').waitFor()
+    // The download can still be on its way to the list.
+    gone = true
     for (const release of held) await release()
     await files.getByRole('alert').filter({ hasText: 'did not finish' }).waitFor()
     assert.equal(await button(page, 'Download Signal').count(), 0, 'the first one is still known')
