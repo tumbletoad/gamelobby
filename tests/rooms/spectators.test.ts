@@ -47,6 +47,42 @@ test('a spectator does not take a place, choose another viewer or occupy a team'
   }
 })
 
+for (const reconnect of [false, true]) {
+  const condition = reconnect ? 'reconnecting' : 'online'
+  test(`a viewer cannot take over a running round when the remaining player is ${condition}`, async t => {
+    await checkHandover(await lobby(t, 3), reconnect)
+  })
+}
+
+async function checkHandover({ leader, clients, connect }: Awaited<ReturnType<typeof lobby>>, reconnect: boolean) {
+  const [, viewer, player] = clients
+  viewer.send({ type: 'spectate', spectating: true })
+  await state(clients, 'lobby')
+  leader.send({ type: 'launch' })
+  const matchId = (await state(clients, 'loading')).match!.id
+  for (const seat of [leader, player]) {
+    seat.send({ type: 'ready', matchId })
+    await state(clients, 'loading')
+  }
+  await state(clients, 'playing')
+  if (reconnect) {
+    player.socket.terminate()
+    await state([leader, viewer], 'playing')
+  }
+  leader.send({ type: 'leave' })
+  const remaining = await state(reconnect ? [viewer] : [viewer, player], 'playing')
+  assert.equal(remaining.hostId, player.id)
+  assert.equal(remaining.match!.hostId, leader.id)
+  assert.equal(await viewer.rejected({ type: 'return', roundId: matchId }), 'other')
+  const current = reconnect ? await connect() : player
+  if (reconnect) {
+    current.send({ type: 'resume', token: player.token })
+    assert.equal((await state([viewer, current], 'playing')).hostId, current.id)
+  }
+  current.send({ type: 'return', roundId: matchId })
+  await state([viewer, current], 'lobby')
+}
+
 test('viewers do not gate loading or share a player data path in either direction', async t => {
   const { leader, clients, games, connect, code } = await lobby(t, 2)
   const [, waiting] = clients

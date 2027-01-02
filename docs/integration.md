@@ -299,6 +299,8 @@ Check `session.spectator` before looking up the local player. A spectator has a 
 
 In the simulation check `output.spectators` before building a view. Call `output.sendSpectators?.(bytes)` once per snapshot. This sends the same bytes to all viewers. The limit is 16 KiB per snapshot and 20 snapshots per second. Include enough state to recover after a gap without an acknowledgement. Keep private objectives and hidden hands out of the stream. If watching would give away information that must stay secret, leave spectators off.
 
+Each viewer shares the host's upload capacity with the players. At both limits, each adds 320 KiB/s before transport overhead. Keep the stream small and measure it with several viewers.
+
 Player broadcasts and private replies go only to players. `session.send` has no effect for a viewer. The [test game](../tests/network/fixture.ts) sends a single byte to viewers and replies to players separately. The [connection test](../tests/network/recovery.test.ts) joins a running round, breaks the viewer's connection and checks that viewing returns with the same result as the players.
 
 ### Report a graphics failure

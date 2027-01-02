@@ -106,6 +106,8 @@ In the party, send `{ "type": "spectate", "spectating": true }` to watch. The co
 
 `room.spectators` lists member IDs. A spectator can never be in `room.seats`. Once the frame starts, the client sends `watching` with `active: true` and the match ID. This subscribes only that connection to the public stream. Failure or disconnection stops delivery. The client restores the subscription on reconnect to the same match. The worker knows only if anyone is watching. It has two separate slots for pending spectator snapshots. The [room tests](../tests/rooms/spectators.test.ts) exercise loading, packet isolation, seat changes and removal.
 
+An organizer who chooses to watch keeps control of the party. If the organizer leaves during play, control passes to a connected player in the match. If all remaining players are reconnecting, the first remaining seat holds that role until it returns or expires. Viewers count toward the party and internet guest limits.
+
 ### Keep choices between rounds
 
 The host sets `{ "type": "teams", "policy": "keep" }`, `"shuffle"` or `"default"` in the lobby. The room omits a default policy. The service remembers sides by seat and team index, even through an individual round, a handover or a reconnect. A shuffle deals the human roster as evenly as possible at launch. The roster in the frozen match is authoritative. Both preferences stay in the room.

@@ -383,9 +383,16 @@ export class Party {
     if (!room.players.length) return this.dispose()
     if (room.hostId === id) {
       room.autoNext = false
-      // When a non-playing organizer leaves, keep the captain everyone is already loading.
-      room.hostId = phase === 'loading' && !seated ? room.match!.hostId
-        : room.players.find(p => this.members.get(p.id)?.peer)?.id ?? room.players[0].id
+      if (phase === 'loading' && !seated) {
+        // Keep the captain everyone is already loading.
+        room.hostId = room.match!.hostId
+      } else if (phase === 'playing' && room.seats.length) {
+        // A viewer must not gain the power to end a round, even while the players reconnect.
+        room.hostId = room.players.find(p => this.members.get(p.id)?.peer && room.seats.includes(p.id))?.id ?? room.seats[0]
+      } else {
+        const online = room.players.filter(p => this.members.get(p.id)?.peer)
+        room.hostId = online.find(p => !room.spectators.includes(p.id))?.id ?? online[0]?.id ?? room.players[0].id
+      }
       this.clearReady(room.hostId)
       // The worker can already have the organizer's timer while it starts.
       this.dispatch?.({ type: 'handoff' })
