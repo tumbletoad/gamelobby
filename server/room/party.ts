@@ -585,8 +585,8 @@ export class Party {
         if (!this.selected) return error('Choose a game and map first.')
         const reason = launchBlocker(room, this.selected.map)
         if (reason) return error(reason)
-        for (const { peer } of this.members.values()) {
-          if (peer?.canLoad?.() === false) return error('Turn on “Open to your network” on the hosting computer so friends can load the game.')
+        for (const seat of room.seats) {
+          if (this.members.get(seat)?.peer?.canLoad?.() === false) return error('Turn on “Open to your network” on the hosting computer so friends can load the game.')
         }
         this.launch()
         break
