@@ -226,8 +226,10 @@ function Loading({ lobby, room, match, state: { catalog, progress, preparation, 
 
 function Scoreline({ state, room, match }: { state: State; room: Room; match: Match }) {
   const teams = findMap(state.catalog, match)?.teams ?? []
+  // A narrow bar makes the scores smaller when they are long.
+  const sized = (scores: number[]) => ({ '--tallies': scores.length, '--digits': scores.join('').length })
   if (teams.length) return <>{teams.map(team => (
-    <span key={team.id} class="tally"><i class="swatch" style={{ background: team.color }} />
+    <span key={team.id} class="tally" style={sized(teams.map(({ id }) => room.teamScores[id] ?? 0))}><i class="swatch" style={{ background: team.color }} />
       <span class="full">{team.name}</span><span class="initial" aria-hidden="true">{[...team.name][0]}</span><b>{room.teamScores[team.id] ?? 0}</b></span>
   ))}</>
   const ranked = contenders(match.players, room.computerPlayers).sort((a, b) => (room.scores[b.id] ?? 0) - (room.scores[a.id] ?? 0))
@@ -235,7 +237,8 @@ function Scoreline({ state, room, match }: { state: State; room: Room; match: Ma
   // A narrow bar keeps this player and the best of the others.
   const rival = ranked.find(player => player.id !== state.selfId)
   const rank = (player: Contender) => player.id === state.selfId ? 'self' : player === rival ? '' : 'extra'
+  const style = sized(shown.filter(player => rank(player) !== 'extra').map(({ id }) => room.scores[id] ?? 0))
   return <>{shown.map(player => (
-    <span key={player.id} class={`tally ${rank(player)}`}><span class="name">{player.name}</span>{player.bot && <small>bot</small>}<b>{room.scores[player.id] ?? 0}</b></span>
+    <span key={player.id} class={`tally ${rank(player)}`} style={style}><span class="name">{player.name}</span>{player.bot && <small>bot</small>}<b>{room.scores[player.id] ?? 0}</b></span>
   ))}</>
 }

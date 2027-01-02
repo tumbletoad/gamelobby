@@ -31,6 +31,17 @@ function measure() {
   const scope = dialog ?? document.querySelector('.documents[data-at=window], .documents[data-at=whole]') ?? document.body
   /** A length of the interface at 100%. On a large screen it is larger. */
   const size = length => length * parseFloat(getComputedStyle(document.documentElement).fontSize) / 16
+  const lost = []
+  /** Where the text itself is, also when its box cuts it off. */
+  const written = node => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect() }
+  // Before anything scrolls: the bar of a round shows every digit, and the mark of a bot.
+  for (const text of document.querySelectorAll('.matchbar .tally :is(b, small, .initial)')) {
+    const report = text.closest('.report').getBoundingClientRect(), box = written(text)
+    if (dialog || !text.checkVisibility({ visibilityProperty: true })) continue
+    // A line has empty room above and below its letters.
+    const empty = box.height * 0.15
+    if (box.left < report.left - 1 || box.right > report.right + 1 || box.top + empty < report.top - 1 || box.bottom - empty > report.bottom + 1 || box.right > innerWidth) lost.push(`all of ${text.textContent} in the bar`)
+  }
   const scrollers = [...scope.querySelectorAll('*')].filter(node =>
     node.scrollHeight > node.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(node).overflowY))
   const shown = node => {
@@ -75,15 +86,18 @@ function measure() {
     }
     scroller.scrollTop = from
   }
-  const lost = [...scope.querySelectorAll('button, input:not([aria-hidden]), select, h1, h2, h3, progress, li, .entries :is(h3, h4, kbd, dd), .unit:not(:empty), .tally b')].filter(node => {
+  lost.push(...[...scope.querySelectorAll('button, input:not([aria-hidden]), select, h1, h2, h3, progress, li, .entries :is(h3, h4, kbd, dd), .unit:not(:empty), .tally b')].filter(node => {
     // The match bar drops its title when teams or a question need the room. A large card, a map and an entry of a guide can be taller than the window, and their parts are checked.
     if (!node.checkVisibility({ visibilityProperty: true }) || node.matches('.matchbar h1, .game.large, .map, .entries li')) return false
     node.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     const box = node.getBoundingClientRect()
     // What a key does can be a few lines more than the smallest window has. Then it scrolls, and only its sides have to fit.
-    if (node.matches('.entries dd') && box.height > scrollers.reduce((least, one) => one.contains(node) ? Math.min(least, one.clientHeight) : least, innerHeight)) return box.left < -1 || box.right > innerWidth + 1
+    if (node.matches('.entries dd') && box.height > scrollers.reduce((least, one) => one.contains(node) ? Math.min(least, one.clientHeight) : least, innerHeight)) {
+      const ends = ['start', 'end'].map(block => { node.scrollIntoView({ block }); const { top, bottom } = node.getBoundingClientRect(); return block === 'start' ? top >= -1 && top < innerHeight - 10 : bottom <= innerHeight + 1 && bottom > 10 })
+      return ends.includes(false) || box.left < -1 || box.right > innerWidth + 1
+    }
     return box.top < -1 || box.left < -1 || box.right > innerWidth + 1 || box.bottom > innerHeight + 1 || !shown(node)
-  }).map(node => node.getAttribute('aria-label') || node.textContent || node.id || node.closest('label')?.textContent || node.outerHTML)
+  }).map(node => node.getAttribute('aria-label') || node.textContent || node.id || node.closest('label')?.textContent || node.outerHTML))
   for (const unit of scope.querySelectorAll('.setting .unit')) {
     if (unit.getBoundingClientRect().right > unit.closest('.setting').getBoundingClientRect().right + 1) lost.push('all of ' + unit.textContent)
   }
@@ -130,7 +144,9 @@ function measure() {
   const level = [...scope.querySelectorAll('.tally .name')].filter(name => name.checkVisibility({ visibilityProperty: true })).map(name => name.getBoundingClientRect().top)
   if (Math.max(...level) - Math.min(...level) > 2) lost.push('the names beside each other level')
   for (const row of scope.querySelectorAll('.members li')) {
-    const parts = [...row.querySelectorAll('.name, .tags, .state, .button')].filter(part => part.checkVisibility()).map(part => part.getBoundingClientRect())
+    const parts = [...row.querySelectorAll('.name, .tags, .state, .button')].filter(part => part.checkVisibility() && part.textContent).map(part => part.matches('.tags, .state') ? written(part) : part.getBoundingClientRect())
+    const inside = row.getBoundingClientRect()
+    if (parts.some(part => part.right > inside.right + 1 || part.bottom > inside.bottom + 1)) lost.push('all of the row for ' + row.textContent)
     if (parts.some((a, i) => parts.slice(i + 1).some(b => a.right > b.left + 1 && b.right > a.left + 1 && a.bottom > b.top + 1 && b.bottom > a.top + 1))) lost.push('a clear row for ' + row.textContent)
   }
   for (const mark of scope.querySelectorAll('.tally small, .scores th small')) {
@@ -219,9 +235,9 @@ const sizes = { desktop: [1280, 800], minimum: [720, 540], wide: [2560, 1300], f
   // Small phones, where a finger needs larger buttons. Only for the bar of a round.
   thumb: [360, 640], pocket: [320, 640],
   // The same phone after a round began in a larger window, at the scale that it began with.
-  held: [320, 640], 'held-little': [320, 640], 'held-most': [320, 640] }
+  held: [320, 640], 'held-little': [320, 640], 'held-most': [320, 640], 'held-mouse': [320, 640], 'held-edge': [400, 640] }
 /** The window and the scale that each of these began with. */
-const began = { held: [400, 800, 125], 'held-little': [400, 800, 110], 'held-most': [512, 800, 160] }
+const began = { held: [400, 800, 125], 'held-little': [400, 800, 110], 'held-most': [512, 800, 160], 'held-mouse': [512, 800, 160], 'held-edge': [500, 800, 125] }
 /** Who won, as the page says it. In the narrowest window that is all there is room for, so a heading about something else would hide it. */
 const winners = { 'visit-playing': 'River wins', 'results-teams': 'Flood wins', 'results-solo': 'You win', 'results-bot': 'Vesper (bot) wins' }
 /** What somebody on an open server never sees, because its host refuses it. */
@@ -244,15 +260,15 @@ try {
     return names
   }
   async function look([size, [width, height], theme]) {
-    const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme, ...(['thumb', 'pocket'].includes(size) || began[size]) && { hasTouch: true, ...engine !== 'firefox' && { isMobile: true } } })
+    const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme, ...(['thumb', 'pocket'].includes(size) || began[size] && size !== 'held-mouse') && { hasTouch: true, ...engine !== 'firefox' && { isMobile: true } } })
     page.on('pageerror', error => faults.push(`${size}: ${error.message}`))
     for (const name of names) {
       if (['squat', 'lowest', 'taller'].includes(size) && !/^(party-countdown|party-countdown-out|results-rotated|results-teams)$/.test(name)) continue
-      if ((['thumb', 'pocket'].includes(size) || began[size]) && !/^match(-(bots|ahead|duel|names|four))?$|^server-playing$/.test(name)) continue
+      if ((['thumb', 'pocket'].includes(size) || began[size]) && !/^match(-(bots|ahead|duel|names|four|hundred|teams|lost))?$|^server-playing$/.test(name)) continue
       if (['full', 'widest'].includes(size) && !/^(party-(teams|queue|empty|watch-running)|results-teams|server-(own|next)|servers|visit-(asked|away))$/.test(name)) continue
       if (['laptop', 'window'].includes(size) && !/^(results|library|guide|documents|settings|account|controls|servers|visit)/.test(name) || size === 'least' && !name.startsWith('guide-page') || ['between', 'above'].includes(size) && !/^(visit|party)/.test(name) || size === 'beside' && !/^(library|documents)/.test(name) || size === 'narrow' && !winners[name] && !/^(library|documents|settings|account|controls|match-controls|servers|visit)/.test(name)) continue
       // Some states have a second view behind a button.
-      const second = { 'modes-default': 'Change map', 'modes-fallback': 'Change map', 'party-teams': 'Change map', 'party-alone': 'Change map', 'party-shelf': 'Change game or map', 'match-names': 'Leave', 'match-four': 'Leave', 'match-bots': 'End match', 'match-duel': 'End match', 'match-unsaved': 'Preferences', 'match-controls': 'Preferences', 'settings-downloads': 'Maps in Arena', 'match-internet': 'Preferences', match: 'Players', 'loading-preparing': 'Players', 'server-playing': 'Players', 'server-refused': 'Players' }[name]
+      const second = { 'modes-default': 'Change map', 'modes-fallback': 'Change map', 'party-teams': 'Change map', 'party-alone': 'Change map', 'party-shelf': 'Change game or map', 'match-names': 'Leave', 'match-four': 'Leave', 'match-bots': 'End match', 'match-duel': 'End match', 'match-teams': 'End match', 'match-lost': 'Players', 'match-unsaved': 'Preferences', 'match-controls': 'Preferences', 'settings-downloads': 'Maps in Arena', 'match-internet': 'Preferences', match: 'Players', 'loading-preparing': 'Players', 'server-playing': 'Players', 'server-refused': 'Players' }[name]
       for (const press of second ? ['', second] : ['']) {
         const label = `${name}${press ? '-' + press.split(' ')[0].toLowerCase() : ''}-${size}${theme === 'dark' ? '-dark' : ''}`
         const [wide0, high0, scale] = began[size] ?? []
@@ -277,6 +293,20 @@ try {
           return image.decode().catch(() => {})
         })))
         await page.screenshot({ path: new URL(`${label}.png`, shots).pathname.replace(/^\/(\w:)/, '$1') })
+        // Every score shows all of its digits at every width, also while a question is open.
+        if (size === 'desktop' && theme !== 'dark' && /^match-(ahead|bots|names|four|hundred|teams)$/.test(name)) for (let width = 320; width <= 1280; width += 16) {
+          await page.setViewportSize({ width, height: 720 })
+          const cut = await page.evaluate(() => [...document.querySelectorAll('.matchbar .tally b')].filter(score => {
+            const range = document.createRange(), report = score.closest('.report').getBoundingClientRect()
+            range.selectNodeContents(score)
+            const { left, right } = range.getBoundingClientRect()
+            return score.checkVisibility({ visibilityProperty: true }) && (left < report.left - 1 || right > report.right + 1)
+          }).map(score => score.textContent))
+          if (cut.length) faults.push(`${label}: cuts off ${cut.join(' and ')} at ${width}`)
+          const out = await page.evaluate(() => [...document.querySelectorAll('.matchbar button')].filter(button => button.checkVisibility() && (button.getBoundingClientRect().right > innerWidth || button.getBoundingClientRect().left < 0)).map(button => button.textContent))
+          if (out.length) faults.push(`${label}: pushes ${out.join(' and ')} out of the window at ${width}`)
+        }
+        await page.setViewportSize({ width, height })
         // The question in place of Leave is narrower than the buttons it stands for. Nothing beside it may move, at any width.
         if (size === 'desktop' && theme !== 'dark' && /^(visit-ready|visit-asked|party-countdown|party-loading-out)$/.test(name)) {
           const bar = () => page.evaluate(() => [document.querySelector('.launch'), document.querySelector('.launch .state')].map(node => { const { x, y, height } = node.getBoundingClientRect(); return [x, y, height].map(Math.round).join() }).join(' and '))
@@ -406,6 +436,11 @@ try {
         for (const button of steps ?? []) await page.getByRole('button', { name: button, exact: true }).and(page.locator(':not([inert] *)')).click()
         const last = steps && await page.evaluate(() => window.calls.at(-1))
         if (steps && JSON.stringify(last) !== JSON.stringify(['send', heard])) faults.push(`${label}: sends ${JSON.stringify(last)}`)
+        const expected = { 'match-bots': 2, 'match-ahead': 2, 'match-duel': 2, 'match-names': 2, match: 2, 'match-teams': 2, 'match-lost': 2, 'match-four': 4, 'match-hundred': 4 }[name]
+        if (expected && (['phone', 'thumb', 'pocket'].includes(size) || began[size]) && (!press || press === 'Players')) {
+          const bar = await page.locator('.matchbar .tally b').evaluateAll(all => all.filter(one => one.checkVisibility({ visibilityProperty: true })).length)
+          if (bar !== expected) faults.push(`${label}: shows ${bar} of ${expected} scores`)
+        }
         // Two names fit a narrow bar: this player and the best of the others.
         if (/^match-(bots|ahead)$/.test(name) && (['phone', 'thumb', 'pocket'].includes(size) || began[size]) && !press) {
           // The bar cuts off what leaves the room between its buttons.

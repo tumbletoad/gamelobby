@@ -304,7 +304,7 @@ export const states: Record<string, State> = {
   'modes-result': inParty({ ...versus, result: { match: matchOf(versus), scores, teamScores: { ebb: 21, flood: 30 }, winner: 'flood', stats: Object.fromEntries(Object.entries(stats).map(([id, { turns, held, ...own }]) => [id, own])) } }, { catalog: moded }),
   'match-duel': inParty({ ...room(1, 'heliostat', { phase: 'playing', scores: { p0: 14, 'bot-0': 31 }, startedAt: 0, computerPlayers: bots.slice(0, 1) }),
     match: matchOf(room(1, 'heliostat')) }),
-  'match-ahead': inParty({ ...solo, phase: 'playing', match: matchOf(solo), scores: { p0: 14, p1: 3, p2: 2, p3: 1, ...Object.fromEntries(Object.keys(botScores).map((id, n) => [id, 9 - n])) }, startedAt: 0, computerPlayers: bots }),
+  'match-ahead': inParty({ ...solo, phase: 'playing', match: matchOf(solo), scores: { p0: 114, p1: 3, p2: 2, p3: 1, ...Object.fromEntries(Object.keys(botScores).map((id, n) => [id, 109 - n])) }, startedAt: 0, computerPlayers: bots }),
   'match-bots': inParty({ ...solo, phase: 'playing', match: matchOf(solo), scores: { ...scores, ...botScores }, startedAt: 0, computerPlayers: bots }),
   'results-names': inParty({ ...solo, result: { match: matchOf(solo), scores: { ...scores, ...botScores }, teamScores: {}, winner: 'bot-0', computerPlayers: bots,
     stats: { ...stats, 'bot-0': { kills: 31, deaths: 4, accuracy: 41 } } } }),
@@ -535,6 +535,9 @@ export const states: Record<string, State> = {
   'loading-last': inParty({ ...team, phase: 'loading', match: matchOf(team), ready: ['p1', 'p2', 'p3'] }, { progress: 1, preparation: 1 }),
   waiting: inParty({ ...team, phase: 'loading', match: matchOf(team), ready: ['p0', 'p1'] }, { progress: 1 }),
   'match-four': inParty({ ...four, phase: 'playing', match: matchOf(four), teamScores: { amber: 34, teal: 52, violet: 8, stone: 100 }, startedAt: 0 }, { catalog: shelf }),
+  'match-hundred': inParty({ ...four, phase: 'playing', match: matchOf(four), teamScores: { amber: 134, teal: 152, violet: 108, stone: 100 }, startedAt: 0 }, { catalog: shelf }),
+  'match-teams': inParty({ ...team, phase: 'playing', match: matchOf(team), ready: [], teamScores: { ebb: 134, flood: 152 }, scores, startedAt: 0 }),
+  'match-lost': inParty({ ...team, phase: 'playing', match: matchOf(team), ready: [], disconnected: ['p1'], teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }),
   'match-names': inParty({ ...solo, phase: 'playing', match: matchOf({ ...solo, players: solo.players.map((player, n) =>
     ({ ...player, name: ['Wilhelmina Oosterhuis-V.', 'Maximiliaan van den Berg', 'Alexandrina Montgomery', 'Bartholomeus Janssen'][n]! })) }),
     scores, startedAt: 0, computerPlayers: [{ id: 'bot-1', name: 'Vesper', team: null }] }, { selfId: 'p2' }),

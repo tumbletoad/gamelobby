@@ -2026,6 +2026,8 @@ progress:indeterminate::-moz-progress-bar {
   /* Not that of the page, which changes with the pointer. The bar keeps its height during a game. */
   --control: 2.25rem;
   --start: 0.875rem;
+  /* What the scores of a phone are measured in. */
+  --unit: 1rem;
   background: var(--chrome);
   app-region: drag;
 }
@@ -2393,17 +2395,20 @@ kbd {
   }
 }
 
-@container app (max-width: 53.75rem) {
+/* Beside the words of every button there is room for this player and the best of the others. */
+@container app (max-width: 79.9375rem) {
+  .tally.extra {
+    display: none;
+  }
+}
+
+@container app (max-width: 58.75rem) {
   .elapsed {
     display: none;
   }
 
-  .tally.extra {
-    display: none;
-  }
-
   /* A question is open for four seconds. It gets the room it needs. */
-  .matchbar:has(.asking) .report:is(:has(.name), :has(.tally:nth-child(3))) {
+  .matchbar:has(.asking) .report:has(.tally) {
     flex: 1 1 0;
     visibility: hidden;
   }
@@ -2427,13 +2432,13 @@ kbd {
   }
 }
 
-/* In a wide font four scores and the words of every button do not fit a small window. The words come back with a question. */
-@container app (max-width: 47.5rem) {
-  .matchbar:has(.tally:nth-child(3) .initial) .button:not(.asking) {
+/* Two names or more than two teams need the room more than the words of the buttons, which have a hint. */
+@container app (max-width: 65rem) {
+  .matchbar:has(.tally:is(:has(> .name), :nth-child(3))) .button:not(.asking) {
     gap: 0;
   }
 
-  .matchbar:has(.tally:nth-child(3) .initial) .button:not(.asking) span {
+  .matchbar:has(.tally:is(:has(> .name), :nth-child(3))) .button:not(.asking) span {
     position: absolute;
     width: 1px;
     overflow: hidden;
@@ -2980,6 +2985,42 @@ kbd {
   }
 }
 
+/* A team in a small window is its initial, its score and a bar of its color below each other. Every score shows all of its digits, which become smaller when there are many. */
+@container app (max-width: 47.5rem) {
+  .matchbar .report:has(.swatch) {
+    --between: var(--unit);
+    flex: 1 1 0;
+    container-type: inline-size;
+    gap: var(--between);
+    padding-block: calc(var(--unit) * 0.375);
+  }
+
+  .tally:has(.swatch) {
+    position: relative;
+    flex: none;
+    display: grid;
+    justify-items: center;
+    gap: 0;
+    line-height: calc(var(--unit) * 1.125);
+  }
+
+  .tally:has(.swatch) .initial {
+    font-size: calc(var(--unit) * 0.75);
+    line-height: var(--unit);
+  }
+
+  .tally:has(.swatch) b {
+    font-size: min(var(--unit), (100cqw - (var(--tallies) - 1) * var(--between)) / var(--digits) / 0.7);
+  }
+
+  .tally .swatch {
+    position: absolute;
+    inset: auto 0 calc(var(--unit) * -0.3125);
+    width: auto;
+    height: calc(var(--unit) * 0.25);
+  }
+}
+
 @container app (max-width: 32.5rem) {
   .rounds li {
     grid-template-columns: 4rem minmax(0, 1fr) auto;
@@ -3041,21 +3082,16 @@ kbd {
     display: block;
   }
 
-  /* Many teams on a phone: an initial over a bar of the team's color. */
-  .report:has(.tally:nth-child(3) .initial) {
-    gap: 0.625rem;
-    padding-block: 0.375rem;
+  .matchbar .report:has(.tally:nth-child(3) .swatch) {
+    --between: calc(var(--unit) * 0.375);
   }
 
-  .report:has(.tally:nth-child(3)) .tally {
-    position: relative;
-  }
-
-  .report:has(.tally:nth-child(3)) .swatch {
+  /* The button to stop watching says it too. */
+  .report:has(.tally ~ .tally) .practice {
     position: absolute;
-    inset: auto 0 -0.3125rem;
-    width: auto;
-    height: 0.25rem;
+    width: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 
@@ -3096,18 +3132,41 @@ kbd {
     display: none;
   }
 
-  /* A name stands above its score, so large buttons leave room for two of them. */
+  /* The question takes the room of the scores. */
+  .matchbar:has(.asking) .report {
+    visibility: hidden;
+  }
+
+  /* A name stands above its score, so large buttons leave room for two of them. The scores and the mark of a bot come first, and the names share what is left. */
+  .matchbar .report:has(> .tally > .name) {
+    flex: 1 1 0;
+    container-type: inline-size;
+    gap: calc(var(--unit) * 0.5);
+  }
+
   .tally:not(.extra):has(> .name) {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: 0 0.3125rem;
-    min-width: 2.75rem;
-    line-height: 1.125rem;
+    flex: 1 0 auto;
+    grid-template-columns: auto minmax(max-content, 1fr);
+    gap: 0 calc(var(--unit) * 0.25);
+    min-width: calc(var(--unit) * 2.5);
+    line-height: calc(var(--unit) * 1.125);
   }
 
   .tally > .name {
     grid-column: 1 / -1;
-    font-size: 0.75rem;
+    width: 0;
+    min-width: 100%;
+    font-size: calc(var(--unit) * 0.75);
+  }
+
+  .tally:has(> .name) small {
+    font-size: calc(var(--unit) * 0.8125);
+    line-height: inherit;
+  }
+
+  .tally:has(> .name) b {
+    font-size: min(var(--unit), (100cqw - var(--unit) * 2.5) / var(--digits) / 0.7);
   }
 
   .launch > .row {
@@ -3130,9 +3189,17 @@ kbd {
   }
 }
 
+/* A low window keeps the bar small. */
+@container app (max-height: 27.5rem) {
+  .matchbar {
+    --control: 2rem;
+  }
+}
+
 /* A window that became smaller during a round keeps the scale it had, and its bar keeps its height. What is in the bar then has the sizes of a small phone, in pixels, so it fits at any scale. */
 @container app (max-width: 19.9375rem) {
   .matchbar {
+    --unit: 16px;
     --control: 36px;
     --start: 10px;
     gap: 4px;
@@ -3167,36 +3234,7 @@ kbd {
     line-height: 22px;
   }
 
-  :is(.report, .report:has(.tally:nth-child(3)), .report:has(.tally:nth-child(3) .initial)) {
-    gap: 10px;
-  }
-
-  .tally {
-    gap: 5px;
-  }
-
-  .tally:not(.extra):has(> .name) {
-    flex: 1 1 0;
-    gap: 0 5px;
-    min-width: 44px;
-    line-height: 18px;
-  }
-
-  .tally > .name {
-    min-width: 40px;
-    font-size: 12px;
-  }
-
-  .tally small {
-    font-size: 13px;
-    line-height: 18px;
-  }
-
-  .tally b {
-    font-size: 16px;
-  }
-
-  /* A name, what somebody is and what they do stand below each other. */
+  /* A name, what somebody is and what they do stand below each other. What they do also has the room below the button. */
   .members li {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
@@ -3223,12 +3261,14 @@ kbd {
   }
 
   .members li > .state {
-    grid-column: 2;
+    grid-column: 2 / -1;
     grid-row: 2;
+    overflow-wrap: anywhere;
   }
 
   .members li > .button {
     grid-column: 3;
+    grid-row: 1;
   }
 
   .members li > .asking {
@@ -3373,10 +3413,6 @@ kbd {
 
 /* A low window keeps more of the page in view. A finger still gets its room. */
 @container app (max-height: 27.5rem) {
-  .matchbar {
-    --control: 2rem;
-  }
-
   :where(:root:not([data-finger])) #app {
     --control: 2rem;
   }
