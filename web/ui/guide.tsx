@@ -70,10 +70,11 @@ export function GuideWindow({ lobby, state, guide, page }: { lobby: Lobby; state
   })
   // It can stand on another screen than the lobby. Loaded again, it has another document.
   useLayoutEffect(() => document && followScale(page, state.profile.scale), [document, state.profile.scale])
-  // Without its styles the window has nothing that scrolls.
+  // Carry the panel's position across once, when we first detach the guide.
+  // After a reload the party might already be reading about another map.
   useLayoutEffect(() => {
     if (guide.place && document) document.querySelector('link[rel=stylesheet]')?.addEventListener('load', () => places(document)[guide.place!]?.scrollIntoView())
-  }, [document])
+  }, [page])
   return null
 }
 
