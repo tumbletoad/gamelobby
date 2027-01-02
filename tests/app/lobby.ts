@@ -591,6 +591,9 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await host.setViewportSize({ width: 640, height: 360 })
     for (const team of ['Moon', 'Sun']) {
       await move('Kit').focus()
+      // Firefox shows the focus only after a key that moves it.
+      await host.keyboard.press(`Shift+${tabKey}`)
+      await host.keyboard.press(tabKey)
       await host.keyboard.press(team[0]!)
       await side(host, team).getByText('Kit').waitFor()
       assert.equal(await host.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Move Kit')
