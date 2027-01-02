@@ -28,7 +28,7 @@ const pages: readonly { page: Page; label: string; icon: IconName }[] = [
 ]
 
 export function Shell({ lobby, state, children }: { lobby: Lobby; state: State; children: ComponentChildren }) {
-  const { room, page, unsaved } = state
+  const { room, page, unsaved, counted } = state
   return (
     <div class="shell">
       <header class="titlebar"><Mark /><span>GameLobby</span></header>
@@ -46,7 +46,7 @@ export function Shell({ lobby, state, children }: { lobby: Lobby; state: State; 
       </nav>
       <main class="content">
         {unsaved && <Unsaved lobby={lobby} />}
-        {page !== 'party' && state.link === 'online' && room?.advanceAt !== undefined && <Coming lobby={lobby} state={state} />}
+        {page !== 'party' && state.link === 'online' && room && (room.advanceAt !== undefined || counted && room.note) && <Coming lobby={lobby} state={state} room={room} />}
         {children}
       </main>
       <Status state={state} />

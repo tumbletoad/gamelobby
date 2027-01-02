@@ -50,6 +50,7 @@ export function error(message: string, code: ErrorEvent['code'] = 'other'): Erro
 }
 
 const playersChanged = 'The countdown stopped because the party changed. The host can start when everyone is ready.'
+const networkOff = 'The round didn’t start automatically because “Open to your network” was off.'
 const friendJoined = 'A friend joined the round. The host can start when everyone is ready.'
 export const badName = error('Choose a name with 1 to 24 visible characters.', 'bad-name')
 
@@ -195,7 +196,7 @@ export class Party {
     const head = room.queue[0]
     this.cancelAdvance()
     // That was about the round before this one.
-    if (room.note === playersChanged || room.note === friendJoined) room.note = ''
+    if ([playersChanged, friendJoined, networkOff].includes(room.note)) room.note = ''
     // Two changes can arrive before the next broadcast. A client that
     // never saw the intervening game won't know to resend its preferences.
     const previous = this.selected?.game
@@ -372,7 +373,7 @@ export class Party {
     this.header = undefined
   }
 
-  /** `note` says why, to those who watched the seconds. */
+  /** `note` says why, to those who watched the seconds. It also makes an earlier Launch stale, so only the host's own edits go without. */
   private cancelAdvance(note?: string) {
     if (note && this.room.advanceAt !== undefined) this.room.note = note
     clearTimeout(this.advanceTimer)
@@ -395,7 +396,7 @@ export class Party {
       if (!room.autoNext || room.phase !== 'lobby' || room.queue[0] !== head || hostId !== room.hostId ||
         !this.members.get(hostId)?.peer || !this.selected || launchBlocker(room, this.selected.map)) return false
       if (this.seatsCanLoad()) return true
-      room.note = 'The round didn’t start automatically because “Open to your network” was off.'
+      room.note = networkOff
       return false
     }
     if (!canStart()) return

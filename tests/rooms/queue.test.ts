@@ -313,6 +313,59 @@ test('a guest who changes sides explains why the countdown stopped, and a change
   assert.equal((await edit(clients, { type: 'seat', seated: false }, clients[1])).note, '')
 })
 
+test('a launch from before the party stopped the countdown is refused, and the next one counts', async t => {
+  const { clients, leader, games, connect } = await lobby(t, 3)
+  await edit(clients, add('sides'))
+  await edit(clients, auto(true))
+  const count = async () => {
+    await edit(clients, add('sides'))
+    await play(clients)
+    games.at(-1)!.output.finish({})
+    const room = await state(clients, 'lobby')
+    assert.ok(room.advanceAt)
+    return room
+  }
+  const key = (room: Room) => selectionKey(room, { type: 'launch' })
+
+  const room = await count(), { team } = room.players[1]
+  const swapped = await edit(clients, { type: 'team', team: team! }, clients[2])
+  assert.deepEqual(swapped.seats, room.seats)
+  assert.deepEqual(swapped.queue, room.queue)
+  assert.equal(swapped.advanceAt, undefined)
+  await leader.rejected({ type: 'launch', expected: key(room) })
+  // The same friend on another connection is a change too.
+  await play(clients, await begin(key(swapped)))
+  games.at(-1)!.output.finish({})
+  const again = await state(clients, 'lobby')
+  assert.ok(again.advanceAt)
+  const old = clients[2]
+  clients[2] = await connect()
+  clients[2].send({ type: 'resume', token: old.token })
+  const returned = await state(clients, 'lobby')
+  assert.deepEqual(returned.players, again.players)
+  await leader.rejected({ type: 'launch', expected: key(again) })
+  leader.send({ type: 'launch', expected: key(returned) })
+  assert.equal((await state(clients, 'loading')).note, '')
+  leader.send({ type: 'return' })
+  await state(clients, 'lobby')
+
+  // Launch now works, and so does the press that first ends the host's own edit.
+  const now = await count()
+  leader.send({ type: 'launch', expected: key(now) })
+  await state(clients, 'loading')
+  leader.send({ type: 'return' })
+  await state(clients, 'lobby')
+  const typing = await count()
+  assert.equal((await edit(clients, { type: 'setting', scope: 'map', id: 'mist', value: false })).advanceAt, undefined)
+  leader.send({ type: 'launch', expected: key(typing) })
+  assert.deepEqual((await state(clients, 'loading')).match?.mapSettings, { mist: false })
+
+  async function begin(expected: string) {
+    leader.send({ type: 'launch', expected })
+    return (await state(clients, 'loading')).match!.id
+  }
+})
+
 test('the reason for a stopped countdown leaves with the round it was about', async t => {
   const { clients } = await countdown(t)
   const guest = clients[1]

@@ -305,3 +305,48 @@ test('the seconds until the next round are known only to who was there when they
   returning['receive']({ type: 'state', selfId, room })
   assert.equal(returning.state.due, null)
 })
+
+test('the reason for a stopped countdown follows only who saw the seconds outside the party page', t => {
+  const { room, selfId } = states['party-countdown']!
+  assert.ok(room?.advanceAt && room.result)
+  Object.assign(globalThis, { window: new EventTarget(), location: new URL('http://localhost/#join=' + room.code), history: { replaceState() {} } })
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'window')
+    Reflect.deleteProperty(globalThis, 'location')
+    Reflect.deleteProperty(globalThis, 'history')
+  })
+  const { advanceAt, ...resting } = room
+  const stopped = { ...resting, note: 'Stopped.' }, { result } = room
+  const open = (page: 'games' | 'party', first = room) => {
+    const lobby = new Lobby(catalog, () => {})
+    t.after(() => lobby['windows'].close())
+    t.mock.method(lobby, 'send', () => {})
+    lobby['receive']({ type: 'state', selfId, room: first })
+    lobby.show(page)
+    return { lobby, get: (room: typeof stopped) => { lobby['receive']({ type: 'state', selfId, room }); return !!lobby.state.counted } }
+  }
+  const seen = open('games')
+  assert.equal(seen.get(stopped), true)
+  seen.lobby.show('settings')
+  assert.equal(seen.get(stopped), true)
+  seen.lobby.show('party')
+  seen.lobby.show('games')
+  assert.equal(seen.get(stopped), false, 'the party page told it')
+  // A launch, another result and another party.
+  assert.equal(open('games').get({ ...stopped, result: null }), false)
+  assert.equal(open('games').get({ ...stopped, result: { ...result, match: { ...result.match, id: 'later' } } }), false)
+  const left = open('games')
+  left.lobby.leave()
+  assert.equal(left.get(stopped), false)
+
+  // The seconds were on the party page, were over before, or ran while nothing came through.
+  assert.equal(open('party').get(stopped), false)
+  assert.equal(open('games', stopped).get(stopped), false)
+  const lost = open('party')
+  lost.lobby['set']({ link: 'reconnecting' })
+  lost.lobby.show('games')
+  assert.equal(lost.get(stopped), false)
+  const back = open('games')
+  back.lobby['set']({ link: 'reconnecting' })
+  assert.equal(back.get(stopped), true)
+})

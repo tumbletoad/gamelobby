@@ -66,14 +66,15 @@ function useFocusInRow(box: { current: HTMLElement | null }) {
   })
 }
 
-/** On every other page, because the round takes everyone back to the party. */
-export function Coming({ lobby, state: { room, selfId, due } }: { lobby: Lobby; state: State }) {
+/** On every other page, because the round takes everyone back to the party. When somebody stops the countdown, the same words say why. */
+export function Coming({ lobby, state: { selfId, due }, room }: { lobby: Lobby; state: State; room: Room }) {
+  const counting = room.advanceAt !== undefined
   return (
     <div class="unsaved">
       <div class="notice">
-        <Icon name="info" /><p role="status">{startText(room!, selfId)}</p>
-        {due !== null && <Countdown due={due} />}
-        {room!.hostId === selfId && <Button onClick={() => lobby.send({ type: 'auto-next', enabled: false })}>Stop</Button>}
+        <Icon name="info" /><p role="status">{counting ? startText(room, selfId) : room.note}</p>
+        {counting && due !== null && <Countdown due={due} />}
+        {counting && room.hostId === selfId && <Button onClick={() => lobby.send({ type: 'auto-next', enabled: false })}>Stop</Button>}
       </div>
     </div>
   )

@@ -929,6 +929,104 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await Promise.all([host, third].map(playing))
   },
 
+  /** Whoever stops a countdown stops the press on Launch now with it. Everyone who saw the seconds reads why, wherever they look around. */
+  async stopped() {
+    const { create, close } = await serve(4, 'modes')
+    try {
+      const host = await create('Morgan', 'Dash'), guest = await invite(host, 'River'), third = await invite(host, 'Kit')
+      const all = [host, guest, third]
+      const starts = 'The next round starts automatically', why = 'The countdown stopped because the party changed.'
+      const go = (page: Page, name: 'Games' | 'Settings' | 'Party') => page.locator('.rail .' + name.toLowerCase()).click()
+      const told = (page: Page) => page.locator('.content > .unsaved [role=status]')
+      const add = async () => {
+        const rows = host.locator('.queue li'), before = await rows.count()
+        await openGame(guest, 'Dash')
+        await button(guest, 'Add Relay to the queue').click()
+        await rows.nth(before).waitFor()
+      }
+      const round = async () => {
+        await add()
+        await button(host, /^(Launch|Rematch)$/).click()
+        await Promise.all(all.map(playing))
+        await game(guest).getByText('Tap').click({ clickCount: 2 })
+        await host.locator('.launch').getByText(starts).waitFor()
+      }
+      /** Kit goes to the other side, and nobody changes places. */
+      const swap = async () => {
+        await third.getByRole('radio', { name: 'Players' }).check()
+        await button(third, /^Join (Sun|Moon)$/).first().click()
+        await host.locator('.launch').getByText(starts).waitFor({ state: 'detached' })
+      }
+      await host.locator('#party-mode').selectOption('pairs')
+      await add()
+      await host.getByRole('switch', { name: 'Start the next round automatically' }).check()
+
+      // Space was down on Launch now when Kit changed sides.
+      await round()
+      await go(guest, 'Games')
+      await told(guest).getByText(starts).waitFor()
+      await button(host, 'Launch now').focus()
+      await host.keyboard.down('Space')
+      await swap()
+      for (let times = 0; times < 4; times++) await host.keyboard.down('Space')
+      await host.keyboard.up('Space')
+      await host.waitForTimeout(500)
+      assert.equal(await host.locator('iframe').count(), 0, 'a key from before the countdown stopped starts nothing')
+      assert.match((await host.evaluate(() => document.activeElement!.textContent))!, /^(Launch|Rematch)$/)
+
+      // River reads why in the same place. It is the same live text, and the keyboard stays where it was.
+      await round()
+      await go(guest, 'Games')
+      const live = (await told(guest).elementHandle())!, search = guest.getByRole('searchbox')
+      await told(guest).getByText(starts).waitFor()
+      await search.focus()
+      await swap()
+      await told(guest).getByText(why).waitFor()
+      assert.equal(await live.evaluate(node => node.isConnected), true)
+      assert.equal(await guest.locator('.countdown').count(), 0)
+      assert.equal(await search.evaluate(node => node === document.activeElement), true)
+      await go(guest, 'Settings')
+      await told(guest).getByText(why).waitFor()
+      // Morgan read it in the party, and so did River from here on.
+      await host.getByText(why).waitFor()
+      for (const page of [host, guest]) {
+        await go(page, 'Party')
+        await page.getByText(why).waitFor()
+        await go(page, 'Games')
+        assert.equal(await told(page).count(), 0)
+        await go(page, 'Party')
+      }
+
+      // The first press after that counts. A new countdown replaces the reason, and the host who stops it needs none.
+      await round()
+      await go(host, 'Games')
+      await button(host, 'Stop').focus()
+      await swap()
+      await told(host).getByText(why).waitFor()
+      assert.equal(await host.evaluate(() => document.activeElement?.localName), 'h1')
+      await go(host, 'Party')
+      await round()
+      await go(host, 'Games')
+      await told(host).getByText(starts).waitFor()
+      await button(host, 'Stop').click()
+      await told(host).waitFor({ state: 'detached' })
+      await go(host, 'Party')
+      await host.getByRole('switch', { name: 'Start the next round automatically' }).check()
+
+      // A number that was still being typed stops the countdown as the mouse goes down. That press is the host's own, so it launches.
+      await round()
+      await host.getByRole('spinbutton', { name: 'Target' }).fill('3')
+      await button(host, 'Launch now').hover()
+      await host.mouse.down()
+      await host.locator('.launch').getByText(starts).waitFor({ state: 'detached' })
+      await host.mouse.up()
+      await Promise.all(all.map(playing))
+      assert.equal(await game(host).locator('body').getAttribute('data-rules'), '{"goal":3}')
+    } finally {
+      await close()
+    }
+  },
+
   /** The first guest lookup must not decide readiness for the next game on a map with the same ID. */
   async modeInventory() {
     const { open, close } = await serve(4, 'modes')

@@ -44,6 +44,8 @@ export interface State {
   invited: string
   /** When the next round starts by itself, on the clock of this page. Null also for who came halfway, because clocks differ. */
   due: number | null
+  /** The result beside a countdown that this player saw outside the party page. Why it stopped belongs there too. */
+  counted: string
   /** The party is still playing a round. This page tries to join when it ends. */
   waiting: boolean
   /** The invitation in the field on the first page. */
@@ -195,7 +197,7 @@ export class Lobby {
     const older = takeOlder(catalog.games), rounds = loadRounds(), loaded = loadProfile(), stored = app?.trouble ? 'damaged' : found()
     this.known = stored !== 'nothing' || rounds.some(({ game }) => game === 'Arena')
     this.state = {
-      catalog, page: invited || guest ? 'party' : 'games', view: firstView, tuning: null, before: {}, profile: loaded, rounds, recording: keepsHistory(), cleared: false, unsaved: false, link: 'offline', room: null, due: null, selfId: '', invited, waiting: false, pasted: '',
+      catalog, page: invited || guest ? 'party' : 'games', view: firstView, tuning: null, before: {}, profile: loaded, rounds, recording: keepsHistory(), cleared: false, unsaved: false, link: 'offline', room: null, due: null, counted: '', selfId: '', invited, waiting: false, pasted: '',
       inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : app?.trouble ? unreadable : older ? historyOff : '', offer: '', progress: 0, preparation: null, raw: {}, saving: null, cores: [], kept: {}, keptBytes: null, fleeting: false, ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', guide: null, internet: null, created: false, guest, elsewhere: ''
     }
     this.state.profile = this.current(loaded)
@@ -257,9 +259,13 @@ export class Lobby {
 
   readonly show = (page: Page) => {
     this.moveOn()
-    const { guide, room } = this.state
+    const { guide, room, link } = this.state
     // In the library the guide told about every map, or about another game. Back in the party its own map and mode count again.
-    this.set({ page, problem: '', cleared: false, ...page === 'party' && guide && room?.gameId && { guide: { ...guide, gameId: room.gameId, mapId: room.mapId } } })
+    this.set({ page, counted: this.counted(room, page, link === 'online'), problem: '', cleared: false, ...page === 'party' && guide && room?.gameId && { guide: { ...guide, gameId: room.gameId, mapId: room.mapId } } })
+  }
+  private counted(room: Room | null, page: Page, online: boolean) {
+    const result = room?.result?.match.id ?? ''
+    return page !== 'party' && (online && room?.advanceAt !== undefined || this.state.counted === result) ? result : ''
   }
   readonly browse = (view: Partial<View>) => this.set({ view: { ...this.state.view, ...view } })
   readonly tune = (tuning: string | null) => this.set({ tuning })
@@ -755,13 +761,13 @@ export class Lobby {
       history.replaceState(null, '', `#join=${room.code}`)
     }
     const playing = room.phase !== 'lobby', { link } = this.state
+    const page = entered || (playing && before.phase === 'lobby') ? 'party' : this.state.page
     this.set({ selfId })
     this.set({
-      room: this.edited(room), due: room.advanceAt === undefined ? null : room.advanceAt === before?.advanceAt ? this.state.due : before && link === 'online' ? performance.now() + advanceDelay : null, guide: this.turnGuide(before, room), link: 'online', invited: '', waiting: false, pasted: '', guest: guest && { ...guest, used: true }, inviteUrl: this.inviteUrl(room.code),
+      room: this.edited(room), page, counted: this.counted(room, page, true), due: room.advanceAt === undefined ? null : room.advanceAt === before?.advanceAt ? this.state.due : before && link === 'online' ? performance.now() + advanceDelay : null, guide: this.turnGuide(before, room), link: 'online', invited: '', waiting: false, pasted: '', guest: guest && { ...guest, used: true }, inviteUrl: this.inviteUrl(room.code),
       problem: before?.phase === 'loading' && before.seats.includes(selfId) && before.gameId && !playing && this.failure &&
         this.failure !== 'graphics' && before.mapId === room.mapId && before.gameId === room.gameId ? this.whyUnable(before.gameId, this.failure)
-        : entered || before.phase !== room.phase ? '' : this.state.problem,
-      ...(entered || (playing && before.phase === 'lobby') ? { page: 'party' as const } : {})
+        : entered || before.phase !== room.phase ? '' : this.state.problem
     })
     this.keepSaving(room)
     this.record(room)
