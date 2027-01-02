@@ -84,12 +84,38 @@ test('expiry applies to each member through the final session check', async () =
   assert.ok(gate.redeem([b]))
 })
 
+test('only explicit party tokens include password work in a 90-second limit on either clock', async t => {
+  const work = simulatePasswords(t)
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000 })
+  const gate = listing()
+  await gate.setAccess(locked)
+  for (const invalid of [true, null, 90_000, 'long', ['party']]) {
+    assert.equal(await gate.approve(account, locked.password, invalid as 'party'), undefined)
+  }
+  assert.equal(work.calls(), 1)
+  for (const advance of [gate.advance, (ms: number) => t.mock.timers.setTime(Date.now() + ms)]) {
+    const checking = [gate.approve(account, locked.password), gate.approve(account, locked.password, 'party')]
+    advance(10_000)
+    const [normal, party] = await Promise.all(checking)
+    assert.ok(normal && party)
+    advance(30_000)
+    assert.equal(gate.redeem([normal]), undefined)
+    advance(50_000)
+    assert.equal(gate.redeem([party]), undefined)
+    work.advance(90_000)
+    const late = gate.approve(account, locked.password, 'party')
+    advance(90_000)
+    assert.equal(await late, undefined)
+  }
+})
+
 test('the operator must verify the same live session for each member', async () => {
   const gate = listing()
   await gate.setAccess(open)
   for (const invalid of [{ accountId: account.accountId }, { ...account, ...local }, { ...local, visitorId: '' },
     { ...account, accountId: 'claim' }, { ...account, current: () => false }, { ...local, current: () => 'yes' }]) {
     assert.equal(await gate.approve(invalid as Principal), undefined)
+    assert.equal(await gate.approve(gate.partyPrincipal(invalid as Principal), undefined, 'party'), undefined)
   }
   let session: string | undefined = account.accountId
   const a = await gate.issue({ ...account, current: () => session === account.accountId })
@@ -250,6 +276,29 @@ test('pending approvals are bounded per visitor and listing, and expire without 
   gate.advance(30_000)
   assert.equal(gate.redeem([extra]), undefined)
   assert.ok(await gate.issue(local))
+})
+
+test('discard frees exactly one listing slot for the next visitor', async () => {
+  const gate = listing()
+  const other = listing()
+  await gate.setAccess(open)
+  await other.setAccess(open)
+  const foreign = await other.issue(account)
+  const token = await gate.issue(account)
+  const sibling = await gate.issue(account)
+  for (let i = 0; i < 254; i++) await gate.issue(visitor(i))
+  for (const invalid of [foreign, null, {}, [token], 'x'.repeat(10_000)]) {
+    assert.equal(gate.discard(invalid as string), false)
+  }
+  assert.equal(await gate.approve(local), undefined)
+  assert.ok(gate.discard(token))
+  assert.equal(gate.discard(token), false)
+  assert.equal(gate.redeem([token]), undefined)
+  const next = await gate.issue(local)
+  assert.equal(await gate.approve(visitor(255)), undefined)
+  assert.ok(gate.redeem([sibling, next]))
+  assert.equal(gate.discard(next), false)
+  assert.ok(other.redeem([foreign]))
 })
 
 test('turnover consumes no ban slots and a full ban list preserves existing bans', async () => {

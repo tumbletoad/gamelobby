@@ -10,7 +10,7 @@ declare const brand: unique symbol
 export interface Consent { readonly [brand]: true }
 export interface Visitor {
   current(): boolean
-  approve(gate: Gate, password?: string): Promise<Consent | undefined>
+  approve(gate: Gate, password?: string, hold?: 'party'): Promise<Consent | undefined>
 }
 
 interface Grant {
@@ -21,6 +21,14 @@ interface Grant {
 
 const grants = new WeakMap<Consent, Grant>()
 const queueMs = 15_000
+
+export function discardVisit(consent: Consent) {
+  const grant = grants.get(consent)
+  if (!grant) return false
+  grants.delete(consent)
+  grant.gate.discard(grant.token)
+  return true
+}
 
 export function redeemVisits(gate: Gate, consents: readonly Consent[]) {
   if (!Array.isArray(consents) || !consents.length || consents.length > partyLimit) return
@@ -120,7 +128,9 @@ export function createVisits(resolve: Resolve) {
       })
     }
 
-    async function approve(gate: Gate, password?: string) {
+    async function approve(gate: Gate, password?: string, hold?: 'party') {
+      if (hold !== undefined && hold !== 'party') return
+      const applicant = hold === 'party' ? gate.partyPrincipal(principal) : principal
       const revision = gate.accessRevision
       if (revision === undefined || busy || outstanding >= 128 || limit.outstanding >= partyLimit ||
           !sessions.has(stop) || !limit.request()) return
@@ -143,8 +153,12 @@ export function createVisits(resolve: Resolve) {
                 revision !== gate.accessRevision || !current()) return
           }
         }
-        const token = await gate.approve(principal, password)
-        if (!token || revision !== gate.accessRevision || !current()) return
+        const token = await gate.approve(applicant, password, hold)
+        if (!token) return
+        if (revision !== gate.accessRevision || !applicant.current()) {
+          gate.discard(token)
+          return
+        }
         const consent = Object.freeze({}) as Consent
         grants.set(consent, { gate, token, current })
         return consent

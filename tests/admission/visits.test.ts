@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createAdmission } from '../../relay/admission/service.ts'
-import { createVisits, redeemVisits, type Consent } from '../../relay/admission/visits.ts'
+import { createVisits, discardVisit, redeemVisits, type Consent } from '../../relay/admission/visits.ts'
 import { listenDirectory } from '../../relay/directory/service.ts'
 import { catalog as sample } from '../rooms/support.ts'
 import { locked, simulatePasswords } from './passwords.ts'
@@ -93,6 +93,51 @@ test('consent is opaque, scoped to the exact handle and redeemed in order once a
   assert.deepEqual(joined.map(m => m.current()), [true, false])
 })
 
+test('discard affects only the exact consent and never refunds password checks across devices', async t => {
+  const work = simulatePasswords(t)
+  const { gate, connect } = await setup(locked)
+  const first = connect('one'), second = connect('two')
+  const retained = await second.approve(gate, locked.password)
+  assert.ok(retained)
+  assert.equal(discardVisit(structuredClone(retained)), false)
+  for (let i = 0; i < 4; i++) {
+    const consent = await first.approve(gate, locked.password, 'party')
+    assert.ok(consent)
+    assert.ok(discardVisit(consent))
+    assert.equal(discardVisit(consent), false)
+    assert.equal(redeemVisits(gate, [consent]), undefined)
+  }
+  assert.equal(await second.approve(gate, locked.password), undefined)
+  assert.equal(work.calls(), 6)
+  assert.equal(redeemVisits(gate, [retained])?.[0].current, second.current)
+  assert.equal(discardVisit(retained), false)
+  work.advance(12_000)
+  assert.ok(await first.approve(gate, locked.password))
+})
+
+test('discard never refunds source requests', async t => {
+  simulatePasswords(t)
+  const { gate, connect } = await setup()
+  const guest = connect()
+  for (let i = 0; i < 128; i++) {
+    const consent = await guest.approve(gate)
+    assert.ok(consent && discardVisit(consent))
+  }
+  assert.equal(await connect().approve(gate), undefined)
+  assert.ok(await connect(undefined, 'other').approve(gate))
+})
+
+test('a session lost just after token issuance leaves no outstanding approvals', async () => {
+  const { gate, connect } = await setup()
+  for (let i = 0; i < 4; i++) {
+    const device = connect('one')
+    const pending = device.approve(gate)
+    device.controller.abort()
+    assert.equal(await pending, undefined)
+  }
+  assert.ok(await connect('two').approve(gate))
+})
+
 test('failed account resolution never becomes guest access and logout invalidates that exact session', async () => {
   const { accounts, gate, service, connect } = await setup()
   accounts.set('invalid', 'bad id')
@@ -155,6 +200,57 @@ test('64 protected visitors share a source and get one scheduled check each with
   const group = redeemVisits(gate, results)
   assert.equal(new Set(group?.map(member => member.alias)).size, 64)
   assert.equal(work.calls(), 1 + 64)
+})
+
+test('party consent includes queue time and expires separately from an admitted session', async t => {
+  const work = simulatePasswords(t)
+  const { gate, connect, accounts } = await setup(protectedGate)
+  const guest = connect()
+  for (const invalid of [true, null, 90_000, 'long', ['party']]) {
+    assert.equal(await guest.approve(gate, locked.password, invalid as 'party'), undefined)
+  }
+  assert.equal(work.calls(), 1)
+  const others = Array.from({ length: 8 }, () => connect().approve(gate, locked.password))
+  const cancelled = connect()
+  const queued = [guest, connect(), cancelled, connect('one')].map(v => v.approve(gate, locked.password, 'party'))
+  assert.equal(work.calls(), 9)
+  work.advance(10_000)
+  await Promise.all(others)
+  const [first, second, lost, logout] = await Promise.all(queued)
+  assert.ok(first && second && lost && logout)
+  cancelled.controller.abort()
+  accounts.delete('one')
+  work.advance(79_999)
+  assert.equal(redeemVisits(gate, [first, lost]), undefined)
+  assert.equal(redeemVisits(gate, [first, logout]), undefined)
+  const joined = redeemVisits(gate, [first])
+  assert.ok(joined)
+  assert.equal(redeemVisits(gate, [first]), undefined)
+  work.advance(1)
+  assert.equal(redeemVisits(gate, [second]), undefined)
+  assert.ok(joined[0].current())
+})
+
+test('a queued party hold can expire during another member’s final session check', async t => {
+  const work = simulatePasswords(t)
+  const { gate, connect } = await setup(protectedGate)
+  const others = Array.from({ length: 8 }, () => connect().approve(gate, locked.password))
+  const queued = connect().approve(gate, locked.password, 'party')
+  work.advance(10_000)
+  await Promise.all(others)
+  const first = await queued
+  let final = false
+  const visitors = createVisits(() => {
+    if (final) work.advance(1)
+    return { accountId: id }
+  })
+  t.after(visitors.close)
+  const last = await visitors.visitor('last', new AbortController().signal, 'one')!.approve(gate, locked.password, 'party')
+  assert.ok(first && last)
+  work.advance(79_999)
+  final = true
+  assert.equal(redeemVisits(gate, [first, last]), undefined)
+  assert.ok(redeemVisits(gate, [last]))
 })
 
 test('queued checks expire or cancel before doing work, including on replacement with the same policy', async t => {
