@@ -12,6 +12,8 @@ export interface ServerDetails extends ServerFilter {
   version: string
   players: number
   places: number
+  /** People who can still come in, to play or to watch. Places that are open need it too. */
+  space: number
   spectators: number
   password: boolean
   accountsOnly: boolean
@@ -54,14 +56,14 @@ function count(value: unknown, min: number, max: number): value is number {
 /** JSON only. The operator owns the catalog, and the host can select only declared values. */
 export function validDetails(catalog: Catalog, value: unknown): value is ServerDetails {
   if (!record(value)) return false
-  const { gameId, mapId, modeId, version, players, places, spectators, password, accountsOnly } = value
+  const { gameId, mapId, modeId, version, players, places, space, spectators, password, accountsOnly } = value
   const game = catalog.games.find(game => game.id === gameId)
   const map = game?.maps.find(map => map.id === mapId)
   return !!game && !!map && game.protocolVersion === protocolVersion &&
-    version === game.version && Object.keys(value).length === (modeId === undefined ? 8 : 9) &&
+    version === game.version && Object.keys(value).length === (modeId === undefined ? 9 : 10) &&
     (modeId === undefined || !!map.modes?.some(mode => mode.id === modeId)) &&
-    count(places, map.minPlayers, map.maxPlayers) && count(players, 0, places) &&
-    count(spectators, 0, 64) && typeof password === 'boolean' && typeof accountsOnly === 'boolean'
+    count(places, map.minPlayers, map.maxPlayers) && count(players, 0, places) && count(space, 0, 63) &&
+    count(spectators, 0, 64) && players + spectators + space <= 64 && typeof password === 'boolean' && typeof accountsOnly === 'boolean'
 }
 
 export function validListing(catalog: Catalog, value: unknown): value is ServerListing {

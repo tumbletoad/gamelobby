@@ -9,11 +9,11 @@ const themes: readonly { value: Theme; label: string }[] = [
   { value: 'system', label: 'System' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }
 ]
 
-export function Name({ lobby, name }: { lobby: Lobby; name: string }) {
+export function Name({ lobby, name, note }: { lobby: Lobby; name: string; note?: string }) {
   return (
     <div class="setting">
-      <div><label for="own-name">Your name</label></div>
-      <input id="own-name" defaultValue={name} {...nameField(lobby.renaming)}
+      <div><label for="own-name">Your name</label>{note && <p id="own-name-note">{note}</p>}</div>
+      <input id="own-name" aria-describedby={note && 'own-name-note'} defaultValue={name} {...nameField(lobby.renaming)}
         // The Enter that ends a composition belongs to the input method. Safari reports it afterwards, with only this code to tell.
         onKeyDown={event => event.key === 'Enter' && !event.isComposing && event.keyCode !== 229 && event.currentTarget.blur()}
         onBlur={event => {
@@ -39,7 +39,7 @@ export function Preferences({ lobby, state }: { lobby: Lobby; state: State }) {
       {tabs && tuning !== null ? <ControlSettings lobby={lobby} state={state} /> : <div class="narrow">
       <section class="fields" aria-label="General">
         <header><h3>General</h3></header>
-        <Name lobby={lobby} name={profile.name} />
+        <Name lobby={lobby} name={profile.name} note={state.room?.publicServer && 'This server keeps showing the name you came with.'} />
         <div class="setting">
           <div>Theme</div>
           <Segments name="theme" legend="Theme" value={profile.theme} options={themes} onChange={theme => lobby.remember({ theme })} />

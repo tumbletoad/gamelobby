@@ -1,0 +1,95 @@
+import { useState } from 'preact/hooks'
+import { serverName } from '../../shared/directory'
+import { selectionKey, type SelectedRoom } from '../../shared/protocol'
+import type { Lobby, State } from '../lobby'
+import { fallback, findGame, findMap, launchBlocker, modeName, pausedAdvice } from '../rules'
+import { Confirm } from './confirm'
+import { Button, Notice } from './controls'
+import { Members } from './members'
+import { Board, lost, mainOf, Setup, Stage, type Tab, type View } from './party'
+import { onlyWatches, PlaceAction } from './places'
+import { Countdown, startText } from './queue'
+import { sameSetup } from './results'
+
+type Server = NonNullable<SelectedRoom['publicServer']>
+
+/** An open server from the inside. Its rounds follow each other without anybody choosing, and whoever comes halfway plays the next one. */
+export function ServerRoom({ lobby, state, room, server }: { lobby: Lobby; state: State; room: SelectedRoom; server: Server }) {
+  const [tab, setTab] = useState<Tab>('you'), [view, setView] = useState<View>('result')
+  const { catalog, selfId, link, problem, paused, due } = state
+  const game = findGame(catalog, room.gameId), map = findMap(catalog, room)
+  if (!game || !map) return <Notice text="This server plays something your version does not have. Reload GameLobby." />
+  const online = link === 'online', resting = room.phase === 'lobby', own = room.hostId === selfId
+  const watching = room.spectators.includes(selfId), waiting = server.waiting.includes(selfId), visits = onlyWatches(room, selfId)
+  const coming = room.advanceAt !== undefined, blocker = launchBlocker(room, map)
+  const status = !online ? lost
+    : !resting ? `${room.phase === 'loading' ? 'The round is loading.' : 'A round is running.'} ${waiting ? 'You have a place in the next one.' : watching ? '' : visits ? game.spectators ? 'You can watch it.' : 'Nobody can watch this game.' : 'You are not in the next one.'}`
+    : coming ? startText(room, selfId)
+    : server.rotating ? `${blocker || 'Waiting for everyone to connect.'} The next round then starts by itself.`
+    : own ? blocker || 'Ready to launch. After this round the next ones start by themselves.' : 'Waiting for the host to launch.'
+  // A press on the old round must not activate its replacement when the owner lets go.
+  const launchKey = selectionKey(room, { type: 'launch' })
+  const watch = (spectating: boolean) => lobby.send({ type: 'spectate', spectating })
+  return (
+    <>
+    <div class="scroll"><div class="page">
+      <h1 tabIndex={-1}>{own ? 'Your server' : serverName(server.id)}</h1>
+      {room.note && <Notice text={room.note} mistake={false} />}
+      <div class="columns">
+        <div class={mainOf(room)}>
+          <Stage lobby={lobby} state={state} room={room} game={game} map={map} />
+          <Board lobby={lobby} state={state} room={room} game={game} map={map} open={online && resting} view={view} setView={setView} />
+          <Rotation state={state} room={room} />
+        </div>
+        <div class="side">
+          <Members lobby={lobby} state={state} room={room} />
+          <Setup lobby={lobby} state={state} room={room} map={map} isHost={own} online={online && resting} tab={tab} setTab={setTab} />
+        </div>
+      </div>
+    </div></div>
+      <footer class="launch">
+        <div class="state">
+          {paused && <Notice text={pausedAdvice(findGame(catalog, paused)?.name ?? 'a game', !!state.desktop)}><Button onClick={lobby.resume}>Allow games</Button></Notice>}
+          {problem && <Notice text={problem} onClose={lobby.dismiss} />}
+          {(!problem || coming) && <div class="next">{coming && online && due !== null && <Countdown due={due} />}<p id="launch-status" role="status" tabIndex={-1}>{status}</p></div>}
+          <p class="missing" role="status">{fallback(catalog, map, room.modePreference)}</p>
+        </div>
+        <div class="row">
+          <LeaveServer lobby={lobby} own={own} />
+          {own && !resting && <Confirm icon="stop" ask="End for everyone?" disabled={!online} onConfirm={() => lobby.send({ type: 'return' })}>End match</Confirm>}
+          {own && resting && server.rotating && <Button id="stop" disabled={!online} onClick={() => lobby.send({ type: 'return' })}>Stop</Button>}
+          <PlaceAction lobby={lobby} room={room} map={map} selfId={selfId} online={online} />
+          {game.spectators && !resting && !watching && (waiting
+            ? <Confirm icon="watch" ask="Give up your place?" disabled={!online} onConfirm={() => watch(true)}>Watch</Confirm>
+            : <Button kind="primary" icon="watch" disabled={!online} onClick={() => watch(true)}>Watch</Button>)}
+          {own && resting && <Button key={launchKey} id="launch" kind="primary" icon="play" disabled={!online || !!blocker} onClick={() => lobby.launch(launchKey)}>{coming ? 'Launch now' : sameSetup(room) ? 'Rematch' : 'Launch'}</Button>}
+        </div>
+      </footer>
+    </>
+  )
+}
+
+/** A server ends with its owner. */
+export const LeaveServer = ({ lobby, own }: { lobby: Lobby; own: boolean }) =>
+  <Confirm kind="quiet" icon="leave" ask={own ? 'Close it for everyone?' : 'Leave the server?'} onConfirm={lobby.leave}>{own ? 'Close server' : 'Leave'}</Confirm>
+
+/** Every round the server plays, over and over. */
+function Rotation({ state: { catalog, ahead }, room }: { state: State; room: SelectedRoom }) {
+  return (
+    <section class="queue" aria-labelledby="queue-title">
+      <header><h2 id="queue-title">Rotation</h2><span>{room.queue.length}</span></header>
+      <ol>{room.queue.map((item, index) => {
+        const game = findGame(catalog, item.gameId), map = findMap(catalog, item)
+        if (!game || !map) return
+        const at = index ? '' : room.phase === 'lobby' ? 'next' : 'now'
+        const coming = index === Math.min(1, room.queue.length - 1) && ahead?.gameId === item.gameId && ahead.mapId === item.mapId && `downloading ${Math.round(ahead.progress * 100)}%`
+        return (
+          <li key={item.id}>
+            <img src={map.image} alt="" loading="lazy" />
+            <div><b>{map.name}</b><small>{[game.name, modeName(map, item.modeId), at, coming].filter(Boolean).join(', ')}</small></div>
+          </li>
+        )
+      })}</ol>
+    </section>
+  )
+}

@@ -3,7 +3,7 @@ import {
 } from '../../sdk/catalog'
 import {
   partyLimit, queueLimit, record, scoreRoster, selectionRules, stateLimit, tokenPattern, validName, validPercent, validResult,
-  validDownload, validRoundInfo, validScores, validTeamPolicy,
+  rotationPlaces, validDownload, validRoundInfo, validScores, validTeamPolicy,
   type ErrorEvent, type Match, type Notice, type Player, type Result, type Room, type Settings, type StateNotice
 } from '../../shared/protocol'
 
@@ -19,7 +19,8 @@ const loadingFields = new Set(['type', 'base', 'ready', 'loading', 'ping'])
 const liveFields = new Set(['type', 'base', 'ping', 'scores', 'teamScores'])
 const queueFields = new Set(['id', 'gameId', 'mapId', 'modeId', 'addedBy', 'addedById'])
 const roomFields = new Set([...selectedFields, ...scoreFields, 'code', 'phase', 'ready', 'loading', 'disconnected', 'ping',
-  'startedAt', 'result', 'note', 'modePreference', 'teamPolicy', 'seats', 'spectators', 'sittingOut', 'queue', 'autoNext', 'advanceAt', 'readyUp', 'downloads'])
+  'startedAt', 'result', 'note', 'modePreference', 'teamPolicy', 'seats', 'spectators', 'sittingOut', 'queue', 'autoNext', 'advanceAt', 'readyUp', 'downloads',
+  'publicServer'])
 
 function only(value: Record<string, unknown>, fields: Set<string>) {
   return Object.keys(value).every(key => fields.has(key))
@@ -64,7 +65,8 @@ function resultFits(catalog: Catalog, value: unknown): value is Result {
 function validQueue(catalog: Catalog, value: Record<string, unknown>, preference?: string) {
   const { queue, autoNext, advanceAt } = value
   if (!Array.isArray(queue) || queue.length > queueLimit || typeof autoNext !== 'boolean') return false
-  if (advanceAt !== undefined && (!autoNext || value.phase !== 'lobby' || !queue.length || !value.result ||
+  if (advanceAt !== undefined && (!autoNext || value.phase !== 'lobby' || !queue.length ||
+      !value.result && !(record(value.publicServer) && value.publicServer.interrupted) ||
       typeof advanceAt !== 'number' || !Number.isSafeInteger(advanceAt) || advanceAt < 0)) return false
   const seen = new Set<string>()
   for (const item of queue) {
@@ -107,6 +109,24 @@ function validRoom(catalog: Catalog, value: unknown, selfId: string): value is R
       !subset(ready) || ready.some(id => !seats.includes(id)) ||
       !record(ping) || Object.keys(ping).length !== ids.size || !Object.entries(ping).every(([id, n]) =>
         ids.has(id) && (n === null || (typeof n === 'number' && Number.isSafeInteger(n) && n >= 0)))) return false
+  const server = value.publicServer
+  if (server !== undefined) {
+    if (!selected || !value.autoNext || !record(server) ||
+        Object.keys(server).length !== (server.interrupted === undefined ? 5 : 6) ||
+        typeof server.rotating !== 'boolean' || server.rotating && (phase !== 'lobby' || !result && !server.interrupted) ||
+        !server.rotating && value.advanceAt !== undefined ||
+        server.interrupted !== undefined && (!server.rotating || result !== null ||
+          typeof server.interrupted !== 'string' || !uuid.test(server.interrupted)) ||
+        typeof server.id !== 'string' || !/^[0-9a-f]{32}$/.test(server.id) ||
+        !Array.isArray(value.queue) || !server.places || server.places !== rotationPlaces(catalog, value.queue) ||
+        !subset(server.waiting) || !subset(server.watchOnly)) return false
+    const { waiting, watchOnly } = server
+    // Everyone has one role: a place now, a place in the next round, or none.
+    if (waiting.some(id => seats.includes(id) || sittingOut.includes(id)) ||
+        seats.length + waiting.length + sittingOut.length !== players.length ||
+        watchOnly.some(id => id === hostId || !sittingOut.includes(id)) ||
+        phase === 'lobby' && waiting.length || seats.length + waiting.length > server.places) return false
+  }
   const { readyUp, downloads } = value
   if (!subset(readyUp) || readyUp.some(id => id === hostId || !seats.includes(id) || disconnected.includes(id)) ||
       !record(downloads) || !Object.entries(downloads).every(([id, status]) =>

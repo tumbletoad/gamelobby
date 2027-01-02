@@ -6,6 +6,8 @@ import { otherBuild, type State } from '../../web/lobby'
 import { loadAdvice } from '../../web/rules'
 import { firstView } from '../../web/library'
 import { library } from './shelf'
+import { serverName, type ServerListing } from '../../shared/directory'
+import { anyServer, type Servers } from '../../web/servers'
 
 // Neutral stand-ins, so the gallery never depends on a game's build.
 function scene(sky: string, far: string, near: string): string {
@@ -120,7 +122,7 @@ const stats = Object.fromEntries(Object.entries(scores).map(([id, n]) => [id, { 
 
 const alone: State = {
   catalog, page: 'games', view: firstView, tuning: null, before: {}, link: 'offline', room: null, due: null, counted: '', selfId: '', invited: '', waiting: false, pasted: '', inviteUrl: '', hosting: false, problem: '', offer: '', progress: 0, preparation: null, started: false, prepared: false, raw: {}, ahead: null, saving: null, interrupted: null, paused: '', held: false,
-  profile: { name: 'Morgan', theme: 'light', fullscreen: true, ahead: 256, favorites: [], games: {} }, rounds: [], recording: true, cleared: false, unsaved: false, cores: [], kept: {}, keptBytes: 0, fleeting: false, ready: '', files: 0, desktop: null, sharing: null, network: '', guide: null,
+  profile: { name: 'Morgan', theme: 'light', fullscreen: true, ahead: 256, favorites: [], games: {} }, rounds: [], recording: true, cleared: false, unsaved: false, cores: [], kept: {}, keptBytes: 0, fleeting: false, ready: '', files: 0, desktop: null, sharing: null, network: '', guide: null, servers: null,
   internet: null, created: false, guest: null, elsewhere: ''
 }
 const inParty = (value: EmptyRoom, patch: Partial<State> = {}): State => ({
@@ -241,6 +243,26 @@ const holdsJump = { catalog: { ...tuned, games: [shooter, { ...foundry, localSet
 /** Jump went to the key that throws in every shooter, and one game keeps a few keys of its own. */
 const habits: State['profile']['games'] = { '@mouse': { local: { dpi: 800 } }, '@shooter': { local: { jump: 'KeyG', sensitivity: 1.6, forward: 'KeyE' } },
   arena: { local: { dash: 'Mouse4', fov: 106, invert: true, zoom: 0.82 } }, foundry: { local: { jump: 'Space' } } }
+/** Open servers that nobody runs: map, mode, players, watchers and what they ask. */
+const open: [string, string | undefined, number, number, string?][] = [
+  ['sluice', undefined, 7, 0], ['sluice', 'team-deathmatch', 4, 0], ['heliostat', undefined, 8, 3], ['sluice', 'deathmatch', 6, 0, 'password'],
+  ['heliostat', 'deathmatch', 2, 0, 'accountsOnly'], ['heliostat', undefined, 5, 12], ['sluice', undefined, 1, 0],
+  // Nobody else can enter, whatever its map still holds.
+  ['sluice', undefined, 1, 63]
+]
+const listed: ServerListing[] = open.map(([mapId, modeId, players, spectators, asks], n) => {
+  const { maxPlayers } = game.maps.find(({ id }) => id === mapId)!, id = (n * 7919 + 4099).toString(16).padStart(6, '0').padEnd(32, '0')
+  return { id, name: serverName(id), gameId: 'arena', mapId, ...modeId && { modeId }, version: game.version, players: Math.min(players, maxPlayers), places: maxPlayers, space: 64 - players - spectators, spectators, password: asks === 'password', accountsOnly: asks === 'accountsOnly' }
+})
+/** Whoever has no place on a server now or in the next round sits out. */
+const placed = (value: Room): Room => ({ ...value, sittingOut: value.players.map(({ id }) => id).filter(id => !value.seats.includes(id) && !value.publicServer?.waiting.includes(id)) })
+/** Inside a server whose rotation has three rounds. Strangers play here, and the first one runs it. */
+const visiting = (selfId: string, server: Partial<NonNullable<Room['publicServer']>> = {}, patch: Partial<Room> = {}, more: Partial<State> = {}): State => inParty(placed({
+  ...room(6, 'sluice', { autoNext: true, queue: (['sluice', 'heliostat', 'sluice'] as const).map((mapId, n) => ({ id: `q${n}`, gameId: 'arena', mapId, ...n === 2 && { modeId: together.id }, addedById: 'p0', addedBy: people(1)[0]!.name })) }),
+  publicServer: { id: listed[0]!.id, places: 8, waiting: [], watchOnly: [], rotating: false, ...server }, ...patch
+}), { catalog: moded, selfId, inviteUrl: '', ...more })
+const between = { match: matchOf(room(6, 'heliostat')), scores, teamScores: {}, winner: 'p1', stats }
+const publicly = (patch: Partial<Servers> = {}): State => ({ ...alone, catalog: moded, page: 'servers', servers: { gameId: 'arena', list: listed, looking: false, problem: '', filters: anyServer, ...patch } })
 const pick = ({ room, link, selfId }: State) => ({ room, link, selfId })
 
 export const states: Record<string, State> = {
@@ -288,6 +310,29 @@ export const states: Record<string, State> = {
   'library-saving-full': { ...browsing({ tab: 'explore', open: 'blink-blink' }), saving: { gameId: 'blink-blink', all: ['one', 'two'], party: false, progress: 0, state: 'failed', full: true } },
   'library-saving-map-failed': { ...browsing({ tab: 'explore', open: 'apex-apricots' }), saving: { gameId: 'apex-apricots', mapId: 'cider-hill', party: false, progress: 0, state: 'failed', outdated: true } },
   'library-saving-outdated': { ...browsing({ tab: 'explore', open: 'blink-blink' }), saving: { gameId: 'blink-blink', all: ['one', 'two'], party: false, progress: 0, state: 'failed', outdated: true } },
+  servers: publicly(),
+  'servers-party': { ...publicly(), ...pick(inParty(room(4))) },
+  'servers-none': publicly({ filters: { modeId: '', room: true, open: true, anyone: true }, list: listed.slice(2, 5) }),
+  'servers-empty': publicly({ list: [] }),
+  'servers-looking': publicly({ list: null, looking: true }),
+  'servers-trouble': publicly({ problem: 'unreachable' }),
+  'server-next': visiting('p4', { rotating: true }, { result: between, advanceAt: Date.now() + 8000 }, { due: 8000 }),
+  // Somebody with a place can give it up to watch.
+  'server-seated': visiting('p4', {}, {}, { catalog: { ...moded, games: moded.games.map(game => ({ ...game, spectators: true as const })) } }),
+  'server-late': visiting('p4', { waiting: ['p4', 'p5'] }, { seats: ['p0', 'p1', 'p2', 'p3'], phase: 'playing', match: matchOf(room(4)), teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }, { catalog: shown }),
+  'server-short': visiting('p1', { rotating: true }, { players: people(2), seats: ['p1'], ping: { p0: 4, p1: 31 }, result: between }, { catalog: { ...moded, games: moded.games.map(game => ({ ...game, maps: game.maps.map(map => ({ ...map, minPlayers: 2 })) })) } }),
+  'server-own': visiting('p0', {}, { ping: { p0: 0, p1: 31, p2: 18, p3: 44, p4: 62, p5: 27 } }),
+  // Somebody came only to watch and stopped. The owner cannot give them a place either.
+  'server-watcher': visiting('p5', { watchOnly: ['p4', 'p5'] }, { seats: ['p0', 'p1', 'p2', 'p3'], spectators: ['p4'] }, { catalog: { ...moded, games: moded.games.map(game => ({ ...game, spectators: true as const })) } }),
+  'server-playing': visiting('p0', { waiting: ['p4', 'p5'] }, { seats: ['p0', 'p1', 'p2', 'p3'], phase: 'playing', match: matchOf(room(4)), teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }, { catalog: shown }),
+  'server-refused': visiting('p0', {}, { seats: ['p0', 'p1', 'p2', 'p3'], phase: 'playing', match: matchOf(room(4)), teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }, { catalog: shown, problem: 'The server could not block this player.' }),
+  // Somebody who can only watch, in a game without a view for that.
+  'server-blind': visiting('p5', { watchOnly: ['p5'] }, { seats: ['p0', 'p1', 'p2', 'p3'], phase: 'playing', match: matchOf(room(4)), teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }),
+  'settings-visiting': { ...alone, page: 'settings', ...pick(visiting('p4', { rotating: true })) },
+  // The other pages, for somebody who visits a server alone.
+  'servers-visiting': { ...publicly(), ...pick(visiting('p4', { rotating: true })) },
+  'library-visiting': { ...browsing({ tab: 'explore', open: 'arena' }), ...pick(visiting('p0', { rotating: true }, { advanceAt: Date.now() + 8000 })), due: 8000 },
+  'library-servers': { ...browsing({ tab: 'explore', open: 'arena' }), servers: publicly().servers },
   'library-guest': { ...browsing({ tab: 'explore', open: 'arena' }), ...pick(inParty(room(4))), selfId: 'p1' },
   'library-desktop': { ...browsing({ tab: 'explore', open: 'arena' }), desktop },
   start: { ...alone, page: 'party' },

@@ -36,7 +36,7 @@ test('withdrawing a listing discards its approvals even when the host and guest 
   const publication = {
     public: true as const, revision: catalog.revision,
     server: { gameId: 'example', mapId: 'solo', version: '1.2.3', players: 2, places: 8,
-      spectators: 3, password: false, accountsOnly: false }
+      space: 59, spectators: 3, password: false, accountsOnly: false }
   }
   const { reserve, close } = await listenDirectory({ catalog, approve: () => undefined })
   t.after(close)

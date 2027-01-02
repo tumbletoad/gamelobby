@@ -98,6 +98,9 @@ export function openingMap({ maps }: Game, party: number, current?: string): Gam
   return roomy.find(map => map.id === current) ?? roomy.find(map => map.minPlayers <= party) ?? roomy[0] ?? maps[0]
 }
 
+/** Everyone in the party, with this player. People on an open server came by themselves. */
+export const partySize = (room: Room | null) => !room || room.publicServer ? 0 : room.players.length
+
 export const tooSmall = 'Some friends will sit out'
 
 /** Why no game here is for a party of this size, and what helps. */

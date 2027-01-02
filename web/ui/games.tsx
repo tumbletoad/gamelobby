@@ -4,7 +4,7 @@ import type { Game } from '../../sdk/index'
 import { queueLimit, validName } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
 import { arrange, facets, fitsGroup, lately, matches, noFilters, options, shelved, sorts, toggled, type Filters, type Kept, type Shelf, type SortId, type Tab, type View } from '../library'
-import { megabytes } from '../rules'
+import { megabytes, partySize } from '../rules'
 import { Confirm } from './confirm'
 import { Button, Notice } from './controls'
 import { GameDetail, GameRow, GameTile, isSelected, type Choosing } from './game'
@@ -27,7 +27,7 @@ export function Games({ lobby, state }: { lobby: Lobby; state: State }) {
     ...desktop ? [] : [{ id: 'cached' as const, label: 'Cached', count: state.keptBytes === null ? undefined : shelved(games, 'cached', shelf).length }],
     { id: 'explore', label: 'Explore', count: games.length }
   ]
-  const choosing: Choosing = {
+  const choosing: Choosing | null = room?.publicServer ? null : {
     party: !!room, busy: link === 'connecting' || link === 'reconnecting', full: !!room && room.queue.length >= queueLimit,
     choose(game, map) {
       if (!map) return
@@ -112,7 +112,7 @@ export function lastPlayed({ rounds, catalog }: State): Record<string, number> {
   return played
 }
 
-type Parts = { lobby: Lobby; state: State; choosing: Choosing; shelf: Shelf }
+type Parts = { lobby: Lobby; state: State; choosing: Choosing | null; shelf: Shelf }
 
 /** More says where the button leads when that is another list than this shelf. */
 interface Row { id: string; title: string; games: Game[]; more?: string; tab?: Tab; note?: (game: Game) => string; find?: Partial<View> }
@@ -122,7 +122,7 @@ function Home({ lobby, state, choosing, shelf }: Parts) {
   const { catalog: { games }, profile, room, view, desktop } = state
   // A star pressed here counts at once, but moves nothing on this page until the next visit.
   const [favorites] = useState(profile.favorites)
-  const party = room?.players.length ?? 0
+  const party = partySize(room)
   const by = (sort: SortId, from = games) => arrange(from, { sort, down: sorts[sort].down }, shelf)
   const rows: (Row | false)[] = [
     { id: 'again', title: 'Play again', more: 'Explore by last played', games: by('played').filter(({ id }) => shelf.played[id]), note: game => `Played ${lately(shelf.played[game.id]!)}`, find: { sort: 'played', down: true } },
@@ -205,7 +205,7 @@ function List({ lobby, state, choosing, shelf, tab, bare }: Parts & { tab: Tab; 
   )
   return (
     <div class={few ? 'finder few' : 'finder'}>
-      {!few && <Refine games={all} view={view} party={room?.players.length ?? 0} lobby={lobby} open={filtering} sized={desktop ? 'Size' : 'Download'} />}
+      {!few && <Refine games={all} view={view} party={partySize(room)} lobby={lobby} open={filtering} sized={desktop ? 'Size' : 'Download'} />}
       <div class="results">
         {cached && <Storage games={all} lobby={lobby} state={state} />}
         {!few && (

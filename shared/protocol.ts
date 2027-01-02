@@ -56,6 +56,8 @@ export interface Room extends Omit<Selection, 'gameId' | 'mapId'>, RoundInfo {
   mapId?: string
   code: string
   hostId: string
+  /** Public attendees use a separate room. Waiting visitors have places reserved for the next round. */
+  publicServer?: { id: string; places: number; waiting: string[]; watchOnly: string[]; rotating: boolean; interrupted?: string }
   /** The party can prefer a mode that this map does not offer. Only modeId enters a match. */
   modePreference?: string
   teamPolicy?: TeamPolicy
@@ -229,6 +231,19 @@ export const partyLimit = 64
 /** Internet invitations share a bounded pool of guest streams, independent of the selected map. */
 export const guestLimit = 32
 
+/** Reserve the same number of places on every map in a public rotation. */
+export function rotationPlaces(catalog: Catalog, queue: readonly QueueEntry[]): number {
+  if (!queue.length) return 0
+  let minimum = 1, places = partyLimit
+  for (const item of queue) {
+    const rules = selectionRules(catalog, item)
+    if (!rules) return 0
+    places = Math.min(places, rules.map.maxPlayers)
+    minimum = Math.max(minimum, rules.map.minPlayers)
+  }
+  return places < minimum ? 0 : places
+}
+
 /** A transmitted selection is exact, even when it belongs to a previous round. */
 export function selectionRules(catalog: Catalog, value: { gameId?: unknown; mapId?: unknown; modeId?: unknown }) {
   if (value.modeId !== undefined && typeof value.modeId !== 'string') return
@@ -259,17 +274,20 @@ export function selectionKey(room: Pick<Room, 'gameId' | 'mapId' | 'modeId' | 'm
   return (command.type === 'launch' ? rules.concat(entry, room.seats, room.note) : rules).join('/')
 }
 
+/** Shuffle assigns at launch. Maps that start with fewer players than sides fill them on their own. */
+export function needsTeams(room: Room, map: MapDefinition) {
+  return room.teamPolicy !== 'shuffle' && map.minPlayers >= map.teams.length
+}
+
 export function launchBlocker(room: Room, map: MapDefinition): string {
-  const { disconnected, teamPolicy } = room
+  const { disconnected } = room
   const players = seatedPlayers(room)
   const missing = map.minPlayers - players.length
   if (missing > 0) return `Needs ${missing} more ${missing === 1 ? 'player' : 'players'}.`
   if (players.length > map.maxPlayers) return `${map.name} holds up to ${map.maxPlayers} players.`
   const away = players.find(player => disconnected.includes(player.id))
   if (away) return `Waiting for ${away.name} to reconnect.`
-  // A map that starts with fewer players than teams fills the empty side itself.
-  if (teamPolicy !== 'shuffle' && map.minPlayers >= map.teams.length &&
-      map.teams.some(team => !players.some(p => p.team === team.id))) {
+  if (needsTeams(room, map) && map.teams.some(team => !players.some(p => p.team === team.id))) {
     return 'Each team needs a player.'
   }
   return ''

@@ -14,7 +14,7 @@ Object.assign(globalThis, {
   // A real one would keep this process waiting.
   BroadcastChannel: class { postMessage() {} }
 })
-const { Lobby } = await import('../../web/lobby')
+const { Lobby, upcoming } = await import('../../web/lobby')
 
 const round = (map: number, more: Partial<Room> = {}) =>
   ({ phase: 'lobby', match: null, gameId: 'big', mapId: `map-${map}`, seats: [], spectators: [], queue: [{ id: `round-${map}` }], readyUp: [], downloads: {}, ...more }) as unknown as Room
@@ -257,7 +257,63 @@ test('loading a round can push its successor out of memory', async t => {
   lobby.cancelSaving()
   await settle()
 
-  // This time it ends while its game still loads here, as for somebody who came late to watch.
+  // A late visitor waits beside the round, and the look at their files is over. Then they watch, and loading that view pushes a map out.
+  for (const starts of [true, false]) {
+    const server = (waiting: string[]) => ({ id: '', places: 8, waiting, watchOnly: [], rotating: true })
+    const visit = (watches: boolean, runs: boolean) => tell(round(2, { phase: 'playing', match: { id: 'visit' + starts } as Room['match'], seats: ['p1'], spectators: watches ? ['p0'] : [],
+      ping: { p0: 12 }, queue: [queued(2), queued(0)], publicServer: server(watches ? [] : ['p0']) } as Partial<Room>), runs)
+    await clearPackageCache()
+    net.hold = undefined
+    await saveCore('big', signal, undefined, 'map-1')
+    await saveCore('big', signal, undefined, 'map-0')
+    await lobby.takeStock()
+    visit(false, false)
+    await settle()
+    assert.ok(lobby.state.kept.big?.maps.includes('map-0'))
+    assert.equal(lobby.state.ahead?.mapId, undefined, 'the next map is here')
+    visit(true, false)
+    await saveCore('big', signal, undefined, 'map-1')
+    await download({ gameId: 'big', mapId: 'map-2' }, signal)
+    net.hold = () => new Promise(() => {})
+    assert.equal((await packageInventory()).big?.maps.includes('map-0'), false)
+    if (starts) {
+      visit(true, true)
+      await settle()
+      assert.equal(lobby.state.ahead?.mapId, 'map-0', 'the running view looks again')
+    }
+    back()
+    assert.notEqual(lobby.state.room!.downloads.p0, 'ready')
+    await lobby.takeStock()
+    assert.equal(lobby.state.saving?.mapId, 'map-0')
+    lobby.cancelSaving()
+    await settle()
+  }
+
+  // The same with a map that came while they waited. It arrived, so nothing failed, and it may come again once the view runs.
+  {
+    const visit = (watches: boolean, runs: boolean) => tell(round(2, { phase: 'playing', match: { id: 'arrived' } as Room['match'], seats: ['p1'], spectators: watches ? ['p0'] : [], ping: { p0: 12 },
+      queue: [queued(2), queued(0)], publicServer: { id: '', places: 8, waiting: watches ? [] : ['p0'], watchOnly: [], rotating: true } } as Partial<Room>), runs)
+    await clearPackageCache()
+    net.hold = undefined
+    await lobby.takeStock()
+    visit(false, false)
+    for (let tries = 0; !lobby.state.kept.big?.maps.includes('map-0') && tries < 100; tries++) await settle()
+    assert.ok(lobby.state.kept.big?.maps.includes('map-0'), 'it came while they waited')
+    visit(true, false)
+    await saveCore('big', signal, undefined, 'map-1')
+    await download({ gameId: 'big', mapId: 'map-2' }, signal)
+    assert.equal((await packageInventory()).big?.maps.includes('map-0'), false)
+    net.hold = () => new Promise(() => {})
+    visit(true, true)
+    await settle()
+    assert.equal(lobby.state.ahead?.mapId, 'map-0', 'it comes again')
+    back()
+    await lobby.takeStock()
+    lobby.cancelSaving()
+    await settle()
+  }
+
+  // And this time it ends while its game still loads here, as for somebody who came late to watch.
   Object.assign(lobby.state, { kept: stale, ready: 'big/map-0' })
   play('late', false)
   back()
@@ -349,8 +405,10 @@ test('the next round of the queue downloads behind the one that runs, and lets g
   const tell = async (now: Room) => {
     Object.assign(lobby.state, { room: now, link: 'online', selfId: 'p0' })
     internals.confirmed = now
-    Object.assign(lobby, { frame: now.match && { matchId: now.match.id } })
-    lobby.state.started = runs && now.phase === 'playing'
+    // Only who plays or watches has the game open.
+    const opens = runs && now.phase === 'playing' && [...now.seats, ...now.spectators].includes('p0')
+    Object.assign(lobby, { frame: opens ? { matchId: now.match!.id } : undefined })
+    lobby.state.started = opens
     internals.keepSaving(now)
     internals.prepare(now)
     await settle()
@@ -440,6 +498,14 @@ test('the next round of the queue downloads behind the one that runs, and lets g
   assert.equal(ahead(), undefined, 'switched off')
   assert.deepEqual(await back(1), [undefined, undefined], 'off also holds in the lobby')
   lobby.remember({ ahead: 256 })
+  await over()
+
+  // An open server that plays one map comes back to it. Whoever plays has it, and a late visitor does not.
+  for (const waiting of [[], ['p0']]) {
+    await tell({ ...room('playing', 'again', [1], 15, waiting.length ? ['p1'] : ['p0']), publicServer: { id: '', places: 8, waiting, watchOnly: [], rotating: false } } as Room)
+    assert.equal(ahead(), waiting.length ? 'map-1' : undefined, 'a rotation of one map')
+    assert.equal(upcoming(lobby.state.room!, 'p0')?.mapId, waiting.length ? 'map-1' : undefined, 'Settings names that map')
+  }
   await over()
 
   for (const arrived of [false, true]) {

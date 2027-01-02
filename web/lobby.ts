@@ -4,6 +4,7 @@ import type { DesktopBridge, Internet, Sharing } from '../desktop/bridge'
 import { fetchCatalog } from './catalog'
 import { openGuidePage, type Guide } from './guide'
 import { connectRoom } from './network'
+import { listServers } from './network/directory'
 import { askAgain, redeem } from './network/internet'
 import { VerificationError, clearPackageCache, packageInventory, preload, removePackage, saveCore } from './packages'
 import { inventory, memoryEvictions, packageInventory as heldPackages } from './storage'
@@ -14,9 +15,10 @@ import { addRound, clearRounds, isHistory, keepHistory, keepsHistory, loadRounds
 import { takeOlder } from './older'
 import { app, store, toldKey } from './store'
 import { firstView, type Kept, type View } from './library'
+import { anyServer, type ServerFilters, type Servers } from './servers'
 import { codeIn, findGame, findMap, guestLink, loadAdvice, passLink, readInvitation } from './rules'
 
-export type Page = 'games' | 'party' | 'history' | 'settings'
+export type Page = 'games' | 'servers' | 'party' | 'history' | 'settings'
 
 export interface State {
   catalog: Catalog
@@ -90,6 +92,8 @@ export interface State {
   /** The subnet the host chose for the invitation, on a computer with several networks. Its address can change. */
   network: string
   guide: Guide | null
+  /** Open servers. Null where nothing lists them. */
+  servers: Servers | null
   /** This player's way to friends elsewhere. Null when there is none. */
   internet: Internet | null
   /** This page made the party. It leads it until it leaves, and only it may open the party to the internet. */
@@ -163,6 +167,8 @@ interface Pace {
   /** Check after launch and after a download displaces other files. */
   checking: boolean
 }
+/** What plays after this round. A rotation of one map comes back to that map, and a late visitor does not have it yet. */
+export const upcoming = (room: Room, selfId: string) => room.queue[1] ?? (room.publicServer?.waiting.includes(selfId) ? room.queue[0] : undefined)
 /** Whether what somebody removed, a map, a game or everything, holds this choice. */
 const takes = (removed: string, chosen: string) => !!removed && (removed === '*' || `${chosen}/`.startsWith(`${removed}/`))
 /** Whether a download ends with the files of the next round here. */
@@ -216,7 +222,7 @@ export class Lobby {
   private hostOrigin = location.origin
 
   /** A page from a relay passes the secret of its link, or an empty text when it has none. */
-  constructor(catalog: Catalog, private readonly changed: () => void, private readonly link?: string, updated = false) {
+  constructor(catalog: Catalog, private readonly changed: () => void, private readonly link?: string, updated = false, private readonly directory?: string) {
     const desktop = window.gamelobby ?? null
     const broken = isCutOff(location.hash, link !== undefined)
     // A broken link can arrive while the page starts. It replaces the one before it here too.
@@ -228,14 +234,14 @@ export class Lobby {
     this.known = stored !== 'nothing' || rounds.some(({ game }) => game === 'Arena')
     this.state = {
       catalog, page: invited || guest ? 'party' : 'games', view: firstView, tuning: null, before: {}, profile: loaded, rounds, recording: keepsHistory(), cleared: false, unsaved: false, link: 'offline', room: null, due: null, counted: '', selfId: '', invited, waiting: false, pasted: '',
-      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : app?.trouble ? unreadable : older ? historyOff : '', offer: '', progress: 0, preparation: null, started: false, prepared: false, raw: {}, ahead: null, saving: null, cores: [], kept: {}, keptBytes: null, fleeting: false, ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', guide: null, internet: null, created: false, guest, elsewhere: ''
+      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : app?.trouble ? unreadable : older ? historyOff : '', offer: '', progress: 0, preparation: null, started: false, prepared: false, raw: {}, ahead: null, saving: null, cores: [], kept: {}, keptBytes: null, fleeting: false, ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', guide: null, servers: directory ? { gameId: '', list: null, looking: false, problem: '', filters: anyServer } : null, internet: null, created: false, guest, elsewhere: ''
     }
     this.state.profile = this.current(loaded)
     // Stored at once, because later a new player of Arena looks like an old one. What nobody could read stays as it is until the player changes something.
     if (stored !== 'damaged' && this.state.profile !== loaded) saveProfile(this.current)
     window.addEventListener('hashchange', () => {
       const { room } = this.state
-      const own = room && !guest && this.hostOrigin === location.origin ? `#join=${room.code}` : location.pathname
+      const own = room && !room.publicServer && !guest && this.hostOrigin === location.origin ? `#join=${room.code}` : location.pathname
       const elsewhere = guest ? guestLink(location.hash) : codeIn(location.hash)
       // Going to another invitation, or Back to an earlier one, stays within this page. The browser does not ask then.
       if (this.frame && elsewhere && elsewhere !== room?.code && !confirm('Leave this round?')) return history.replaceState(null, '', own)
@@ -300,6 +306,25 @@ export class Lobby {
     return page !== 'party' && (online && room?.advanceAt !== undefined || this.state.counted === result) ? result : ''
   }
   readonly browse = (view: Partial<View>) => this.set({ view: { ...this.state.view, ...view } })
+  /** Opens with the game the player asks for, or else the one that is closest to them. */
+  readonly showServers = (wanted?: string) => {
+    const { catalog: { games }, servers, room, rounds, profile } = this.state
+    const gameId = wanted ?? (servers!.gameId || room?.gameId) ?? games.find(({ name }) => name === rounds[0]?.game)?.id ?? profile.favorites.find(id => findGame(this.state.catalog, id)) ?? games[0]!.id
+    this.show('servers')
+    void this.findServers(gameId)
+  }
+  readonly filterServers = (filters: ServerFilters) => this.state.servers && this.set({ servers: { ...this.state.servers, filters } })
+  private lookup?: AbortController
+  /** Asks who runs an open server for a game. A later question replaces this one. */
+  readonly findServers = async (gameId: string) => {
+    const servers = this.state.servers!, same = servers.gameId === gameId
+    this.lookup?.abort()
+    const { signal } = this.lookup = new AbortController()
+    this.set({ servers: { gameId, list: same ? servers.list : null, looking: true, problem: '', filters: same ? servers.filters : { ...servers.filters, modeId: '' } } })
+    const answer = await listServers(this.directory!, this.state.catalog, { gameId }, signal)
+    if (signal.aborted) return
+    this.set({ servers: { ...this.state.servers!, looking: false, ...answer.ok ? { list: answer.servers } : { problem: answer.reason as Servers['problem'] } } })
+  }
   readonly tune = (tuning: string | null) => this.set({ tuning })
   readonly favor = (gameId: string, on: boolean) => this.change(profile => {
     const others = profile.favorites.filter(id => id !== gameId)
@@ -480,7 +505,7 @@ export class Lobby {
     if (!room) this.bestPing = Infinity
     else if (ping !== null && link === 'online') this.bestPing = Math.min(this.bestPing, ping)
     for (const chosen of this.gone) if (!queue.includes(chosen)) this.gone.delete(chosen)
-    const along = !!room && [...room.seats, ...room.spectators].includes(selfId)
+    const along = !!room && [...room.seats, ...room.spectators, ...room.publicServer?.waiting ?? []].includes(selfId)
     if (room && !along) {
       this.after = ''
       if (saving?.state === 'busy' && saving.auto) this.cancelSaving()
@@ -498,11 +523,13 @@ export class Lobby {
       this.pace = undefined
       return
     }
-    const { id } = room.match, next = room.queue[1], wanted = queue[1] ?? ''
+    const { id } = room.match, late = !!room.publicServer?.waiting.includes(selfId)
+    const next = upcoming(room, selfId), wanted = next ? choice(next.gameId, next.mapId) : ''
     const pace: Pace = this.pace = this.pace?.round === id ? this.pace : { round: id, next: '', strained: false, tried: new Set<string>(), loads: along, checking: false }
     pace.next = wanted
     // The game of this round goes first, also for somebody who watches or comes back.
-    const running = this.frame?.matchId === id && this.state.started && !this.state.interrupted
+    // A late visitor can fetch the next map straight away, until they decide to watch.
+    const running = late || this.frame?.matchId === id && this.state.started && !this.state.interrupted
     if (along && !running) pace.loads = true
     if (along && running && pace.loads && Object.keys(kept).length) this.recheck(pace, true)
     const eligible = along && running && !pace.checking && !!next && !!profile.ahead && saving?.state !== 'busy' &&
@@ -686,7 +713,7 @@ export class Lobby {
     this.remember({ name })
     // A waiting friend can still edit the local profile. The next lobby
     // state synchronizes it without changing the match roster.
-    if (this.state.room?.phase === 'lobby') this.send({ type: 'rename', name })
+    if (this.state.room?.phase === 'lobby' && !this.state.room.publicServer) this.send({ type: 'rename', name })
     return true
   }
 
@@ -981,14 +1008,17 @@ export class Lobby {
     if (!before || !sameRound(before, room) || room.phase !== 'lobby') this.edits.clear()
     if (before?.gameId !== room.gameId || room.phase !== 'lobby') this.synced = false
     const { guest } = this.state
-    if (!guest && location.hash !== `#join=${room.code}` && this.hostOrigin === location.origin) {
+    if (room.publicServer && codeIn(location.hash)) {
+      history.replaceState(null, '', location.pathname)
+    } else if (!room.publicServer && !guest && location.hash !== `#join=${room.code}` && this.hostOrigin === location.origin) {
       history.replaceState(null, '', `#join=${room.code}`)
     }
     const playing = room.phase !== 'lobby', { link } = this.state
     const page = entered || (playing && before.phase === 'lobby') ? 'party' : this.state.page
     this.set({ selfId })
     this.set({
-      room: this.edited(room), page, counted: this.counted(room, page, true), due: room.advanceAt === undefined ? null : room.advanceAt === before?.advanceAt ? this.state.due : before && link === 'online' ? performance.now() + advanceDelay : null, guide: this.turnGuide(before, room), link: 'online', invited: '', waiting: false, pasted: '', guest: guest && { ...guest, used: true }, inviteUrl: this.inviteUrl(room.code),
+      room: this.edited(room), page, counted: this.counted(room, page, true), due: room.advanceAt === undefined ? null : room.advanceAt === before?.advanceAt ? this.state.due : before && link === 'online' ? performance.now() + advanceDelay : null, guide: this.turnGuide(before, room), link: 'online', invited: '', waiting: false, pasted: '', guest: guest && { ...guest, used: true },
+      inviteUrl: room.publicServer ? '' : this.inviteUrl(room.code),
       problem: before?.phase === 'loading' && before.seats.includes(selfId) && before.gameId && !playing && this.failure &&
         this.failure !== 'graphics' && before.mapId === room.mapId && before.gameId === room.gameId ? this.whyUnable(before.gameId, this.failure)
         : entered || before.phase !== room.phase ? '' : this.state.problem
@@ -1030,7 +1060,7 @@ export class Lobby {
     this.synced = true
     const self = this.self()
     const name = this.state.profile.name.trim()
-    if (self && self.name !== name && validName(name)) this.send({ type: 'rename', name })
+    if (!room.publicServer && self && self.name !== name && validName(name)) this.send({ type: 'rename', name })
     if (!room.gameId) return
     for (const [id, value] of Object.entries(this.playerSettings(room.gameId))) {
       if (self?.settings[id] !== value) this.configure('player', id, value)
@@ -1141,12 +1171,12 @@ export class Lobby {
 
   private setSharingState(sharing: Sharing) {
     this.set({ sharing, ...!sharing.on && { network: '' } })
-    if (this.state.room) this.set({ inviteUrl: this.inviteUrl(this.state.room.code) })
+    if (this.state.room && !this.state.room.publicServer) this.set({ inviteUrl: this.inviteUrl(this.state.room.code) })
   }
 
   readonly chooseNetwork = (network: string) => {
     this.set({ network })
-    if (this.state.room) this.set({ inviteUrl: this.inviteUrl(this.state.room.code) })
+    if (this.state.room && !this.state.room.publicServer) this.set({ inviteUrl: this.inviteUrl(this.state.room.code) })
   }
 
   readonly share = async (on: boolean) => {
@@ -1157,7 +1187,7 @@ export class Lobby {
   /** The answer arrives as a change of state. */
   readonly openInternet = (on: boolean) => {
     const { desktop, room, selfId } = this.state
-    void desktop?.internet?.set(on && room ? { code: room.code, playerId: selfId } : null)
+    void desktop?.internet?.set(on && room && !room.publicServer ? { code: room.code, playerId: selfId } : null)
   }
   /** More time for a party that is still open. It never opens one again. */
   readonly renewInternet = () => void this.state.desktop?.internet?.renew()

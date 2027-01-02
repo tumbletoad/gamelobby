@@ -85,7 +85,8 @@ Neither grants access. The viewer owns ping. The directory accepts no free text 
 | --- | --- |
 | `places` | Player capacity within the map's minimum and maximum |
 | `players` | Occupied player places, from zero to capacity |
-| `spectators` | Separate count from zero to 64 |
+| `space` | People who can still come in, from zero to 63. Zero also means full when `places` are open |
+| `spectators` | Separate count from zero to 64. Together with `players` and `space` at most 64 |
 | `password`, `accountsOnly` | Boolean access requirements |
 
 The directory checks ranges. It cannot verify attendance or enforce admission rules.

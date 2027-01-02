@@ -1,6 +1,6 @@
+import type { ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Game, Match, Player, Settings } from '../../sdk/index'
-import type { Internet } from '../../desktop/bridge'
 import type { Room } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
 import { contenders, findGame, findMap, modeName, stagePercent, stageText, stoppedAdvice, pausedAdvice, type Contender, type LoadingStage } from '../rules'
@@ -12,11 +12,13 @@ import { GuideButton } from './guide'
 import { Icon } from './icons'
 import { InternetSharing } from './internet'
 import { KeyList } from './keys'
+import { Members } from './members'
+import { LeaveServer } from './server'
 import { Mark, Unsaved } from './shell'
 
 /** The only thing the lobby shows during a match. The game covers it while it holds the mouse. */
 export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: State; room: Room; match: Match }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState<'' | 'preferences' | 'players'>('')
   const { catalog, link, selfId, interrupted } = state
   const game = findGame(catalog, match.gameId)
   const fields = game?.localSettings ?? []
@@ -24,17 +26,22 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
   const isHost = room.hostId === selfId, watching = room.spectators.includes(selfId)
   const reading = !!state.guide && !state.guide.page
   // Both have the same place.
-  useLayoutEffect(() => { if (reading) setOpen(false) }, [reading])
+  useLayoutEffect(() => { if (reading) setOpen('') }, [reading])
   const sharing = state.internet && state.internet.state !== 'off' ? state.internet : null
   /** The keys belong to a running game. Before that, focus returns to where it came from. */
   function close() {
-    setOpen(false)
-    const next = room.phase === 'playing' ? document.querySelector('iframe') : document.getElementById('open-preferences')
+    setOpen('')
+    const next = room.phase === 'playing' ? document.querySelector('iframe') : document.getElementById('open-' + open)
     // Firefox refuses to focus a sandboxed frame while it handles a key. Whatever took the focus since then keeps it.
     setTimeout(() => {
       const now = document.activeElement
-      if (now === document.body || now?.id === 'open-preferences') next?.focus({ preventScroll: true })
+      if (now === document.body || now?.id === 'open-' + open) next?.focus({ preventScroll: true })
     })
+  }
+  const toggle = (sheet: 'preferences' | 'players') => {
+    if (open === sheet) return close()
+    if (reading) lobby.closeGuide()
+    setOpen(sheet)
   }
   return (
     <>
@@ -51,23 +58,36 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
               <Scoreline state={state} room={room} match={match} />
             </>}
         </div>
-        {(fields.length > 0 || sharing || !state.desktop) && !interrupted && (
-          <Button id="open-preferences" kind="quiet" icon="settings" hint="Preferences" expanded={open} onClick={() => {
-            if (open) return close()
-            if (reading) lobby.closeGuide()
-            setOpen(true)
-          }}>Preferences</Button>
-        )}
+        {/* Whoever runs an open server can block a stranger at any moment. */}
+        {isHost && room.publicServer && !interrupted && <Button id="open-players" kind="quiet" icon="party" hint="Players" expanded={open === 'players'} onClick={() => toggle('players')}>Players</Button>}
+        {(fields.length > 0 || sharing || !state.desktop) && !interrupted && <Button id="open-preferences" kind="quiet" icon="settings" hint="Preferences" expanded={open === 'preferences'} onClick={() => toggle('preferences')}>Preferences</Button>}
         {game && map && <GuideButton lobby={lobby} state={state} game={game} map={map} />}
         {isHost && <Confirm kind="quiet" icon="stop" ask="End for everyone?" disabled={link !== 'online'} onConfirm={() => lobby.send({ type: 'return' })}>End match</Confirm>}
         {watching ? <Button kind="quiet" icon="leave" disabled={link !== 'online'} onClick={() => lobby.send({ type: 'spectate', spectating: false })}>Stop watching</Button>
+          : room.publicServer ? <LeaveServer lobby={lobby} own={isHost} />
           : <Confirm kind="quiet" icon="leave" ask="Leave the party?" onConfirm={lobby.leave}>Leave</Confirm>}
       </header>
       {(room.phase === 'loading' || watching && !state.started) && !interrupted && <Loading key={match.id} lobby={lobby} room={room} match={match} state={state} values={lobby.localSettings(match.gameId)} />}
       {interrupted && (
         <main class="loading"><Notice text={stoppedAdvice(game?.name ?? 'The game', interrupted, watching)} /></main>
       )}
-      {open && !interrupted && <Sheet lobby={lobby} sharing={sharing} state={state} game={game} onClose={close} />}
+      {open === 'preferences' && !interrupted && (
+        <Sheet key="preferences" title="Preferences" lobby={lobby} state={state} steady={!sharing} onClose={close}>
+          {sharing && <InternetSharing lobby={lobby} internet={sharing} />}
+          {!state.desktop && (
+            <section class="fields" aria-label="Downloads">
+              <header><h3>Downloads</h3></header>
+              <NextDownload lobby={lobby} state={state} />
+            </section>
+          )}
+          {game && <GameControls scope="match" lobby={lobby} state={state} game={game} />}
+        </Sheet>
+      )}
+      {open === 'players' && !interrupted && <Sheet key="players" title="Players" lobby={lobby} state={state} steady={room.players.length} onClose={close}>
+        {/* A block can fail, and then the player is still there. */}
+        {state.problem && <Notice text={state.problem} onClose={lobby.dismiss} />}
+        <Members lobby={lobby} state={state} room={room} />
+      </Sheet>}
     </>
   )
 }
@@ -83,23 +103,16 @@ function Elapsed() {
   return <span class="elapsed" role="timer" aria-label="Time played">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</span>
 }
 
-function Sheet({ lobby, sharing, state, game, onClose }: { lobby: Lobby; sharing: Internet | null; state: State; game?: Game; onClose: () => void }) {
+function Sheet({ title, lobby, state, steady, onClose, children }: { title: string; lobby: Lobby; state: State; /** Changes when controls in here can leave. */ steady: unknown; onClose: () => void; children: ComponentChildren }) {
   const sheet = useRef<HTMLElement>(null)
   useLayoutEffect(() => sheet.current?.focus(), [])
-  // The controls for sharing leave when it ends. Whoever was on them stays in this panel.
-  useLayoutEffect(() => { if (document.activeElement === document.body) sheet.current?.focus() }, [!sharing])
+  // Controls leave when sharing ends or a player goes. Whoever was on them stays in this panel.
+  useLayoutEffect(() => { if (document.activeElement === document.body) sheet.current?.focus() }, [steady])
   return (
-    <aside ref={sheet} class="sheet" aria-label="Preferences" tabIndex={-1} onKeyDown={event => event.key === 'Escape' && onClose()}>
+    <aside ref={sheet} class="sheet" aria-label={title} tabIndex={-1} onKeyDown={event => event.key === 'Escape' && onClose()}>
       {state.unsaved && <Unsaved lobby={lobby} />}
       <div>
-        {sharing && <InternetSharing lobby={lobby} internet={sharing} />}
-        {!state.desktop && (
-          <section class="fields" aria-label="Downloads">
-            <header><h3>Downloads</h3></header>
-            <NextDownload lobby={lobby} state={state} />
-          </section>
-        )}
-        {game && <GameControls scope="match" lobby={lobby} state={state} game={game} />}
+        {children}
         <Button onClick={onClose}>Close</Button>
       </div>
     </aside>
@@ -160,7 +173,7 @@ function Loading({ lobby, room, match, state: { catalog, progress, preparation, 
         </div>
       </section>
       {held ? (
-        <Notice text={`${pausedAdvice(findGame(catalog, paused)?.name ?? 'a game', !!desktop)}${watching ? '' : ' Your party is waiting for you.'}`}>
+        <Notice text={`${pausedAdvice(findGame(catalog, paused)?.name ?? 'a game', !!desktop)}${watching ? '' : room.publicServer ? ' The others are waiting for you.' : ' Your party is waiting for you.'}`}>
           <Button kind="primary" disabled={link !== 'online'} onClick={lobby.resume}>{watching ? 'Watch' : 'Start game'}</Button>
         </Notice>
       ) : <>

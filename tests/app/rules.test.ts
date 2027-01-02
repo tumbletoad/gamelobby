@@ -323,6 +323,9 @@ test('each member shows the one thing that counts now', () => {
   assert.deepEqual(say('lobby'), ['', '', 'No place yet', 'Reconnecting'])
   for (const phase of ['lobby', 'playing'] as const) assert.equal(standing({ ...room, phase, sittingOut: ['c'] }, 'c').text, 'Sitting out')
   assert.equal(standing({ ...room, phase: 'playing', spectators: ['c'] }, 'c').text, 'Watching')
+  for (const [watchOnly, text] of [[[], 'Not playing'], [['c'], 'Here to watch']] as const) {
+    assert.equal(standing({ ...room, sittingOut: ['c'], publicServer: { id: '', places: 2, waiting: [], watchOnly: [...watchOnly], rotating: false } }, 'c').text, text, 'a server has no friends who sit out')
+  }
   const waiting: Room = { ...room, phase: 'lobby', readyUp: ['a'], downloads: { a: { percent: 47 }, b: 'missing', c: 'missing' } }
   assert.deepEqual(['a', 'b', 'c'].map(id => standing(waiting, id)), [
     { tone: 'ready', text: 'Ready, downloading 47%' }, { tone: 'here', text: 'Not downloaded' }, { tone: 'out', text: 'No place yet' }])

@@ -2,7 +2,7 @@ import type { Game } from '../../sdk/index'
 import type { Room } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
 import { downloadRange, lately, mapLength, minutesText, platformNames, roundLength, sizeText, waysToPlay, within, type Filters } from '../library'
-import { megabytes, openingMap, partySizes, playedWith, players, tooSmall, type GameMap } from '../rules'
+import { megabytes, openingMap, partySize, partySizes, playedWith, players, tooSmall, type GameMap } from '../rules'
 import { Confirm } from './confirm'
 import { Button, pressOnce } from './controls'
 import { failure, GameDownload, MapDownload } from './downloads'
@@ -12,7 +12,7 @@ import { isLocked } from './queue'
 
 /** What a press on a game or map does for this player. In a party it goes to the front of the queue, or to the end when there is a queue. */
 export interface Choosing { party: boolean; busy: boolean; /** The queue takes no more. */ full: boolean; choose: (game: Game, map?: GameMap) => void; add?: (game: Game, map: GameMap) => void }
-type Shared = { game: Game; lobby: Lobby; state: State; choosing: Choosing }
+type Shared = { game: Game; lobby: Lobby; state: State; /** Null on an open server, whose rotation is fixed. */ choosing: Choosing | null }
 
 /** Whether the next launch is this one already. While a round runs it can only come again. */
 export const isSelected = (room: Room | null, game: Game, map?: GameMap) => !!room && !isLocked(room) && room.gameId === game.id && room.mapId === map?.id
@@ -25,7 +25,7 @@ const short = (sizes: string) => sizes.replace(/ players?$/, '')
 const isHere = ({ desktop, kept }: State, game: Game, map?: GameMap) => !!desktop || !!map && !!kept[game.id]?.maps.includes(map.id)
 /** The map that the main button of this game goes to. A party that outgrew its map gets another one. */
 const startOf = (game: Game, { room }: State, filters?: Filters) =>
-  startMap(filters ? within(game, filters) : game, room?.players.length ?? 0, room?.gameId === game.id ? room.mapId : undefined)
+  startMap(filters ? within(game, filters) : game, partySize(room), room?.gameId === game.id ? room.mapId : undefined)
 
 export function Star({ game, lobby, state, words }: Omit<Shared, 'choosing'> & { words?: boolean }) {
   const on = state.profile.favorites.includes(game.id)
@@ -88,10 +88,10 @@ export function GameDetail({ game, lobby, state, choosing, titled, cached, filte
     ['Released', game.released && date.format(new Date(game.released))],
     ['Version', game.version]
   ]
-  const party = room?.players.length ?? 0
+  const party = partySize(room)
   const start = startOf(game, state, filters), stays = isSelected(room, game, start)
-  const queued: Record<string, number> = {}, blocked = choosing.busy || choosing.full
-  for (const { gameId, mapId } of room?.queue.slice(1) ?? []) if (gameId === game.id) queued[mapId] = (queued[mapId] ?? 0) + 1
+  const queued: Record<string, number> = {}, blocked = !!choosing && (choosing.busy || choosing.full)
+  for (const { gameId, mapId } of choosing && room?.queue.slice(1) || []) if (gameId === game.id) queued[mapId] = (queued[mapId] ?? 0) + 1
   const inQueue = game.maps.filter(({ id }) => queued[id])
   const fitting = filters ? within(game, filters).maps : game.maps
   return (
@@ -101,14 +101,15 @@ export function GameDetail({ game, lobby, state, choosing, titled, cached, filte
         <p>{game.description}</p>
         <dl>{facts.map(([label, value]) => value && <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
         <div class="row">
-          <Button kind="primary" disabled={blocked && !stays} onClick={() => choosing.choose(game, start)}>{!choosing.party ? 'Create party' : stays ? 'Back to your party' : 'Play next'}</Button>
-          {choosing.add && start && <Button icon="plus" disabled={blocked} onClick={() => choosing.add!(game, start)}>Add to queue</Button>}
+          {choosing && <Button kind="primary" disabled={blocked && !stays} onClick={() => choosing.choose(game, start)}>{!choosing.party ? 'Create party' : stays ? 'Back to your party' : 'Play next'}</Button>}
+          {choosing?.add && start && <Button icon="plus" disabled={blocked} onClick={() => choosing.add!(game, start)}>Add to queue</Button>}
           {!desktop && (cached ? <Remove game={game} lobby={lobby} saving={saving} /> : <GameDownload game={game} lobby={lobby} state={state} />)}
+          {state.servers && <Button icon="servers" onClick={() => lobby.showServers(game.id)}>Find servers</Button>}
           <GuideButton game={game} lobby={lobby} state={state} />
           <Star game={game} lobby={lobby} state={state} words />
         </div>
         {/* A press on a button above changes no more than this line, so it is said aloud. */}
-        <p class="note" role="status">{[choosing.full && 'The queue is full.', !stays && !choosing.full && start && game.maps.length > 1 && `${room ? 'Plays' : 'Starts'} on ${start.name}.`,
+        <p class="note" role="status">{[!choosing && 'Leave the server to play something else.', choosing?.full && 'The queue is full.', choosing && !stays && !choosing.full && start && game.maps.length > 1 && `${room ? 'Plays' : 'Starts'} on ${start.name}.`,
           inQueue.length > 0 && (game.maps.length > 1 ? `In the queue: ${inQueue.map(({ id, name }) => name + (queued[id]! > 1 ? ` ${queued[id]} times` : '')).join(', ')}.` : `${inTheQueue(queued[inQueue[0]!.id]!)}.`)].filter(Boolean).join(' ')}</p>
       </div>
       <ul class="maps" aria-label={`Maps in ${game.name}`}>
@@ -131,9 +132,9 @@ export function GameDetail({ game, lobby, state, choosing, titled, cached, filte
                 {!here && <MapDownload game={game} map={map} lobby={lobby} saving={saving} />}
                 {cached && (here || part) && <Remove game={game} map={map} lobby={lobby} saving={saving} />}
               </>}
-                {choosing.add && <button type="button" class="star" disabled={blocked} aria-label={`Add ${map.name} to the queue`} title="Add to queue" {...pressOnce} onClick={() => choosing.add!(game, map)}><Icon name="plus" /></button>}</span>
-              <Button disabled={blocked && !chosen} label={chosen ? `Chosen: ${map.name}` : choosing.party ? `Play ${map.name} next` : `Create a party on ${map.name}`} describedBy={about} onClick={() => choosing.choose(game, map)}>
-                {chosen ? 'Chosen' : choosing.party ? 'Play next' : 'Create party'}</Button>
+                {choosing?.add && <button type="button" class="star" disabled={blocked} aria-label={`Add ${map.name} to the queue`} title="Add to queue" {...pressOnce} onClick={() => choosing.add!(game, map)}><Icon name="plus" /></button>}</span>
+              {choosing && <Button disabled={blocked && !chosen} label={chosen ? `Chosen: ${map.name}` : choosing.party ? `Play ${map.name} next` : `Create a party on ${map.name}`} describedBy={about} onClick={() => choosing.choose(game, map)}>
+                {chosen ? 'Chosen' : choosing.party ? 'Play next' : 'Create party'}</Button>}
             </li>
           )
         })}

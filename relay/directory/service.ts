@@ -54,7 +54,7 @@ function readPublication(catalog: Catalog, value: unknown): ServerDetails | 400 
   const body = fields(value, 3)
   if (!body || Object.keys(body).length !== 3 || body.public !== true || !revisionId(body.revision)) return 400
   if (body.revision !== catalog.revision) return 409
-  const server = fields(body.server, 9)
+  const server = fields(body.server, 10)
   return validDetails(catalog, server) ? server : 400
 }
 

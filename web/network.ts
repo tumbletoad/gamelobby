@@ -191,7 +191,7 @@ export function connectRoom(catalog: Catalog, handlers: Handlers, route?: string
     lobby = phase === 'lobby' ? {
       gameId, mapId, modeId, modePreference, teamPolicy, seats: seats.slice(), queue: queue.length ? [{ ...queue[0] }] : [], note
     } : undefined
-    roundId = room.match?.id ?? room.result?.match.id
+    roundId = room.match?.id ?? room.result?.match.id ?? room.publicServer?.interrupted
     const spectator = room.spectators.includes(selfId)
     const match = seats.includes(selfId) || spectator ? room.match : null
     if (active?.id !== match?.id || active && active.spectator !== spectator) {

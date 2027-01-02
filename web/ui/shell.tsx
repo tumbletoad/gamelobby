@@ -22,24 +22,25 @@ export function Mark() {
 
 const pages: readonly { page: Page; label: string; icon: IconName }[] = [
   { page: 'games', label: 'Games', icon: 'games' },
+  { page: 'servers', label: 'Servers', icon: 'servers' },
   { page: 'party', label: 'Party', icon: 'party' },
   { page: 'history', label: 'History', icon: 'history' },
   { page: 'settings', label: 'Settings', icon: 'settings' }
 ]
 
 export function Shell({ lobby, state, children }: { lobby: Lobby; state: State; children: ComponentChildren }) {
-  const { room, page, unsaved, counted } = state
+  const { room, page, unsaved, counted } = state, visiting = !!room?.publicServer
   return (
     <div class="shell">
       <header class="titlebar"><Mark /><span>GameLobby</span></header>
       <nav class="rail" aria-label="Main">
-        {pages.map(item => (!state.guest || room || item.page !== 'games') && (
+        {pages.map(item => (!state.guest || room || item.page !== 'games') && (state.servers && state.catalog.games.length || item.page !== 'servers') && (
           <Fragment key={item.page}>
           {item.page === 'settings' && room && <Crew lobby={lobby} room={room} />}
           <button type="button" class={item.page} aria-current={page === item.page ? 'page' : undefined}
-            onClick={() => lobby.show(item.page)}>
-            <Icon name={item.icon} /><span>{item.label}</span>
-            {item.page === 'party' && room && <b aria-label={`${room.players.length} in party`}>{room.players.length}</b>}
+            onClick={() => item.page === 'servers' ? lobby.showServers() : lobby.show(item.page)}>
+            <Icon name={item.icon} /><span>{visiting && item.page === 'party' ? 'This server' : item.label}</span>
+            {item.page === 'party' && room && <b aria-label={`${room.players.length} ${visiting ? 'on this server' : 'in party'}`}>{room.players.length}</b>}
           </button>
           </Fragment>
         ))}
