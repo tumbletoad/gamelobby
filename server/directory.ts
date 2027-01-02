@@ -32,7 +32,14 @@ async function lookup(origin: string, catalog: Catalog, filter: ServerFilter, si
   const url = origin + '/servers?gameId=' + gameId + (modeId ? '&modeId=' + modeId : '')
   try {
     const response = await new Promise<IncomingMessage>((resolve, reject) => {
-      get(url, { agent: false, signal }, resolve).on('error', reject)
+      const request = get(url, { agent: false, signal }).on('error', reject)
+      // An unsolicited protocol switch can close the request without a response or an error.
+      const closed = () => reject(new Error('Directory closed before sending a response'))
+      request.once('close', closed)
+      request.once('response', message => {
+        request.off('close', closed)
+        resolve(message)
+      })
     })
     if (response.statusCode !== 200 || response.headers['content-type'] !== 'application/json' ||
         response.headersDistinct['content-type']?.length !== 1 || response.headers['content-encoding'] !== undefined) {

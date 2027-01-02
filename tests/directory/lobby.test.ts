@@ -264,6 +264,23 @@ test('disconnecting drops all outstanding directory reads on one connection', { 
   assert.equal(closed, 3)
 })
 
+test('unexpected protocol switches release every directory slot', { timeout: 5000 }, async t => {
+  let switching = true
+  const origin = await listen(t, (_, res) => {
+    if (switching) res.writeHead(101, { Connection: 'Upgrade', Upgrade: 'example' }).end()
+    else res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(snapshot))
+  })
+  const lobby = await listen(t, await serveSite(await site(t), [], { origin, catalog }))
+  const read = () => fetch(lobby + query, { signal: AbortSignal.timeout(3000) })
+  const failed = await Promise.all([read(), read(), read(), read()])
+  for (const response of failed) {
+    assert.equal(response.status, 502)
+    assert.equal(await response.text(), '')
+  }
+  switching = false
+  assert((await listServers(lobby, catalog, filter)).ok)
+})
+
 test('completed queries still count against the per-lobby request budget', async t => {
   let now = 1000
   t.mock.method(performance, 'now', () => now)

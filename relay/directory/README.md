@@ -25,6 +25,8 @@ The viewer checks the full catalog revision before accepting any rows, even an e
 Pass `{ origin, catalog }` as the third argument to [`serveSite`](../../server/assets.ts).
 Use the directory’s exact `http://127.0.0.1:<port>` origin with a nonzero port other than 80.
 Bind the lobby to `127.0.0.1` on a separate port. Without this option the lobby has no directory route.
+Keep this option off behind a TCP forwarder, including desktop LAN sharing. Forwarded connections
+can look local to the lobby. Use a separate, unshared listener for local requests.
 
 Call `listServers(location.origin, catalog, filter, signal)` from the lobby. A browser can send
 loopback cookies across ports. The lobby ignores cookies, rejects authorization headers and
