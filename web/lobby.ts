@@ -1556,7 +1556,8 @@ export class Lobby {
     // Keep a failed invitation in view so the player can try it again.
     const code = problem ? codeIn(location.hash) : ''
     if (!code) history.replaceState(null, '', location.pathname)
-    this.set({ link: 'offline', room: null, guide: this.state.guide?.page ? this.state.guide : null, held: false, selfId: '', invited: code, waiting: false, page: away ? 'servers' : problem ? 'party' : 'games', network: '', problem })
+    // What a guest had open belongs to the party behind the link. On this page nobody can start one of their own.
+    this.set({ ...this.state.guest && { documents: noDocuments, origin: null }, link: 'offline', room: null, guide: this.state.guide?.page ? this.state.guide : null, held: false, selfId: '', invited: code, waiting: false, page: away ? 'servers' : problem ? 'party' : 'games', network: '', problem })
     if (away) void this.findServers(away)
   }
 

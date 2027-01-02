@@ -4063,12 +4063,22 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     for (let tap = 0; tap < 3; tap++) await game(page).getByText('Tap').click()
     await heading(page, 'You win').or(page.locator('.scores')).first().waitFor()
 
+    // The guest has a game open beside the party, which could start one here.
+    await page.setViewportSize({ width: 1920, height: 1032 })
+    await toPage(page, 'games')
+    await page.locator('.library .game h3 button').first().click()
+    await button(page.locator('.documents'), 'Panel').click()
+    await toPage(page, 'party')
+    await page.locator('.documents .game-page').waitFor()
+
     // The host stops sharing. The guest learns why, the party goes on.
     void line!.close({ code: 4004 })
     await heading(page, 'Ask for a new link').waitFor()
     await page.getByRole('alert').filter({ hasText: 'stopped Internet sharing' }).waitFor()
     assert.equal(await join.count(), 0)
     assert.equal(await active(), 'H1')
+    assert.equal(await page.locator('.documents').count() + await button(page, 'Create party').count(), 0, 'what the guest had open went with the party')
+    await page.setViewportSize({ width: 1280, height: 800 })
     await heading(host, 'Your party').waitFor()
     // Without a link there is no lobby here, although the games may still load.
     await page.reload()

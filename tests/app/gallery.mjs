@@ -317,9 +317,15 @@ try {
           if (out.length) faults.push(`${label}: cannot reach ${out} beside Launch`)
           if (!/failed$/.test(name) && !await page.getByText(leads ? 'Cancel the visit before starting a round.' : /^Waiting for .+ to decide about the server\./).count()) faults.push(`${label}: does not say why no round starts`)
         }
+        // Whoever only watches hears what they can really do to play.
+        const advice = { 'server-watcher': 'Leave and rejoin as a player.', 'server-watcher-full': 'Rejoin as a player once a place is free.', 'server-blind': 'Leave and rejoin as a player.', 'visit-watcher': 'Choose Play on the next visit of your party.', 'visit-watcher-alone': 'Go back and rejoin as a player.' }[name]
+        if (advice) {
+          const status = page.locator('#launch-status')
+          if (!(await status.innerText()).endsWith(advice)) faults.push(`${label}: visitor cannot tell how to play`)
+          if (size === 'phone' && name !== 'server-blind' && await status.evaluate(text => text.getBoundingClientRect().height > 2.5 * parseFloat(getComputedStyle(text).lineHeight))) faults.push(`${label}: says more than two lines beside one button`)
+        }
         if (/^server-|-visiting$/.test(name)) {
           if (name === 'server-watcher-lost' && !await page.getByText('Reconnecting to the server.').count()) faults.push(`${label}: reserves a place for a spectator`)
-          if (name === 'server-watcher' && !await page.getByText('Leave and rejoin as a player.').count()) faults.push(`${label}: visitor cannot tell how to play`)
           if (name === 'server-reserve') {
             if (await page.locator('.launch .primary').count() !== 1 || !await page.locator('.launch #place.primary').count()) faults.push(`${label}: joining the next round should stand out`)
             await page.getByRole('button', { name: 'Join next round' }).click()

@@ -367,6 +367,8 @@ export const states: Record<string, State> = {
   'server-watcher-lost': visiting('p5', { watchOnly: ['p5'] }, { seats: ['p0', 'p1', 'p2', 'p3', 'p4'] }, { catalog: shown, link: 'reconnecting' }),
   // Somebody came only to watch and stopped. The owner cannot give them a place either.
   'server-watcher': visiting('p5', { watchOnly: ['p4', 'p5'] }, { seats: ['p0', 'p1', 'p2', 'p3'], spectators: ['p4'] }, { catalog: { ...moded, games: moded.games.map(game => ({ ...game, spectators: true as const })) } }),
+  // Nobody can take their advice before a place is free.
+  'server-watcher-full': visiting('p5', { watchOnly: ['p5'], places: 5 }, { seats: ['p0', 'p1', 'p2', 'p3', 'p4'] }, { catalog: shown }),
   'server-playing': visiting('p0', { waiting: ['p4', 'p5'] }, { seats: ['p0', 'p1', 'p2', 'p3'], phase: 'playing', match: matchOf(room(4)), teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }, { catalog: shown }),
   'server-refused': visiting('p0', {}, { seats: ['p0', 'p1', 'p2', 'p3'], phase: 'playing', match: matchOf(room(4)), teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }, { catalog: shown, problem: 'The server could not block this player.' }),
   // Somebody who can only watch, in a game without a view for that.
@@ -392,6 +394,9 @@ export const states: Record<string, State> = {
   'visit-away': inParty({ ...room(5, 'heliostat'), visiting: { id: '', server: listed[3]!, members: ['p0', 'p1', 'p2', 'p3'] } }, { selfId: 'p4', catalog: moded }),
   'visit-away-leader': inParty({ ...room(5, 'heliostat'), visiting: { id: '', server: listed[0]!, members: ['p1'] } }, { ...hosting, catalog: moded }),
   'visit-sign-in': proposed('p2', listed.findIndex(({ password }) => password), answers, { going: { server: listed.find(({ password }) => password)!, access: 'http://127.0.0.1:1/' } }),
+  // Who came along to watch goes back with the others, or alone.
+  'visit-watcher': visiting('p5', { watchOnly: ['p5'] }, { seats: ['p0', 'p1', 'p2', 'p3'] }, { catalog: shown, home: { room: { ...room(5, 'heliostat'), visiting: { id: '', server: listed[0]!, members: ['p0', 'p1'] } }, selfId: 'p0', link: 'online' } }),
+  'visit-watcher-alone': visiting('p5', { watchOnly: ['p5'] }, { seats: ['p0', 'p1', 'p2', 'p3'] }, { catalog: shown, home: { room: room(1, 'heliostat'), selfId: 'p0', link: 'online' } }),
   'visit-playing': visiting('p4', { rotating: true }, { result: between, advanceAt: Date.now() + 8000 }, { due: 8000, home: { room: { ...room(5, 'heliostat'), visiting: { id: '', server: listed[0]!, members: ['p0', 'p1', 'p3'] } }, selfId: 'p0', link: 'online' } }),
   'visit-playing-many': visiting('p4', { rotating: true }, { result: between, advanceAt: Date.now() + 8000 }, { due: 8000, home: { room: { ...crowd, visiting: { id: '', server: listed[0]!, members: ['p0', 'p1', 'p3'] } }, selfId: 'p0', link: 'online' } }),
   // On another page, while the operator asks this player something.

@@ -60,6 +60,22 @@ test('the tab of a game leads to its controls and back to the page it was on', t
   assert.deepEqual(at(), ['settings', 'controls', 'arena', undefined])
 })
 
+test('what a guest had open goes with the party, and a player who leaves one keeps it', t => {
+  Object.assign(globalThis, { window: new EventTarget(), location: new URL('http://localhost/'), history: { replaceState() {} } })
+  t.after(() => { for (const name of ['window', 'location', 'history']) Reflect.deleteProperty(globalThis, name) })
+  for (const guest of [null, { host: 'relay.example', used: true }]) {
+    const lobby = new Lobby(catalog, () => {})
+    t.after(() => lobby['windows'].close())
+    for (const problem of ['', 'The host stopped Internet sharing.']) {
+      Object.assign(lobby.state, { guest })
+      lobby.openDocument({ kind: 'game', id: 'arena' })
+      lobby.tuneGame('arena', true)
+      lobby['end'](problem)
+      assert.deepEqual([lobby.state.documents.tabs.length, lobby.state.origin?.gameId], guest ? [0, undefined] : [1, 'arena'])
+    }
+  }
+})
+
 test('who asks for the games that do not say is asked again for the next filter', t => {
   Object.assign(globalThis, { window: new EventTarget(), location: new URL('http://localhost/') })
   t.after(() => {
