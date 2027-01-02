@@ -40,7 +40,7 @@ const game: Game = {
     ] }]
 }
 export const catalog: Catalog = {
-  protocolVersion: 2, revision: 'room+tests/2',
+  protocolVersion: 2, revision: 'r'.repeat(64),
   games: [game, { ...game, id: 'other', spectators: undefined, settings: [], playerSettings: [], maps: [
     { ...map, id: 'race', modeName: 'Classic', modes: [{ ...pairs, teams: [
       { ...sides[0], id: 'clay', name: 'Clay' }, { ...sides[1], id: 'ice', name: 'Ice' }

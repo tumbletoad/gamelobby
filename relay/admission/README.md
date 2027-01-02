@@ -62,7 +62,9 @@ results are discarded. Transports must independently authenticate connections an
   Keep each token with the consenting visitor at the operator. Omit the password on open listings.
 - `gate.discard(token)` returns true if it removed that token from this gate's pending entries.
   Use this only for tokens that the operator holds directly.
-- `gate.redeem([token, ...])` checks 1 to 64 distinct principals together. Success consumes the
+- `gate.redeem([token, ...], accept?)` checks 1 to 64 distinct principals together. An optional
+  synchronous check receives the proposed aliases and must return true to admit them. Use it
+  to check the room and prevent duplicate attendance before spending approval. Success consumes the
   tokens and returns server-local aliases in input order. Approval and redemption both return
   `undefined` on refusal. A failed group consumes no tokens.
 - Before calling `gate.ban(alias)`, authenticate the host and look up the current member in the room.
