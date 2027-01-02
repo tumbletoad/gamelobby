@@ -330,3 +330,47 @@ test('reconnect grace expires across return and the remaining player can launch 
   await (await connect()).rejected({ type: 'resume', token: guest.token })
   await play([leader])
 })
+
+test('only the private host can remove a player mid-round and play goes on with the remaining seats', async t => {
+  const { clients, leader, code, connect, games } = await lobby(t, 3)
+  const [, guest, third] = clients
+  const matchId = await play(clients)
+  const kick = { type: 'remove' as const, playerId: guest.id }
+  await third.rejected(kick)
+  await leader.rejected({ type: 'remove', playerId: leader.id })
+  const closed = once(guest.socket, 'close', { signal: AbortSignal.timeout(3000) })
+  leader.send(kick)
+  const remaining = await state([leader, third], 'playing')
+  assert.equal(remaining.match?.id, matchId)
+  assert.equal(remaining.code, code)
+  assert.deepEqual(remaining.seats, [leader.id, third.id])
+  assert.deepEqual(games[0].events, ['lost ' + guest.id])
+  assert(!games[0].disposed)
+  assert.deepEqual(await guest.next(), { type: 'error', code: 'removed', message: 'The host removed you from the room.' })
+  assert.equal((await closed)[0], 4002)
+  await (await connect()).rejected({ type: 'resume', token: guest.token })
+  leader.send({ type: 'return' })
+  await state([leader, third], 'lobby')
+  const fresh = await connect()
+  fresh.send({ type: 'join', name: 'Guest 1', code })
+  await state([leader, third, fresh], 'lobby')
+  assert.notEqual(fresh.id, guest.id, 'a private invitation still admits new members')
+})
+
+test('removing a player stops loading or a duel below its minimum and leaves the party usable', async t => {
+  for (const phase of ['loading', 'playing']) {
+    const { leader, clients, code } = await lobby(t)
+    leader.send({ type: 'select', gameId: 'example', mapId: 'duel' })
+    await state(clients, 'lobby')
+    if (phase === 'playing') await play(clients)
+    else await launch(clients)
+    leader.send({ type: 'remove', playerId: clients[1].id })
+    const room = await leader.state('lobby')
+    assert.equal(room.code, code)
+    assert.equal(room.match, null)
+    assert.match(room.note, phase === 'playing' ? /Too few players remain/ : /A player left during loading/)
+    leader.send({ type: 'select', gameId: 'example', mapId: 'solo' })
+    await leader.state('lobby')
+    await play([leader])
+  }
+})

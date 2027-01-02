@@ -31,11 +31,16 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
   /** The keys belong to a running game. Before that, focus returns to where it came from. */
   function close() {
     setOpen('')
-    const next = room.phase === 'playing' ? document.querySelector('iframe') : document.getElementById('open-' + open)
+    const opener = document.getElementById('open-' + open)
+    const game = room.phase === 'playing' ? document.querySelector('iframe') : null
     // Firefox refuses to focus a sandboxed frame while it handles a key. Whatever took the focus since then keeps it.
     setTimeout(() => {
       const now = document.activeElement
-      if (now === document.body || now?.id === 'open-' + open) next?.focus({ preventScroll: true })
+      if (now !== document.body && now !== opener) return
+      // Players can disappear with its panel when the host is alone, or when the window narrows.
+      const next = [game, opener, document.getElementById('open-preferences'), document.querySelector<HTMLElement>('.matchbar h1')]
+        .find(node => node?.isConnected && node.checkVisibility())
+      next?.focus({ preventScroll: true })
     })
   }
   const toggle = (sheet: 'preferences' | 'players') => {
@@ -43,6 +48,17 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
     if (reading) lobby.closeGuide()
     setOpen(sheet)
   }
+  /** A host can send somebody away at any moment. The panel stays when the last one goes. */
+  const sends = isHost && (!!room.publicServer || room.players.length > 1)
+  const people = (
+    <>
+      {/* A block can fail, and then the player is still there. */}
+      {state.problem && <Notice text={state.problem} onClose={lobby.dismiss} />}
+      <Members lobby={lobby} state={state} room={room} />
+      {isHost && room.players.length > 1 && <p class="note">{room.publicServer ? 'A blocked player stays out until the server closes, but a guest without an account can come back as somebody new.'
+        : 'Somebody you remove can come back with an invitation that still works.'}</p>}
+    </>
+  )
   return (
     <>
       <header class="matchbar">
@@ -58,8 +74,7 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
               <Scoreline state={state} room={room} match={match} />
             </>}
         </div>
-        {/* Whoever runs an open server can block a stranger at any moment. */}
-        {isHost && room.publicServer && !interrupted && <Button id="open-players" kind="quiet" icon="party" hint="Players" expanded={open === 'players'} onClick={() => toggle('players')}>Players</Button>}
+        {(sends || isHost && open === 'players') && !interrupted && <Button id="open-players" kind="quiet" icon="party" hint="Players" expanded={open === 'players'} onClick={() => toggle('players')}>Players</Button>}
         {(fields.length > 0 || sharing || !state.desktop) && !interrupted && <Button id="open-preferences" kind="quiet" icon="settings" hint="Preferences" expanded={open === 'preferences'} onClick={() => toggle('preferences')}>Preferences</Button>}
         {game && map && <GuideButton lobby={lobby} state={state} game={game} map={map} />}
         {isHost && <Confirm kind="quiet" icon="stop" hint="End match" ask="End for everyone?" disabled={link !== 'online'} onConfirm={() => lobby.send({ type: 'return' })}>End match</Confirm>}
@@ -72,7 +87,9 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
         <main class="loading"><Notice text={stoppedAdvice(game?.name ?? 'The game', interrupted, watching)} /></main>
       )}
       {open === 'preferences' && !interrupted && (
-        <Sheet key="preferences" title="Preferences" lobby={lobby} state={state} steady={!sharing} onClose={close}>
+        <Sheet key="preferences" title="Preferences" lobby={lobby} state={state} steady={`${!sharing} ${room.players.length}`} onClose={close}>
+          {/* A phone has no room for a button of its own beside the scores. */}
+          {sends && <div class="folded">{people}</div>}
           {sharing && <InternetSharing lobby={lobby} internet={sharing} />}
           {!state.desktop && (
             <section class="fields" aria-label="Downloads">
@@ -84,9 +101,7 @@ export function MatchBar({ lobby, state, room, match }: { lobby: Lobby; state: S
         </Sheet>
       )}
       {open === 'players' && !interrupted && <Sheet key="players" title="Players" lobby={lobby} state={state} steady={room.players.length} onClose={close}>
-        {/* A block can fail, and then the player is still there. */}
-        {state.problem && <Notice text={state.problem} onClose={lobby.dismiss} />}
-        <Members lobby={lobby} state={state} room={room} />
+        {people}
       </Sheet>}
     </>
   )
@@ -108,6 +123,15 @@ function Sheet({ title, lobby, state, steady, onClose, children }: { title: stri
   useLayoutEffect(() => sheet.current?.focus(), [])
   // Controls leave when sharing ends or a player goes. Whoever was on them stays in this panel.
   useLayoutEffect(() => { if (document.activeElement === document.body) sheet.current?.focus() }, [steady])
+  // So do some when the window or the scale changes.
+  useLayoutEffect(() => {
+    const watch = new ResizeObserver(() => {
+      const at = document.activeElement
+      if (!at || at === document.body || !at.checkVisibility()) sheet.current?.focus()
+    })
+    for (const node of [document.body, sheet.current!]) watch.observe(node)
+    return () => watch.disconnect()
+  }, [])
   return (
     <aside ref={sheet} class="sheet" aria-label={title} tabIndex={-1} onKeyDown={event => event.key === 'Escape' && onClose()}>
       {state.unsaved && <Unsaved lobby={lobby} />}
@@ -204,17 +228,25 @@ function Loading({ lobby, room, match, state: { catalog, progress, preparation, 
 }
 
 function Scoreline({ state, room, match }: { state: State; room: Room; match: Match }) {
-  const teams = findMap(state.catalog, match)?.teams ?? []
+  const all = findMap(state.catalog, match)?.teams ?? [], scored = (id: string) => room.teamScores[id] ?? 0
+  // Four teams fit every window. Of more, the bar shows the best three and the player's own, and the result shows all.
+  const mine = match.players.find(({ id }) => id === state.selfId)?.team
+  const best = all.length > 4 ? [...all].sort((a, b) => Number(b.id === mine) - Number(a.id === mine) || scored(b.id) - scored(a.id)).slice(0, 4) : all
+  const teams = all.filter(team => best.includes(team))
+  // A narrow bar makes the scores smaller when they are long.
+  const sized = (scores: number[]) => ({ '--tallies': scores.length, '--digits': scores.join('').length })
   if (teams.length) return <>{teams.map(team => (
-    <span key={team.id} class="tally"><i class="swatch" style={{ background: team.color }} />
-      <span class="full">{team.name}</span><span class="initial" aria-hidden="true">{[...team.name][0]}</span><b>{room.teamScores[team.id] ?? 0}</b></span>
+    <span key={team.id} class="tally" style={sized(teams.map(({ id }) => scored(id)))}><i class="swatch" style={{ background: team.color }} />
+      <span class="full">{team.name}</span><span class="initial" aria-hidden="true">{[...team.name][0]}</span><b>{scored(team.id)}</b></span>
   ))}</>
   const ranked = contenders(match.players, room.computerPlayers).sort((a, b) => (room.scores[b.id] ?? 0) - (room.scores[a.id] ?? 0))
   const shown = ranked.filter((player, rank) => rank < 3 || player.id === state.selfId)
-  // A narrow bar keeps this player and the best of the others.
-  const rival = ranked.find(player => player.id !== state.selfId)
-  const rank = (player: Contender) => player.id === state.selfId ? 'self' : player === rival ? '' : 'extra'
+  // Keep this player and their best rival, or the two leaders for a spectator.
+  const self = ranked.find(player => player.id === state.selfId)
+  const leaders = ranked.filter(player => player !== self).slice(0, self ? 1 : 2)
+  const rank = (player: Contender) => player === self ? 'self' : leaders.includes(player) ? '' : 'extra'
+  const style = sized(shown.filter(player => rank(player) !== 'extra').map(({ id }) => room.scores[id] ?? 0))
   return <>{shown.map(player => (
-    <span key={player.id} class={`tally ${rank(player)}`}><span class="name">{player.name}</span>{player.bot && <small>bot</small>}<b>{room.scores[player.id] ?? 0}</b></span>
+    <span key={player.id} class={`tally ${rank(player)}`} style={style}><span class="name">{player.name}</span>{player.bot && <small>bot</small>}<b>{room.scores[player.id] ?? 0}</b></span>
   ))}</>
 }

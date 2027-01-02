@@ -1,7 +1,7 @@
 import { h, render } from 'preact'
 import type { Lobby } from '../../web/lobby'
 import { findHeld, valuesOf } from '../../web/bindings'
-import { followScale } from '../../web/scale'
+import { followScale, holdScale } from '../../web/scale'
 import { App } from '../../web/ui/app'
 import { GuidePage } from '../../web/ui/guide'
 import '../../web/ui/styles.css'
@@ -25,7 +25,7 @@ const lobby = new Proxy({}, {
     : (...args: unknown[]) => { calls.push([name, ...args]) }
 }) as Lobby
 // A browser in a party can fetch the next game ahead. The desktop app has them all.
-Object.assign(window, { calls, names: Object.keys(states), fetches: !state.desktop && state.page === 'party' && state.room?.phase === 'lobby' && !!state.room.gameId })
+Object.assign(window, { calls, holdScale, names: Object.keys(states), fetches: !state.desktop && state.page === 'party' && state.room?.phase === 'lobby' && !!state.room.gameId })
 const page = query.get('state')?.startsWith('guide-page')
 render(page ? h(GuidePage, { lobby, state, guide: state.guide! }) : h(App, { lobby, state }), document.getElementById('app')!)
 if (page) {

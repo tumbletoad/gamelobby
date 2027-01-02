@@ -30,4 +30,5 @@ if (!args.some(arg => arg.startsWith('--only='))) {
   await run('tests/app/confirm.mjs')
   await run('tests/app/slow.mjs')
   await run('--import', 'tsx', 'tests/app/servers.mjs')
+  await run('--import', 'tsx', 'tests/app/asked.ts')
 }

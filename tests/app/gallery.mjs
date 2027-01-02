@@ -31,6 +31,17 @@ function measure() {
   const scope = dialog ?? document.querySelector('.documents[data-at=window], .documents[data-at=whole]') ?? document.body
   /** A length of the interface at 100%. On a large screen it is larger. */
   const size = length => length * parseFloat(getComputedStyle(document.documentElement).fontSize) / 16
+  const lost = []
+  /** Where the text itself is, also when its box cuts it off. */
+  const written = node => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect() }
+  // Before anything scrolls: the bar of a round shows every digit, and the mark of a bot.
+  for (const text of document.querySelectorAll('.matchbar .tally :is(b, small, .initial)')) {
+    const report = text.closest('.report').getBoundingClientRect(), box = written(text)
+    if (dialog || !text.checkVisibility({ visibilityProperty: true })) continue
+    // A line has empty room above and below its letters.
+    const empty = box.height * 0.15
+    if (box.left < report.left - 1 || box.right > report.right + 1 || box.top + empty < report.top - 1 || box.bottom - empty > report.bottom + 1 || box.right > innerWidth) lost.push(`all of ${text.textContent} in the bar`)
+  }
   const scrollers = [...scope.querySelectorAll('*')].filter(node =>
     node.scrollHeight > node.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(node).overflowY))
   const shown = node => {
@@ -75,13 +86,18 @@ function measure() {
     }
     scroller.scrollTop = from
   }
-  const lost = [...scope.querySelectorAll('button, input:not([aria-hidden]), select, h1, h2, h3, progress, li, .entries :is(h3, h4, kbd, dd), .unit:not(:empty), .tally b')].filter(node => {
+  lost.push(...[...scope.querySelectorAll('button, input:not([aria-hidden]), select, h1, h2, h3, progress, li, .entries :is(h3, h4, kbd, dd), .unit:not(:empty), .tally b')].filter(node => {
     // The match bar drops its title when teams or a question need the room. A large card, a map and an entry of a guide can be taller than the window, and their parts are checked.
     if (!node.checkVisibility({ visibilityProperty: true }) || node.matches('.matchbar h1, .game.large, .map, .entries li')) return false
     node.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     const box = node.getBoundingClientRect()
+    // What a key does can be a few lines more than the smallest window has. Then it scrolls, and only its sides have to fit.
+    if (node.matches('.entries dd') && box.height > scrollers.reduce((least, one) => one.contains(node) ? Math.min(least, one.clientHeight) : least, innerHeight)) {
+      const ends = ['start', 'end'].map(block => { node.scrollIntoView({ block }); const { top, bottom } = node.getBoundingClientRect(); return block === 'start' ? top >= -1 && top < innerHeight - 10 : bottom <= innerHeight + 1 && bottom > 10 })
+      return ends.includes(false) || box.left < -1 || box.right > innerWidth + 1
+    }
     return box.top < -1 || box.left < -1 || box.right > innerWidth + 1 || box.bottom > innerHeight + 1 || !shown(node)
-  }).map(node => node.getAttribute('aria-label') || node.textContent || node.id || node.closest('label')?.textContent || node.outerHTML)
+  }).map(node => node.getAttribute('aria-label') || node.textContent || node.id || node.closest('label')?.textContent || node.outerHTML))
   for (const unit of scope.querySelectorAll('.setting .unit')) {
     if (unit.getBoundingClientRect().right > unit.closest('.setting').getBoundingClientRect().right + 1) lost.push('all of ' + unit.textContent)
   }
@@ -121,8 +137,19 @@ function measure() {
     if (node.checkVisibility({ visibilityProperty: true }) && node.getBoundingClientRect().right > guide.left + 1) lost.push(`${node.className} beside the guide`)
   }
   // A name keeps enough letters to tell people apart, and a bot is always marked as one.
-  for (const name of scope.querySelectorAll('.tally .name, .scores tbody:has(.self) tr:not(.team) th span')) {
-    if (name.checkVisibility() && name.getBoundingClientRect().width < Math.min(size(38), name.scrollWidth - 1)) lost.push('enough of ' + name.textContent)
+  for (const name of scope.querySelectorAll('.tally .name, .members .name, .scores tbody:has(.self) tr:not(.team) th span')) {
+    // Beside a score of five characters a phone has less room for a name.
+    if (name.matches('.tally *') && innerWidth < size(352) && [...document.querySelectorAll('.tally b')].some(score => score.textContent.length > 4)) continue
+    const enough = Math.min(size(38), 3.2 * parseFloat(getComputedStyle(name).fontSize))
+    if (name.checkVisibility({ visibilityProperty: true }) && name.getBoundingClientRect().width < Math.min(enough, name.scrollWidth - 1)) lost.push('enough of ' + name.textContent)
+  }
+  const level = [...scope.querySelectorAll('.tally .name')].filter(name => name.checkVisibility({ visibilityProperty: true })).map(name => name.getBoundingClientRect().top)
+  if (Math.max(...level) - Math.min(...level) > 2) lost.push('the names beside each other level')
+  for (const row of scope.querySelectorAll('.members li')) {
+    const parts = [...row.querySelectorAll('.name, .tags, .state, .button')].filter(part => part.checkVisibility() && (part.textContent || part.matches('.button'))).map(part => part.matches('.tags, .state') ? written(part) : part.getBoundingClientRect())
+    const inside = row.getBoundingClientRect()
+    if (parts.some(part => part.right > inside.right + 1 || part.bottom > inside.bottom + 1)) lost.push('all of the row for ' + row.textContent)
+    if (parts.some((a, i) => parts.slice(i + 1).some(b => a.right > b.left + 1 && b.right > a.left + 1 && a.bottom > b.top + 1 && b.bottom > a.top + 1))) lost.push('a clear row for ' + row.textContent)
   }
   for (const mark of scope.querySelectorAll('.tally small, .scores th small')) {
     const frame = mark.closest('th, .report').getBoundingClientRect(), box = mark.getBoundingClientRect()
@@ -206,13 +233,20 @@ const sizes = { desktop: [1280, 800], minimum: [720, 540], wide: [2560, 1300], f
   // And the first one with the tabs beside the page, where the page is narrower than the window.
   above: [641, 480],
   // As low, with the tabs below the page, and both ends of that layout. Only for what follows a round.
-  squat: [520, 480], lowest: [520, 441], taller: [520, 640] }
+  squat: [520, 480], lowest: [520, 441], taller: [520, 640],
+  // Small phones, where a finger needs larger buttons. Only for the bar of a round.
+  thumb: [360, 640], pocket: [320, 640],
+  // The same phone after a round began in a larger window, at the scale that it began with.
+  held: [320, 640], 'held-little': [320, 640], 'held-most': [320, 640], 'held-mouse': [320, 640], 'held-edge': [400, 640] }
+/** The window and the scale that each of these began with. */
+const began = { held: [400, 800, 125], 'held-little': [400, 800, 110], 'held-most': [512, 800, 160], 'held-mouse': [512, 800, 160], 'held-edge': [500, 800, 125] }
 /** Who won, as the page says it. In the narrowest window that is all there is room for, so a heading about something else would hide it. */
 const winners = { 'visit-playing': 'River wins', 'results-teams': 'Flood wins', 'results-solo': 'You win', 'results-bot': 'Vesper (bot) wins' }
 /** What somebody on an open server never sees, because its host refuses it. */
 const refused = 'Create party, Play next, Add to queue, Change map, Change game or map, Change mode, Skip, Invite, Ready, Sit out, Wait for a place'.split(', ')
 /** Presses that an open server takes in its own way, and the last thing the lobby hears. */
-const presses = { 'visit-ready': [['Cancel visit'], { type: 'cancel-proposal', id: 'plan' }], 'server-seated': [['Watch'], { type: 'spectate', spectating: true, expected: 'q0' }], 'library-visiting': [['Stop'], { type: 'return' }], 'server-playing-players': [['Block River', 'Block River?'], { type: 'remove', playerId: 'p1' }] }
+const presses = { 'visit-ready': [['Cancel visit'], { type: 'cancel-proposal', id: 'plan' }], 'server-seated': [['Watch'], { type: 'spectate', spectating: true, expected: 'q0' }], 'library-visiting': [['Stop'], { type: 'return' }], 'server-playing-players': [['Block River', 'Block River?'], { type: 'remove', playerId: 'p1' }],
+  'match-players': [['Remove River', 'Remove River?'], { type: 'remove', playerId: 'p1' }] }
 const browser = await launch()
 const faults = []
 try {
@@ -228,28 +262,55 @@ try {
     return names
   }
   async function look([size, [width, height], theme]) {
-    const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme })
+    const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme, ...(['thumb', 'pocket'].includes(size) || began[size] && size !== 'held-mouse') && { hasTouch: true, ...engine !== 'firefox' && { isMobile: true } } })
     page.on('pageerror', error => faults.push(`${size}: ${error.message}`))
     for (const name of names) {
       if (['squat', 'lowest', 'taller'].includes(size) && !/^(party-countdown|party-countdown-out|results-rotated|results-teams)$/.test(name)) continue
+      if ((['thumb', 'pocket'].includes(size) || began[size]) && !/^match(-(bots|ahead|duel|names|four|hundred|teams|lost|watched|many|two|short|below|coached|observed|titled|practice))?$|^server-playing$/.test(name) && !(size === 'thumb' && /^party-(nine|dozen)$/.test(name)) && !(size === 'pocket' && /^(party|visit|server)-/.test(name) && !/elsewhere|^party-words$|^server-(late|reserve|blind)$|^party-(organizer|watch-running)$/.test(name))) continue
       if (['full', 'widest'].includes(size) && !/^(party-(teams|queue|empty|watch-running)|results-teams|server-(own|next)|servers|visit-(asked|away))$/.test(name)) continue
       if (['laptop', 'window'].includes(size) && !/^(results|library|guide|documents|settings|controls|servers|visit)/.test(name) || size === 'least' && !name.startsWith('guide-page') || ['between', 'above'].includes(size) && !/^(visit|party)/.test(name) || size === 'beside' && !/^(library|documents)/.test(name) || size === 'narrow' && !winners[name] && !/^(library|documents|settings|controls|match-controls|servers|visit)/.test(name)) continue
       // Some states have a second view behind a button.
-      const second = { 'modes-default': 'Change map', 'modes-fallback': 'Change map', 'party-teams': 'Change map', 'party-alone': 'Change map', 'party-shelf': 'Change game or map', 'match-names': 'Leave', 'match-four': 'Leave', 'match-bots': 'End match', 'match-duel': 'End match', 'match-unsaved': 'Preferences', 'match-controls': 'Preferences', 'settings-downloads': 'Maps in Arena', 'match-internet': 'Preferences', 'server-playing': 'Players', 'server-refused': 'Players' }[name]
+      const second = { 'modes-default': 'Change map', 'modes-fallback': 'Change map', 'party-teams': 'Change map', 'party-alone': 'Change map', 'party-shelf': 'Change game or map', 'match-names': 'Leave', 'match-four': 'Leave', 'match-bots': 'End match', 'match-duel': 'End match', 'match-teams': 'End match', 'match-hundred': 'End match', 'match-two': 'End match', 'match-short': 'End match', 'match-watched': 'End match', 'match-many': 'Leave', 'match-below': 'Leave', 'match-lost': 'Players', 'match-unsaved': 'Preferences', 'match-controls': 'Preferences', 'settings-downloads': 'Maps in Arena', 'match-internet': 'Preferences', match: 'Players', 'loading-preparing': 'Players', 'server-playing': 'Players', 'server-refused': 'Players' }[name]
       for (const press of second ? ['', second] : ['']) {
         const label = `${name}${press ? '-' + press.split(' ')[0].toLowerCase() : ''}-${size}${theme === 'dark' ? '-dark' : ''}`
-        await page.goto(`${base}?state=${name}&theme=${theme}`)
+        const [wide0, high0, scale] = began[size] ?? []
+        if (scale) await page.setViewportSize({ width: wide0, height: high0 })
+        await page.goto(`${base}?state=${name}&theme=${theme}${scale ? `&scale=${scale}` : ''}`)
+        if (scale) {
+          await page.evaluate(() => holdScale())
+          await page.setViewportSize({ width, height })
+          if (await page.evaluate(() => document.documentElement.style.fontSize) !== `${scale}%`) faults.push(`${label}: the round does not keep its scale`)
+        }
         // The download shows once the storage has answered, and takes the most room. The desktop app has every file already.
         // The page of the guide has no party, and in a narrow window the guide covers it.
         if (await page.evaluate(() => globalThis.fetches && document.querySelector('.stage')?.checkVisibility({ visibilityProperty: true }))) {
           await page.locator('.stage .ahead button').waitFor({ timeout: 8000 }).catch(() => faults.push(`${label}: never shows the download`))
         }
-        if (press) await page.getByRole('button', { name: press, exact: true }).click()
+        // A narrow bar has no room for the players, so they stand in Preferences.
+        const folds = press === 'Players' && !await page.locator('#open-players').isVisible()
+        if (folds && width > 520) faults.push(`${label}: hides the players`)
+        if (press) await page.getByRole('button', { name: folds ? 'Preferences' : press, exact: true }).click()
         await page.evaluate(() => Promise.all([...document.images].map(image => {
           image.loading = 'eager' // WebKit never settles decode() for a lazy image out of view.
           return image.decode().catch(() => {})
         })))
         await page.screenshot({ path: new URL(`${label}.png`, shots).pathname.replace(/^\/(\w:)/, '$1') })
+        // Every score shows all of its digits at every width, also while a question is open.
+        if (size === 'desktop' && theme !== 'dark' && /^match-(ahead|bots|names|four|hundred|teams|watched|many|two|short|below|coached|observed|titled|practice)$/.test(name)) for (const width of [...Array.from({ length: 61 }, (_, n) => 320 + 16 * n), ...[22, 26.875, 32.5, 40, 47.5, 53.75, 58.75, 67.5, 75.9375, 79.9375].flatMap(edge => [Math.floor(edge * 16), Math.floor(edge * 16) + 1])]) {
+          await page.setViewportSize({ width, height: 720 })
+          const cut = await page.evaluate(() => [...document.querySelectorAll('.matchbar .tally b')].filter(score => {
+            const range = document.createRange(), report = score.closest('.report').getBoundingClientRect()
+            range.selectNodeContents(score)
+            const { left, right } = range.getBoundingClientRect()
+            return score.checkVisibility({ visibilityProperty: true }) && (left < report.left - 1 || right > report.right + 1)
+          }).map(score => score.textContent))
+          if (cut.length) faults.push(`${label}: cuts off ${cut.join(' and ')} at ${width}`)
+          if (name === 'match-observed' && !press && await page.locator('.matchbar .tally b:visible').count() !== 2) faults.push(`${label}: a spectator loses a score at ${width}`)
+          const out = await page.evaluate(() => [...document.querySelectorAll('.matchbar button')].filter(button => button.checkVisibility() && (button.getBoundingClientRect().right > innerWidth || button.getBoundingClientRect().left < 0)).map(button => button.textContent))
+          if (out.length) faults.push(`${label}: pushes ${out.join(' and ')} out of the window at ${width}`)
+        }
+        await page.setViewportSize({ width, height })
+        if (/^(Leave|End match)$/.test(press) && /^match-/.test(name) && !await page.locator('.matchbar .asking').count()) faults.push(`${label}: the question closed too early to look at it`)
         // The question in place of Leave is narrower than the buttons it stands for. Nothing beside it may move, at any width.
         if (size === 'desktop' && theme !== 'dark' && /^(visit-ready|visit-asked|party-countdown|party-loading-out)$/.test(name)) {
           const bar = () => page.evaluate(() => [document.querySelector('.launch'), document.querySelector('.launch .state')].map(node => { const { x, y, height } = node.getBoundingClientRect(); return [x, y, height].map(Math.round).join() }).join(' and '))
@@ -270,15 +331,17 @@ try {
           await leave.click()
           await page.setViewportSize({ width: 320, height: 640 })
           const question = page.getByRole('button', { name: 'Leave the party?' })
+          // The page hears about its new size with a next frame.
+          await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
           if (await question.evaluate(node => node.style.minWidth || node.getBoundingClientRect().right > innerWidth)) faults.push(`${label}: the question keeps the width of the old window`)
           await page.keyboard.press('Escape')
           await leave.waitFor()
           await page.setViewportSize({ width, height })
         }
         // Only the leader can bring the party back. A friend at home reads who to wait for, also without a place in the round.
-        const back = { 'visit-away': 'Waiting for Morgan to bring the party back from the server.', 'visit-away-out': 'Waiting for Morgan to bring the party back from the server.', 'visit-away-leader': 'Bring the party back from the server before starting a round.' }[name]
+        const back = { 'visit-away': 'Waiting for Morgan to bring the party back from the server.', 'visit-away-out': 'Waiting for Morgan to bring the party back from the server.', 'visit-away-empty': 'Waiting for Morgan to bring the party back from the server.', 'visit-away-leader': 'Bring the party back from the server before starting a round.' }[name]
         if (back) {
-          const said = await page.locator('#launch-status').innerText()
+          const said = await page.locator('.launch .state [role=status]').first().innerText()
           if (!said.startsWith(back)) faults.push(`${label}: says ${said}`)
         }
         for (const bare of await page.locator('.matchbar button').evaluateAll(all => all.filter(node => !node.title && !node.matches('.asking') && ![...node.querySelectorAll('span')].some(words => words.getBoundingClientRect().width > 2)).map(node => node.textContent))) faults.push(`${label}: no hint at ${bare}`)
@@ -379,6 +442,28 @@ try {
         for (const button of steps ?? []) await page.getByRole('button', { name: button, exact: true }).and(page.locator(':not([inert] *)')).click()
         const last = steps && await page.evaluate(() => window.calls.at(-1))
         if (steps && JSON.stringify(last) !== JSON.stringify(['send', heard])) faults.push(`${label}: sends ${JSON.stringify(last)}`)
+        const expected = { 'match-bots': 2, 'match-ahead': 2, 'match-duel': 2, 'match-names': 2, match: 2, 'match-teams': 2, 'match-lost': 2, 'match-four': 4, 'match-hundred': 4, 'match-watched': 4, 'match-many': 4, 'match-two': 2, 'match-short': 2, 'match-below': 2, 'match-coached': 1, 'match-observed': 2, 'match-practice': 1, 'match-titled': 2 }[name]
+        if (expected && (['phone', 'thumb', 'pocket'].includes(size) || began[size]) && (!press || press === 'Players')) {
+          const bar = await page.locator('.matchbar .tally b').evaluateAll(all => all.filter(one => one.checkVisibility({ visibilityProperty: true })).length)
+          if (bar !== expected) faults.push(`${label}: shows ${bar} of ${expected} scores`)
+        }
+        // Two names fit a narrow bar: this player and the best of the others.
+        if (/^match-(bots|ahead)$/.test(name) && (['phone', 'thumb', 'pocket'].includes(size) || began[size]) && !press) {
+          // The bar cuts off what leaves the room between its buttons.
+          const seen = await page.locator('.report').evaluate(report => { const room = report.getBoundingClientRect(); return [...report.querySelectorAll('.tally')].filter(one => { const { left, right, width } = one.getBoundingClientRect(); return width && left >= room.left - 1 && right <= room.right + 1 }).map(one => one.innerText) })
+          if (seen.length !== 2 || !(name === 'match-bots' ? /31$/ : /14$/).test(seen[0]) || !(name === 'match-bots' ? /14$/ : /9$/).test(seen[1])) faults.push(`${label}: shows the scores ${seen.join(' and ')}`)
+        }
+        // The keyboard stays with the panel when another width takes away what it was on, and finds a button that is there.
+        if (name === 'loading-preparing' && press && size === 'desktop') {
+          const on = async (what, test) => { if (!await page.waitForFunction(test, null, { timeout: 3000 }).then(() => true, () => false)) faults.push(`${label}: loses the keyboard ${what}`) }
+          await page.setViewportSize({ width: 390, height })
+          await page.locator('.sheet').getByRole('button', { name: 'Close', exact: true }).click()
+          await on('on the way back', () => document.activeElement?.id === 'open-preferences')
+          await page.keyboard.press('Enter')
+          await page.getByRole('button', { name: 'Remove River', exact: true }).focus()
+          await page.setViewportSize({ width, height })
+          await on('in a wider window', () => document.activeElement?.matches('.sheet'))
+        }
         await page.evaluate(axe)
         const { violations } = await page.evaluate(() => globalThis.axe.run({ runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'] }))
         for (const { id, nodes } of violations) faults.push(`${label}: ${id}: ${nodes.map(node => node.target.join(' ')).slice(0, 3).join(', ')}`)

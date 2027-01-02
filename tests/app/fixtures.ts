@@ -31,7 +31,12 @@ const guide: GuideSection[] = [
       { key: 'fire', text: 'A gust that throws people back.' }, { key: 'alternate', text: 'Pulls a pickup towards you, from up to ten steps away.' }] },
     { name: 'Long glass', image: tool('#c08a2c', '<path d="M50 290 380 170l30 70L80 360z"/><path d="M370 140l70-20 40 110-70 25z" fill="#7d5615"/>'), text: 'One slow, exact shot along a clear line. Move after it, because everyone sees where it came from.', uses: [
       { key: 'fire', text: 'The shot. The next one takes two seconds.' }, { key: 'alternate', text: 'Keep it down to look closer.' }] },
-    { name: 'Satchel', text: 'You start with one. Everyone near it gets a warning.', uses: [{ key: 'ram', text: 'Drops it at your feet, or throws it while you run.' }] }] },
+    { name: 'Satchel', text: 'You start with one. Everyone near it gets a warning.', uses: [{ key: 'ram', text: 'Drops it at your feet, or throws it while you run.' }] },
+      // One key that does three things, with the longest text in the middle.
+      { name: 'Paddle', text: 'In your other hand, always there. The longer you hold, for up to a second, the harder it swings, and the longer until the next one. It turns the painted wheels of a map.', uses: [
+        { key: 'ram', text: 'Tap to swat.' },
+        { key: 'ram', text: 'Hold and let go to swing. The ground lifts you up, a wall pushes you back, a rival slides, a ball returns where you look, a painted wheel turns.' },
+        { key: 'ram', text: 'Hold it beside a gate to close it, even while someone else turns it.' }] }] },
   { title: 'Getting around', entries: [
     { name: 'Hop', text: 'A second hop in the air works once, also off a wall.', uses: [{ key: 'jump', text: 'Hop, and hop again.' }] },
     { name: 'Dash', text: 'Short and quick. It carries you over a gap of five steps.', uses: [{ key: 'dash', text: 'Goes where you move, not where you look.' }] },
@@ -92,7 +97,7 @@ export const catalog: Catalog = {
 }
 
 const game = catalog.games[0]!
-const names = ['Morgan', 'River', 'Kit', 'Ash', 'Wilhelmina Oosterhuis-V.', 'Sol', 'Noor', 'Jules']
+const names = ['Morgan', 'River', 'Kit', 'Ash', 'Wilhelmina Oosterhuis-V.', 'Sol', 'Noor', 'Jules', 'Juniper', 'Robin', 'Sasha', 'Toni']
 const people = (count: number, teams = true): Player[] => names.slice(0, count).map((name, index) => ({
   id: `p${index}`, name, team: teams ? (index % 2 ? 'flood' : 'ebb') : null, settings: defaults(game.playerSettings)
 }))
@@ -158,6 +163,12 @@ const shelf: Catalog = { ...catalog, games: [game,
         teams: n % 2 ? [] : ['Amber', 'Teal', 'Violet', 'Stone'].map((team, t) => ({ id: team.toLowerCase(), name: team, color: ['#c98a12', '#13857b', '#7b4fb0', '#6b6f72'][t]! })) })) }))] }
 const four: Room = { ...room(7), gameId: 'command', mapId: 'command-0',
   players: people(7).map((player, n) => ({ ...player, team: ['amber', 'teal', 'violet', 'stone'][n % 4]! })) }
+
+// The most teams a bar can meet, with wide initials.
+const wharves = Array.from({ length: 20 }, (_, n) => ({ id: `w${n}`, name: `Wharf ${n + 1}`, color: '#4f8a8b' }))
+const docks: Room = { ...four, players: four.players.map((player, n) => ({ ...player, team: `w${n}` })) }
+const uneven: Room = { ...room(2, 'heliostat'), players: people(2).map((player, n) => ({ ...player, name: ['Wilhelmina Oosterhuis-V.', 'Kit'][n]! })) }
+const pair: Room = { ...room(2, 'heliostat'), players: people(2).map((player, n) => ({ ...player, name: ['Wilhelmina Oosterhuis-V.', 'Maximiliaan van den Berg'][n]! })) }
 
 // A first game whose maps take exactly two, four and three.
 const sized = (...sizes: number[]) => sizes.map((size, n) => {
@@ -299,6 +310,7 @@ export const states: Record<string, State> = {
   'modes-result': inParty({ ...versus, result: { match: matchOf(versus), scores, teamScores: { ebb: 21, flood: 30 }, winner: 'flood', stats: Object.fromEntries(Object.entries(stats).map(([id, { turns, held, ...own }]) => [id, own])) } }, { catalog: moded }),
   'match-duel': inParty({ ...room(1, 'heliostat', { phase: 'playing', scores: { p0: 14, 'bot-0': 31 }, startedAt: 0, computerPlayers: bots.slice(0, 1) }),
     match: matchOf(room(1, 'heliostat')) }),
+  'match-ahead': inParty({ ...solo, phase: 'playing', match: matchOf(solo), scores: { p0: 114, p1: 3, p2: 2, p3: 1, ...Object.fromEntries(Object.keys(botScores).map((id, n) => [id, 109 - n])) }, startedAt: 0, computerPlayers: bots }),
   'match-bots': inParty({ ...solo, phase: 'playing', match: matchOf(solo), scores: { ...scores, ...botScores }, startedAt: 0, computerPlayers: bots }),
   'results-names': inParty({ ...solo, result: { match: matchOf(solo), scores: { ...scores, ...botScores }, teamScores: {}, winner: 'bot-0', computerPlayers: bots,
     stats: { ...stats, 'bot-0': { kills: 31, deaths: 4, accuracy: 41 } } } }),
@@ -383,7 +395,7 @@ export const states: Record<string, State> = {
   'visit-ready': proposed('p0', 3, { p0: answers.p0!, p1: answers.p1!, p2: answers.p0!, p3: answers.p0!, p4: { choice: 'watch', access: 'approved' } }),
   // The server did not let this player in.
   // Friends without a place wait for the leader as well.
-  'visit-asked-out': { ...proposed('p4', 3, {}), room: { ...room(5, 'heliostat'), seats: ['p0', 'p1', 'p2'], sittingOut: ['p4'], spectators: ['p3'], proposal: { id: 'plan', server: listed[3]!, expiresAt: 0, answers: {} } } },
+  'visit-asked-out': { ...proposed('p4', 3, {}), room: { ...room(5, 'heliostat'), seats: ['p0', 'p1', 'p2'], sittingOut: ['p3', 'p4'], spectators: ['p3'], proposal: { id: 'plan', server: listed[3]!, expiresAt: 0, answers: {} } } },
   'visit-asked-watching': { ...proposed('p3', 3, {}), room: { ...room(5, 'heliostat'), seats: ['p0', 'p1', 'p2'], sittingOut: ['p3', 'p4'], spectators: ['p3'], proposal: { id: 'plan', server: listed[3]!, expiresAt: 0, answers: {} } } },
   // The leader has no place in the next round, so their bar holds the most buttons.
   'visit-crowded': { ...proposed('p0', 3, { p0: { choice: 'play', access: 'approved' } }), room: { ...room(9, 'sluice'), seats: people(9).slice(1).map(({ id }) => id), sittingOut: ['p0'], proposal: { id: 'plan', server: listed[3]!, expiresAt: 0, answers: { p0: { choice: 'play', access: 'approved' } } } } },
@@ -393,6 +405,7 @@ export const states: Record<string, State> = {
   'visit-pass': proposed('p1', 3, { p0: answers.p0!, p1: answers.p1!, p2: answers.p0!, p3: answers.p0!, p4: answers.p0! }),
   'visit-away': inParty({ ...room(5, 'heliostat'), visiting: { id: '', server: listed[3]!, members: ['p0', 'p1', 'p2', 'p3'] } }, { selfId: 'p4', catalog: moded }),
   'visit-away-out': inParty({ ...room(5, 'heliostat'), seats: ['p0', 'p1', 'p2', 'p3'], sittingOut: ['p4'], visiting: { id: '', server: listed[3]!, members: ['p0', 'p1', 'p2', 'p3'] } }, { selfId: 'p4', catalog: moded }),
+  'visit-away-empty': inParty({ ...gathering(5), visiting: { id: '', server: listed[3]!, members: ['p0', 'p1', 'p2', 'p3'] } }, { selfId: 'p4', catalog: moded }),
   'visit-away-leader': inParty({ ...room(5, 'heliostat'), visiting: { id: '', server: listed[0]!, members: ['p1'] } }, { ...hosting, catalog: moded }),
   'visit-sign-in': proposed('p2', listed.findIndex(({ password }) => password), answers, { going: { server: listed.find(({ password }) => password)!, access: 'http://127.0.0.1:1/' } }),
   // Who came along to watch goes back with the others, or alone.
@@ -450,6 +463,9 @@ export const states: Record<string, State> = {
   // Every game is for two or for four.
   'party-empty-few': inParty(gathering(3), { ...hosting, catalog: { ...sizes, games: sizes.games.slice(1) } }),
   'party-empty-guest': inParty(gathering(3), { selfId: 'p1' }),
+  // The longest list without a tab stop of its own, and one that scrolls.
+  'party-nine': inParty(room(9), { selfId: 'p3' }),
+  'party-dozen': inParty(room(12), { selfId: 'p3' }),
   'party-sitting': inParty(room(8, 'sluice', { seats: ['p0', 'p1', 'p3', 'p4', 'p5', 'p7'], sittingOut: ['p2'], disconnected: ['p6'] }), { ...hosting, catalog: sixPlaces }),
   // Eight friends on a map for six. One waits for a place and one sits out.
   'party-overflow': inParty(full, { selfId: 'p6', catalog: sixPlaces }),
@@ -528,6 +544,19 @@ export const states: Record<string, State> = {
   'loading-last': inParty({ ...team, phase: 'loading', match: matchOf(team), ready: ['p1', 'p2', 'p3'] }, { progress: 1, preparation: 1 }),
   waiting: inParty({ ...team, phase: 'loading', match: matchOf(team), ready: ['p0', 'p1'] }, { progress: 1 }),
   'match-four': inParty({ ...four, phase: 'playing', match: matchOf(four), teamScores: { amber: 34, teal: 52, violet: 8, stone: 100 }, startedAt: 0 }, { catalog: shelf }),
+  'match-hundred': inParty({ ...four, phase: 'playing', match: matchOf(four), teamScores: { amber: 134, teal: 152, violet: 108, stone: 100 }, startedAt: 0 }, { catalog: shelf }),
+  // Somebody who watches and leads the party has the most in the bar.
+  'match-watched': inParty({ ...four, phase: 'playing', match: matchOf({ ...four, players: four.players.slice(1) }), seats: four.players.slice(1).map(({ id }) => id), spectators: ['p0'], sittingOut: ['p0'], teamScores: { amber: 134, teal: 152, violet: 108, stone: 100 }, startedAt: 0 }, { catalog: shelf }),
+  'match-many': inParty({ ...docks, phase: 'playing', match: matchOf(docks), teamScores: Object.fromEntries(wharves.map(({ id }, n) => [id, 100 + n])), startedAt: 0 }, { catalog: { ...shelf, games: shelf.games.map(game => ({ ...game, maps: game.maps.map(map => map.id === docks.mapId ? { ...map, teams: wharves } : map) })) } }),
+  'match-two': inParty({ ...pair, phase: 'playing', match: matchOf(pair), scores: { p0: 114, p1: 109 }, startedAt: 0 }),
+  'match-observed': inParty({ ...room(3, 'heliostat', { seats: ['p1', 'p2'], spectators: ['p0'] }), phase: 'playing', match: matchOf({ ...room(3, 'heliostat'), players: people(3, false).slice(1) }), scores: { p1: 114, p2: 109 }, startedAt: 0 }),
+  'match-coached': inParty({ ...room(2, 'heliostat'), phase: 'playing', practice: true, match: matchOf({ ...room(2, 'heliostat'), players: people(2).slice(1) }), seats: ['p1'], spectators: ['p0'], sittingOut: ['p0'], scores: { p1: 114 }, startedAt: 0 }),
+  'match-titled': inParty({ ...team, phase: 'playing', match: matchOf(team), ready: [], teamScores: { ebb: 134, flood: 152 }, scores, startedAt: 0 },
+    { catalog: { ...catalog, games: catalog.games.map(game => ({ ...game, maps: game.maps.map(map => ({ ...map, name: 'The Northern Crossing at Dawn' })) })) } }),
+  'match-short': inParty({ ...uneven, phase: 'playing', match: matchOf(uneven), scores: { p0: 114, p1: 109 }, startedAt: 0 }),
+  'match-below': inParty({ ...room(1, 'heliostat', { phase: 'playing', scores: { p0: 1, 'bot-0': -8888 }, startedAt: 0, computerPlayers: bots.slice(0, 1) }), match: matchOf(room(1, 'heliostat')) }),
+  'match-teams': inParty({ ...team, phase: 'playing', match: matchOf(team), ready: [], teamScores: { ebb: 134, flood: 152 }, scores, startedAt: 0 }),
+  'match-lost': inParty({ ...team, phase: 'playing', match: matchOf(team), ready: [], disconnected: ['p1'], teamScores: { ebb: 34, flood: 52 }, scores, startedAt: 0 }),
   'match-names': inParty({ ...solo, phase: 'playing', match: matchOf({ ...solo, players: solo.players.map((player, n) =>
     ({ ...player, name: ['Wilhelmina Oosterhuis-V.', 'Maximiliaan van den Berg', 'Alexandrina Montgomery', 'Bartholomeus Janssen'][n]! })) }),
     scores, startedAt: 0, computerPlayers: [{ id: 'bot-1', name: 'Vesper', team: null }] }, { selfId: 'p2' }),
