@@ -24,8 +24,16 @@ export async function tryCommunity(directory: string, open: boolean, source: Rea
     signal.throwIfAborted()
     write('Open ' + trial.origin + ' on this computer. Use a test name and create the first party.')
     write('Stay alone and add maps to the queue. Terminal input stays hidden.')
-    const code = await ask('Enter your private party code here. Keep it out of the visitor window.')
-    const rotation = trial.prepare(code.trim().toUpperCase())
+    const prefix = trial.origin + '/#join='
+    let prompt = 'Enter your private party code or paste the invitation link. Keep both out of the visitor window.'
+    let code: string
+    do {
+      const entry = (await ask(prompt)).trim()
+      code = entry.startsWith(prefix) ? entry.slice(prefix.length) : entry
+      prompt = 'Use the eight characters after #join= or paste the link from this lobby.'
+    } while (!/^[A-HJ-NP-Z2-9]{8}$/i.test(code))
+    // Only a well-formed entry spends the single pairing attempt.
+    const rotation = trial.prepare(code.toUpperCase())
     if (!rotation) throw new Error()
     const { gameId, mapId, places } = rotation.info
     write('The rotation starts on ' + gameId + '/' + mapId + ' with room for ' + places + '.')

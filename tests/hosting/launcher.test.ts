@@ -240,6 +240,43 @@ test('hidden terminal approval keeps private parties connected when the rotation
   await clean()
 })
 
+test('pasting the first party link works without printing it or spending approval on a malformed entry', async t => {
+  const { terminal, clean } = await release(t)
+  const trial = await terminal()
+  const { code } = await trial.create()
+  trial.input.write('abc\r')
+  await trial.wait('Use the eight')
+  const another = 'http://localhost:1/#join=' + code
+  const prompted = once(trial.input, 'prompt', { signal: AbortSignal.timeout(3000) })
+  trial.input.write(another + '\r')
+  await prompted
+  assert(trial.output.at(-1)?.startsWith('Use the eight'))
+  assert.deepEqual(await trial.list(), [])
+  trial.input.write(trial.origin + '/#join=' + code + '\r')
+  await trial.wait('Enter a temporary')
+  trial.input.write('test-only\r')
+  await trial.wait('Listed locally.')
+  assert.equal((await trial.list()).length, 1)
+  assert(!trial.output.join('\n').includes(code))
+  trial.quit.abort()
+  assert(await trial.done)
+  await clean()
+})
+
+test('a link to a different party spends the single attempt even after a format correction', async t => {
+  const { terminal, clean } = await release(t)
+  const trial = await terminal()
+  await trial.create()
+  const second = await trial.create()
+  trial.input.write('not a code\r')
+  await trial.wait('Use the eight')
+  trial.input.write(trial.origin + '/#join=' + second.code + '\r')
+  assert.equal(await trial.done, false)
+  assert(!trial.output.join('\n').includes(second.code))
+  assert(!trial.output.some(line => line.startsWith('Enter a temporary')))
+  await clean()
+})
+
 test('an empty password cannot open a server, and an open trial needs explicit confirmation', async t => {
   const { terminal, clean } = await release(t)
   for (const open of [false, true]) {

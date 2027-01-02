@@ -14,9 +14,11 @@ checks the release against the checkout and serves a private copy. Normal launch
 
 1. Open the printed address with a test profile. Create the first party, stay alone and add
    maps to the queue. Choose a public test name before you list the rotation.
-2. Type the private party code in the terminal. Check the first map and capacity, then set a
-   temporary test password. Both inputs stay hidden. To allow guests without a password,
-   start with `--open` and confirm with `OPEN` when prompted. A failed pairing ends the trial.
+2. Paste the invitation link from this lobby into the terminal, or type the eight characters
+   after `#join=`. If the format is wrong, the terminal asks again. A valid code for the wrong
+   party ends the trial. Check the first map and capacity, then set a temporary test password.
+   Both inputs stay hidden. To allow guests without a password, start with `--open` and
+   confirm with `OPEN` when prompted.
 3. Use a separate browser profile on this computer to open the same address. Choose **Servers**
    for that game. Guests use the listing and any server password. Keep the party code private.
 4. Start the first round as the owner. Later rounds follow the queue. Leaving as owner closes
