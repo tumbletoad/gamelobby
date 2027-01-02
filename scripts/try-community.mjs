@@ -7,8 +7,7 @@ if (!process.stdin.isTTY || !process.stdout.isTTY || extra !== undefined || mode
   process.exitCode = 1
 } else {
   const quit = new AbortController()
-  process.once('SIGINT', () => quit.abort())
-  process.once('SIGTERM', () => quit.abort())
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, () => quit.abort())
   const root = join(import.meta.dirname, '..')
   if (!await tryCommunity(root, mode === '--open', process.stdin, console.log, quit.signal)) process.exitCode = 1
 }

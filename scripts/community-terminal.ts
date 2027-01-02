@@ -44,10 +44,14 @@ export async function tryCommunity(directory: string, open: boolean, source: Rea
       write('The rotation ended. Private parties can keep playing. Press Ctrl+C to stop the lobby.')
       await once(signal, 'abort')
     }
-  } catch {
+  } catch (error) {
     if (!signal.aborted) {
-      write(trial ? 'Could not list this rotation. Start again with a new solo party and check the queue.' :
-        'Could not start the local trial. Check the game package and rebuild the release.')
+      if (trial) write('Could not list this rotation. Start again with a new solo party and check the queue.')
+      else if (error instanceof Error && error.message.includes('being published')) {
+        write('A build is in progress. Try again when it finishes.')
+      } else if (error instanceof Error && error.message.includes('npm run setup')) {
+        write('The game tools or SDK changed. Check the packages and run npm run setup again.')
+      } else write('Could not start the local trial. Check the game package and the local build in dist.')
       return false
     }
   } finally {

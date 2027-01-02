@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { once } from 'node:events'
+import { on, once } from 'node:events'
 import { appendFile, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -9,9 +9,11 @@ import { WebSocket, type ClientOptions } from 'ws'
 import { localCommunity } from '../../scripts/community'
 import { tryCommunity } from '../../scripts/community-terminal'
 import { stage } from '../../scripts/stage'
+import { claimBuild } from '../../shared/build'
 import type { ServerListing } from '../../shared/directory'
+import { validVisitRoute } from '../../shared/visit'
 import { makeFixture } from '../packages/fixture'
-import { Client, play } from '../rooms/support'
+import { Client, play, state } from '../rooms/support'
 
 async function release(t: TestContext) {
   const audit = join(import.meta.dirname, '../../.audit')
@@ -33,9 +35,9 @@ async function release(t: TestContext) {
       await once(socket, 'open')
       return client
     }
-    async function create() {
+    async function create(name = 'Owner') {
       const owner = await connect()
-      owner.send({ type: 'create', gameId: 'signal', name: 'Owner' })
+      owner.send({ type: 'create', gameId: 'signal', name })
       const { code } = await owner.state('lobby')
       return { owner, code }
     }
@@ -70,8 +72,23 @@ async function release(t: TestContext) {
     const origin = (await wait('Open ')).split(' ')[1]
     return { ...lobby(origin), origin, done, wait, quit, input, output }
   }
-  return { dist, catalog, clean, begin, terminal }
+  return { root, dist, catalog, clean, begin, terminal }
 }
+
+test('a concurrent build asks the host to wait and leaves its release alone', async t => {
+  const { root, dist, clean } = await release(t)
+  await mkdir(join(root, '.audit'))
+  const unlock = claimBuild(dist, 'build')
+  assert(unlock)
+  const output: string[] = []
+  try {
+    const success = await tryCommunity(root, false, new PassThrough(), line => output.push(line), AbortSignal.timeout(6000))
+    assert(!success)
+    assert(output.some(line => line.includes('build is in progress')))
+    assert.equal((await readdir(join(root, '.audit'))).length, 1)
+  } finally { unlock() }
+  await clean()
+})
 
 test('the trial refuses damaged code before listening and clears a partial copy', async t => {
   const { dist, begin, clean } = await release(t)
@@ -243,5 +260,53 @@ test('interrupting a terminal prompt stops both listeners and discards the check
     await assert.rejects(fetch(origin, { signal: AbortSignal.timeout(3000) }), { name: 'TypeError' })
   }
   assert(!trial.output.some(line => line.startsWith('Listed locally.')))
+  await clean()
+})
+
+test('stopping a trial releases a visiting group and its private connections', async t => {
+  const { begin, clean, catalog } = await release(t)
+  const trial = await begin()
+  const { owner, code } = await trial.create()
+  const ended = await trial.prepare(code)!.publish()
+  assert(ended && !ended.aborted)
+  await owner.state('lobby')
+  const [server] = await trial.list()
+  const response = await fetch(trial.origin + '/catalog.json')
+  const operator = response.headers.get('GameLobby-Operator')
+  await response.arrayBuffer()
+  const { owner: leader, code: party } = await trial.create('Leader')
+  const member = await trial.connect()
+  member.send({ type: 'join', name: 'Friend', code: party })
+  const players = [leader, member]
+  const home = () => state(players, 'lobby')
+  await home()
+  leader.send({ type: 'propose', server })
+  const { id } = (await home()).proposal!
+  const visits: Client[] = []
+  for (const player of players) {
+    player.send({ type: 'answer', id, choice: 'play', request: 1 })
+    const answer = await player.next()
+    assert(!(answer instanceof Uint8Array) && answer.type === 'visit')
+    const name = (await home()).players.find(item => item.id === player.id)!.name
+    const socket = new WebSocket(trial.origin.replace('http:', 'ws:') + '/visit?revision=' + catalog.revision, { origin: trial.origin })
+    await once(socket, 'open')
+    const stream = on(socket, 'message', { signal: AbortSignal.timeout(4000) })
+    socket.send(JSON.stringify({ type: 'visit', server, name, operator, choice: 'play', party: { id, ticket: answer.ticket } }))
+    assert(validVisitRoute(JSON.parse((await stream.next()).value[0].toString()), false))
+    assert.equal((await stream.next()).value[0].toString(), '{"type":"waiting"}')
+    await stream.return!()
+    visits.push(new Client(socket, catalog))
+    await home()
+  }
+  leader.send({ type: 'confirm', id })
+  assert.deepEqual((await home()).visiting?.members, players.map(player => player.id))
+  const publicRoom = await state([owner, ...visits], 'lobby')
+  assert.equal(publicRoom.players.length, 3)
+  assert(visits.every(guest => !players.some(player => player.id === guest.id)))
+  const signal = AbortSignal.timeout(3000)
+  const closed = [owner, ...players, ...visits].map(client => once(client.socket, 'close', { signal }))
+  await trial.close()
+  await Promise.all(closed)
+  assert(ended.aborted)
   await clean()
 })
