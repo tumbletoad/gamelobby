@@ -1,7 +1,8 @@
 import type { Catalog, Settings, Value } from '../sdk/index'
-import { advanceDelay, selectedRoom, selectionKey, validName, type Command, type DownloadStatus, type Event, type Room, type VisitCommand } from '../shared/protocol'
+import { advanceDelay, selectionKey, validName, type Command, type DownloadStatus, type Event, type Room, type VisitCommand } from '../shared/protocol'
 import type { DesktopBridge, Internet, Sharing } from '../desktop/bridge'
 import { fetchCatalog } from './catalog'
+import { attend, close, fitLayout, follow, keyOf, move, noDocuments, open, show, shownIn, type Doc, type Documents, type Layout } from './documents'
 import { openGuidePage, type Guide } from './guide'
 import { connectRoom, connectVisit, type VisitEntry, type VisitHandlers, type VisitInvitation } from './network'
 import { listServers } from './network/directory'
@@ -16,19 +17,24 @@ import { apply, choose, findHeld, markPlayer, valuesOf, type Choices, type Edits
 import { addRound, clearRounds, isHistory, keepHistory, keepsHistory, loadRounds, roundOf, type Round } from './rounds'
 import { takeOlder } from './older'
 import { app, store, toldKey } from './store'
-import { firstView, type Kept, type View } from './library'
+import { browsed, firstView, type Kept, type View } from './library'
 import { anyServer, type ServerFilters, type Servers } from './servers'
 import { codeIn, findGame, findMap, guestLink, loadAdvice, passLink, readInvitation } from './rules'
 
 export type Page = 'games' | 'servers' | 'party' | 'history' | 'settings'
+
+export type SectionId = 'general' | 'controls' | 'games' | 'downloads'
 
 export interface State {
   catalog: Catalog
   page: Page
   /** Where the player is in the library, and what they look for there. */
   view: View
-  /** The kind or game whose controls Settings shows. Empty for the first one, null for the rest of the settings. */
-  tuning: string | null
+  /** The part of Settings that shows, and what was last chosen in each part that is about one game or kind of game. */
+  section: SectionId
+  places: Partial<Record<SectionId, string>>
+  /** The tab of a game that led to Settings or to the open servers, and the page it was on. Going anywhere else forgets it. */
+  origin: { gameId: string; page: Page } | null
   /** The values of every game before the last change of a control, so a key that became free can go to another action. */
   before: Record<string, Settings>
   profile: Profile
@@ -71,7 +77,7 @@ export interface State {
   /** The next round of the queue, while it downloads behind the one that runs. */
   ahead: { gameId: string; mapId: string; progress: number } | null
   /** A game the player asked to download ahead, or the one that did not finish. With several maps, `progress` is about all of them and `current` about the one on its way. */
-  saving: { gameId: string; mapId?: string; all?: string[]; party: boolean; progress: number; current?: { index: number; progress: number }; state: 'busy' | 'failed'; /** It came with the party, without a press for this download. */ auto?: boolean; outdated?: boolean; /** Everything arrived, and this browser had no room to keep it all. */ full?: boolean } | null
+  saving: { gameId: string; mapId?: string; all?: string[]; party: boolean; progress: number; current?: { index: number; progress: number }; state: 'busy' | 'failed'; /** It came with the party, without a press for this download. */ auto?: boolean; outdated?: boolean; /** Everything arrived, and this browser had no room to keep it all. */ full?: boolean; /** The map that stopped a download of them all. */ at?: string } | null
   /** Games this browser holds completely, as far as it last could tell. */
   cores: string[]
   /** What this browser holds per game, complete or not, and all of it together. Files that games share count once in the total. */
@@ -93,9 +99,12 @@ export interface State {
   sharing: Sharing | null
   /** The subnet the host chose for the invitation, on a computer with several networks. Its address can change. */
   network: string
+  /** The guide in a window of its own, or beside a round. Anywhere else it is one of the documents. */
   guide: Guide | null
   /** Open servers. Null where nothing lists them. */
   servers: Servers | null
+  /** The games and guides that are open in the lobby. Where they show is in the profile. */
+  documents: Documents
   /** This player's way to friends elsewhere. Null when there is none. */
   internet: Internet | null
   /** This page made the party. It leads it until it leaves, and only it may open the party to the internet. */
@@ -177,6 +186,8 @@ interface Pace {
 }
 /** What plays after this round. A rotation of one map comes back to that map, and a late visitor does not have it yet. */
 export const upcoming = (room: Room, selfId: string) => room.queue[1] ?? (room.publicServer?.waiting.includes(selfId) ? room.queue[0] : undefined)
+/** Whether this player is at the round that runs, to play or to watch. Until they leave it the lobby is no more than a bar above the game. */
+export const playsIn = (room: Room | null, selfId: string): room is Room & { match: NonNullable<Room['match']> } => !!room?.match && room.phase !== 'lobby' && (room.seats.includes(selfId) || room.spectators.includes(selfId))
 /** Whether what somebody removed, a map, a game or everything, holds this choice. */
 const takes = (removed: string, chosen: string) => !!removed && (removed === '*' || `${chosen}/`.startsWith(`${removed}/`))
 /** Whether a download ends with the files of the next round here. */
@@ -257,8 +268,8 @@ export class Lobby {
     const older = takeOlder(catalog.games), rounds = loadRounds(), loaded = loadProfile(), stored = app?.trouble ? 'damaged' : found()
     this.known = stored !== 'nothing' || rounds.some(({ game }) => game === 'Arena')
     this.state = {
-      catalog, page: invited || guest ? 'party' : 'games', view: firstView, tuning: null, before: {}, profile: loaded, rounds, recording: keepsHistory(), cleared: false, unsaved: false, link: 'offline', room: null, due: null, counted: '', selfId: '', invited, waiting: false, pasted: '',
-      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : app?.trouble ? unreadable : older ? historyOff : '', offer: '', progress: 0, preparation: null, started: false, prepared: false, raw: {}, ahead: null, saving: null, cores: [], kept: {}, keptBytes: null, fleeting: false, ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', guide: null, servers: directory ? { gameId: '', list: null, looking: false, problem: '', filters: anyServer } : null, internet: null, created: false, guest, elsewhere: '', going: null, stranded: '', home: null
+      catalog, page: invited || guest ? 'party' : 'games', view: firstView, section: 'general', places: {}, origin: null, before: {}, profile: loaded, rounds, recording: keepsHistory(), cleared: false, unsaved: false, link: 'offline', room: null, due: null, counted: '', selfId: '', invited, waiting: false, pasted: '',
+      inviteUrl: '', hosting: false, problem: updated ? 'GameLobby was updated. Press Join party again.' : broken ? cutOff : app?.trouble ? unreadable : older ? historyOff : '', offer: '', progress: 0, preparation: null, started: false, prepared: false, raw: {}, ahead: null, saving: null, cores: [], kept: {}, keptBytes: null, fleeting: false, ready: '', files: 0, interrupted: null, paused: readPause(), held: false, desktop, sharing: null, network: '', guide: null, documents: noDocuments, servers: directory ? { gameId: '', list: null, looking: false, problem: '', filters: anyServer } : null, internet: null, created: false, guest, elsewhere: '', going: null, stranded: '', home: null
     }
     this.state.profile = this.current(loaded)
     // Stored at once, because later a new player of Arena looks like an old one. What nobody could read stays as it is until the player changes something.
@@ -322,20 +333,24 @@ export class Lobby {
 
   readonly show = (page: Page) => {
     this.moveOn()
-    const { guide, room, link } = this.state
+    const { guide, documents, room, link } = this.state
     // In the library the guide told about every map, or about another game. Back in the party its own map and mode count again.
-    this.set({ page, counted: this.counted(room, page, link === 'online'), problem: '', cleared: false, ...page === 'party' && guide && room?.gameId && { guide: { ...guide, gameId: room.gameId, mapId: room.mapId } } })
+    const chosen = page === 'party' ? this.wanted(room) : null
+    const reads = documents.open && shownIn(documents)?.kind === 'guide'
+    this.set({ page, origin: null, counted: this.counted(room, page, link === 'online'), problem: '', cleared: false,
+      ...chosen && guide && { guide: { ...guide, ...chosen } }, ...chosen && reads && { documents: attend(documents, chosen) } })
   }
   private counted(room: Room | null, page: Page, online: boolean) {
     const result = room?.result?.match.id ?? ''
     return page !== 'party' && (online && room?.advanceAt !== undefined || this.state.counted === result) ? result : ''
   }
-  readonly browse = (view: Partial<View>) => this.set({ view: { ...this.state.view, ...view } })
-  /** Opens with the game the player asks for, or else the one that is closest to them. */
-  readonly showServers = (wanted?: string) => {
-    const { catalog: { games }, servers, room, rounds, profile } = this.state
+  readonly browse = (view: Partial<View>) => this.set({ view: browsed(this.state.view, view) })
+  /** Opens with the game the player asks for, or else the one that is closest to them. From the tab of a game there is a way back. */
+  readonly showServers = (wanted?: string, fromTab = false) => {
+    const { catalog: { games }, servers, room, rounds, profile, page } = this.state
     const gameId = wanted ?? (servers!.gameId || room?.gameId) ?? games.find(({ name }) => name === rounds[0]?.game)?.id ?? profile.favorites.find(id => findGame(this.state.catalog, id)) ?? games[0]!.id
     this.show('servers')
+    if (fromTab) this.set({ origin: { gameId, page } })
     void this.findServers(gameId)
   }
   readonly filterServers = (filters: ServerFilters) => this.state.servers && this.set({ servers: { ...this.state.servers, filters } })
@@ -355,15 +370,49 @@ export class Lobby {
       : problem === 'busy' || problem === 'unreachable' ? current.list : null
     this.set({ servers: { ...current, looking: false, list, problem } })
   }
-  readonly tune = (tuning: string | null) => this.set({ tuning })
+  readonly turnTo = (section: SectionId, place?: string) =>
+    this.set({ section, ...place !== undefined && { places: { ...this.state.places, [section]: place } } })
+  /** To the controls of a game. From its tab there is a way back. */
+  readonly tuneGame = (gameId: string, fromTab = false) => {
+    const { page } = this.state
+    this.show('settings')
+    this.turnTo('controls', gameId)
+    if (fromTab) this.set({ origin: { gameId, page } })
+  }
+  /** Back to the tab that led here, over the page it was on. The tab kept its place, and opens again if it closed since. */
+  readonly returnToTab = () => {
+    const { origin } = this.state
+    if (!origin) return
+    this.show(origin.page)
+    const key = keyOf({ kind: 'game', id: origin.gameId })
+    this.openDocument(this.state.documents.tabs.find(tab => keyOf(tab) === key) ?? { kind: 'game', id: origin.gameId })
+  }
   readonly favor = (gameId: string, on: boolean) => this.change(profile => {
     const others = profile.favorites.filter(id => id !== gameId)
     return { ...profile, favorites: on ? [...others, gameId] : others }
   })
 
-  /** One window holds the guide. Once it is there, every guide opens in it. */
+  /** Closes or opens a section of the first page. */
+  readonly fold = (section: string, closed: boolean) => this.change(profile => {
+    const others = (profile.folded ?? []).filter(id => id !== section)
+    return { ...profile, folded: closed ? [...others, section] : others }
+  })
+
+  /** Shows a game or its guide in the lobby, in the tab it has or in a new one. */
+  readonly openDocument = (doc: Doc) => this.set({ documents: open(this.state.documents, doc) })
+  readonly showDocument = (key: string) => this.set({ documents: show(this.state.documents, key) })
+  readonly closeDocument = (key: string) => this.set({ documents: close(this.state.documents, key) })
+  /** To a place in the row, counted from 0. */
+  readonly moveDocument = (key: string, to: number) => this.set({ documents: move(this.state.documents, key, to) })
+  /** Where they show from now on, and how wide the panel is. This device remembers it. */
+  readonly placeDocuments = (layout: Layout) => this.change(profile => ({ ...profile, documents: fitLayout({ ...profile.documents, ...layout }) }))
+  /** The tabs stay for the next time. */
+  readonly hideDocuments = () => this.set({ documents: { ...this.state.documents, open: false } })
+
+  /** One window holds the guide. Once it is there, every guide opens in it. Without it a round has a panel, and the lobby a tab. */
   readonly openGuide = (gameId: string, mapId?: string) => {
-    const { guide } = this.state, last = guide?.page, page = last?.closed ? undefined : last
+    const { guide, room, selfId } = this.state, last = guide?.page, page = last?.closed ? undefined : last
+    if (!page && !playsIn(room, selfId)) return this.openDocument({ kind: 'guide', id: gameId, map: mapId })
     // The same one only comes forward.
     const opened = (guide?.opened ?? 0) + (guide?.gameId === gameId && guide.mapId === mapId ? 0 : 1)
     this.set({ guide: { gameId, mapId, opened, page } })
@@ -384,7 +433,30 @@ export class Lobby {
       // A panel can be open again by the time this window tells that it closed.
       if (guide?.page === page) this.set({ guide: page.closed ? null : { ...guide } })
     })
-    if (this.state.guide) this.set({ guide: { ...this.state.guide, page: page ?? undefined, blocked: !page, place } })
+    const { guide, documents } = this.state, tab = shownIn(documents)
+    // A window that closed a moment ago is no panel. Its news can come after the next press.
+    if (guide && !guide.page) return this.set({ guide: { ...guide, page: page ?? undefined, blocked: !page, place } })
+    if (tab?.kind !== 'guide') return page?.close()
+    // The guide leaves its tab, unless the browser refused.
+    this.set(page ? { guide: { gameId: tab.id, mapId: tab.map, opened: tab.opened, page, place }, documents: close(documents, keyOf(tab)) }
+      : { documents: { ...documents, tabs: documents.tabs.map(other => other === tab ? { ...tab, blocked: true } : other) } })
+  }
+  /** What the party plays, when this page knows that game. */
+  private wanted(room: Room | null) {
+    return room?.gameId && room.mapId && findGame(this.state.catalog, room.gameId) ? { gameId: room.gameId, mapId: room.mapId } : null
+  }
+  /** What the player reads goes along with the party. The documents belong to the lobby, so a round takes only the guide that is in view, as the panel beside it. When the round does not begin, that is a tab again. */
+  private turnDocuments(before: Room | null, room: Room): Pick<State, 'guide' | 'documents'> {
+    const { documents, selfId } = this.state, guide = this.turnGuide(before, room), playing = playsIn(room, selfId), played = playsIn(before, selfId)
+    const { gameId, mapId, phase } = room, chosen = this.wanted(room)
+    if (playing) {
+      const tab = documents.open && shownIn(documents)
+      const reads = tab && tab.kind === 'guide' && phase === 'loading' && !played && !guide && chosen
+      return { guide: reads ? { ...reads, opened: tab.id === gameId ? tab.opened : 0 } : guide, documents: { ...documents, open: false } }
+    }
+    const ended = played && !!guide && !guide.page
+    const tabs = !chosen || before?.gameId === gameId && before?.mapId === mapId ? documents : follow(documents, before, chosen)
+    return { guide: ended ? null : guide, documents: ended && chosen && before?.phase === 'loading' ? attend(tabs, chosen) : tabs }
   }
   /** It goes along with the choice of the party. When play starts, a panel makes room for the game. */
   private turnGuide(before: Room | null, room: Room): Guide | null {
@@ -416,6 +488,9 @@ export class Lobby {
     if (patch.theme) this.state.desktop?.setTheme(patch.theme)
     if (patch.ahead !== undefined) this.prepare(this.confirmed)
   }
+
+  /** The app draws the buttons of its window in the bar at the top of the page. */
+  readonly setBar = (height: number) => this.state.desktop?.setBar(height)
 
   /** What is stored, with what this window could not store yet. */
   private readonly current = (stored: Profile) => this.unstored.reduce((profile, change) => change(profile), markPlayer(stored, this.known))
@@ -475,8 +550,10 @@ export class Lobby {
       this.report()
     }
     show({ ...wanted, progress: 0, current: { index: 0, progress: 0 }, state: 'busy' })
+    let at: string | undefined
     try {
       for (const [done, mapId] of maps.entries()) {
+        at = mapId
         await saveCore(gameId, download.signal, progress => show({ ...wanted, progress: (done + progress) / maps.length, current: { index: done, progress }, state: 'busy' }), mapId)
         // Known from here on, whatever becomes of the next look at the files.
         this.filesChanged([...this.state.cores, gameId], mapId && choice(gameId, mapId))
@@ -489,7 +566,9 @@ export class Lobby {
       if (!saving && after && after === choice(room?.gameId ?? '', room?.mapId ?? '')) this.fetchRound()
     } catch (error) {
       if (this.download === download) this.after = ''
-      show((error as Error).name === 'AbortError' ? null : { ...wanted, progress: 0, state: 'failed', outdated: error instanceof VerificationError })
+      // Without the game itself, no map is to blame. After a reload the files that are here tell whether the game is.
+      const { cores, kept } = this.state, blamed = wanted.all && (cores.includes(gameId) || kept[gameId]?.core) ? at : undefined
+      show((error as Error).name === 'AbortError' ? null : { ...wanted, progress: 0, state: 'failed', outdated: error instanceof VerificationError, at: blamed })
       this.filesChanged()
     }
     // The next round may have waited for this one.
@@ -994,7 +1073,7 @@ export class Lobby {
     const found = await fetchCatalog().catch(() => null)
     if (attempt !== this.attempt || this.replaced()) return
     if (!found?.catalog.revision) return this.refuse({ problem: refusals.offline })
-    this.set({ catalog: found.catalog })
+    this.set({ catalog: found.catalog, documents: noDocuments, origin: null })
     this.connect({ type: 'join', name, code: answer.code }, { admission: answer.admission })
   }
 
@@ -1292,7 +1371,7 @@ export class Lobby {
     const page = entered || (playing && before.phase === 'lobby') ? 'party' : this.state.page
     this.set({ selfId })
     this.set({
-      room: this.edited(room), page, counted: this.counted(room, page, true), due: room.advanceAt === undefined ? null : room.advanceAt === before?.advanceAt ? this.state.due : before && link === 'online' ? performance.now() + advanceDelay : null, guide: this.turnGuide(before, room), link: 'online', invited: '', waiting: false, pasted: '', guest: guest && { ...guest, used: true },
+      room: this.edited(room), page, counted: this.counted(room, page, true), due: room.advanceAt === undefined ? null : room.advanceAt === before?.advanceAt ? this.state.due : before && link === 'online' ? performance.now() + advanceDelay : null, ...this.turnDocuments(before, room), link: 'online', invited: '', waiting: false, pasted: '', guest: guest && { ...guest, used: true },
       inviteUrl: room.publicServer ? '' : this.inviteUrl(room.code),
       problem: before?.phase === 'loading' && before.seats.includes(selfId) && before.gameId && !playing && this.failure &&
         this.failure !== 'graphics' && before.mapId === room.mapId && before.gameId === room.gameId ? this.whyUnable(before.gameId, this.failure)

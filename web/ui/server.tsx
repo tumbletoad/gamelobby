@@ -3,6 +3,7 @@ import { serverName } from '../../shared/directory'
 import { selectionKey, type SelectedRoom } from '../../shared/protocol'
 import type { Lobby, State } from '../lobby'
 import { fallback, findGame, findMap, launchBlocker, modeName, pausedAdvice } from '../rules'
+import { Columns } from './columns'
 import { Confirm } from './confirm'
 import { Button, Notice } from './controls'
 import { Members } from './members'
@@ -41,18 +42,15 @@ export function ServerRoom({ lobby, state, room, server }: { lobby: Lobby; state
     <div class="scroll"><div class="page">
       <h1 tabIndex={-1}>{own ? 'Your server' : serverName(server.id)}</h1>
       {room.note && <Notice text={room.note} mistake={false} />}
-      <div class="columns">
-        <div class={mainOf(room)}>
-          <Stage lobby={lobby} state={state} room={room} game={game} map={map} />
-          <Board lobby={lobby} state={state} room={room} game={game} map={map} open={online && resting} view={view} setView={setView} />
-          <Rotation state={state} room={room} />
-        </div>
-        <div class="side">
+      <Columns main={mainOf(room)}
+        top={<Stage lobby={lobby} state={state} room={room} game={game} map={map} />}
+        board={<Board lobby={lobby} state={state} room={room} game={game} map={map} open={online && resting} view={view} setView={setView} />}
+        queue={<Rotation state={state} room={room} />}
+        side={<>
           {state.home && <Companions lobby={lobby} home={state.home} />}
           <Members lobby={lobby} state={state} room={room} />
-          <Setup lobby={lobby} state={state} room={room} map={map} isHost={own} online={online && resting} tab={tab} setTab={setTab} />
-        </div>
-      </div>
+        </>}
+        setup={<Setup lobby={lobby} state={state} room={room} map={map} isHost={own} online={online && resting} tab={tab} setTab={setTab} />} />
     </div></div>
       <footer class="launch">
         <div class="state">
@@ -91,7 +89,7 @@ function Rotation({ state: { catalog, ahead }, room }: { state: State; room: Sel
         const at = index ? '' : room.phase === 'lobby' ? 'next' : 'now'
         const coming = index === Math.min(1, room.queue.length - 1) && ahead?.gameId === item.gameId && ahead.mapId === item.mapId && `downloading ${Math.round(ahead.progress * 100)}%`
         return (
-          <li key={item.id}>
+          <li key={item.id} aria-current={index ? undefined : 'step'}>
             <img src={map.image} alt="" loading="lazy" />
             <div><b>{map.name}</b><small>{[game.name, modeName(map, item.modeId), at, coming].filter(Boolean).join(', ')}</small></div>
           </li>

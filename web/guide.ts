@@ -1,6 +1,7 @@
 import { resolveMode, type Game, type GuideSection, type Setting } from '../sdk/index'
 import type { Room } from '../shared/protocol'
 import { modeName, type GameMap } from './rules'
+import { remOf } from './scale'
 
 /** What the guide is open on. Without a map it covers the whole game. */
 export interface Guide {
@@ -39,8 +40,9 @@ export function mapParts(game: Game, chosen: GameMap | undefined, room: Room | n
     const rules = resolveMode(map, modeId)
     if (!rules) return []
     const sections: Section[] = [...modeId === undefined && map.guide || [], ...choicesAsSections(rules.settings)]
-    // The party also reads what its mode is about. The library leaves out a map with nothing of its own to tell.
-    return sections.length || chosen && map.modes ? [{ id: map.id, name: map.name, ...map.modes && { mode: modeName(map, modeId), description: rules.description }, sections }] : []
+    // What a mode is about belongs here. The description of the map itself sells it, and stands on the page of the game.
+    const description = modeId === undefined ? undefined : rules.description
+    return sections.length || description ? [{ id: map.id, name: map.name, image: map.image, ...map.modes && { mode: modeName(map, modeId) }, ...description && { description }, sections }] : []
   })
 }
 
@@ -50,7 +52,8 @@ const name = 'gamelobby-guide'
 /** A blank window of this page, which draws in it. It is no page of the host, so a link that opens the lobby only once serves both.
  *  Null when the browser blocks it. `changed` hears when it is empty again or closed. */
 export function openGuidePage(changed: (page: Window) => void): Window | null {
-  const page = window.open('', name, 'popup,width=720,height=800')
+  const size = (rem: number) => Math.round(rem * remOf(document))
+  const page = window.open('', name, `popup,width=${size(45)},height=${size(50)}`)
   if (!page) return null
   const close = () => page.close()
   window.addEventListener('pagehide', close)

@@ -1,0 +1,356 @@
+/* The page of a game. Its own width decides: one column, the facts beside the art with the maps below, or the maps there too. */
+
+.game-room {
+  container: detail / inline-size;
+}
+
+.library > .game-room {
+  margin-top: var(--space-4);
+}
+
+.game-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4) var(--space-6);
+}
+
+/* The whole picture. Only a very low window cuts some of it off. */
+.game-page .art {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 45cqh;
+  border-radius: var(--radius-large);
+  object-fit: cover;
+}
+
+.game-page .about {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.game-page h2 {
+  font: var(--type-page);
+  overflow-wrap: anywhere;
+}
+
+.game-page h2 button {
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.game-page h2 button:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.25rem;
+}
+
+.game-page header p,
+.game-page .small,
+.game-page .note,
+.game-page .size {
+  color: var(--dim);
+}
+
+.game-page .pitch {
+  max-width: 60ch;
+  font-size: 1.0625rem;
+  line-height: 1.625rem;
+}
+
+.game-page .actions,
+.game-page .views {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.game-page .actions .button {
+  min-height: max(2.5rem, var(--control));
+  padding-inline: 1rem;
+}
+
+.game-page .actions .button.quiet {
+  padding-inline: 0.625rem;
+}
+
+.game-page .views {
+  color: var(--dim);
+}
+
+.game-page .views .places {
+  flex-wrap: wrap;
+  flex: 0 1 auto;
+}
+
+.game-page .note:empty {
+  display: none;
+}
+
+/* The facts of the last row share its width, so no cell stays empty. A line stands between every two, and those at the edge are cut off. */
+.game-page .about dl {
+  display: flex;
+  flex-wrap: wrap;
+  overflow: hidden;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.game-page .about dl > div {
+  flex: 1 1 8rem;
+  margin: 0 -1px -1px 0;
+  padding: 0.5rem 0.75rem;
+  border: solid var(--line);
+  border-width: 0 1px 1px 0;
+}
+
+/* Drawings with their words need more room, and stand beside the first line of them. */
+.game-page .about dl > div:has(.marks) {
+  flex-basis: 12.5rem;
+}
+
+.game-page .about .marks li {
+  align-items: flex-start;
+}
+
+.game-page .about .mark-icons {
+  height: 1lh;
+  align-items: center;
+}
+
+.game-page .about dt {
+  color: var(--dim);
+  font: var(--type-small);
+}
+
+.game-page .about dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.game-page h3 {
+  margin-bottom: var(--space-2);
+  font: var(--type-section);
+}
+
+.game-page .maps {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+  gap: 0.625rem;
+  margin: 0;
+}
+
+.game-page .map {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-large);
+  background: var(--card);
+}
+
+.game-page .map > img {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+}
+
+.game-page .map > div {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.625rem 0.75rem 0.75rem;
+}
+
+.game-page h4 {
+  margin: 0;
+  font: var(--type-card);
+}
+
+.game-page .small {
+  font: var(--type-small);
+  text-wrap: pretty;
+}
+
+.game-page .map em {
+  display: block;
+  font-style: normal;
+}
+
+.game-page .map .queued {
+  color: var(--accent);
+}
+
+.game-page .map footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.25rem;
+  margin-top: auto;
+  padding-top: 0.5rem;
+}
+
+/* A card for a party has the most of them. What does not fit beside the others stands at the same side. */
+.game-page .map footer .button {
+  padding-inline: 0.625rem;
+}
+
+.game-page .map .size {
+  margin-right: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.game-page .size.here {
+  color: var(--accent);
+}
+
+.game-page .keys {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 12.5rem), 1fr));
+  gap: 0 var(--space-6);
+  margin: 0;
+}
+
+.game-page .keys div {
+  gap: 0.75rem;
+  padding: 0.25rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.game-page .keys dt {
+  color: inherit;
+}
+
+:where([data-finger]) .game-page h2 button {
+  min-width: var(--control);
+  min-height: var(--control);
+}
+
+/* One card below the other would be a page of pictures. */
+@container detail (max-width: 36.5rem) {
+  .game-page .map {
+    display: grid;
+    grid-template-columns: 7.75rem minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .game-page .map > img {
+    width: 7rem;
+    margin: 0.75rem 0 0.75rem 0.75rem;
+    border-radius: var(--radius-small);
+  }
+}
+
+/* With less the facts would stand much higher than the art beside them. */
+@container detail (min-width: 54rem) {
+  .game-page {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  }
+
+  .game-page .art {
+    max-height: 60cqh;
+  }
+
+  .game-page > section {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Above each other the art would fill a low window, or lose most of its height. A map stays in view as a whole. */
+@container app (max-height: 30rem) {
+  .game-page .map {
+    display: grid;
+    grid-template-columns: 7.75rem minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .game-page .map > img {
+    width: 7rem;
+    margin: 0.75rem 0 0.75rem 0.75rem;
+    border-radius: var(--radius-small);
+  }
+
+  @container detail (min-width: 30rem) {
+    .game-page {
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    }
+
+    .game-page .art {
+      max-height: 60cqh;
+    }
+
+    .game-page > section {
+      grid-column: 1 / -1;
+    }
+  }
+}
+
+/* Three cards of 18rem fit beside the art, so nothing of the maps has to stand below it. */
+@container detail (min-width: 112rem) {
+  .game-page {
+    grid-template: 'art about' auto 'art maps' auto 'keys maps' 1fr / minmax(0, 80rem) minmax(55.25rem, 1fr);
+    gap: var(--space-6) var(--space-8);
+    max-width: 180rem;
+  }
+
+  .game-page h2 {
+    font-size: 2.25rem;
+    line-height: 2.75rem;
+  }
+
+  /* A few maps share the whole width. */
+  .game-page .maps {
+    grid-template-columns: repeat(auto-fill, minmax(clamp(18rem, (100% - (var(--maps) - 1) * 0.625rem) / var(--maps), 28rem), 1fr));
+  }
+
+  .game-page .art {
+    grid-area: art;
+    max-height: none;
+  }
+
+  .game-page .about {
+    grid-area: about;
+  }
+
+  .game-page > .maps-of {
+    grid-area: maps;
+  }
+
+  .game-page > .keys-of {
+    grid-area: keys;
+  }
+}
+
+.keys-of > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
+.keys-of > header h3 {
+  margin: 0;
+}
+
+/* Two rows of pictures would fill a low window. */
+@container app (max-height: 42rem) {
+  .game-page .map > img {
+    aspect-ratio: 5 / 2;
+  }
+}

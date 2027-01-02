@@ -49,9 +49,9 @@ export function Button({ children, icon, kind = 'plain', label, hint, id, disabl
   )
 }
 
-/** Short facts on one line, each of them once. A narrow box breaks it between two of them. */
-export const Facts = ({ items }: { items: (string | undefined)[] }) =>
-  <p class="facts">{[...new Set(items)].map(item => item && <span key={item}>{item}</span>)}</p>
+/** Short facts on one line, each of them once. A narrow box breaks it between two of them. Drawings come after the words, each in a span. */
+export const Facts = ({ items, children }: { items: (string | undefined)[]; children?: ComponentChildren }) =>
+  <p class="facts">{[...new Set(items)].map(item => item && <span key={item}>{item}</span>)}{children}</p>
 
 export function Notice({ text, mistake = true, children, onClose }: { text: string; mistake?: boolean; children?: ComponentChildren; onClose?: () => void }) {
   const box = useRef<HTMLDivElement>(null)
@@ -120,11 +120,11 @@ export const selects = {
   }
 }
 
-/** Elsewhere says that the value comes from there, so typing the same one is a choice too. Empty does not show it. Plain leaves the slider out. */
-export function NumberInput({ field, value, id, label, elsewhere, empty, plain, describedBy, onChange }:
-  { field: NumberField; value: number; id: string; label?: string; elsewhere?: boolean; empty?: boolean; plain?: boolean; describedBy?: string; onChange: (value: number) => void }) {
+/** Elsewhere says that the value comes from there, so typing the same one is a choice too. Follows shows that. Plain leaves the slider out. */
+export function NumberInput({ field, value, id, label, elsewhere, follows, plain, describedBy, onChange }:
+  { field: NumberField; value: number; id: string; label?: string; elsewhere?: boolean; follows?: boolean; plain?: boolean; describedBy?: string; onChange: (value: number) => void }) {
   const [draft, setDraft] = useState<string | null>(null)
-  const shown = draft ?? (empty ? '' : String(value))
+  const shown = draft ?? String(value)
   /** Settle on what was typed, moved by some steps. */
   function commit(steps = 0) {
     setDraft(null)
@@ -134,8 +134,9 @@ export function NumberInput({ field, value, id, label, elsewhere, empty, plain, 
   return (
     <span class="number">
       {!plain && <input type="range" tabIndex={-1} aria-hidden="true" min={field.min} max={field.max} step={field.step} value={shown}
+        style={{ '--at': `${100 * ((Number(shown) || 0) - field.min) / (field.max - field.min || 1)}%` }}
         onInput={event => setDraft(event.currentTarget.value)} onChange={() => commit()} />}
-      <input id={id} aria-label={label} type="text" inputMode="decimal" role="spinbutton" class={empty && draft === null ? 'field follows' : 'field'} autocomplete="off" aria-describedby={describedBy}
+      <input id={id} aria-label={label} type="text" inputMode="decimal" role="spinbutton" class={follows && draft === null ? 'field follows' : 'field'} autocomplete="off" aria-describedby={describedBy}
         aria-valuemin={field.min} aria-valuemax={field.max} aria-valuenow={value} value={shown}
         onInput={event => setDraft(event.currentTarget.value)} onBlur={() => commit()}
         {...selects}
@@ -179,9 +180,13 @@ function Control({ field, value, id, describedBy, onChange }:
   }
 }
 
+/** Who a setting of a game is for. The same words stand in Settings, in the party and beside a round. */
+export const forOthers = { title: 'What others see', note: 'Everyone you play with sees this.', icon: 'party' } as const
+export const forDevice = { title: 'Only on this device', note: 'Nobody else sees this.', icon: 'device' } as const
+
 /** One look for every setting of every game. Without onChange it reads as plain values. */
-export function Fields({ scope, title, fields, values, cap, onChange }: {
-  scope: string; title: string; fields: Setting[]; values: Settings; cap?: Cap
+export function Fields({ scope, title, note, icon, fields, values, cap, onChange }: {
+  scope: string; title: string; note?: string; icon?: IconName; fields: Setting[]; values: Settings; cap?: Cap
   onChange?: (id: string, value: Value) => void
 }) {
   if (!fields.length) return null
@@ -189,7 +194,9 @@ export function Fields({ scope, title, fields, values, cap, onChange }: {
   return (
     <section class="fields" aria-label={title}>
       <header>
+        {icon && <Icon name={icon} />}
         <h3>{title}</h3>
+        {note && <p>{note}</p>}
         {onChange && altered.length > 0 && (
           <button type="button" class="reset" onClick={() => altered.forEach(field => onChange(field.id, field.default))}>
             Restore defaults

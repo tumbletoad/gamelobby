@@ -27,7 +27,10 @@ const base = `http://127.0.0.1:${server.address().port}/`
 /** Scrolls through the page the way a player would and keeps the worst of what it sees. */
 function measure() {
   const dialog = document.querySelector('dialog[open]')
-  const scope = dialog ?? document.body
+  // What lies over the page hides it as a dialog does. In the place of the page or beside it, the rest of the window still counts.
+  const scope = dialog ?? document.querySelector('.documents[data-at=window], .documents[data-at=whole]') ?? document.body
+  /** A length of the interface at 100%. On a large screen it is larger. */
+  const size = length => length * parseFloat(getComputedStyle(document.documentElement).fontSize) / 16
   const scrollers = [...scope.querySelectorAll('*')].filter(node =>
     node.scrollHeight > node.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(node).overflowY))
   const shown = node => {
@@ -41,7 +44,27 @@ function measure() {
     }
     return Math.max(0, right - left) * Math.max(0, bottom - top)
   }
-  const images = [...scope.querySelectorAll('img')]
+  // A wide screen shows the map, the places, what comes next and the party at once.
+  const whole = innerWidth >= size(2000) && !dialog && document.querySelector('.main > .stage')?.checkVisibility() ? ['.stage', '.board', '.queue', '.members'].map(name => document.querySelector(name)).filter(Boolean) : []
+  const bar = document.querySelector('.launch')?.getBoundingClientRect().top
+  const away = whole.filter(part => part.getBoundingClientRect().top > bar - size(120)).map(part => part.className + ' without scrolling')
+  if (whole.length && document.querySelector('.columns').clientWidth < document.querySelector('.content').clientWidth * 0.9) away.push('the width in use')
+  // There it has the edges of the library, also in the launch bar. The keyboard goes down one column after the other, as the eye does.
+  const columns = document.querySelector('.columns'), page = columns?.closest('.content')
+  if (columns?.checkVisibility() && innerWidth >= size(2000) && !dialog && page.clientWidth >= size(1856)) {
+    const { left, right } = page.getBoundingClientRect(), ends = [columns, document.querySelector('.launch > .state'), document.querySelector('.launch > .row')].map(part => part.getBoundingClientRect())
+    if ([ends[0].left - left, ends[1].left - left, right - ends[0].right, right - ends[2].right].some(edge => Math.abs(edge - size(20)) > 2)) away.push('the edges of the library')
+    const stops = [...columns.querySelectorAll('a[href], button, input, select, ul[tabindex]')].filter(node => node.checkVisibility()).map(node => node.closest('.columns section:not(section section)'))
+    const order = [...new Set(stops)].map(part => [part.className, part.getBoundingClientRect()])
+    for (const [i, [name, box]] of order.entries()) {
+      const before = order[i - 1]
+      if (before && (box.left < before[1].left - 1 || Math.abs(box.left - before[1].left) <= 1 && box.top < before[1].top)) away.push(`${name} after ${before[0]} with the keyboard`)
+    }
+    const setup = columns.querySelector('.setup'), board = columns.querySelector('.board')
+    for (const group of setup?.querySelectorAll('section') ?? []) if (group.getClientRects().length > 1) away.push('one column for ' + (group.getAttribute('aria-label') || group.className))
+    if (setup && Math.abs(setup.getBoundingClientRect().left - board.getBoundingClientRect().left) > 1) away.push('the settings below the players')
+  }
+  const images = [...scope.querySelectorAll('img')].filter(image => image.checkVisibility({ visibilityProperty: true }))
   const covered = () => images.reduce((sum, image) => sum + shown(image), 0) / (innerWidth * innerHeight)
   let art = covered()
   for (const scroller of scrollers) {
@@ -53,8 +76,8 @@ function measure() {
     scroller.scrollTop = from
   }
   const lost = [...scope.querySelectorAll('button, input:not([aria-hidden]), select, h1, h2, h3, progress, li, .entries :is(h3, h4, kbd, dd), .unit:not(:empty), .tally b')].filter(node => {
-    // The match bar drops its title when teams or a question need the room. An open game and an entry of a guide can be taller than the window, and their parts are checked.
-    if (!node.checkVisibility({ visibilityProperty: true }) || node.matches('.matchbar h1, .game.open, .entries li')) return false
+    // The match bar drops its title when teams or a question need the room. A large card, a map and an entry of a guide can be taller than the window, and their parts are checked.
+    if (!node.checkVisibility({ visibilityProperty: true }) || node.matches('.matchbar h1, .game.large, .map, .entries li')) return false
     node.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     const box = node.getBoundingClientRect()
     return box.top < -1 || box.left < -1 || box.right > innerWidth + 1 || box.bottom > innerHeight + 1 || !shown(node)
@@ -63,8 +86,9 @@ function measure() {
     if (unit.getBoundingClientRect().right > unit.closest('.setting').getBoundingClientRect().right + 1) lost.push('all of ' + unit.textContent)
   }
   for (const unit of scope.querySelectorAll('.setting .unit')) {
-    if (unit.getBoundingClientRect().height > 24) lost.push(unit.textContent + ' on one line')
+    if (unit.getBoundingClientRect().height > size(24)) lost.push(unit.textContent + ' on one line')
   }
+  for (const key of scope.querySelectorAll('.cell .key')) if (key.checkVisibility() && key.scrollWidth > key.clientWidth + 1) lost.push('the whole key ' + key.textContent)
   for (const text of scope.querySelectorAll('p:not(.sr)')) {
     if (text.checkVisibility() && text.scrollWidth > text.clientWidth + 1) lost.push('the end of ' + text.textContent)
   }
@@ -72,33 +96,37 @@ function measure() {
     if (download.checkVisibility() && download.getBoundingClientRect().right > download.closest('.stage').getBoundingClientRect().right + 1)
       lost.push('the name of the download')
   }
-  // A row of the library keeps the name of its game and the facts about its maps.
-  for (const text of scope.querySelectorAll('.title h3 button, .map > div')) {
+  // A card keeps the name of its game and the facts about its maps.
+  for (const text of scope.querySelectorAll('.face h3 button, .map > div')) {
     const { width } = text.getBoundingClientRect()
-    if (text.checkVisibility() && width < Math.min(text.matches('div') ? 110 : 120, text.scrollWidth - 1)) lost.push('enough of ' + text.textContent)
+    if (text.checkVisibility() && width < Math.min(size(text.matches('div') ? 110 : 120), text.scrollWidth - 1)) lost.push('enough of ' + text.textContent)
   }
-  for (const row of scope.querySelectorAll('.map, .line')) {
+  for (const row of scope.querySelectorAll('.map, .face')) {
     const boxes = [...row.children].filter(node => node.checkVisibility()).map(node => node.getBoundingClientRect()).filter(box => box.width > 1)
     if (boxes.some((a, i) => boxes.some((b, j) => i < j && a.right > b.left + 1 && b.right > a.left + 1 && a.bottom > b.top + 3 && b.bottom > a.top + 3))) lost.push('a clear row for ' + row.textContent)
   }
-  for (const size of scope.querySelectorAll('.map .size > span:not(.sr)')) {
+  for (const fact of scope.querySelectorAll('.face :is(.fact, .marks)')) {
+    const box = fact.getBoundingClientRect(), row = fact.parentElement.getBoundingClientRect()
+    if (fact.checkVisibility() && (box.right > row.right + 1 || box.bottom > row.bottom + 1)) lost.push('all of ' + (fact.textContent || fact.getAttribute('aria-label')))
+  }
+  for (const words of scope.querySelectorAll('.map .size > span:not(.sr)')) {
     const text = document.createRange()
-    text.selectNodeContents(size)
-    if (size.checkVisibility() && text.getBoundingClientRect().right > size.parentElement.getBoundingClientRect().right + 1) lost.push('the size ' + size.textContent)
+    text.selectNodeContents(words)
+    if (words.checkVisibility() && text.getBoundingClientRect().right > words.parentElement.getBoundingClientRect().right + 1) lost.push('the size ' + words.textContent)
   }
   // What a key does has room for its words, and the page beside a guide is not under it.
-  for (const text of scope.querySelectorAll('.guide dd')) if (text.clientWidth < 100) lost.push('the words of ' + text.textContent)
+  for (const text of scope.querySelectorAll('.guide dd')) if (text.clientWidth < size(100)) lost.push('the words of ' + text.textContent)
   const guide = scope.querySelector('.guide-panel')?.getBoundingClientRect()
   for (const node of guide ? scope.querySelectorAll('.content, .loading, .launch .button') : []) {
     if (node.checkVisibility({ visibilityProperty: true }) && node.getBoundingClientRect().right > guide.left + 1) lost.push(`${node.className} beside the guide`)
   }
   // A name keeps enough letters to tell people apart, and a bot is always marked as one.
   for (const name of scope.querySelectorAll('.tally .name, .scores tbody:has(.self) tr:not(.team) th span')) {
-    if (name.checkVisibility() && name.getBoundingClientRect().width < Math.min(38, name.scrollWidth - 1)) lost.push('enough of ' + name.textContent)
+    if (name.checkVisibility() && name.getBoundingClientRect().width < Math.min(size(38), name.scrollWidth - 1)) lost.push('enough of ' + name.textContent)
   }
   for (const mark of scope.querySelectorAll('.tally small, .scores th small')) {
     const frame = mark.closest('th, .report').getBoundingClientRect(), box = mark.getBoundingClientRect()
-    if (mark.checkVisibility({ visibilityProperty: true }) && (box.width < 10 || box.right > frame.right + 1 || box.left < frame.left - 1)) lost.push('the bot mark')
+    if (mark.checkVisibility({ visibilityProperty: true }) && (box.width < size(10) || box.right > frame.right + 1 || box.left < frame.left - 1)) lost.push('the bot mark')
   }
   const parts = [...scope.querySelectorAll('.tally > *, .matchbar > :not(.report)')].filter(node =>
     node.checkVisibility({ visibilityProperty: true }) && node.getBoundingClientRect().width > 1).map(node => [node, node.getBoundingClientRect()])
@@ -116,14 +144,22 @@ function measure() {
     }
   }
   // Cards beside each other keep every line of one kind level.
-  const cards = [...scope.querySelectorAll('.tile')].map(card => [card.offsetTop, [...card.querySelectorAll('h3, p, .star')].map(line => Math.round(line.getBoundingClientRect().top))])
+  const cards = [...scope.querySelectorAll('.game:not(.large)')].map(card => [card.offsetTop, [...card.querySelectorAll('h3, .kind, .facts-of, .played-on, .star, .play')].map(line => Math.round(line.getBoundingClientRect().top))])
   if (cards.some(([top, lines]) => cards.some(([other, others]) => top === other && String(lines) !== String(others)))) lost.push('the cards level')
+  // The picture of a server is as high as its card, whatever wraps beside it.
+  for (const art of scope.querySelectorAll('.server img')) {
+    if (art.checkVisibility() && Math.abs(art.getBoundingClientRect().height - art.closest('.server').clientHeight) > 1) lost.push('the whole height of the picture of ' + art.parentElement.textContent)
+  }
   // The tabs look alike and stand in one line. Only Settings may keep its distance.
   const tabs = [...scope.querySelectorAll('.rail button:not(.crew)')].map(tab => [tab, ...[tab, tab.querySelector('.icon'), tab.querySelector('span')].map(part => part.getBoundingClientRect())])
   const across = tabs.length > 1 && tabs[0][1].top === tabs[1][1].top
   if (tabs.some(([, box, icon, text]) => Math.abs(box.height - tabs[0][1].height) > 0.5 || Math.abs(icon.top - box.top - tabs[0][2].top + tabs[0][1].top) > 0.5 ||
     Math.abs(text.top - icon.bottom - tabs[0][3].top + tabs[0][2].bottom) > 0.5) ||
-    tabs.slice(1).some(([tab, box], i) => across ? Math.abs(box.top - tabs[0][1].top) > 0.5 : !tab.matches('.settings') && Math.abs(box.top - tabs[i][1].bottom - 4) > 0.5)) lost.push('the tabs alike')
+    tabs.slice(1).some(([tab, box], i) => across ? Math.abs(box.top - tabs[0][1].top) > 0.5 : !tab.matches('.settings') && Math.abs(box.top - tabs[i][1].bottom - size(4)) > 0.5)) lost.push('the tabs alike')
+  const rail = scope.querySelector('.rail')
+  if (rail && getComputedStyle(rail).overflowY === 'visible') for (const [tab, box] of tabs) {
+    if (box.bottom > rail.getBoundingClientRect().bottom + 1) lost.push('the whole tab ' + tab.textContent)
+  }
   // The last row of a result comes out from under the launch bar.
   const last = scope.querySelector('.scores tbody:last-child tr:last-child')
   if (last) {
@@ -143,21 +179,30 @@ function measure() {
   for (const said of scope.querySelectorAll('.launch .state > p:not(.missing, .uneven), .notice p')) if (!said.textContent.trim()) lost.push('the words of a message')
   for (const ending of scope.querySelectorAll('.launch .ending')) if (!/^Internet sharing ends at \d\d:\d\d\. /.test(ending.textContent)) lost.push('the time sharing ends')
   const ends = [...scope.querySelectorAll('.scores tbody td:last-child')].map(cell => cell.getBoundingClientRect().right)
-  if (ends.length && Math.max(...ends) < scope.querySelector('.scores').getBoundingClientRect().right - 12) lost.push('the scores at the edge')
+  if (ends.length && Math.max(...ends) < scope.querySelector('.scores').getBoundingClientRect().right - size(12)) lost.push('the scores at the edge')
+  lost.push(...away)
   // Whoever returns from a round sees that there is a result without scrolling. A party without a game has to pick one first.
   const table = !document.querySelector('.ideas') && document.querySelector('.stacked tbody tr, .scores:not(.stacked) thead'), footer = document.querySelector('.launch')
-  if (table && footer && table.getBoundingClientRect().bottom > footer.getBoundingClientRect().top + 1) lost.push('the result without scrolling')
+  // In the narrowest window, the heading is enough. Its words are really there then, and whole.
+  const brief = innerWidth <= size(320), result = brief ? table && document.querySelector('.board > header h2') : table
+  if (table && footer && brief) {
+    const box = result?.getBoundingClientRect()
+    if (!result?.textContent.trim() || !result.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || box.height < size(12) || shown(result) < box.width * box.height * 0.98) lost.push('the heading of the scores')
+  }
+  if (result && footer && result.getBoundingClientRect().bottom > footer.getBoundingClientRect().top + 1) lost.push('the result without scrolling')
   const content = document.querySelector('.scroll, .loading') ?? document.documentElement
   return { art, lost, wide: Math.max(content.scrollWidth - content.clientWidth, document.documentElement.scrollWidth - innerWidth) }
 }
 
-const sizes = { desktop: [1280, 800], minimum: [720, 540], wide: [2560, 1300], phone: [390, 844],
+const sizes = { desktop: [1280, 800], minimum: [720, 540], wide: [2560, 1300], full: [2560, 1440], widest: [3840, 1552], phone: [390, 844],
   // 1280 by 720 at 200% zoom
   zoomed: [640, 360],
   // Two columns with little room, only for tables, the library and controls.
   laptop: [960, 640], window: [1080, 690], beside: [1124, 800], narrow: [320, 640],
   // The smallest window of the guide at 200% zoom.
   least: [180, 200] }
+/** Who won, as the page says it. In the narrowest window that is all there is room for, so a heading about something else would hide it. */
+const winners = { 'visit-playing': 'River wins', 'results-teams': 'Flood wins', 'results-solo': 'You win', 'results-bot': 'Vesper (bot) wins' }
 /** What somebody on an open server never sees, because its host refuses it. */
 const refused = 'Create party, Play next, Add to queue, Change map, Change game or map, Change mode, Skip, Invite, Ready, Sit out, Wait for a place'.split(', ')
 /** Presses that an open server takes in its own way, and the last thing the lobby hears. */
@@ -180,9 +225,10 @@ try {
     const page = await browser.newPage({ viewport: { width, height }, colorScheme: theme })
     page.on('pageerror', error => faults.push(`${size}: ${error.message}`))
     for (const name of names) {
-      if (['laptop', 'window'].includes(size) && !/^(results|library|guide)/.test(name) || size === 'least' && !name.startsWith('guide-page') || size === 'beside' && !name.startsWith('library') || size === 'narrow' && !/^(library|controls|match-controls)/.test(name)) continue
+      if (['full', 'widest'].includes(size) && !/^(party-(teams|queue|empty|watch-running)|results-teams|server-(own|next)|servers|visit-(asked|away))$/.test(name)) continue
+      if (['laptop', 'window'].includes(size) && !/^(results|library|guide|documents|settings|controls|servers|visit)/.test(name) || size === 'least' && !name.startsWith('guide-page') || size === 'beside' && !/^(library|documents)/.test(name) || size === 'narrow' && !winners[name] && !/^(library|documents|settings|controls|match-controls|servers|visit)/.test(name)) continue
       // Some states have a second view behind a button.
-      const second = { 'modes-default': 'Change map', 'modes-fallback': 'Change map', 'party-teams': 'Change map', 'party-alone': 'Change map', 'party-shelf': 'Change game or map', 'match-names': 'Leave', 'match-four': 'Leave', 'match-bots': 'End match', 'match-duel': 'End match', 'match-unsaved': 'Preferences', 'match-controls': 'Preferences', 'match-internet': 'Preferences', 'server-playing': 'Players', 'server-refused': 'Players' }[name]
+      const second = { 'modes-default': 'Change map', 'modes-fallback': 'Change map', 'party-teams': 'Change map', 'party-alone': 'Change map', 'party-shelf': 'Change game or map', 'match-names': 'Leave', 'match-four': 'Leave', 'match-bots': 'End match', 'match-duel': 'End match', 'match-unsaved': 'Preferences', 'match-controls': 'Preferences', 'settings-downloads': 'Maps in Arena', 'match-internet': 'Preferences', 'server-playing': 'Players', 'server-refused': 'Players' }[name]
       for (const press of second ? ['', second] : ['']) {
         const label = `${name}${press ? '-' + press.split(' ')[0].toLowerCase() : ''}-${size}${theme === 'dark' ? '-dark' : ''}`
         await page.goto(`${base}?state=${name}&theme=${theme}`)
@@ -199,16 +245,25 @@ try {
         await page.screenshot({ path: new URL(`${label}.png`, shots).pathname.replace(/^\/(\w:)/, '$1') })
         // The weapons, and what only one game has, stand at the end of its page.
         if (/^controls-(game|defaults)$/.test(name)) {
-          await page.locator('.tuning').evaluate(group => group.scrollIntoView({ block: 'end' }))
+          await page.locator('.table').evaluate(group => group.scrollIntoView({ block: 'end' }))
           await page.screenshot({ path: new URL(`${name}-end-${size}${theme === 'dark' ? '-dark' : ''}.png`, shots).pathname.replace(/^\/(\w:)/, '$1') })
         }
         const { art, wide, lost } = await page.evaluate(measure)
         if (art >= 0.5) faults.push(`${label}: artwork covers ${Math.round(art * 100)}% of the window`)
         if (wide > 0) faults.push(`${label}: scrolls sideways by ${wide}px`)
         for (const name of lost) faults.push(`${label}: cannot reach ${name}`)
+        if (size === 'narrow' && winners[name]) {
+          const said = await page.locator('.board > header h2').allTextContents()
+          if (String(said) !== winners[name]) faults.push(`${label}: says ${said} instead of ${winners[name]}`)
+        }
+        // On the screens of most desktops the host has everything in view.
+        if (name === 'party-teams' && !press && ['full', 'widest'].includes(size)) {
+          const below = await page.evaluate(() => [...document.querySelectorAll('.columns section:not(section section)')].filter(part => part.getBoundingClientRect().bottom > document.querySelector('.launch').getBoundingClientRect().top).map(part => part.className))
+          if (below.length) faults.push(`${label}: has to scroll for ${below}`)
+        }
         if (name === 'internet-ending' && !await page.locator('.launch .ending').count()) faults.push(`${label}: never says that sharing ends`)
         if (name === 'library-saving-failed' && !await page.getByRole('button', { name: /^Try again/ }).count()) faults.push(`${label}: offers no second try`)
-        if (/^library.*-open$/.test(name) && !await page.locator('.opened').count()) faults.push(`${label}: nothing is open`)
+        if (/^(library.*-open$|documents)/.test(name) && !await page.locator('.documents').count()) faults.push(`${label}: nothing is open`)
         if (name === 'loading-paused') {
           const [bars, start] = [await page.locator('progress').count(), await page.getByRole('button', { name: 'Start game', exact: true }).isEnabled()]
           if (bars || !start) faults.push(`${label}: does not simply ask`)
@@ -259,12 +314,13 @@ try {
           for (const button of refused) if (await page.getByRole('button', { name: button, exact: true }).count()) faults.push(`${label}: offers ${button}`)
           const said = { 'server-blind': 'Nobody can watch this game.', 'server-refused-players': 'could not block', 'settings-visiting': 'the name you came with' }[name + (press && '-' + press.toLowerCase())]
           if (said && !await page.getByText(said).count()) faults.push(`${label}: never says ${said}`)
-          if (name === 'server-watcher' && await page.getByRole('button', { name: /^(Join|Take a place|Wait for a place|Sit out)/ }).count()) faults.push(`${label}: offers a place`)
+          if (name === 'server-watcher' && await page.getByRole('button', { name: /^(Join|Take a place|Wait for a place|Sit out)\b/ }).count()) faults.push(`${label}: offers a place`)
           if (await page.locator('.sides option[value=""]').count()) faults.push(`${label}: takes a place away`)
           if (/your party|in party/i.test(await page.locator('body').innerText())) faults.push(`${label}: calls strangers a party`)
         }
         const [steps, heard] = presses[name + (press && '-' + press.toLowerCase())] ?? []
-        for (const button of steps ?? []) await page.getByRole('button', { name: button, exact: true }).click()
+        // What covers the page has the same button, and the one below it is out of reach.
+        for (const button of steps ?? []) await page.getByRole('button', { name: button, exact: true }).and(page.locator(':not([inert] *)')).click()
         const last = steps && await page.evaluate(() => window.calls.at(-1))
         if (steps && JSON.stringify(last) !== JSON.stringify(['send', heard])) faults.push(`${label}: sends ${JSON.stringify(last)}`)
         await page.evaluate(axe)

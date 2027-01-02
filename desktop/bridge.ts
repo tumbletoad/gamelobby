@@ -52,6 +52,8 @@ export interface DesktopBridge {
   /** Brings the window of the guide forward, if it is open. A page cannot do that here by itself. */
   showGuide(): void
   setTheme(theme: Theme): void
+  /** The height of the bar at the top of the page, where the app draws the buttons of the window. */
+  setBar(height: number): void
   setPlaying(playing: boolean, fullscreen: boolean): void
 }
 

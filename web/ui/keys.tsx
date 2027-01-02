@@ -20,9 +20,9 @@ export function keyName(code: string): string {
   return names[code] ?? code.replace(/^(Key|Digit)/, '').replace(/^Numpad/, 'Numpad ')
 }
 
-/** Empty shows no key, for an action that takes it from elsewhere. Pressing the key it has is a choice too. */
-export function KeyInput({ id, value, label, hold, empty, describedBy, onChange }:
-  { id: string; value: string; label: string; hold?: boolean; empty?: boolean; describedBy?: string; onChange: (code: string) => void }) {
+/** One that follows takes its key from elsewhere, and looks like it. Pressing the key it has is a choice too. */
+export function KeyInput({ id, value, label, hold, follows, describedBy, onChange }:
+  { id: string; value: string; label: string; hold?: boolean; follows?: boolean; describedBy?: string; onChange: (code: string) => void }) {
   const [waiting, setWaiting] = useState(false)
   const [refused, setRefused] = useState('')
 
@@ -53,9 +53,9 @@ export function KeyInput({ id, value, label, hold, empty, describedBy, onChange 
   return (
     <span class="binding">
       {refused && waiting && <small class="mistake" role="alert">{refused}</small>}
-      <button id={id} type="button" class={`button key${waiting ? ' waiting' : empty ? ' follows' : ''}`} aria-describedby={describedBy}
+      <button id={id} type="button" class={`button key${waiting ? ' waiting' : follows ? ' follows' : ''}`} aria-describedby={describedBy}
         aria-label={`${label}: ${waiting ? 'press a key' : keyName(value)}`} onClick={() => { setRefused(''); setWaiting(true) }}>
-        {waiting ? 'Press a key' : empty ? '' : keyName(value)}
+        {waiting ? 'Press a key' : keyName(value)}
       </button>
     </span>
   )
@@ -75,15 +75,20 @@ function swallowClick() {
 /** Enough to start with. A game lists its most important keys first. */
 export const firstKeys = 9
 
+/** What each key does, with the key this player has for it. */
+export const Keys = ({ fields, values }: { fields: Setting[]; values: Settings }) => (
+  <dl class="keys" aria-label="Controls">
+    {fields.map(field => <div key={field.id}><dt>{field.label}</dt><dd><kbd>{keyName(String(values[field.id] ?? field.default))}</kbd></dd></div>)}
+  </dl>
+)
+
 /** For someone about to play for the first time. */
 export function KeyList({ fields, values }: { fields: Setting[]; values: Settings }) {
   const keys = fields.filter(field => field.kind === 'key')
   if (!keys.length) return null
   return (
     <>
-    <dl class="keys" aria-label="Controls">
-      {keys.slice(0, firstKeys).map(field => <div key={field.id}><dt>{field.label}</dt><dd><kbd>{keyName(String(values[field.id] ?? field.default))}</kbd></dd></div>)}
-    </dl>
+    <Keys fields={keys.slice(0, firstKeys)} values={values} />
     {keys.length > firstKeys && <p class="note">All controls are under Preferences.</p>}
     </>
   )

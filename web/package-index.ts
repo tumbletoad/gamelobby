@@ -76,7 +76,7 @@ export function unreferenced(candidates: string[], ...retained: Installs[]) {
   return drop
 }
 
-type Entry = { bytes: number; coreBytes: number; maps: string[]; mapBytes: Record<string, number>; used?: number }
+type Entry = { bytes: number; coreBytes: number; core: boolean; maps: string[]; mapBytes: Record<string, number>; used?: number }
 
 /** Count all retained versions once per digest. Only current descriptors determine readiness. */
 export function summarize(owned: Installs, fallback: Installs, sizes: Map<string, number>, outdated: boolean) {
@@ -87,8 +87,8 @@ export function summarize(owned: Installs, fallback: Installs, sizes: Map<string
     const local = Object.hasOwn(fallback, game) ? fallback[game].groups : {}
     const groups = { ...disk, ...local }
     const current = outdated ? local : groups
-    const entry: Entry = { bytes: 0, coreBytes: 0, maps: [], mapBytes: {} }
-    if (current[''] && complete(current[''])) {
+    const entry: Entry = { bytes: 0, coreBytes: 0, core: !!current[''] && complete(current['']), maps: [], mapBytes: {} }
+    if (entry.core) {
       entry.maps = Object.keys(current).filter(map => map && complete(current[map]))
     }
 

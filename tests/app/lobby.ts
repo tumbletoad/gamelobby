@@ -18,11 +18,16 @@ import { checkWebKitPointer } from '../play/pointer.ts'
 import { teamBar, watchInventory } from './mode-inventory'
 import { engine, launch } from './browser.mjs'
 import { invented } from './shelf.ts'
-import { createParty, enterName, openGame, pasteInvitation } from './steps.ts'
+import { createParty, enterName, openGame, pasteInvitation, toPage } from './steps.ts'
 
 await mkdir('.audit', { recursive: true })
 const out = await mkdtemp('.audit/app-check-')
 let browser: Browser
+// Node looks for the words of a failed `assert.ok` in this file. The loader gives it a few very long lines instead, and Node searches those for minutes while nothing else runs, not even a timeout.
+assert.ok = function ok(value: unknown, message?: string | Error): asserts value {
+  if (value) return
+  throw message instanceof Error ? message : new assert.AssertionError({ message: message ?? 'This is not so', actual: value, expected: true, operator: '==', stackStartFn: ok })
+}
 /** Whether the scenario, or what comes before and after them all, went wrong. */
 let failed = false
 /** Why nothing new may start. */
@@ -146,7 +151,7 @@ async function prepare() {
     { id: 'pairs', label: 'Fill by four up to', kind: 'number', default: 0, min: 0, max: 8, step: 4 })
   await stage(join(out, 'caps'), [await makeFixture(join(out, 'games/crew'), crew)])
   // A game that friends can watch, and one that they cannot.
-  const show = Object.assign(definition('show'), { name: 'Show', spectators: true as const })
+  const show = Object.assign(definition('show'), { name: 'Show', spectators: true as const, guide: [{ title: 'The idea', text: 'Tap first.' }] })
   await stage(join(out, 'shown'), [await makeFixture(join(out, 'games/show'), show), games[0]!])
   // A game and one of its maps with a guide, another map and another game without.
   const guided = definition('signal'), [, second] = guided.maps
@@ -220,7 +225,23 @@ async function serve(processors = 4, edition = 'dist') {
 type Host = Awaited<ReturnType<typeof serve>>
 
 const button = (page: Page | Locator, name: string | RegExp) => page.getByRole('button', { name, exact: true })
+/** In a tab of the lobby, or beside a round. */
+const guideOf = (page: Page) => page.locator('.guide-panel, .documents:has(.guide)')
 const heading = (page: Page, name: string | RegExp) => page.getByRole('heading', { name, exact: true })
+/** Opens a part of Settings, and there the page of one game or kind of game. */
+async function toPart(page: Page, part: string, place?: string) {
+  await toPage(page, 'settings')
+  await openPart(page, part)
+  if (place) await page.locator('.sections').getByRole('button', { name: new RegExp('^' + place) }).click()
+}
+/** The same for someone who is in Settings already. A narrow window has a list to choose from. */
+async function openPart(page: Page, part: string) {
+  await page.locator('.preferences').waitFor()
+  const list = page.getByRole('combobox', { name: 'Section' })
+  if (await list.isVisible()) await list.selectOption(part)
+  else await button(page, part).click()
+}
+const toDownloads = (page: Page) => toPart(page, 'Downloads')
 const game = (page: Page) => page.frameLocator('iframe')
 
 /** Whether someone who looks at the window sees it up to all four sides, wherever the page is scrolled. */
@@ -330,6 +351,12 @@ function keyboard(page: Page) {
   return { page, press, place, reach, back }
 }
 
+/** Puts many games beside the ones that play. */
+const withInvented = (context: BrowserContext, games = invented) => context.route('**/catalog.json', async route => {
+  const catalog = await (await route.fetch()).json()
+  await route.fulfill({ json: { ...catalog, games: [...catalog.games, ...games] } })
+})
+
 /** Makes the browser refuse to keep anything, or takes that back. */
 const refusing = (page: Page) => (method: 'setItem' | 'removeItem', on: boolean) => page.evaluate(([method, on]) => {
   const real = Object.getOwnPropertyDescriptor(Storage.prototype, 'real ' + method)?.value ?? Storage.prototype[method]
@@ -367,7 +394,7 @@ async function joinOtherBuild(base: string, friend: Host) {
     let offer = '', attempt = 0
     Object.assign(window, { gamelobby: {
       platform: 'win32', version: 'test', sharing: async () => ({ on: false, addresses: [], port: null, error: null }),
-      onSharing: () => () => {}, setTheme() {}, setPlaying() {}, copy: async () => {},
+      onSharing: () => () => {}, setTheme() {}, setBar() {}, setPlaying() {}, copy: async () => {},
       leaveHost: async () => { attempt++; offer = '' },
       async resolveInvite(text: string) {
         const mine = ++attempt
@@ -514,7 +541,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       const stored = await page.evaluate(() => Object.entries(localStorage).find(([key]) => key.startsWith('gamelobby.round.'))![1] as string)
       assert.deepEqual(Object.keys(JSON.parse(stored)).sort(), ['at', 'game', 'map', 'outcome', 'score', 'stats'])
       assert.doesNotMatch(stored, /Morgan|River|join|http/)
-      await page.locator('.rail .party').click()
+      await toPage(page, 'party')
     }
     await button(host, 'Rematch').click()
     await Promise.all([playing(host), playing(guest)])
@@ -522,7 +549,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(host, 'End match').click()
     await button(host, 'End for everyone?').click()
     await heading(guest, "Morgan's party").waitFor()
-    await button(guest, 'Settings').click()
+    await toDownloads(guest)
     await button(host, 'History').click()
     assert.equal(await rows(host).count(), 1, 'a round that was cut short does not count')
     await button(host, 'Clear history').click()
@@ -540,7 +567,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
   async places({ open }) {
     // Friends gather first. Nobody needs to know yet what they will play.
     const host = await open('Morgan')
-    await host.locator('.rail .party').click()
+    await toPage(host, 'party')
     await button(host, 'Create party').click()
     await heading(host, 'What will you play?').waitFor()
     const guest = await invite(host, 'River'), third = await invite(host, 'Kit')
@@ -573,7 +600,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await third.locator('.board header').getByText('2 players', { exact: true }).waitFor()
     assert.equal(await third.locator('.board').getByText('Kit').count(), 0)
     assert.equal(await button(third, 'Join round').count(), 0)
-    await third.locator('.rail .games').click()
+    await toPage(third, 'games')
     await third.locator('.rail').getByRole('button', { name: /^In your party: Morgan Playing, River Playing, Kit Sitting out$/ }).click()
     await heading(third, 'Playing now').waitFor()
     await button(host, 'End match').click()
@@ -694,10 +721,10 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     // Adding at the end keeps the player where they look around.
     await openGame(guest, 'Signal')
     for (const name of ['Relay', 'Double']) await button(guest, `Add ${name} to the queue`).click()
-    await guest.locator('.opened [role=status]', { hasText: 'In the queue: ' }).waitFor()
+    await guest.locator('.game-page [role=status]', { hasText: 'In the queue: ' }).waitFor()
     await button(guest, 'Add Double to the queue').click()
-    await guest.locator('.opened [role=status]', { hasText: 'Double 2 times' }).waitFor()
-    await guest.locator('.rail .party').click()
+    await guest.locator('.game-page [role=status]', { hasText: 'Double 2 times' }).waitFor()
+    await toPage(guest, 'party')
     await agree('Relay', 'Double', 'Double')
     await button(guest, 'Remove Double from the queue').last().click()
     await agree('Relay', 'Double')
@@ -770,7 +797,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await host.locator('.content').getByText('The next round starts automatically.').waitFor()
     assert.ok(await seconds(host) <= 8)
     assert.equal(await button(host, 'Stop').count(), 1)
-    await host.locator('.rail .party').click()
+    await toPage(host, 'party')
     assert.ok(await seconds(host) <= 8)
     assert.equal(await button(guest, 'Stop').count(), 0)
     await button(host, 'Stop').click()
@@ -785,8 +812,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await Promise.all([host, guest].map(playing))
     await openGame(third, 'Signal')
     await button(third, 'Play Relay next').click()
-    await third.locator('.opened [role=status]', { hasText: 'In the queue: Relay, Double.' }).waitFor()
-    await third.locator('.rail .party').click()
+    await third.locator('.game-page [role=status]', { hasText: 'In the queue: Relay, Double.' }).waitFor()
+    await toPage(third, 'party')
     assert.deepEqual(await next(third), ['Relay', 'Double'])
     for (let taps = 0; taps < 3; taps++) await game(guest).getByText('Tap').click()
     await counting(host).waitFor()
@@ -817,7 +844,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     const add = async (...names: string[]) => {
       await openGame(guest, 'Signal')
       for (const name of names) await button(guest, name).click()
-      await guest.locator('.rail .party').click()
+      await toPage(guest, 'party')
     }
     const repeat = async (key: string) => { for (let times = 0; times < 4; times++) await host.keyboard.down(key) }
 
@@ -925,7 +952,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(host, 'Stop').press('Enter')
     await button(host, 'Stop').waitFor({ state: 'detached' })
     assert.equal(await host.evaluate(() => document.activeElement?.localName), 'h1')
-    await host.locator('.rail .party').click()
+    await toPage(host, 'party')
 
     // A friend who changes places stops only this countdown, and everyone reads why.
     await round()
@@ -951,7 +978,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       const host = await create('Morgan', 'Dash'), guest = await invite(host, 'River'), third = await invite(host, 'Kit')
       const all = [host, guest, third]
       const starts = 'The next round starts automatically', why = 'The countdown stopped because the party changed.'
-      const go = (page: Page, name: 'Games' | 'Settings' | 'Party') => page.locator('.rail .' + name.toLowerCase()).click()
+      const go = (page: Page, name: 'Games' | 'Settings' | 'Party') => toPage(page, name.toLowerCase())
       const told = (page: Page) => page.locator('.content > .unsaved [role=status]')
       const add = async () => {
         const rows = host.locator('.queue li'), before = await rows.count()
@@ -1106,6 +1133,12 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await tap()
       await seen(third, 1)
       assert.equal(await third.title(), 'Watching · GameLobby')
+      // Whoever watches can read beside the round, which goes on.
+      await third.locator('.matchbar .to-guide').click()
+      await third.locator('.guide-panel').getByText('Tap first.').waitFor()
+      await seen(third, 1)
+      await button(third, 'Close guide').click()
+      await third.locator('.guide-panel').waitFor({ state: 'detached' })
       // Back in the party, and watching once more, while the others play on.
       await button(third, 'Stop watching').click()
       await heading(third, /'s party$/).waitFor()
@@ -1228,7 +1261,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     assert.equal(await pressed!.evaluate(node => node.isConnected), false, 'that button belonged to the old round')
     await guest.waitForTimeout(300)
     assert.equal(await ring(guest, 'River'), 0)
-    await host.locator('.rail .party').click()
+    await toPage(host, 'party')
     await button(host, 'Skip Relay').click()
     await guest.locator('.stage h2', { hasText: 'Double' }).waitFor()
 
@@ -1248,13 +1281,13 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     const other = await guest.context().newPage()
     await other.goto(new URL('/', guest.url()).href)
     const clear = async () => {
-      await button(other, 'Settings').click()
+      await toDownloads(other)
       await button(other, 'Clear game files').click()
       await button(other, 'Clear all?').click()
       await member(host, 'River', 'Not downloaded')
     }
     await clear()
-    await guest.locator('.rail .party').click()
+    await toPage(guest, 'party')
 
     // Whoever is ready again after the host picked another map gets that one, and not only the game.
     let open!: () => void
@@ -1273,10 +1306,10 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await clear()
     await button(guest, 'Not ready').click()
     held = new Promise<void>(done => { open = done })
-    await button(guest, 'Settings').click()
+    await toDownloads(guest)
     await button(guest, 'Download Orbit').click()
     await button(guest, 'Cancel the Orbit download').waitFor()
-    await guest.locator('.rail .party').click()
+    await toPage(guest, 'party')
     await button(guest, 'Ready').click()
     await member(host, 'River', 'Ready, not downloaded')
     open()
@@ -1294,7 +1327,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     assert.equal(await host.locator('.members li', { hasText: 'River' }).locator('.state').textContent(), 'Ready, not downloaded')
     list()
     await member(host, 'River', /^Ready$/)
-    await guest.locator('.rail .party').click()
+    await toPage(guest, 'party')
 
     // Another mode asks again too. A key that was down on Not ready does not become a yes.
     const modes = await serve(4, 'modes')
@@ -1379,13 +1412,13 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     }
     await guest.route('**/files/**', files)
     // The host wants nothing behind a round.
-    await button(host, 'Settings').click()
+    await toDownloads(host)
     await host.getByLabel('Download the next map during a round').selectOption('Off')
     const quiet: string[] = []
     host.on('request', request => { if (request.headers()['gamelobby-preload']) quiet.push(request.url()) })
     await openGame(host, 'Signal')
     await button(host, 'Add Double to the queue').click()
-    await host.locator('.rail .party').click()
+    await toPage(host, 'party')
     await button(host, 'Launch').click()
     await Promise.all([host, guest].map(playing))
     await until(() => paced.length > 0, 'the next map downloads while the round runs')
@@ -1410,7 +1443,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     letGo()
     gate = Promise.resolve()
     finished = 0
-    await button(guest, 'Settings').click()
+    await toDownloads(guest)
     await button(guest, 'Clear game files').click()
     await button(guest, 'Clear all?').click()
     await openGame(guest, 'Signal')
@@ -1457,7 +1490,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       asked.Kit = []
       await openGame(host, 'Signal')
       await button(host, 'Add Relay to the queue').click()
-      await host.locator('.rail .party').click()
+      await toPage(host, 'party')
       await button(host, 'Launch').click()
       await Promise.all([host, guest].map(playing))
       await getsNext('River')
@@ -1784,7 +1817,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       assert.deepEqual(sizes, [1, 2])
       await button(guest, 'History').click()
       await guest.locator('.rounds li').getByText('Team taps, Loop', { exact: true }).waitFor()
-      await guest.locator('.rail .party').click()
+      await toPage(guest, 'party')
 
       await button(host, 'Rematch').waitFor()
       // The other way to play is in the same files, so neither the change nor the launch fetches any.
@@ -1961,13 +1994,13 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
             const story = await rest()
             assert.ok(await item.evaluate(node => node === document.activeElement) && await inView(item), `the tab with the keyboard is in view for ${what}, ${story}`)
           }
-          // The page before it is scrolled to its end, and has come to rest there. Only the empty history, before Games, is too short for that.
+          // The page before it is scrolled to its end, and has come to rest there. Only the empty history, before Games, is too short for that, and two games leave little to scroll.
           await host.mouse.move(width / 2, 130)
           await host.mouse.wheel(0, 5000)
-          await host.waitForFunction(short => {
+          await host.waitForFunction(least => {
             const { scrollTop, clientHeight, scrollHeight } = document.querySelector('.content')!
-            return (short || scrollTop > 100) && scrollTop + clientHeight >= scrollHeight - 1
-          }, tab === 'games')
+            return scrollTop >= least && scrollTop + clientHeight >= scrollHeight - 1
+          }, tab === 'games' ? 0 : 60)
           if (way === 'click') await item.click()
           else await host.keyboard.press('Enter')
           const top = host.locator('h1', { hasText: title })
@@ -2018,7 +2051,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         // Back at the top, the way someone gets there.
         await host.locator('.rail .history').click()
         await host.locator('h1', { hasText: 'History' }).waitFor()
-        await host.locator('.rail .party').click()
+        await toPage(host, 'party')
         await result.waitFor()
         if (full) await button(host, /^Download now · .+ MB$/).waitFor()
         let story = await rest('.board h2')
@@ -2198,6 +2231,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
 
       // The first save that fails can come from far down a page. The notice is there at once, and takes neither the keyboard nor its place.
       await host.locator('.rail .settings').click()
+      await host.getByRole('combobox', { name: 'Section' }).selectOption('Game settings')
+      await host.getByRole('combobox', { name: 'Settings for' }).selectOption('Loop')
       const volume = host.locator('#loop-local-volume')
       for (const width of [640, 520, 320]) {
         const at = `in Settings at ${width} x 240`
@@ -2230,7 +2265,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       }
 
       // The same beside a game, where the notice stands above the fields.
-      await host.locator('.rail .party').click()
+      await toPage(host, 'party')
       await button(host, 'Launch').press('Enter')
       await playing(host)
       for (const width of [640, 320]) {
@@ -2862,7 +2897,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     page.on('request', request => asked.push(new URL(request.url()).pathname))
     let mode: 'fail' | 'stall' | 'pass' = 'fail'
     await page.route('**/files/**', route => mode === 'fail' ? route.abort() : mode === 'pass' ? route.continue() : undefined)
-    await button(page, 'Settings').click()
+    await toDownloads(page)
     const files = page.getByRole('region', { name: 'Downloads' })
     await button(page, 'Download Signal').click()
     await files.getByRole('alert').filter({ hasText: 'did not finish' }).waitFor()
@@ -2871,7 +2906,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(page, 'Cancel the Signal download').waitFor()
     assert.equal(await button(page, 'Download Orbit').isDisabled(), true, 'one game at a time')
     await button(page, 'Games').click()
-    await button(page, 'Settings').click()
+    await toDownloads(page)
     await button(page, 'Cancel the Signal download').click()
     await button(page, 'Download Signal').waitFor()
     assert.equal(await files.getByRole('alert').count(), 0, 'a cancelled download is not a mistake')
@@ -2891,7 +2926,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await page.waitForFunction(() => document.activeElement?.id === 'open-preferences')
     await button(page, 'End match').click()
     await button(page, 'End for everyone?').click()
-    await button(page, 'Settings').click()
+    await toDownloads(page)
     await button(page, 'Download Orbit').waitFor()
     assert.equal(await files.getByRole('alert').count(), 0)
 
@@ -2908,7 +2943,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await page.route('**/cores.json', route => route.abort())
     await page.evaluate(() => window.dispatchEvent(new Event('focus')))
     await button(page, 'Games').click()
-    await button(page, 'Settings').click()
+    await toDownloads(page)
     await page.waitForTimeout(300)
     await files.locator('.setting', { hasText: 'Signal' }).getByText('Downloaded', { exact: true }).waitFor()
     // One finishes, the next starts, and the network goes before anyone could look.
@@ -2916,7 +2951,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     const held: (() => Promise<void>)[] = []
     await page.route('**/cores.json', route => ++lists === 1 ? route.continue() : gone ? route.abort() : void held.push(() => route.abort()))
     await page.reload()
-    await button(page, 'Settings').click()
+    await toDownloads(page)
     await button(page, 'Download Orbit').waitFor()
     await button(page, 'Clear game files').click()
     await button(page, 'Clear all?').click()
@@ -2934,18 +2969,18 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     // Another window finishes what failed here.
     const helper = await page.context().newPage()
     await helper.goto(base)
-    await button(helper, 'Settings').click()
+    await toDownloads(helper)
     await button(helper, 'Download Orbit').click()
     await button(helper, 'Download Orbit').waitFor({ state: 'detached' })
     await files.locator('.setting', { hasText: 'Orbit' }).getByText('Downloaded', { exact: true }).waitFor()
     assert.equal(await files.getByRole('alert').count(), 0, 'no mistake beside a complete game')
     await helper.close()
     await page.reload()
-    await button(page, 'Settings').click()
+    await toDownloads(page)
     await files.locator('.setting', { hasText: 'Signal' }).getByText('Downloaded', { exact: true }).waitFor()
     const other = await page.context().newPage()
     await other.goto(base)
-    await button(other, 'Settings').click()
+    await toDownloads(other)
     await button(other, 'Clear game files').click()
     await button(other, 'Clear all?').click()
     await button(other, 'Download Signal').waitFor()
@@ -2977,9 +3012,9 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     // Settings shows the same download. When the host goes on with another map, only the game itself still comes.
     await start.click()
     await button(page, 'Cancel the Signal download').waitFor()
-    await button(page, 'Settings').click()
+    await toDownloads(page)
     await button(page, 'Cancel the Signal download').waitFor()
-    await page.locator('.rail .party').click()
+    await toPage(page, 'party')
     await button(page, 'Cancel the Signal download').waitFor()
     await chooseMap(host, 'Double')
     await page.locator('.ahead').getByText('Signal', { exact: true }).waitFor()
@@ -2998,7 +3033,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     // Also when the player leaves.
     await button(page, 'Leave').click()
     await button(page, 'Leave the party?').click()
-    await button(page, 'Settings').click()
+    await toDownloads(page)
     await button(page, 'Download Signal').waitFor()
     assert.equal(await page.getByRole('region', { name: 'Downloads' }).getByRole('alert').count(), 0)
 
@@ -3007,16 +3042,16 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await page.goto(link)
     await button(page, 'Join party').click()
     await heading(page, /'s party$/).waitFor()
-    await button(page, 'Settings').click()
+    await toDownloads(page)
     await button(page, 'Download Signal').click()
-    await page.locator('.rail .party').click()
+    await toPage(page, 'party')
     await chooseMap(host, 'Double', 1)
     await page.locator('.stage .tag', { hasText: 'Orbit' }).waitFor()
     await page.locator('.ahead').getByText('Signal', { exact: true }).waitFor()
     assert.equal(await start.count(), 0)
-    await button(page, 'Settings').click()
+    await toDownloads(page)
     await button(page, 'Cancel the Signal download').waitFor()
-    await page.locator('.rail .party').click()
+    await toPage(page, 'party')
     await button(page, 'Cancel the Signal download').click()
     await start.waitFor()
     assert.equal(await page.locator('.ahead').getByRole('alert').count(), 0, 'a cancelled download is not a mistake')
@@ -3028,9 +3063,9 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(page, 'Try again: Orbit').press('Enter')
     await page.locator('.ahead').waitFor({ state: 'detached' })
     assert.equal(await page.evaluate(() => document.activeElement?.tagName), 'H2', 'the keyboard stays with the map')
-    await button(page, 'Settings').click()
+    await toDownloads(page)
     await page.getByRole('region', { name: 'Downloads' }).locator('.setting', { hasText: 'Orbit' }).getByText('Downloaded', { exact: true }).waitFor()
-    await page.locator('.rail .party').click()
+    await toPage(page, 'party')
     await page.waitForTimeout(300)
     assert.equal(await page.locator('.ahead').count(), 0, 'gone once the game and this map are here')
     // Another map of the same game needs only its own files. Then the launch needs none at all.
@@ -3055,11 +3090,11 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
 
     // The game goes on and arrives after the host chose another map. That map then takes one more press.
     // Both sample games have the same maps, so begin with nothing.
-    await button(page, 'Settings').click()
+    await toDownloads(page)
     await button(page, 'Clear game files').click()
     await button(page, 'Clear all?').click()
     await button(page, 'Download Signal').waitFor()
-    await page.locator('.rail .party').click()
+    await toPage(page, 'party')
     await chooseMap(host, 'Relay')
     mode = 'stall'
     held.length = 0
@@ -3086,7 +3121,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await page.route('**/package.json', route => route.abort())
     const helper = await page.context().newPage()
     await helper.goto(base)
-    await button(helper, 'Settings').click()
+    await toDownloads(helper)
     await button(helper, 'Clear game files').click()
     await button(helper, 'Clear all?').click()
     await start.waitFor()
@@ -3180,7 +3215,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       Object.assign(window, { tell: (state: unknown) => listeners.forEach(listener => listener(state)), gamelobby: {
         platform: 'win32', version: 'test', sharing: async () => ({ on: false, addresses: [], port: null, error: null }),
         onSharing(listener: (state: unknown) => void) { listeners.push(listener); return () => {} },
-        setTheme() {}, setPlaying() {}, leaveHost: async () => {},
+        setTheme() {}, setBar() {}, setPlaying() {}, leaveHost: async () => {},
         // Answers at once, unless the test holds it.
         copy: (text: string) => new Promise<void>((done, fail) => {
           Object.assign(window, { asked: text, done, fail })
@@ -3196,7 +3231,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await enterName(page, 'Noor')
     // The app holds the games, so there is nothing to download or to keep.
     await (await openGame(page, 'Signal')).getByText(/^Included, /).waitFor()
-    assert.equal(await page.getByRole('button', { name: /^(Cached|Download)/ }).count(), 0)
+    assert.equal(await page.getByRole('button', { name: /^(Installed|Download)/ }).count(), 0)
     await createParty(page, 'Signal')
     await heading(page, 'Your party').waitFor()
     await button(page, 'Change game or map').click()
@@ -3348,7 +3383,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       const main = Object.assign(window, { left, asked: 0, hold: null as Promise<void> | null })
       Object.assign(window, { gamelobby: {
         platform: 'win32', version: 'test', sharing: async () => ({ on: false, addresses: [], port: null, error: null }), onSharing: () => () => {},
-        setTheme() {}, setPlaying() {}, leaveHost: async () => { left.count++ },
+        setTheme() {}, setBar() {}, setPlaying() {}, leaveHost: async () => { left.count++ },
         async resolveInvite(text: string) {
           main.asked++
           await main.hold
@@ -3376,8 +3411,10 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
         seen.changes += list.filter(({ type, target, oldValue }) => type === 'childList' || oldValue !== target.nodeValue).length
       }).observe(document.body, { childList: true, subtree: true, characterDataOldValue: true })
     })
+    await button(zoe, 'Watch').focus()
     await zoe.waitForTimeout(4500)
     assert.equal(await zoe.evaluate(() => (window as unknown as { changes: number }).changes), 0, 'nothing flickers or repeats itself')
+    assert.equal(await place(zoe), 'Watch', 'the button keeps the keyboard while the page asks again')
     // Another name needs another press on Join. Another page does not end the wait.
     await enterName(zoe, 'Zoët')
     await button(zoe, 'Join party').waitFor()
@@ -3398,7 +3435,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await zoe.getByRole('status').filter({ hasText: runs }).waitFor()
     await button(app, 'History').click()
     await heading(app, 'History').waitFor()
-    await app.locator('.rail .party').click()
+    await toPage(app, 'party')
     await app.getByRole('status').filter({ hasText: runs }).waitFor()
     assert.equal(await app.getByLabel('Join a friend').inputValue(), elsewhere, 'the link is still there')
     await button(app, 'History').click()
@@ -3452,7 +3489,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(app, 'Settings').click()
     await enterName(app, 'Noortje')
     await app.locator('.status').getByText('Not in a party').waitFor()
-    await app.locator('.rail .party').click()
+    await toPage(app, 'party')
 
     // Others take the last places while this friend waits. The press on Join is used up then.
     await button(app, 'Join').click()
@@ -3536,20 +3573,20 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await button(host, 'Join round').click()
       const guests = [await invite(host, 'Zoë'), await invite(host, 'Kai')]
       const card = (name: string) => host.locator('.game', { hasText: name })
-      const games = () => host.locator('.rail .games').click()
+      const games = () => toPage(host, 'games')
       const on = (name: string) => Promise.all([host, ...guests].map(page => page.locator('.stage h2', { hasText: name }).waitFor()))
       const maps = async (page = host) => {
         await openGame(page, 'Trio')
         await page.getByRole('list', { name: 'Maps in Trio' }).waitFor()
       }
-      const choose = async (name: string) => { await openGame(host, name); await card(name).getByRole('button', { name: /^(Play next|Back to your party)$/ }).click() }
+      const choose = async (name: string) => { await (await openGame(host, name)).getByRole('button', { name: /^(Play next|Back to your party)$/ }).click() }
       const map = (name: string) => host.locator('.map', { hasText: name })
 
       await games()
       await card('Trio').getByText('2 to 4 players', { exact: true }).waitFor()
       await choose('Trio')
       await on('Circle')
-      // The game that was open is open again.
+      // Its card leads back too.
       await games()
       await card('Trio').getByRole('button', { name: 'Back to your party' }).click()
       assert.equal(await button(host, 'Launch').isEnabled(), true)
@@ -3578,11 +3615,12 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await maps()
       await button(map('Square'), 'Play Square next').click()
       await map('Square').getByText('In the queue').waitFor()
-      await button(host, 'Settings').click()
+      await toPage(host, 'settings')
       await host.getByLabel('Your name').fill('Pim II')
       await host.getByLabel('Your name').press('Enter')
+      await toPart(host, 'Game settings', 'Trio')
       await host.locator('#trio-player-badge').selectOption('mint')
-      await host.locator('.rail .party').click()
+      await toPage(host, 'party')
       await host.locator('.members').getByText('Pim', { exact: true }).waitFor()
       await button(host, 'Remove Square from the queue').click()
       assert.equal(await host.getByRole('alert').count(), 0)
@@ -3599,7 +3637,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await maps(guests[0])
       await guests[0]!.locator('.map', { hasText: 'Pair' }).waitFor()
       assert.deepEqual(await guests[0]!.locator('.map .mistake').allTextContents(), ['Some friends will sit out'])
-      await guests[0]!.locator('.rail .party').click()
+      await toPage(guests[0]!, 'party')
       await choose('Trio')
       await on('Circle')
       // Kai explicitly sat out of Pair. The new map makes another seat available.
@@ -3652,7 +3690,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       // Two play on Pair, and Circle has room for everyone after it.
       await openGame(host, 'Trio')
       await button(host, 'Add Circle to the queue').click()
-      await host.locator('.rail .party').click()
+      await toPage(host, 'party')
       await says('All places are taken. You are waiting for one.')
       await members.getByText('No place yet').waitFor()
       await host.locator('.apart', { hasText: 'Waiting for a place' }).getByText('Kai').waitFor()
@@ -3739,7 +3777,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       const relay = !new URLSearchParams(location.search).has('plain')
       Object.assign(window, { calls, tell: (patch: object) => listeners.forEach(listener => listener({ ...off, ...patch })), gamelobby: {
         platform: 'win32', version: 'test', sharing: async () => ({ on: false, addresses: [], port: null, error: null }), onSharing: () => () => {},
-        setTheme() {}, setPlaying() {}, leaveHost: async () => {},
+        setTheme() {}, setBar() {}, setPlaying() {}, leaveHost: async () => {},
         resolveInvite: async (text: string) => ({ ok: true, socketUrl: location.origin.replace('http', 'ws') + '/ws', code: text.slice(-8) }),
         ...relay && { internet: {
           state: async () => off, onChange(listener: (state: unknown) => void) { listeners.push(listener); return () => {} },
@@ -4237,6 +4275,954 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     assert.equal(await one.getByLabel('Your name').inputValue(), 'Fenna', 'each window keeps its own name')
   },
 
+  /** The interface suits the screen by itself. Whoever wants it smaller or larger says so once on this device. */
+  async scale({ base }) {
+    const rem = (page: Page) => page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize))
+    const at = (page: Page, percent: number) => page.waitForFunction(size => Math.abs(parseFloat(getComputedStyle(document.documentElement).fontSize) - size) < 0.01, 16 * percent / 100)
+    const row = (page: Page) => page.getByRole('group', { name: 'Interface size' })
+    const settings = async (page: Page) => {
+      await page.locator('.rail .settings').click()
+      await heading(page, 'Settings').waitFor()
+    }
+    const open = async (context: BrowserContext) => {
+      const page = await context.newPage()
+      page.setDefaultTimeout(8000)
+      page.on('pageerror', error => { failed = true; console.error('FAIL  scale', error.message) })
+      await page.goto(base)
+      await page.locator('h1').waitFor()
+      return page
+    }
+    // The size in CSS pixels, so after the system has enlarged everything, and how many dots each of them has.
+    for (const [width, height, dots, percent] of [[3840, 1600, 1, 135], [1200, 1600, 1, 115], [2560, 1440, 1, 125], [2560, 1440, 1.5, 125], [1920, 1080, 2, 110], [1536, 864, 1.25, 100], [1366, 768, 1, 100], [390, 844, 3, 100]] as const) {
+      const context = await newContext({ screen: { width, height }, viewport: { width: Math.min(width, 1100), height: Math.min(height, 760) }, deviceScaleFactor: dots })
+      const page = await open(context)
+      assert.equal(await rem(page), 16 * percent / 100, `${width} x ${height} at ${dots}`)
+      await settings(page)
+      assert.equal(await button(page, `Automatic (${percent}%)`).getAttribute('aria-pressed'), 'true')
+      await context.close()
+    }
+
+    const context = await newContext({ screen: { width: 3840, height: 1600 }, viewport: { width: 1280, height: 800 } })
+    await context.addInitScript('globalThis.__name = value => value')
+    // Every size that a frame could have shown, from the first thing on the page.
+    await context.addInitScript(() => {
+      const seen = new Set<string>()
+      Object.assign(window, { seen })
+      const look = () => {
+        if (document.querySelector('#app *')) seen.add(getComputedStyle(document.documentElement).fontSize)
+        requestAnimationFrame(look)
+      }
+      look()
+    })
+    const page = await open(context), other = await open(context)
+    const own = keyboard(page), says = row(page).getByRole('status')
+    if (engine === 'chromium') {
+      // A window of another size on the same screen, and then the same window on another screen.
+      const device = await context.newCDPSession(page)
+      const put = (width: number, height: number, screenWidth: number, screenHeight: number, deviceScaleFactor = 1) =>
+        device.send('Emulation.setDeviceMetricsOverride', { width, height, screenWidth, screenHeight, deviceScaleFactor, mobile: false })
+      await put(900, 700, 3840, 1600)
+      await page.waitForFunction(() => innerWidth === 900)
+      assert.equal(await rem(page), 21.6, 'the size of the window makes no difference')
+      for (const [width, height, percent, dots] of [[1920, 1080, 110, 1], [3840, 1600, 135, 1], [1536, 864, 100, 1.25], [3840, 1600, 135, 1]] as const) {
+        await put(900, 700, width, height, dots)
+        await at(page, percent)
+      }
+      await put(1280, 800, 3840, 1600)
+      await page.waitForFunction(() => innerWidth === 1280)
+      await at(page, 135)
+    }
+
+    await settings(page)
+    await settings(other)
+    await own.reach('Larger')
+    await own.press('Enter')
+    await at(page, 140)
+    await at(other, 140)
+    assert.equal(await says.textContent(), '140%')
+    assert.equal(await button(page, 'Automatic (135%)').getAttribute('aria-pressed'), 'false')
+    await own.press('Space')
+    await at(page, 145)
+    await button(other, 'Smaller').click()
+    await at(page, 140)
+    await page.reload()
+    await page.locator('h1').waitFor()
+    await page.waitForTimeout(100)
+    assert.deepEqual(await page.evaluate('[...seen]'), ['22.4px'], 'it never shows in another size')
+    await settings(page)
+    // At either end the keyboard goes on at the other button.
+    for (const [name, last, percent] of [['Larger', 'Smaller', 200], ['Smaller', 'Larger', 75]] as const) {
+      await own.reach(name, name === 'Larger' ? tabKey : 'Shift+' + tabKey)
+      for (let steps = 0; steps < 30 && await own.place() === name; steps++) await own.press('Enter')
+      await at(page, percent)
+      assert.equal(await own.place(), last)
+      assert.equal(await button(page, name).isDisabled(), true)
+    }
+    await button(page, 'Automatic (135%)').click()
+    await at(page, 135)
+    await at(other, 135)
+    assert.equal(JSON.parse((await page.evaluate(() => localStorage.getItem('gamelobby.profile')))!).scale, undefined, 'the way back leaves nothing behind')
+  },
+
+  /** With the largest interface in a small window everything stays in reach, in both themes. */
+  async scaleSmall({ base }) {
+    for (const theme of ['light', 'dark'] as const) {
+      const context = await newContext({ screen: { width: 1920, height: 1080 }, viewport: { width: 720, height: 500 }, colorScheme: theme })
+      await context.addInitScript(theme => localStorage.setItem('gamelobby.profile', JSON.stringify({ name: 'Noor', theme, scale: 200 })), theme)
+      const page = await context.newPage()
+      page.setDefaultTimeout(8000)
+      await page.goto(base)
+      await page.locator('h1').waitFor()
+      const reachable = async (where: string) => {
+        const scope = page.locator(await page.locator('dialog[open]').count() ? 'dialog[open]' : 'body')
+        const controls = scope.locator('button:not(:disabled), input:not([aria-hidden]), select')
+        let seen = 0
+        for (const control of await controls.all()) {
+          if (!await control.isVisible()) continue
+          // A choice is its whole label.
+          const place = await control.getAttribute('type') === 'radio' ? control.locator('xpath=ancestor::label') : control
+          await place.evaluate(node => node.scrollIntoView({ block: 'nearest' }))
+          const name = await place.evaluate(node => node.getAttribute('aria-label') || node.textContent || node.id)
+          assert.ok(await place.evaluate(node => {
+            const { left, top, right, bottom } = node.getBoundingClientRect()
+            return left >= -1 && top >= -1 && right <= innerWidth + 1 && bottom <= innerHeight + 1 && node.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))
+          }), `${name} is in reach ${where}, ${theme}`)
+          seen++
+        }
+        assert.ok(seen > 2, `${seen} controls ${where}`)
+        assert.ok(await page.evaluate(() => [document.documentElement, ...document.querySelectorAll('.scroll, .content, dialog[open]')].every(node => node.scrollWidth <= node.clientWidth + 1)), `nothing scrolls sideways ${where}, ${theme}`)
+      }
+      await reachable('in the library')
+      await page.locator('.rail .settings').click()
+      await page.getByText('This window has room for 135%. A larger one gets 200%.', { exact: true }).waitFor()
+      await reachable('in the settings')
+      const section = page.getByRole('combobox', { name: 'Section' })
+      for (const name of ['Controls and mouse', 'Game settings', 'Downloads']) {
+        await section.selectOption(name)
+        await reachable(`in ${name}`)
+      }
+      await page.locator('.rail .history').click()
+      await reachable('in the history')
+      await createParty(page, 'Signal')
+      await heading(page, 'Your party').waitFor()
+      await reachable('in the party')
+      await openMaps(page, 'at 200%')
+      await reachable('in the list of maps')
+      await page.keyboard.press('Escape')
+      await page.locator('.rail .settings').click()
+      await section.selectOption('General')
+      // The first press already does something.
+      await button(page, 'Smaller').click()
+      await page.getByRole('group', { name: 'Interface size' }).getByText('130%', { exact: true }).waitFor()
+      assert.ok(Math.abs(await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize)) - 20.8) < 0.01)
+      await context.close()
+    }
+  },
+
+  /** The lobby around a game grows. The game itself has the same dots, sizes and mouse at every scale, and a change waits until it is over. */
+  async scaleGame() {
+    const canCapture = engine !== 'webkit' || await checkWebKitPointer(browser)
+    if (!canCapture) console.log('SKIP  WebKit denied pointer lock even outside the game.')
+    const { base } = await serve(4, 'guides')
+    const context = await newContext({ screen: { width: 1536, height: 864 }, viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1.25 })
+    const page = await context.newPage(), other = await context.newPage()
+    for (const one of [page, other]) {
+      one.setDefaultTimeout(8000)
+      one.on('pageerror', error => { failed = true; console.error('FAIL  scaleGame', error.message) })
+      await one.goto(base)
+      await one.locator('h1').waitFor()
+    }
+    const at = (one: Page, percent: number) => one.waitForFunction(size => Math.abs(parseFloat(getComputedStyle(document.documentElement).fontSize) - size) < 0.01, 16 * percent / 100)
+    // Somebody changes it in another window, which shows its new size at once.
+    await other.locator('.rail .settings').click()
+    const row = other.getByRole('group', { name: 'Interface size' })
+    const choose = async (percent?: number) => {
+      if (percent === undefined) await button(row, /^Automatic/).click()
+      for (let now; percent !== undefined && (now = parseInt((await row.getByRole('status').textContent())!)) !== percent;) await button(row, now < percent ? 'Larger' : 'Smaller').click()
+      await at(other, percent ?? 100)
+    }
+    // The last size that this window heard of.
+    await page.evaluate(() => addEventListener('storage', ({ key, newValue }) => { if (key === 'gamelobby.profile') document.body.dataset.told = String(JSON.parse(newValue!).scale ?? 'automatic') }))
+    const hears = (percent?: number) => page.locator(`body[data-told="${percent ?? 'automatic'}"]`).waitFor()
+    await page.bringToFront()
+    await enterName(page, 'Noor')
+    await createParty(page, 'Signal')
+    const device = engine === 'chromium' && await context.newCDPSession(page)
+    const onScreen = async (screenWidth: number, screenHeight: number) => device && device.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, screenWidth, screenHeight, deviceScaleFactor: 1.25, mobile: false })
+    const body = game(page).locator('body')
+    const inside = () => body.evaluate(() => ({ width: innerWidth, height: innerHeight, dots: devicePixelRatio, text: getComputedStyle(document.documentElement).fontSize, zoom: visualViewport!.scale }))
+    const outside = () => page.locator('iframe').evaluate(node => {
+      const { left, top, width, height } = node.getBoundingClientRect(), { zoom, transform, scale } = getComputedStyle(node)
+      return { left, top, width, height, zoom, transform, scale }
+    })
+    const frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 50)))))
+    const plain = { zoom: '1', transform: 'none', scale: 'none' }
+    const sizes = [[100, 48], [75, 36], [135, 64], [200, 96], [undefined, 48]] as const
+    for (const [index, [percent, bar]] of sizes.entries()) {
+      await choose(percent)
+      await at(page, percent ?? 100)
+      await button(page, /^(Launch|Rematch)$/).click()
+      await playing(page)
+      await body.evaluate(() => {
+        addEventListener('mousemove', ({ clientX, clientY }) => { document.body.dataset.mouse = `${clientX} ${clientY}` })
+        addEventListener('resize', () => { document.body.dataset.resized = 'true' })
+      })
+      assert.equal(await page.locator('.matchbar').evaluate(node => node.getBoundingClientRect().height), bar)
+      // Below the bar it has all that is left, in whole pixels.
+      assert.deepEqual(await outside(), { left: 0, top: bar, width: 1280, height: 800 - bar, ...plain })
+      assert.deepEqual(await inside(), { width: 1280, height: 800 - bar, dots: 1.25, text: '16px', zoom: 1 })
+      if (canCapture) {
+        // With the mouse it has the whole window, whatever the scale.
+        await game(page).locator('#capture').click()
+        await page.waitForFunction(() => document.getElementById('app')!.hidden)
+        assert.deepEqual(await outside(), { left: 0, top: 0, width: 1280, height: 800, ...plain })
+        assert.deepEqual(await inside(), { width: 1280, height: 800, dots: 1.25, text: '16px', zoom: 1 })
+        await body.evaluate(() => document.exitPointerLock())
+        await page.waitForFunction(() => !document.getElementById('app')!.hidden)
+      }
+      // As long as it is there, nothing about it moves, whatever is open beside or above it.
+      const next = sizes[(index + 1) % sizes.length]![0]
+      const holds = async (where: string, x: number) => {
+        await frames()
+        await body.evaluate(() => { delete document.body.dataset.resized })
+        const before = [await outside(), await inside()]
+        const still = async (after: string) => {
+          await frames()
+          const what = `${after} during a game at ${percent ?? 'automatic'} ${where}`
+          assert.deepEqual([await outside(), await inside()], before, what)
+          assert.equal(await body.getAttribute('data-resized'), null, 'no resize, ' + what)
+          await at(page, percent ?? 100)
+          await page.mouse.move(x + 1, 401)
+          await page.mouse.move(x, 400)
+          await game(page).locator(`body[data-mouse="${x} ${400 - bar}"]`).waitFor()
+        }
+        for (const chosen of [150, 75, next]) {
+          await choose(chosen)
+          await hears(chosen)
+          await still(`${chosen ?? 'automatic'} elsewhere`)
+        }
+        if (device) {
+          await onScreen(3840, 1600)
+          await still('another screen')
+          await onScreen(1536, 864)
+          await still('the first screen')
+        }
+        await choose(percent)
+        await hears(percent)
+      }
+      await holds('with the mouse free', 300)
+      await button(page, 'Preferences').click()
+      await page.locator('.sheet').waitFor()
+      await holds('with Preferences open', 300)
+      await button(page.locator('.sheet'), 'Close').click()
+      // A larger guide covers the game, which then has no place for a mouse.
+      if ((percent ?? 100) <= 100) {
+        await button(page, 'Guide').click()
+        await page.waitForFunction(() => document.querySelector('iframe')!.getBoundingClientRect().width < 1000)
+        await holds('beside the guide', 300)
+        await button(page, 'Close guide').click()
+        await page.waitForFunction(() => document.querySelector('iframe')!.getBoundingClientRect().width === 1280)
+      }
+      await choose(next)
+      await button(page, 'End match').click()
+      await button(page, 'End for everyone?').click()
+      await page.locator('iframe').waitFor({ state: 'detached' })
+      await at(page, next ?? 100)
+      if (device && next === undefined) {
+        await onScreen(3840, 1600)
+        await at(page, 135)
+        await onScreen(1536, 864)
+        await at(page, 100)
+      }
+    }
+  },
+
+  /** Another size moves the page and its menu. Who changes it with the keyboard keeps seeing where they are. */
+  async scaleFocus({ base }) {
+    for (const [width, height] of [[720, 540], [1280, 800], [390, 844], [800, 480]] as const) {
+      const context = await newContext({ screen: { width: 1920, height: 1080 }, viewport: { width, height } })
+      const page = await context.newPage(), own = keyboard(page)
+      page.setDefaultTimeout(8000)
+      await page.goto(base)
+      await page.locator('h1').waitFor()
+      await page.locator('.rail .settings').click()
+      const says = page.getByRole('group', { name: 'Interface size' }).getByRole('status')
+      const visible = async () => {
+        const where = `${await own.place()} at ${await says.textContent()} in ${width} x ${height}`
+        assert.ok(await inView(page.locator(':focus')), `${where} is in view`)
+        // The line around it too.
+        assert.ok(await page.locator(':focus').evaluate(node => {
+          const { left, top, right, bottom } = node.getBoundingClientRect(), x = (left + right) / 2
+          return [top - 4, bottom + 4].every(y => document.querySelector('.content')!.contains(document.elementFromPoint(x, y)))
+        }), `the line around ${where} is in view`)
+      }
+      await own.reach('Larger')
+      const seen = new Set<string>()
+      for (const [name, key] of [['Larger', tabKey], ['Smaller', 'Shift+' + tabKey], ['Larger', tabKey]] as const) {
+        await own.reach(name, key)
+        for (let steps = 0; steps < 30 && await own.place() === name; steps++) {
+          await own.press('Enter')
+          await visible()
+          seen.add((await says.textContent())!)
+        }
+      }
+      assert.ok(seen.has('75%') && seen.size > 9, `${seen.size} sizes in ${width} x ${height}`)
+      await own.reach('Automatic (110%)')
+      await own.press('Enter')
+      await visible()
+      await context.close()
+    }
+  },
+
+  /** The page of a game beside the library plays, whatever the library looks for. */
+  async besideSearch({ open }) {
+    const page = await open('Ada')
+    await openGame(page, 'Signal')
+    await button(page, 'Panel').click()
+    await button(page.getByRole('navigation', { name: 'Games' }), /^Explore/).click()
+    await page.getByLabel('Search games').fill('zebra')
+    await heading(page, 'No game fits all of this').waitFor()
+    const panel = page.locator('.documents')
+    assert.equal(await panel.locator('.map').count(), 2)
+    await panel.getByText('Starts on Relay.', { exact: true }).waitFor()
+    await button(panel, 'Create party').click()
+    await heading(page, 'Your party').waitFor()
+  },
+
+  /** A smaller window takes cards away from the first page. Whoever was on one of them goes on with a game. */
+  async homeNarrower({ base }) {
+    const context = await newContext({ viewport: { width: 2560, height: 1392 } })
+    await withInvented(context)
+    const page = await context.newPage()
+    page.setDefaultTimeout(8000)
+    await page.goto(base)
+    await page.locator('#games-new .game').first().waitFor()
+    assert.equal(await page.locator('.shelf', { has: page.locator('#games-new') }).locator('header small').count(), 0, 'what is new has no number')
+    const names = () => page.locator('#games-new .game h3').allTextContents(), wide = await names()
+    // Three and fewer columns all show the same first ones, so nothing would leave between those.
+    assert.ok(wide.length >= 5, `${wide.length} games from four columns on`)
+    const last = await page.locator('#games-new .game h3 button').last().elementHandle()
+    await last!.focus()
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await page.waitForFunction(card => !card!.isConnected, last)
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+    assert.deepEqual(await names(), wide.slice(0, 3))
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), wide[2], 'the nearest one that is still there has the keyboard')
+    assert.ok(await inView(page.locator('#games-new .game h3 button').last()))
+  },
+
+  /** The line around what has the keyboard is whole in the narrowest windows, on every stop of Home and in the page of a game. */
+  async rings({ base }) {
+    const context = await newContext({ viewport: { width: 390, height: 844 } })
+    await withInvented(context)
+    const page = await context.newPage()
+    page.setDefaultTimeout(8000)
+    await page.goto(base)
+    const cut = () => page.evaluate(() => {
+      const at = document.activeElement!, name = at.getAttribute('aria-label') ?? at.textContent
+      let marked: Element | null = at
+      // A field has a line of its own, drawn on its edge.
+      if (at.matches('.field') && getComputedStyle(at).boxShadow !== 'none') return []
+      while (marked && getComputedStyle(marked).outlineStyle === 'none') marked = marked.parentElement
+      if (!marked) return [`no line around ${name}`]
+      const { outlineOffset, outlineWidth } = getComputedStyle(marked), room = Math.max(0, parseFloat(outlineOffset) + parseFloat(outlineWidth)), box = marked.getBoundingClientRect(), cut: string[] = []
+      for (let around = marked.parentElement; around; around = around.parentElement) {
+        if (getComputedStyle(around).overflow === 'visible' && around !== document.documentElement) continue
+        const { left, top } = around.getBoundingClientRect(), from = { x: left + around.clientLeft, y: top + around.clientTop }
+        if (box.left - room < from.x - 1 || box.top - room < from.y - 1 || box.right + room > from.x + around.clientWidth + 1 || box.bottom + room > from.y + around.clientHeight + 1) cut.push(`${name} by ${around.className || around.tagName}`)
+      }
+      return cut
+    })
+    for (const [width, height] of [[390, 844], [720, 540]] as const) {
+      await page.setViewportSize({ width, height })
+      await page.reload()
+      await page.locator('#games-new .game').nth(2).waitFor()
+      const stops = new Set<string>()
+      for (let stop = 0; stop < 40; stop++) {
+        await page.keyboard.press(tabKey)
+        // After the last one the browser itself has the keyboard.
+        if (await page.evaluate(() => document.activeElement === document.body)) break
+        stops.add(await page.evaluate(() => document.activeElement!.getAttribute('aria-label') ?? document.activeElement!.textContent ?? ''))
+        assert.deepEqual(await cut(), [], `${width} x ${height}`)
+      }
+      assert.ok([...stops].filter(name => name.startsWith('Favorite ')).length === 3, 'every card was on the way')
+    }
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.locator('#games-new .game h3 button').first().press('Enter')
+    await page.locator('.pane').waitFor()
+    await page.locator('.pane').focus()
+    await page.keyboard.press(tabKey)
+    await page.keyboard.press(tabKey.replace('Tab', 'Shift+Tab'))
+    assert.equal(await page.evaluate(() => document.activeElement?.className), 'pane')
+    assert.deepEqual(await cut(), [])
+  },
+
+  /** A friend who leaves takes a whole section along. Whoever was on a game in it goes on in the next section. */
+  async homeLeaves({ open }) {
+    const host = await open('Morgan')
+    // Two old games for two, and newer ones that all need more players.
+    await withInvented(host.context(), invented.map((game, index) => index < 2 ? { ...game, released: `2020-01-0${index + 1}`, maps: game.maps.map(map => ({ ...map, minPlayers: 1, maxPlayers: 4 })) }
+      : { ...game, released: `2026-${String(1 + index % 12).padStart(2, '0')}-10`, maps: game.maps.map(map => ({ ...map, minPlayers: 3, maxPlayers: 8 })) }))
+    await host.reload()
+    // The server has only its own games, and none of those is new.
+    const tab = (name: string) => host.getByRole('navigation', { name: 'Games' }).getByRole('button', { name: new RegExp(`^${name}`) })
+    await tab('Explore').click()
+    await createParty(host, 'Signal')
+    const guest = await invite(host, 'River')
+    await host.setViewportSize({ width: 1280, height: 480 })
+    await toPage(host, 'games')
+    await tab('Home').click()
+    const fits = host.locator('#games-fits .game h3 button'), first = host.locator('#games-new .game h3 button').first()
+    await fits.first().focus()
+    await host.keyboard.press(tabKey)
+    await host.keyboard.press(tabKey.replace('Tab', 'Shift+Tab'))
+    const gone = await host.evaluate(() => document.activeElement?.textContent), next = await first.textContent()
+    assert.equal(gone, await fits.first().textContent())
+    await button(guest, 'Leave').click()
+    await button(guest, 'Leave the party?').click()
+    await fits.first().waitFor({ state: 'detached' })
+    await host.waitForFunction(() => document.activeElement !== document.body)
+    assert.equal(await host.locator('.home .game', { hasText: gone! }).count(), 0, 'the game shows nowhere else')
+    assert.equal(await host.evaluate(() => document.activeElement?.textContent), next)
+    assert.ok(await inView(first), 'the next game is in view')
+  },
+
+  /** A wide page shows the settings below the players, and the keyboard goes down each column in turn. A window that gets another size keeps the keyboard where it was. */
+  async wideParty() {
+    const { create } = await serve(4, 'modes'), host = await create('Morgan', 'Dash')
+    await invite(host, 'River')
+    const at = () => host.evaluate(() => {
+      const node = document.activeElement!
+      return (node.getAttribute('aria-label') || node.id || (node.closest('label') ?? node).textContent || node.tagName).replace(/ · .*/, '')
+    })
+    const way = async () => {
+      const names: string[] = []
+      await host.locator('.stage').getByRole('button').first().focus()
+      for (names.push(await at()); names.length < 30 && names.at(-1) !== 'launch'; names.push(await at())) await host.keyboard.press(tabKey)
+      return names.filter(name => !['BODY', 'Download now'].includes(name))
+    }
+    const size = async (width: number, height: number, wide: boolean) => {
+      await host.setViewportSize({ width, height })
+      await host.waitForFunction(wide => !!document.querySelector('.side .setup') !== wide, wide)
+    }
+    const stage = ['Change game or map', 'Change mode', 'Remove Relay from the queue'], places = ['Sit out', 'Move River'], settings = ['Match', 'party-mode', 'party-teams', 'map-goal', 'game-practice', 'game-pace'], side = ['Remove River', 'Invite link', 'Copy link'], bar = ['Leave', 'launch']
+    await size(1280, 800, false)
+    assert.deepEqual(await way(), [...stage, ...places, 'Add a game', ...side, ...settings, ...bar])
+    await size(2560, 1300, true)
+    assert.deepEqual(await way(), [...stage, 'Add a game', ...places, ...settings, ...side, ...bar])
+    // The parts that change places, and one that stays.
+    for (const control of [host.locator('#game-pace'), host.locator('#party-mode'), button(host, 'Add a game'), button(host, 'Sit out'), button(host, 'Copy link')]) {
+      await control.focus()
+      const name = await at()
+      for (const [width, height, wide] of [[1280, 800, false], [2560, 1300, true]] as const) {
+        await size(width, height, wide)
+        await host.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+        assert.equal(await at(), name, `the keyboard stays at ${width} x ${height}`)
+      }
+    }
+    // What is chosen in the settings stays as well.
+    await host.locator('.setup').getByRole('radio', { name: 'You' }).check()
+    await size(1280, 800, false)
+    assert.ok(await host.locator('.setup').getByRole('radio', { name: 'You' }).isChecked())
+
+    // What somebody opened or is typing stays too, also in a browser that can only take a part out and put it back.
+    const { create: start } = await serve(4, 'many')
+    for (const simple of [false, true]) {
+      const page = await start(simple ? 'Noor' : 'Isa'), at = () => page.evaluate(() => document.activeElement!.id), how = simple ? 'without moveBefore' : 'with moveBefore'
+      if (simple) await page.evaluate(() => { delete (Element.prototype as { moveBefore?: unknown }).moveBefore })
+      else if (engine === 'chromium') assert.ok(await page.evaluate(() => 'moveBefore' in Element.prototype))
+      const cross = async (wide: boolean) => {
+        await page.setViewportSize(wide ? { width: 2560, height: 1300 } : { width: 1280, height: 800 })
+        await page.waitForFunction(wide => !!document.querySelector('.side .setup') !== wide, wide)
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+      }
+      await cross(false)
+      const target = page.getByRole('spinbutton', { name: 'Target' }), before = await target.getAttribute('aria-valuenow')
+      await target.focus()
+      await page.keyboard.type('1')
+      for (const wide of [true, false]) {
+        await cross(wide)
+        assert.deepEqual([await at(), await target.inputValue(), await target.getAttribute('aria-valuenow')], ['map-goal', '1', before], `a number half typed, ${how}`)
+      }
+      await page.keyboard.type('2')
+      assert.equal(await target.inputValue(), '12', `the next digit comes after it, ${how}`)
+      await page.keyboard.press('Backspace')
+      await page.keyboard.press('Backspace')
+      await page.keyboard.type('7')
+      await page.keyboard.press('Tab')
+      await page.waitForFunction(() => document.querySelector('#map-goal')!.getAttribute('aria-valuenow') === '7')
+
+      await page.locator('.setup').getByRole('radio', { name: 'You' }).check()
+      await button(page, /^Show all \d+ controls$/).click()
+      const last = page.locator('#local-extra9')
+      await last.focus()
+      await page.keyboard.press(tabKey.replace('Tab', 'Shift+Tab'))
+      await page.keyboard.press(tabKey)
+      for (const wide of [true, false]) {
+        await cross(wide)
+        assert.equal(await at(), 'local-extra9', `the same control has the keyboard, ${how}`)
+        assert.ok(await inView(last), `and is in view, ${how}`)
+      }
+      assert.ok(await button(page, 'Show fewer').isVisible(), `the controls stay open, ${how}`)
+      await page.context().close()
+    }
+  },
+
+  /** With few games, every card of a section can make way for others at once. The keyboard goes to one of those. */
+  async homeShifts({ open }) {
+    const host = await open('Morgan')
+    // Seven new games for two. Three of them stand with what fits the party, and the other four below it.
+    await host.context().route('**/catalog.json', async route => {
+      const response = await route.fetch(), { games, ...rest } = await response.json()
+      const older = games.map(({ released, ...game }: typeof invented[number]) => ({ ...game, maps: game.maps.map(map => ({ ...map, minPlayers: 3, maxPlayers: 8 })) }))
+      const newer = invented.slice(0, 7).map((game, index) => ({ ...game, released: `2026-01-1${index}`, maps: game.maps.map(map => ({ ...map, minPlayers: 1, maxPlayers: 4 })) }))
+      await route.fulfill({ response, json: { ...rest, games: [...older, ...newer] } })
+    })
+    await host.reload()
+    const tab = (name: string) => host.getByRole('navigation', { name: 'Games' }).getByRole('button', { name: new RegExp(`^${name}`) })
+    await tab('Explore').click()
+    await createParty(host, 'Signal')
+    const guest = await invite(host, 'River')
+    await host.setViewportSize({ width: 1280, height: 720 })
+    await toPage(host, 'games')
+    await tab('Home').click()
+    const fits = host.locator('#games-fits .game h3 button'), fresh = host.locator('#games-new .game h3 button')
+    await fits.first().waitFor()
+    const before = await fresh.allTextContents()
+    assert.deepEqual([await fits.count(), before.length], [3, 4])
+    await fresh.first().focus()
+    await button(guest, 'Leave').click()
+    await button(guest, 'Leave the party?').click()
+    await fits.first().waitFor({ state: 'detached' })
+    await host.waitForFunction(() => document.activeElement !== document.body)
+    const after = await fresh.allTextContents()
+    assert.ok(!after.some(name => before.includes(name)), 'all of them made way')
+    assert.equal(await host.evaluate(() => document.activeElement?.textContent), after[0])
+  },
+
+  /** A computer with a mouse that somebody can touch. Its controls grow for a finger, and the mouse gets its dense page back. */
+  async scaleHybrid({ base }) {
+    const context = await newContext({ viewport: { width: 1280, height: 800 }, hasTouch: true })
+    await context.addInitScript(() => localStorage.setItem('gamelobby.profile', JSON.stringify({ name: 'Noor', scale: 75 })))
+    // No browser lets a test have both pointers, so the page hears that it does.
+    await context.addInitScript(() => {
+      const real = window.matchMedia.bind(window)
+      window.matchMedia = query => real(/pointer/.test(query) ? /any-pointer|fine/.test(query) ? 'all' : 'not all' : query)
+    })
+    const page = await context.newPage()
+    page.setDefaultTimeout(8000)
+    await page.goto(base)
+    await openGame(page, 'Signal')
+    const shut = page.locator('.tab .remove').first(), high = async () => (await shut.boundingBox())!.height
+    assert.ok(await high() < 30, 'dense for a mouse')
+    await page.locator('.documents h2').first().tap()
+    await page.waitForFunction(() => 'finger' in document.documentElement.dataset)
+    assert.ok(await high() >= 44 && (await button(page.locator('.documents'), 'Close').boundingBox())!.height >= 44, 'room for a finger')
+    await page.mouse.move(400, 300)
+    await page.mouse.move(420, 310)
+    await page.waitForFunction(() => !('finger' in document.documentElement.dataset))
+    assert.ok(await high() < 30)
+  },
+
+  /** A finger needs 44 pixels, however small the interface is. What reaches out of the bar would take presses from the game. */
+  async scaleTouch() {
+    const { base } = await serve(4, 'guides')
+    for (const [width, height] of [[1280, 800], [390, 844]] as const) {
+      const context = await newContext({ screen: { width, height }, viewport: { width, height }, hasTouch: true, ...engine !== 'firefox' && { isMobile: true } })
+      await context.addInitScript('globalThis.__name = value => value')
+      await context.addInitScript(() => localStorage.setItem('gamelobby.profile', JSON.stringify({ name: 'Noor', scale: 75 })))
+      const page = await context.newPage()
+      page.setDefaultTimeout(8000)
+      await page.goto(base)
+      await page.locator('h1').waitFor()
+      if (!await page.evaluate(() => matchMedia('(pointer: coarse)').matches)) {
+        console.log(`SKIP  ${engine} has no finger here.`)
+        return
+      }
+      const small: string[] = []
+      const check = async (where: string, on = page) => small.push(...await on.evaluate(where => {
+        const scope = document.querySelector('dialog[open]') ?? document.body, faults: string[] = []
+        for (const node of scope.querySelectorAll<HTMLElement>('button:enabled, a[href], input:enabled:not([aria-hidden]), select:enabled')) {
+          const area = node.matches('[type=radio], [type=checkbox]') && node.closest('label') || node
+          if (!area.checkVisibility({ visibilityProperty: true }) || area.getBoundingClientRect().width < 2) continue
+          area.scrollIntoView({ block: 'center', inline: 'center' })
+          const box = area.getBoundingClientRect(), x = (box.left + box.right) / 2, y = (box.top + box.bottom) / 2
+          const hit = (dx: number, dy: number) => { const at = document.elementFromPoint(x + dx, y + dy); return !!at && (area.contains(at) || at.contains(area) && at.matches('label, button')) }
+          // Something lies over it, such as a question in front of the page.
+          if (!hit(0, 0)) continue
+          // How far a press reaches, which can be more or less than what shows.
+          const reach = (dx: number, dy: number) => { let far = 0; while (far < 48 && hit(dx * (far + 0.5), dy * (far + 0.5))) far += 0.5; return far }
+          const wide = reach(-1, 0) + reach(1, 0), high = reach(0, -1) + reach(0, 1)
+          if (wide < 43 || high < 43) faults.push(`${where}: ${node.getAttribute('aria-label') || node.textContent || node.id || node.className} ${wide} x ${high}`)
+        }
+        return faults
+      }, `${where} at ${width}`))
+      await check('library')
+      // Only a larger library has filters.
+      const large = await context.newPage()
+      large.setDefaultTimeout(8000)
+      await large.route('**/catalog.json', async route => {
+        const catalog = await (await route.fetch()).json()
+        await route.fulfill({ json: { ...catalog, games: [...catalog.games, ...invented] } })
+      })
+      await large.goto(base)
+      await button(large, /^Explore/).first().click()
+      if (await button(large, /^Filters/).isVisible()) await button(large, /^Filters/).click()
+      await large.locator('.steps label').nth(2).click()
+      await large.locator('.chips button').first().waitFor()
+      await check('filters', large)
+      await large.close()
+      const only = await context.newPage()
+      only.setDefaultTimeout(8000)
+      await only.route('**/catalog.json', async route => {
+        const catalog = await (await route.fetch()).json()
+        await route.fulfill({ json: { ...catalog, games: catalog.games.slice(0, 1) } })
+      })
+      await only.goto(base)
+      await only.locator('.library .game-page').waitFor()
+      await check('the only game', only)
+      await only.close()
+      // Long enough for a list of its sections.
+      await button(await openGame(page, 'Echo'), 'Guide').click()
+      await page.getByRole('navigation', { name: 'Sections' }).waitFor()
+      await check('a long guide')
+      await openGame(page, 'Signal')
+      await check('an open game')
+      // Only the narrowest windows have a list of what is open instead of a row of tabs.
+      if (width < 500) {
+        const list = page.locator('.chooser > button')
+        await page.setViewportSize({ width: 360, height })
+        await list.click()
+        await check('the list of what is open')
+        await list.click()
+        await page.setViewportSize({ width, height })
+      } else {
+        await button(page, 'Panel').click()
+        await check('a panel')
+        await button(page, 'Floating').click()
+      }
+      await toPage(page, 'settings')
+      await check('settings')
+      for (const part of ['Game settings', 'Downloads']) {
+        await openPart(page, part)
+        await check(part)
+      }
+      await openPart(page, 'Controls and mouse')
+      await check('controls')
+      // What the player chose has a way back beside it, which takes no room from the key.
+      const edit = async (speed: Locator, value: string, key: Locator, code: string) => {
+        const place = async () => { const { x, width } = (await key.boundingBox())!; return { x, width } }, before = await place(), resets = await page.locator('.undo').count()
+        await speed.fill(value)
+        await speed.press('Enter')
+        await key.click()
+        await page.keyboard.press(code)
+        await page.waitForFunction(count => document.querySelectorAll('.undo').length === count, resets + 2)
+        assert.deepEqual(await place(), before, 'the key keeps its place')
+      }
+      await edit(page.locator('#every-sensitivity'), '2.5', page.locator('#every-jump'), 'KeyJ')
+      await check('controls of every shooter with a choice')
+      const places = page.getByRole('combobox', { name: 'Controls for' })
+      if (await places.isVisible()) await places.selectOption('signal')
+      else await page.getByRole('navigation', { name: 'Controls for' }).getByRole('button', { name: /^Signal/ }).click()
+      await heading(page, 'Signal').waitFor()
+      await edit(page.locator('#own-aim'), '3', page.locator('#own-lean'), 'KeyN')
+      await check('controls of a game with a choice')
+      await page.locator('.rail .history').click()
+      await check('history')
+      await createParty(page, 'Signal')
+      await heading(page, 'Your party').waitFor()
+      await check('party')
+      await button(page, /^Change (game or )?map$/).click()
+      await check('maps')
+      await page.keyboard.press('Escape')
+      await button(page, 'Launch').click()
+      await playing(page)
+      await check('game')
+      const bar = await page.locator('.matchbar').evaluate(node => node.getBoundingClientRect().height)
+      for (const part of await page.locator('.matchbar button').all()) {
+        const { y, height } = (await part.boundingBox())!
+        assert.ok(y >= 0 && y + height <= bar, `${await part.textContent()} ends at ${y + height} in a bar of ${bar}`)
+      }
+      // Every point of the game belongs to the game, from its first line on.
+      assert.deepEqual(await page.evaluate(() => {
+        const { left, top, right, bottom } = document.querySelector('iframe')!.getBoundingClientRect(), taken: string[] = []
+        for (let x = left + 1; x < right; x += 4) for (let y = top + 0.5; y < bottom; y += y < top + 16 ? 2 : 50) {
+          const at = document.elementFromPoint(x, y)
+          if (at?.tagName !== 'IFRAME') taken.push(`${x} ${y} ${at?.className}`)
+        }
+        return [top, ...taken]
+      }), [bar], 'nothing lies over the game')
+      await button(page, 'Preferences').click()
+      await page.locator('.sheet .undo').first().waitFor()
+      await check('preferences')
+      await button(page.locator('.sheet'), 'Close').click()
+      await button(page, 'Guide').click()
+      await check('guide')
+      assert.deepEqual(small, [])
+      await context.close()
+    }
+  },
+
+  /** Somebody can put the mouse aside and go on with a finger. A running game keeps its size, and the bar and its buttons stay above it. */
+  async scalePointer({ base }) {
+    for (const touchable of [true, false]) {
+      // No browser lets a test change its pointers, so these questions are put as others that it does.
+      const point = (touchable: boolean, now: 'mouse' | 'finger') => ({ contrast: touchable ? 'more' : 'no-preference', reducedMotion: now === 'finger' ? 'reduce' : 'no-preference' }) as const
+      const context = await newContext({ viewport: { width: 1280, height: 800 }, ...point(touchable, 'mouse') })
+      await context.addInitScript(() => localStorage.setItem('gamelobby.profile', JSON.stringify({ name: 'Noor', scale: 75 })))
+      await context.route(/\/app\.(css|js)$/, async route => {
+        const answer = await route.fetch()
+        const body = (await answer.text()).replace(/\(any-pointer:\s*coarse\)/g, '(prefers-contrast: more)')
+          .replace(/\(pointer:\s*coarse\)/g, '(prefers-reduced-motion: reduce)').replace(/\(pointer:\s*fine\)/g, '(prefers-reduced-motion: no-preference)')
+        await route.fulfill({ contentType: answer.headers()['content-type']!, body })
+      })
+      const page = await context.newPage()
+      page.setDefaultTimeout(8000)
+      await page.goto(base)
+      await page.locator('h1').waitFor()
+      await createParty(page, 'Signal')
+      await button(page, 'Launch').click()
+      await playing(page)
+      const body = game(page).locator('body')
+      const size = async () => [await page.locator('iframe').boundingBox(), await body.evaluate(() => [innerWidth, innerHeight])]
+      const before = await size(), bar = touchable ? 48 : 36
+      assert.deepEqual(before, [{ x: 0, y: bar, width: 1280, height: 800 - bar }, [1280, 800 - bar]])
+      await body.evaluate(() => addEventListener('resize', () => { document.body.dataset.resized = 'true' }))
+      const heights = async (where: string) => {
+        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 50)))))
+        assert.deepEqual(await size(), before, where)
+        assert.equal(await body.getAttribute('data-resized'), null, 'no resize ' + where)
+        assert.equal(await page.locator('.matchbar').evaluate(node => node.getBoundingClientRect().height), bar, where)
+        const high: number[] = []
+        for (const part of await page.locator('.matchbar button').all()) {
+          const { y, height } = (await part.boundingBox())!
+          assert.ok(y >= 0 && y + height <= bar, `${await part.textContent()} ends at ${y + height} in a bar of ${bar} ${where}`)
+          high.push(height)
+        }
+        assert.ok(high.length > 1)
+        // From its first line on, all of the game answers.
+        assert.ok(await page.evaluate(y => Array.from({ length: 128 }, (_, i) => document.elementFromPoint(i * 10 + 5, y)).every(at => at?.tagName === 'IFRAME'), bar + 0.5), 'nothing lies over the game ' + where)
+        return high
+      }
+      const first = await heights('with the mouse')
+      if (touchable) assert.ok(first.every(height => height >= 44), 'room for a finger before it is there')
+      for (const now of ['finger', 'mouse', 'finger'] as const) {
+        await page.emulateMedia(point(true, now))
+        // The page itself does follow the pointer.
+        await page.waitForFunction(wanted => getComputedStyle(document.documentElement).getPropertyValue('--control').includes('44px') === wanted, now === 'finger')
+        assert.deepEqual(await heights(`with the ${now}, ${touchable ? 'touchable' : 'not touchable'} at first`), first)
+      }
+      await button(page, 'End match').click()
+      await button(page, 'End for everyone?').click()
+      await page.locator('iframe').waitFor({ state: 'detached' })
+      await page.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--bar') === '48px')
+      await context.close()
+    }
+  },
+
+  /** With the colors of the system every ground is the same. What is chosen still shows, and the focus is something else. */
+  async scaleForced() {
+    const { base } = await serve(4, 'guides')
+    const context = await newContext({ viewport: { width: 1280, height: 800 }, forcedColors: 'active' })
+    await context.route('**/catalog.json', async route => {
+      const catalog = await (await route.fetch()).json()
+      await route.fulfill({ json: { ...catalog, games: [...catalog.games, ...invented] } })
+    })
+    const page = await context.newPage(), own = keyboard(page)
+    page.setDefaultTimeout(8000)
+    await page.goto(base)
+    await page.locator('h1').waitFor()
+    if (!await page.evaluate(() => matchMedia('(forced-colors: active)').matches)) {
+      console.log(`SKIP  ${engine} forces no colors.`)
+      return
+    }
+    /** A line inside the edge, and the line around it that only the focus brings. */
+    const lines = (part: Locator) => part.evaluate(node => {
+      const inner = getComputedStyle(node, '::after'), { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(node)
+      return { chosen: inner.content !== 'none' && inner.borderTopStyle === 'solid' && parseFloat(inner.borderTopWidth) >= 1, focus: outlineStyle !== 'none' && parseFloat(outlineWidth) >= 1 && parseFloat(outlineOffset) >= 0 }
+    })
+    /** A mark that stands out from the ground of the page. */
+    const marked = (part: Locator, side: '::before' | '::after') => part.evaluate((node, side) => {
+      const probe = document.body.appendChild(document.createElement('i'))
+      probe.style.background = 'Canvas'
+      const ground = getComputedStyle(probe).backgroundColor, { content, backgroundColor } = getComputedStyle(node, side)
+      probe.remove()
+      return content !== 'none' && backgroundColor !== ground && backgroundColor !== 'rgba(0, 0, 0, 0)'
+    }, side)
+    await button(page, /^Explore/).first().click()
+    await marked(page.locator('.tabs [aria-current]'), '::after').then(seen => assert.ok(seen, 'the tab'))
+    const steps = page.locator('.steps').first().locator('label')
+    await steps.nth(2).click()
+    assert.ok((await lines(steps.nth(2).locator('input + span'))).chosen, 'the chosen step')
+    assert.equal((await lines(steps.nth(1).locator('input + span'))).chosen, false)
+
+    await page.locator('.rail .settings').click()
+    await marked(page.locator('.rail [aria-current]'), '::before').then(seen => assert.ok(seen, 'the page in the menu'))
+    const automatic = button(page, 'Automatic (100%)')
+    await own.reach('Automatic (100%)')
+    assert.deepEqual(await lines(automatic), { chosen: true, focus: true })
+    await own.back('Larger')
+    assert.deepEqual(await lines(automatic), { chosen: true, focus: false })
+    // The same size by hand says the same number.
+    await own.press('Enter')
+    await own.back('Smaller')
+    await own.press('Enter')
+    await page.getByRole('group', { name: 'Interface size' }).getByText('100%', { exact: true }).waitFor()
+    assert.deepEqual(await lines(automatic), { chosen: false, focus: false })
+    await own.reach('Automatic (100%)')
+    assert.deepEqual(await lines(automatic), { chosen: false, focus: true })
+    const theme = (name: string) => page.locator('.segments label', { hasText: name }).locator('input + span')
+    await page.getByRole('radio', { name: 'System' }).focus()
+    await own.press('ArrowRight')
+    assert.deepEqual(await lines(theme('Light')), { chosen: true, focus: true })
+    assert.deepEqual(await lines(theme('Dark')), { chosen: false, focus: false })
+
+    await button(page, 'Controls and mouse').click()
+    await marked(page.locator('.sections nav [aria-current]').last(), '::before').then(seen => assert.ok(seen, 'the game in the list'))
+    await enterName(page, 'Noor')
+    await createParty(page, 'Signal')
+    await button(page, /^Change (game or )?map$/).click()
+    const choices = page.getByRole('dialog').locator('.choice')
+    assert.equal((await lines(choices.filter({ has: page.locator(':checked') }))).chosen, true)
+    assert.equal((await lines(choices.filter({ hasNot: page.locator(':checked') }).first())).chosen, false)
+  },
+
+  /** The guide and its own window have the size of the lobby. It takes the place of the page as soon as both are too large to stand side by side. */
+  async scaleGuide() {
+    const host = await serve(4, 'guides'), context = await newContext({ screen: { width: 3840, height: 1600 }, viewport: { width: 1600, height: 900 } })
+    const page = await context.newPage(), other = await context.newPage()
+    for (const one of [page, other]) {
+      one.setDefaultTimeout(8000)
+      one.on('pageerror', error => { failed = true; console.error('FAIL  scaleGuide', error.message) })
+      await one.goto(host.base)
+      await one.locator('h1').waitFor()
+    }
+    await page.bringToFront()
+    const choose = (scale?: number) => other.evaluate(scale => localStorage.setItem('gamelobby.profile', JSON.stringify({ name: 'Noor', scale, documents: { place: 'side' } })), scale)
+    const panel = guideOf(page)
+    const stands = (at: string, wide: number) => page.waitForFunction(([at, wide]) => { const node = document.querySelector<HTMLElement>('.documents')!; return node.dataset.at === at && Math.round(node.getBoundingClientRect().width) === wide }, [at, wide] as const)
+    await choose()
+    await button(await openGame(page, 'Signal'), 'Guide').click()
+    // At 135% it takes 40% of what is beside the menu.
+    await stands('side', 599)
+    assert.equal(await page.locator('.content').evaluate(node => node.checkVisibility({ visibilityProperty: true })), true)
+    await choose(150)
+    await stands('page', 1486)
+    assert.equal(await page.locator('.content').evaluate(node => node.checkVisibility({ visibilityProperty: true })), false)
+    await choose(75)
+    await stands('side', 617)
+    await choose()
+    await stands('side', 599)
+    const [own] = await Promise.all([page.waitForEvent('popup'), button(panel, 'Own window').click()])
+    await heading(own, 'Signal guide').waitFor()
+    // It suits the screen it is on, as far as its own window has room.
+    const fits = (wanted?: number) => own.waitForFunction(wanted => {
+      const automatic = Math.round((1 + (Math.min(screen.width, screen.height) - 864) / 2100) * 20) * 5
+      const room = Math.max(100, Math.floor(20 * Math.min(innerWidth / 320, innerHeight / 360)) * 5)
+      return Math.abs(parseFloat(getComputedStyle(document.documentElement).fontSize) - 0.16 * Math.min(room, wanted ?? Math.min(160, Math.max(100, automatic)))) < 0.01
+    }, wanted)
+    await fits()
+    await choose(120)
+    await fits(120)
+    await own.reload()
+    await heading(own, 'Signal guide').waitFor()
+    await fits(120)
+  },
+
+  /** What somebody reads and what they press stand out on every page, in both themes. */
+  async contrast() {
+    const { base } = await serve(4, 'guides')
+    for (const theme of ['light', 'dark'] as const) {
+      const context = await newContext({ viewport: { width: 1280, height: 800 }, colorScheme: theme })
+      await context.addInitScript('globalThis.__name = value => value')
+      const page = await context.newPage()
+      page.setDefaultTimeout(8000)
+      await page.goto(base)
+      await page.locator('h1').waitFor()
+      const check = async (where: string) => {
+        const { faults, read, edges } = await page.evaluate(() => {
+          type Color = [number, number, number, number]
+          const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true })!
+          const known = new Map<string, Color>()
+          const color = (text: string): Color => known.get(text) ?? (() => {
+            pen.clearRect(0, 0, 1, 1)
+            pen.fillStyle = text
+            pen.fillRect(0, 0, 1, 1)
+            const [r, g, b, a] = pen.getImageData(0, 0, 1, 1).data
+            known.set(text, [r!, g!, b!, a! / 255])
+            return known.get(text)!
+          })()
+          const over = (top: Color, below: Color): Color => [0, 1, 2].map(i => top[i]! * top[3] + below[i]! * (1 - top[3])).concat(1) as Color
+          const light = (from: Color) => {
+            const [r, g, b] = from.map(value => (value / 255) <= 0.04045 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4)
+            return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!
+          }
+          const ratio = (a: Color, b: Color) => { const [x, y] = [light(a), light(b)].sort((p, q) => q - p); return (x! + 0.05) / (y! + 0.05) }
+          const ground = (node: Element | null): Color => node ? over(color(getComputedStyle(node).backgroundColor), ground(node.parentElement)) : [255, 255, 255, 1]
+          const faults: string[] = []
+          const probe = document.body.appendChild(document.createElement('i')), of = (name: string) => { probe.style.color = `var(${name})`; return color(getComputedStyle(probe).color) }
+          const surfaces = ['--chrome', '--surface', '--card', '--hover', '--press', '--tint', '--bad-tint'].map(name => [name, of(name)] as const)
+          // The veil lies on the frame, a page or a card.
+          for (const name of ['--chrome', '--surface', '--card']) surfaces.push(['--veil on ' + name, over(of('--veil'), of(name))])
+          for (const [name, least] of [['--text', 7], ['--dim', 5.5], ['--edge', 3]] as const) for (const [on, surface] of surfaces) {
+            const found = ratio(of(name), surface)
+            if (found < least) faults.push(`${name} on ${on}: ${found.toFixed(2)}`)
+          }
+          const body = of('--text')
+          probe.remove()
+          const scope = document.querySelector('dialog[open]') ?? document.body
+          let read = 0, edges = 0
+          for (const node of scope.querySelectorAll<HTMLElement>('*')) {
+            if (!node.checkVisibility({ visibilityProperty: true, opacityProperty: true }) || node.closest(':disabled, svg') || node.getBoundingClientRect().width < 2) continue
+            const style = getComputedStyle(node), words = [...node.childNodes].some(child => child.nodeType === 3 && child.textContent!.trim()) || node.matches('input.field, select')
+            if (words) {
+              const ink = color(style.color), least = String(ink) === String(body) ? 7 : 5.5, found = ratio(ink, ground(node))
+              read++
+              if (found < least) faults.push(`${node.className} "${node.textContent!.slice(0, 30)}": ${found.toFixed(2)}`)
+            }
+            if (node.matches('input.field')) {
+              const found = ratio(color(getComputedStyle(node, '::placeholder').color), ground(node))
+              if (found < 5.5) faults.push(`the placeholder of ${node.id}: ${found.toFixed(2)}`)
+            }
+            if (node.matches('.button:not(.quiet), .field, .switch, .segments, .segments :checked + span, .steps span:not(.sr), .chips button:not(.reset)')) {
+              const around = ground(node.parentElement), edge = over(color(style.borderTopColor), ground(node))
+              edges++
+              if (ratio(edge, around) < 3) faults.push(`the edge of ${node.className} "${node.textContent!.slice(0, 30)}": ${ratio(edge, around).toFixed(2)}`)
+            }
+          }
+          return { faults, read, edges }
+        })
+        assert.deepEqual(faults, [], `${where}, ${theme}`)
+        assert.ok(read > 5 && edges > 0, `${read} texts and ${edges} edges ${where}`)
+      }
+      await page.locator('.rail .settings').click()
+      await check('settings')
+      await button(page, 'Controls and mouse').click()
+      await check('controls')
+      await button(page, 'Game settings').click()
+      await check('the settings of a game')
+      await button(page, 'Downloads').click()
+      await page.getByRole('button', { name: /^Maps in / }).first().click()
+      await check('downloads')
+      await page.locator('.rail .games').click()
+      await check('library')
+      await openGame(page)
+      await check('an open game')
+      await enterName(page, 'Noor')
+      await check('the start of a party')
+      await createParty(page, 'Signal')
+      await heading(page, 'Your party').waitFor()
+      await check('party')
+      await openMaps(page, theme)
+      await check('the list of maps')
+      await page.keyboard.press('Escape')
+      await button(await openGame(page, 'Signal'), 'Guide').click()
+      await guideOf(page).waitFor()
+      await check('guide')
+      await context.close()
+    }
+  },
+
   /** The app keeps things itself and records only after a choice. The real file has tests of its own, so this page plays its part. */
   async remembers({ base }) {
     const context = await newContext()
@@ -4248,7 +5234,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       const keep = (patch: Partial<Kept>) => sessionStorage.setItem('app', JSON.stringify({ ...read(), ...patch }))
       Object.assign(window, { read, keep, gamelobby: {
         platform: 'win32', version: 'test', sharing: async () => ({ on: false, addresses: [], port: null, error: null }), onSharing: () => () => {},
-        setTheme() {}, setPlaying() {}, leaveHost: async () => {},
+        setTheme() {}, setBar() {}, setPlaying() {}, leaveHost: async () => {},
         saved: {
           read,
           write(changes: Record<string, string | null>, older: boolean) {
@@ -4306,7 +5292,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(page, 'History').click()
     assert.deepEqual([await record.isChecked(), await rounds.count(), await old.count(), await gone.count()], [false, 0, 1, 0])
     await record.check()
-    await page.locator('.rail .party').click()
+    await toPage(page, 'party')
     await round()
     assert.equal(await offer.count(), 0)
     await button(page, 'History').click()
@@ -4564,6 +5550,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     const shown = () => page.locator('.game h3').allTextContents()
     const status = (text: string | RegExp) => page.locator('.bar [role=status]').filter({ hasText: text }).waitFor()
     const search = page.getByLabel('Search games')
+    const opened = page.locator('.documents'), close = () => button(opened, 'Close').click()
+    const focusOn = (text: string) => page.waitForFunction(text => document.activeElement?.textContent === text, text)
 
     // Words on the first tab lead to the list, and the slash key to the words.
     await page.keyboard.press('/')
@@ -4593,13 +5581,26 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await heading(page, 'No game fits all of this').waitFor()
     await page.getByRole('button', { name: /^Without “zzz”/ }).click()
     assert.equal((await shown()).length, both)
-    await button(page, 'Clear filters').click()
+    await button(page, 'Clear all filters').click()
     await status('74 games')
-    const sizes = page.getByRole('group', { name: 'Sort by' }).getByRole('button', { name: 'Download' })
-    await sizes.click()
+    const byName = await shown()
+    assert.deepEqual(byName, [...byName].sort((a, b) => a.localeCompare(b)), 'the list starts in the order of the names')
+    await page.getByLabel('Sort by').selectOption({ label: 'Download' })
     const first = (await shown())[0]
-    await sizes.click()
-    assert.notEqual((await shown())[0], first, 'a second press turns the order around')
+    assert.notEqual(first, byName[0])
+    await button(page, 'Ascending').click()
+    await button(page, 'Descending').waitFor()
+    assert.notEqual((await shown())[0], first, 'the button turns the order around')
+    // A game that does not say what it runs on is no answer, and no secret either.
+    await filters.getByRole('checkbox', { name: /^Windows/ }).check()
+    const said = (await shown()).length
+    const silent = Number(/^(\d+) more/.exec(await page.locator('.silent').innerText())![1])
+    await button(page, 'Show').click()
+    await status(new RegExp(`^${said + silent} `))
+    assert.equal((await shown()).length, said + silent)
+    await button(page, 'Leave out').click()
+    await status(`${said} of 74 games`)
+    await button(page, 'Clear all filters').click()
 
     // A favorite is there after a restart of the page.
     await page.getByRole('button', { name: 'Favorite Kiln', exact: true }).click()
@@ -4616,55 +5617,70 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     // On the first page nothing moves while the player looks at it. It is sorted again for the next visit.
     const shelf = (name: string) => page.getByRole('region', { name, exact: true })
     await tab('Home').click()
-    const fresh = shelf('New').locator('.tile').first(), title2 = (await fresh.locator('h3').textContent())!
-    await fresh.locator('h3 button').click()
+    const fresh = shelf('New').locator('.game').first(), title2 = (await fresh.locator('h3').textContent())!
+    // A press anywhere on a card opens its game, also on one of the facts.
+    await fresh.locator('.fact').first().click()
+    await opened.getByRole('button', { name: 'Create party', exact: true }).first().waitFor()
+    await close()
+    await focusOn(title2)
     await fresh.locator('.star').press('Enter')
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), `Favorite ${title2}`)
-    await shelf('New').getByRole('button', { name: 'Create party', exact: true }).first().waitFor()
+    assert.equal(await fresh.locator('h3').textContent(), title2)
     assert.equal(await shelf('Favorites').count(), 0)
     await tab('Explore').click()
     await tab('Home').click()
     await shelf('Favorites').getByText(title2, { exact: true }).waitFor()
     assert.equal(await shelf('New').getByText(title2, { exact: true }).count(), 0, 'no game stands there twice')
 
-    // One map ahead, then the rest. What is here shows up under Cached, and can go again.
-    await tab('Cached').click()
+    // One map ahead, then the rest. What is here shows up under Installed, and can go again.
+    await tab('Installed').click()
     await heading(page, 'Nothing on this device yet').waitFor()
     const held = (name: string) => page.getByRole('list', { name: 'Maps in Signal' }).locator('.map', { hasText: name }).locator('.size.here')
     await tab('Explore').click()
     const title = page.locator('.game', { hasText: 'Signal' }).first().locator('h3 button')
     await title.click()
+    await button(page, 'Panel').click()
     await button(page, 'Download Relay').press('Enter')
     await held('Relay').waitFor()
-    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Create a party on Relay', 'the keyboard stays with the map')
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Play Relay', 'the keyboard stays with the map')
     assert.equal(await held('Double').count(), 0)
     await page.getByRole('button', { name: /^Download the rest/ }).click()
     await held('Double').waitFor()
     assert.equal(await page.getByRole('button', { name: /^Download the rest/ }).count(), 0, 'nothing is left to download')
-    await tab('Cached').click()
-    await title.click()
+    await close()
+    await tab('Installed').click()
     assert.deepEqual(await shown(), ['Signal'])
     assert.match(await page.getByRole('region', { name: 'Storage' }).innerText(), /\d.* on this device/)
-    assert.match(await page.locator('.game', { hasText: 'Signal' }).locator('.line .size').textContent() ?? '', /^Ready to play, /, 'the check mark has words')
+    const size = page.locator('.game', { hasText: 'Signal' }).locator('.fact.size')
+    assert.match(await size.locator('.sr').textContent() ?? '', /^Ready to play, /, 'the check mark has words')
+    await title.click()
     // What is here shows without a word from the host.
     await page.route('**/cores.json', () => {})
     await button(page, 'Remove Double').click()
     await button(page, 'Remove?').click()
     await held('Double').waitFor({ state: 'detached' })
     await page.reload()
-    await tab('Cached').click()
-    await page.locator('.tabs button', { hasText: /^Cached1$/ }).waitFor()
+    await tab('Installed').click()
+    await page.locator('.tabs button', { hasText: /^Installed1$/ }).waitFor()
     await title.click()
     await page.unroute('**/cores.json')
     await held('Relay').waitFor()
     // The game is ready on the map it starts on. Somebody who wants the other map still has to download it.
-    const size = page.locator('.game', { hasText: 'Signal' }).locator('.line .size')
-    assert.equal(await size.getAttribute('title'), 'Ready to play')
+    await close()
+    assert.match(await size.getAttribute('title') ?? '', /^Ready to play, 1 of 2 maps, /)
     await search.fill('double')
-    await page.getByText('Starts on Double.').waitFor()
-    assert.deepEqual(await page.locator('.map', { hasText: 'Outside your filters' }).locator('b').allTextContents(), ['Relay'])
-    assert.equal(await size.getAttribute('title'), 'Partly on this device')
+    await page.locator('.game').getByText('starts on Double').waitFor()
+    assert.match(await size.getAttribute('title') ?? '', /^Partly on this device, /)
+    await title.click()
+    const starts = page.getByText('Starts on Double.', { exact: true })
+    await starts.waitFor()
+    // It stays that way beside a search for something else.
+    await search.fill('cairn')
+    await status('0 of 1 game')
+    await starts.waitFor()
+    await close()
     await search.fill('')
+    await title.click()
 
     // Removing a game in one window ends a download of its maps in another.
     const other = await context.newPage()
@@ -4694,6 +5710,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       files.delete = files.clear = function (this: IDBObjectStore) { try { this.transaction.abort() } catch { /* Once is enough. */ } return this.count.bind(this) as never }
     })
     for (const [name, ask, refusal] of [['Remove Signal', 'Remove?', 'could not be removed'], ['Clear game files', 'Clear all?', 'could not be cleared']] as const) {
+      // The files of all games belong to the page below.
+      if (name === 'Clear game files') await close()
       await button(page, name).click()
       await button(page, ask).click()
       await page.getByRole('alert').filter({ hasText: refusal }).waitFor()
@@ -4704,13 +5722,17 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       const files = IDBObjectStore.prototype as IDBObjectStore & { kept?: PropertyDescriptorMap }
       Object.defineProperties(files, { delete: files.kept!.delete!, clear: files.kept!.clear! })
     })
+    await title.click()
     await button(page, 'Remove Signal').click()
     await button(page, 'Remove?').click()
     await button(other, 'Cancel the Signal download').waitFor({ state: 'detached' })
     await heading(page, 'Nothing on this device yet').waitFor()
+    // Its card is gone, so the keyboard goes on with what is there instead.
+    await close()
+    await focusOn('Explore games')
 
     // Both windows show the same favorites.
-    const liked = (window: Page) => window.getByRole('button', { name: 'Favorite Signal', exact: true }).first()
+    const liked = (window: Page) => window.getByRole('button', { name: 'Favorite Signal', exact: true }).last()
     await liked(other).click()
     await tab('Favorites').click()
     await page.locator('.game', { hasText: 'Signal' }).waitFor()
@@ -4718,21 +5740,23 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await other.waitForFunction(() => document.querySelector('[aria-label="Favorite Signal"]')?.getAttribute('aria-pressed') === 'false')
     await other.close()
 
-    // Settings fetches the game alone, and the library a map or everything. Only the place that asked offers to try again.
+    // Settings fetches the game alone, and the library a map or everything. Each place offers to try again what failed, with its own name.
     await tab('Explore').click()
     await title.click()
     await page.route('**/files/**', route => route.abort())
     const again = () => button(page, 'Try again: Signal')
-    await button(page, 'Settings').click()
+    await toDownloads(page)
     await button(page, 'Download Signal').click()
     await again().waitFor()
     await button(page, 'Games').click()
+    await title.click()
     await page.getByRole('button', { name: /^Download all/ }).click()
     await again().waitFor()
-    await button(page, 'Settings').click()
-    await button(page, 'Download Signal').waitFor()
-    assert.equal(await again().count(), 0)
+    await toDownloads(page)
+    await button(page, 'Try again: every map in Signal').waitFor()
+    assert.equal(await button(page.locator('.content'), 'Try again: Signal').count(), 0)
     await button(page, 'Games').click()
+    await title.click()
     await button(page, 'Download Double').click()
     await page.locator('.map', { hasText: 'Double' }).getByRole('alert').filter({ hasText: 'The download did not finish.' }).waitFor()
     await page.getByRole('button', { name: /^Download all/ }).waitFor()
@@ -4747,9 +5771,9 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await page.locator('.map', { hasText: 'Double' }).getByText('The host has other files now. Reload GameLobby and try again.').waitFor()
     // A map that failed here is no business of a party on another map.
     await page.unroute('**/files/**')
-    await button(page, 'Create a party on Relay').click()
-    await page.getByRole('dialog').getByLabel('Your name').fill('Noor')
-    await button(page.getByRole('dialog'), 'Create party').click()
+    await button(page, 'Play Relay').click()
+    await page.locator('.question').getByLabel('Your name').fill('Noor')
+    await button(page.locator('.question'), 'Create party').click()
     await heading(page, 'Your party').waitFor()
     await button(page, /^Download now/).waitFor()
     assert.equal(await page.getByText('The download did not finish.').count(), 0)
@@ -4759,8 +5783,9 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     // A game starts on the map somebody looked for.
     await button(page, 'Games').click()
     await page.getByRole('searchbox', { name: 'Search games' }).fill('double')
+    await title.click()
     await page.getByText('Starts on Double.', { exact: true }).waitFor()
-    await page.locator('.opened').getByRole('button', { name: 'Create party', exact: true }).first().click()
+    await page.locator('.game-page').getByRole('button', { name: 'Create party', exact: true }).first().click()
     await page.locator('.stage').getByText('Double', { exact: true }).waitFor()
     await button(page, 'Leave').click()
     await button(page, 'Leave the party?').click()
@@ -4779,16 +5804,33 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await page.waitForFunction(() => document.querySelectorAll('.game').length === 5)
     assert.equal(await page.locator('.chips').count(), 0)
 
-    // The only game of a host starts open, and can close.
+    // The only game of a host has the first page for itself, and opens in any of the three places from there. The rest of the library stays within reach.
     await context.unroute('**/catalog.json')
     await context.route('**/catalog.json', async route => {
       const catalog = await (await route.fetch()).json()
       await route.fulfill({ json: { ...catalog, games: catalog.games.slice(0, 1) } })
     })
     await page.reload()
-    await page.locator('.game .maps').waitFor()
-    await page.locator('.game h3 button').click()
-    await page.locator('.game .maps').waitFor({ state: 'detached' })
+    await page.locator('.library .maps').waitFor()
+    assert.equal(await page.locator('.game').count(), 0)
+    const places = page.locator('.documents')
+    for (const [name, at] of [['Signal', 'side'], ['Page', 'page'], ['Floating', 'window'], ['Panel', 'side']] as const) {
+      await button(page.locator('.library'), name).click()
+      await places.and(page.locator(`[data-at=${at}]`)).getByRole('list', { name: 'Maps in Signal' }).waitFor()
+      await page.keyboard.press('Escape')
+      await places.waitFor({ state: 'detached' })
+      assert.equal(await page.evaluate(() => document.activeElement?.textContent), name, 'the keyboard returns to the button')
+    }
+    await page.locator('.library').getByRole('button', { name: 'Favorite Signal', exact: true }).click()
+    await tab('Installed').click()
+    await heading(page, 'Nothing on this device yet').waitFor()
+    for (const name of ['Favorites', 'Explore']) {
+      await tab(name).click()
+      await page.locator('.game', { hasText: 'Signal' }).waitFor()
+    }
+    await tab('Home').click()
+    await search.fill('sig')
+    await page.locator('.game', { hasText: 'Signal' }).waitFor()
 
     // A browser that keeps nothing says so before and after a download.
     const passing = page.getByText('This browser may keep downloads only until you close this window.')
@@ -4800,6 +5842,167 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(page, 'Download Double').click()
     await page.locator('.map .size.here').waitFor()
     assert.equal(await passing.count(), 1)
+  },
+
+  /** The cards fill every window, and nothing on them is cut off or under something else. */
+  async grid({ base }) {
+    const columns = { '3840x1552': [5, 10, 3], '2560x1392': [3, 6, 2], '1920x1032': [3, 4, 2], '1366x720': [2, 3, 1], '1200x1552': [2, 2, 1], '390x844': [1, 1, 1], '360x640': [1, 1, 1] }
+    await Promise.all(Object.entries(columns).map(async ([size, wanted]) => {
+      const [width, height] = size.split('x').map(Number) as [number, number]
+      // Phones are for fingers, which need larger buttons.
+      const context = await newContext({ viewport: { width, height }, ...width < 500 && { hasTouch: true, ...engine !== 'firefox' && { isMobile: true } } }), page = await context.newPage()
+      // One game says nothing about its systems, and one nothing about its controls.
+      await withInvented(context, invented.map(game => game.id === 'kiln' ? { ...game, platforms: undefined } : game.id === 'cairn' ? { ...game, inputs: undefined } : game))
+      // The compiler of these tests names every function, also inside the page.
+      await context.addInitScript('globalThis.__name = value => value')
+      for (const [at, scale] of [undefined, 75, 200].entries()) {
+        const where = `at ${size}${scale ? `, ${scale}%` : ''}`
+        await page.goto(base)
+        await heading(page, 'Games').waitFor({ state: 'attached' })
+        await page.evaluate(scale => {
+          const { scale: old, ...profile } = JSON.parse(localStorage.getItem('gamelobby.profile') ?? '{}')
+          localStorage.setItem('gamelobby.profile', JSON.stringify({ name: '', theme: 'dark', fullscreen: true, favorites: ['cairn', 'kiln', 'two-keys'], games: {}, ...profile, ...scale && { scale } }))
+        }, scale)
+        await page.reload()
+        for (const tab of ['Home', 'Explore']) {
+          await page.getByRole('navigation', { name: 'Games' }).getByRole('button', { name: new RegExp('^' + tab) }).click()
+          await page.locator('.game').first().waitFor()
+          const { wide, faults, across, holes } = await page.evaluate(() => {
+            const faults: string[] = [], scroll = document.querySelector('.scroll')!
+            const cards = [...document.querySelectorAll<HTMLElement>('.game')]
+            const inside = (a: DOMRect, b: DOMRect) => a.left >= b.left - 1 && a.right <= b.right + 1 && a.top >= b.top - 1 && a.bottom <= b.bottom + 1
+            for (const card of cards) {
+              const name = card.querySelector('h3')!.textContent, frame = card.getBoundingClientRect(), others = [...card.querySelectorAll('.play, .star')].map(part => part.getBoundingClientRect())
+              for (const part of card.querySelectorAll('h3, .fact, .mark-icons, .marks, .idea, .play, .star')) {
+                if (!part.checkVisibility()) continue
+                const box = part.getBoundingClientRect(), row = part.parentElement!.getBoundingClientRect()
+                if (!inside(box, frame) || part.matches('.fact, .marks') && !inside(box, row)) faults.push(`${name}: ${part.className || part.tagName} is cut off`)
+                if (!part.matches('.play, .star') && others.some(other => box.right > other.left + 1 && other.right > box.left + 1 && box.bottom > other.top + 1 && other.bottom > box.top + 1)) faults.push(`${name}: ${part.className || part.tagName} is under a button`)
+              }
+              const marks = [...card.querySelectorAll('.marks')], first = marks[0]
+              if (first && (Math.abs(first.getBoundingClientRect().left - first.parentElement!.getBoundingClientRect().left) > 1 || getComputedStyle(first).borderLeftWidth !== '0px')) faults.push(`${name}: a gap before ${first.ariaLabel}`)
+              const art = card.querySelector('img')!.getBoundingClientRect().width / frame.width
+              if (!card.matches('.large') && (art < 0.33 || art > 0.5)) faults.push(`${name}: the picture takes ${art}`)
+            }
+            // Every row of a section is full, unless the section has less than one row.
+            const holes = [...document.querySelectorAll('.home ul.cards')].filter(list => {
+              const edge = list.getBoundingClientRect(), all = [...list.children].map(card => card.getBoundingClientRect())
+              return new Set(all.map(({ top }) => top)).size > 1 && all.some(box => !all.some(other => other.left > box.left + 1 && other.top < box.bottom - 1 && other.bottom > box.top + 1) && box.right < edge.right - 2)
+            }).length
+            const top = cards[0]!.offsetTop
+            return { wide: Math.max(scroll.scrollWidth - scroll.clientWidth, document.documentElement.scrollWidth - innerWidth), faults, holes, across: cards.filter(card => card.offsetTop === top).length }
+          })
+          assert.deepEqual([wide, faults, holes], [0, [], 0], `${tab} ${where}`)
+          if (tab === 'Explore') assert.equal(across, wanted[at], `columns ${where}`)
+        }
+      }
+      await context.close()
+    }))
+  },
+
+  /** The only game of a host shows its maps as cards, however many it has. Only a narrow page has rows. */
+  async onlyGame({ base }) {
+    const most = { '3840x1552': 4, '2560x1392': 3, '1920x1032': 5, '1366x720': 4, '1200x1552': 3, '390x844': 0 }
+    await Promise.all(Object.entries(most).map(async ([size, columns]) => {
+      const [width, height] = size.split('x').map(Number) as [number, number]
+      const context = await newContext({ viewport: { width, height } }), page = await context.newPage()
+      let total = 1
+      await context.addInitScript('globalThis.__name = value => value')
+      await context.route('**/catalog.json', async route => {
+        const catalog = await (await route.fetch()).json(), game = catalog.games[0]
+        const maps = Array.from({ length: total }, (_, n) => ({ ...game.maps[n % game.maps.length], id: `map-${n}`, name: n % 3 ? `Map ${n}` : `The long way around ${n}` }))
+        await route.fulfill({ json: { ...catalog, games: [{ ...game, maps }] } })
+      })
+      let start: number[] | undefined
+      for (const count of [1, 2, 3, 12]) {
+        total = count
+        const where = `with ${count} maps at ${size}`
+        await page.goto(base)
+        await page.waitForFunction(count => document.querySelectorAll('.library .game-page .map').length === count, count)
+        const found = await page.evaluate(() => {
+          const faults: string[] = [], box = (node: Element) => node.getBoundingClientRect(), scroll = document.querySelector('.scroll')!
+          const maps = [...document.querySelectorAll('.game-page .map')], about = box(document.querySelector('.game-page .about')!), primary = box(document.querySelector('.game-page .primary')!)
+          for (const map of maps) {
+            const name = map.querySelector('h4')!.textContent, frame = box(map), parts = [map.querySelector('img')!, ...map.querySelector(':scope > div')!.children, ...map.querySelector('footer')!.children].filter(part => part.tagName !== 'FOOTER' && box(part).width > 1)
+            for (const part of map.querySelectorAll(':scope > *, h4, p, footer, .size span:not(.sr), button')) {
+              const { left, right, top, bottom } = box(part)
+              if (left < frame.left - 1 || right > frame.right + 1 || top < frame.top - 1 || bottom > frame.bottom + 1 || part.scrollWidth > part.clientWidth + 1 && part.clientWidth) faults.push(`${name}: ${part.className || part.tagName} is cut off`)
+            }
+            if (parts.some((one, i) => parts.some((other, j) => i < j && box(one).right > box(other).left + 1 && box(other).right > box(one).left + 1 && box(one).bottom > box(other).top + 1 && box(other).bottom > box(one).top + 1))) faults.push(`${name}: its parts overlap`)
+          }
+          const first = box(maps[0]!), across = maps.filter(map => Math.abs(box(map).top - first.top) < 1)
+          return { faults, across: across.length, level: new Set(across.map(map => Math.round(box(map).height))).size, wide: scroll.scrollWidth - scroll.clientWidth,
+            cards: box(maps[0]!.querySelector('img')!).width > first.width * 0.9, below: first.top >= about.bottom, start: [primary.left, primary.top].map(Math.round) }
+        })
+        assert.deepEqual([found.faults, found.wide, found.level], [[], 0, 1], where)
+        assert.deepEqual([found.cards, found.below, found.across], [columns > 0, true, Math.min(count, columns || 1)], `cards below the facts ${where}`)
+        start ??= found.start
+        // A list longer than the window only makes room for its scrollbar.
+        assert.ok(found.start.every((side, i) => Math.abs(side - start![i]!) <= 20), `the first button keeps its place ${where}, ${found.start} after ${start}`)
+        await page.locator('.game-page .map').last().getByRole('button').last().click({ trial: true })
+      }
+      await context.close()
+    }))
+  },
+
+  /** What the player folds away stays away on this device, and the keyboard always has a place after a game closes. */
+  async shelves({ base }) {
+    const context = await newContext({ viewport: { width: 1280, height: 800 } }), page = await context.newPage()
+    await withInvented(context)
+    await page.goto(base)
+    await heading(page, 'Games').waitFor()
+    const fold = page.getByRole('button', { name: 'New', exact: true }), cards = page.getByRole('region', { name: 'New', exact: true }).locator('.game')
+    assert.equal(await fold.getAttribute('aria-expanded'), 'true')
+    assert.ok(await cards.count() > 2)
+    await fold.press('Enter')
+    await cards.first().waitFor({ state: 'detached' })
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'New')
+    await page.reload()
+    await fold.waitFor()
+    assert.equal(await fold.getAttribute('aria-expanded'), 'false')
+    assert.equal(await cards.count(), 0)
+    await fold.click()
+    await cards.first().waitFor()
+
+    // All of a section is the whole list in the same order.
+    const newest = await cards.first().locator('h3').textContent()
+    await button(page, 'See all: New').click()
+    assert.equal(await page.locator('.game h3').first().textContent(), newest)
+
+    // The card that opened a game gets the keyboard back, however the game closes. The page below hears nothing meanwhile.
+    const opened = page.getByRole('dialog'), focus = () => page.evaluate(() => document.activeElement?.textContent)
+    for (const close of ['Escape', 'Close']) {
+      const title = page.locator('.game h3 button').nth(4), name = await title.textContent()
+      await title.press('Enter')
+      await opened.waitFor()
+      assert.equal(await page.locator('.game.open h3').textContent(), name)
+      assert.ok(await page.locator('.library').evaluate(node => !!node.closest('[inert]')), 'the library is out of reach')
+      if (close === 'Escape') await page.keyboard.press('Escape')
+      else await button(opened, 'Close').press('Enter')
+      await opened.waitFor({ state: 'detached' })
+      await page.waitForFunction(name => document.activeElement?.textContent === name, name)
+    }
+    // Card, star, play, and then the next card.
+    const names = async () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent)
+    const title = (await focus())!, seen: (string | null | undefined)[] = []
+    for (let stop = 0; stop < 3; stop++) { await page.keyboard.press(tabKey); seen.push(await names()) }
+    assert.deepEqual(seen, [`Favorite ${title}`, `Create a party with ${title}`, await page.locator('.game h3').nth(5).textContent()])
+
+    // A favorite that stops being one while its details are open leaves the list.
+    for (const name of ['Cairn', 'Kiln']) await page.getByRole('button', { name: `Favorite ${name}`, exact: true }).click()
+    await page.getByRole('navigation', { name: 'Games' }).getByRole('button', { name: /^Favorites/ }).click()
+    for (const [name, next] of [['Cairn', 'Kiln'], ['Kiln', 'Explore games']] as const) {
+      await page.locator('.game', { hasText: name }).locator('h3 button').click()
+      await opened.getByRole('button', { name: `Favorite ${name}`, exact: true }).click()
+      await page.keyboard.press('Escape')
+      await page.waitForFunction(next => document.activeElement?.textContent === next, next)
+    }
+
+    // The filters fold away in a smaller window. Whoever was on one goes on at the button that brings them back.
+    await button(page, 'Explore games').click()
+    await page.getByRole('checkbox', { name: /^Puzzle/ }).check()
+    await page.setViewportSize({ width: 700, height: 800 })
+    await page.waitForFunction(() => document.activeElement?.textContent === 'Filters (1)')
   },
 
   async refusals({ open, create }) {
@@ -4820,10 +6023,10 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       assert.equal(await page.evaluate(() => document.activeElement?.id), field)
     }
     await createParty(page, 'Signal')
-    await button(page.getByRole('dialog'), 'Create party').click()
+    await button(page.locator('.question'), 'Create party').click()
     await nameless('question-name')
     await button(page, 'Cancel').click()
-    await button(page, 'Party').click()
+    await toPage(page, 'party')
     await button(page, 'Create party').click()
     await nameless('player-name')
     await page.keyboard.type('Noor')
@@ -4853,7 +6056,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     assert.ok(await own.evaluate((field: HTMLElement) => field === document.activeElement), 'an input method keeps its Enter')
     await own.press('Enter')
     await page.reload()
-    await button(page, 'Party').click()
+    await toPage(page, 'party')
     const first = page.getByLabel('Your name')
     assert.equal(await first.inputValue(), dice)
     // Safari on a Mac selects the name with the focus, and End does not move the cursor there.
@@ -5203,12 +6406,10 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await line!.close()
     await guest.getByText('Connection lost. Trying again', { exact: true }).waitFor()
     await guest.getByText('Your place is kept for a moment.').waitFor()
-    await guest.locator('.rail .games').click()
-    await openGame(guest, 'Signal')
-    const picks = guest.locator('.game').getByRole('button', { name: /^(Play .*next|Add .*to (the )?queue)$/ })
+    const picks = (await openGame(guest, 'Signal')).getByRole('button', { name: /^(Play .*next|Add .*to (the )?queue)$/ })
     assert.ok(await picks.count() > 2)
     for (const pick of await picks.all()) assert.ok(await pick.isDisabled(), 'nothing can be chosen offline')
-    await guest.locator('.rail .party').click()
+    await toPage(guest, 'party')
     await host.locator('.members li', { hasText: 'Zoë' }).getByText('Reconnecting').waitFor()
     assert.equal(await button(host, 'Launch').isDisabled(), true)
     blocked = false
@@ -5237,7 +6438,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
   async guide() {
     const host = await serve(4, 'guides')
     const page = await host.open('Noor')
-    const panel = page.getByRole('complementary', { name: 'Guide' })
+    const panel = guideOf(page)
     const focused = () => page.evaluate(() => document.activeElement?.textContent)
     const open = async (within: Page | Locator = page) => { await button(within, 'Guide').click(); await panel.waitFor() }
     const { press, reach, back } = keyboard(page)
@@ -5251,7 +6452,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
           // The turn of the browser itself.
           if (at === document.body) return ['', false] as const
           const over = document.elementFromPoint(left + width / 2, top + height / 2)
-          return [at.tagName === 'IFRAME' ? 'the game' : (at.getAttribute('aria-label') || at.textContent)!.trim(), !at.closest('.guide-panel') && !!over?.closest('.guide-panel')] as const
+          return [at.tagName === 'IFRAME' ? 'the game' : (at.getAttribute('aria-label') || at.textContent)!.trim(), !at.closest('.guide-panel, .documents') && !!over?.closest('.guide-panel, .documents')] as const
         })
         assert.equal(covered, false, `${name} has the keyboard under the guide`)
         seen.add(name)
@@ -5264,12 +6465,12 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await open(signal)
     assert.deepEqual(await panel.getByRole('navigation').getByRole('button').allTextContents(), ['The idea', 'Moves', 'Double'])
     assert.deepEqual(await panel.locator('kbd').allTextContents(), ['Space', 'L'])
-    assert.ok(await panel.locator('img').evaluate((image: HTMLImageElement) => image.decode().then(() => image.naturalWidth > 0)))
+    assert.ok(await panel.locator('.entries img').evaluate((image: HTMLImageElement) => image.decode().then(() => image.naturalWidth > 0)))
     await panel.getByRole('navigation').getByRole('button', { name: 'Double' }).click()
     assert.equal(await focused(), 'Double')
     await page.keyboard.press('Escape')
     await panel.waitFor({ state: 'detached' })
-    assert.equal(await focused(), 'Guide', 'the focus returns to the button')
+    assert.equal(await focused(), 'Signal', 'the focus returns to the game that the player opened first')
     assert.equal(await button(await openGame(page, 'Orbit'), 'Guide').count(), 0)
 
     // In a narrow window it covers the page, which the keyboard then cannot reach.
@@ -5277,53 +6478,60 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await heading(page, 'Your party').waitFor()
     await page.setViewportSize({ width: 720, height: 540 })
     await open()
-    assert.equal(await button(page, 'Launch').isVisible(), false)
-    await button(panel, 'Close guide').click()
+    assert.equal(await inView(button(page, 'Launch')), false)
+    await button(panel, 'Close').click()
     await button(page, 'Launch').waitFor()
     assert.equal(await focused(), 'Guide')
     await press('Enter')
     await panel.waitFor()
     const only = await stops()
-    assert.ok(only.has('Close guide') && !only.has('Launch') && !only.has('Settings'), 'the keyboard stays in the guide')
+    assert.ok(only.has('Close') && !only.has('Launch') && !only.has('Settings'), 'the keyboard stays in the guide')
     // The last stop can have been the browser itself, and Escape is for what has the focus.
-    await reach('Close guide')
+    await reach('Close')
     await press('Escape')
     await panel.waitFor({ state: 'detached' })
 
-    // With room for both the page moves over. All of it stays in view and works.
+    // With room for both the page moves over for a panel. All of it stays in view and works.
     await page.setViewportSize({ width: 1280, height: 800 })
     await back('Guide')
     await press('Enter')
     await panel.waitFor()
+    await button(panel, 'Panel').click()
     const both = await stops()
-    for (const name of ['Close guide', 'Launch', 'Leave', 'Settings']) assert.ok(both.has(name), name + ' is within reach')
+    for (const name of ['Close', 'Launch', 'Leave', 'Settings']) assert.ok(both.has(name), name + ' is within reach')
     assert.ok(await inView(button(page, 'Launch')))
 
     // The guide of this map is not the one the library offers. The first press brings that.
     await back('Games')
     await press('Enter')
+    // Below 32rem the panel has a list instead of the row of tabs.
+    await page.setViewportSize({ width: 1920, height: 1032 })
     await openGame(page, 'Signal')
     assert.equal(await button(page, 'Guide').getAttribute('aria-expanded'), 'false')
     await reach('Guide')
     await press('Enter')
     await panel.getByRole('navigation').getByRole('button', { name: 'Double' }).waitFor()
-    assert.equal(await button(page, 'Guide').getAttribute('aria-expanded'), 'true')
-    await press('Enter')
+    assert.deepEqual(await page.getByRole('tab').allTextContents(), ['Signal', 'Signal guide', 'Orbit'], 'a game has one guide')
+    await press('Escape')
     await panel.waitFor({ state: 'detached' })
-    await page.locator('.rail .party').click()
+    await toPage(page, 'party')
 
     // A browser that blocks the window leaves the panel where it is.
     await open()
     await page.evaluate(() => { const { open } = window; window.open = () => { window.open = open; return null } })
-    await button(panel, 'Open in a window').click()
+    await button(panel, 'Own window').click()
     await panel.getByRole('alert').filter({ hasText: 'Your browser blocked the window' }).waitFor()
 
-    const [own] = await Promise.all([page.waitForEvent('popup'), button(panel, 'Open in a window').click()])
+    const [own] = await Promise.all([page.waitForEvent('popup'), button(panel, 'Own window').click()])
     own.on('pageerror', error => { failed = true; console.error('FAIL  guide', error.message) })
     own.on('console', message => { if (message.type() === 'error') { failed = true; console.error('FAIL  guide', message.text()) } })
     await panel.waitFor({ state: 'detached' })
     await heading(own, 'Signal guide').waitFor()
     assert.equal(await own.title(), 'Signal guide · GameLobby')
+    // The games stay open in their tabs.
+    assert.deepEqual(await page.getByRole('tab').allTextContents(), ['Signal', 'Orbit'])
+    await button(page, 'Close').click()
+    await page.setViewportSize({ width: 1280, height: 800 })
     assert.ok(await own.locator('img').evaluate((image: HTMLImageElement) => image.decode().then(() => image.naturalWidth > 0)))
     const look = (page: Page) => page.evaluate(() => getComputedStyle(document.body).color + getComputedStyle(document.querySelector('h1')!).fontFamily)
     await own.waitForFunction(() => document.styleSheets.length > 0)
@@ -5343,7 +6551,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await page.getByRole('radio', { name: 'Dark' }).check()
     await own.locator('html[data-theme=dark]').waitFor()
     assert.equal(await look(own), await look(page))
-    await page.locator('.rail .party').click()
+    await toPage(page, 'party')
 
     // Asking again fills the same window. Loading it again does not empty it.
     await button(page, 'Guide').click()
@@ -5356,7 +6564,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     // It goes along to the library and back to the party.
     await button(await openGame(page, 'Signal'), 'Guide').click()
     await own.getByText('This map in Two by two', { exact: true }).waitFor()
-    await page.locator('.rail .party').click()
+    await button(page, 'Close').click()
+    await toPage(page, 'party')
     await own.getByText('On this map in Two by two', { exact: true }).waitFor()
 
     // It stays during a round, where the same key changes too.
@@ -5426,7 +6635,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
 
     // The window closes with the lobby. Leaving the party does not close it.
     await open()
-    const [last] = await Promise.all([page.waitForEvent('popup'), button(panel, 'Open in a window').click()])
+    const [last] = await Promise.all([page.waitForEvent('popup'), button(panel, 'Own window').click()])
     await heading(last, 'Double').waitFor()
     await button(page, 'Leave').click()
     await button(page, 'Leave the party?').click()
@@ -5438,35 +6647,36 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     const phone = await (await newContext({ viewport: { width: 390, height: 844 }, ...engine !== 'firefox' && { isMobile: true }, hasTouch: true })).newPage()
     await phone.goto(host.base)
     await button(await openGame(phone, 'Signal'), 'Guide').click()
-    await phone.getByRole('complementary', { name: 'Guide' }).waitFor()
-    if (engine === 'chromium') assert.equal(await button(phone, 'Open in a window').count(), 0)
+    await guideOf(phone).waitFor()
+    if (engine === 'chromium') assert.equal(await button(phone, 'Own window').count(), 0)
 
     // In another mode the guide tells what that one is about, beside what holds for the whole game.
     const wide = { width: 1280, height: 800 }, narrow = { width: 720, height: 540 }
-    const ada = await host.create('Ada'), hers = ada.getByRole('complementary', { name: 'Guide' }), keys = keyboard(ada)
+    const ada = await host.create('Ada'), hers = guideOf(ada), keys = keyboard(ada)
     const says = (text: string) => hers.getByText(text, { exact: true })
     await chooseMap(ada, 'Double')
     await button(ada, 'Guide').click()
+    await button(hers, 'Panel').click()
     for (const text of ['On this map in Two by two', 'Two points for each tap.', 'Tap first.']) await says(text).waitFor()
     await button(ada, 'Change mode').click()
     await ada.locator('#party-mode').selectOption({ label: 'Calm' })
     for (const text of ['On this map in Calm', 'Nobody is in a hurry.', 'One tap a second.', 'Tap first.']) await says(text).waitFor()
     assert.equal(await says('Two points for each tap.').count(), 0)
     // The library describes the standard mode of every map, and names it.
-    await ada.locator('.rail .games').click()
+    await toPage(ada, 'games')
     await button(await openGame(ada, 'Signal'), 'Guide').click()
     for (const text of ['This map in Two by two', 'Two points for each tap.']) await says(text).waitFor()
     assert.equal(await says('Nobody is in a hurry.').count(), 0)
     // Back in the party the guide is about its map and mode again, without another press.
-    await ada.locator('.rail .party').click()
+    await toPage(ada, 'party')
     await says('On this map in Calm').waitFor()
     assert.equal(await says('Two points for each tap.').count(), 0)
     assert.equal(await button(ada, 'Guide').getAttribute('aria-expanded'), 'true')
     // Also when it was open on another game.
-    await ada.locator('.rail .games').click()
+    await toPage(ada, 'games')
     await button(await openGame(ada, 'Echo'), 'Guide').click()
     await says('Tap when it sounds.').waitFor()
-    await ada.locator('.rail .party').click()
+    await toPage(ada, 'party')
     await says('On this map in Calm').waitFor()
     assert.equal(await says('Tap when it sounds.').count(), 0)
 
@@ -5478,13 +6688,13 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await keys.press('ArrowUp', 'Enter')
     await mapsGone(ada, 'Enter in a narrow window')
     await says('On this map in Calm').waitFor({ state: 'detached' })
-    await keys.reach('Close guide')
+    await keys.reach('Close')
     await keys.press('Enter')
     await hers.waitFor({ state: 'detached' })
     await ada.setViewportSize(wide)
 
     // What a player has to do comes before what they read. In a narrow window the guide makes way, and the question has the keyboard.
-    const zoe = await invite(ada, 'Zoë'), reading = zoe.getByRole('complementary', { name: 'Guide' }), hands = keyboard(zoe)
+    const zoe = await invite(ada, 'Zoë'), reading = guideOf(zoe), hands = keyboard(zoe)
     const stopped = 'Signal reports a graphics problem on this device.'
     async function asks(text: string) {
       await reading.waitFor({ state: 'detached' })
@@ -5528,7 +6738,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
   async reader() {
     const { create } = await serve(4, 'guides')
     const ada = await create('Ada'), zoe = await invite(ada, 'Zoë')
-    const panel = zoe.getByRole('complementary', { name: 'Guide' }), { press, reach, place } = keyboard(zoe)
+    const panel = guideOf(zoe), { press, reach, place } = keyboard(zoe)
     let arrive = () => {}, gate = Promise.resolve()
     // The guide comes after everything else, so the way out of it is back.
     const backwards = tabKey.replace('Tab', 'Shift+Tab')
@@ -5589,7 +6799,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
 
     // The guide in a window of its own takes the keyboard along only while the player is there.
     const detach = async () => {
-      const [own] = await Promise.all([zoe.waitForEvent('popup'), button(panel, 'Open in a window').click()])
+      const [own] = await Promise.all([zoe.waitForEvent('popup'), button(panel, 'Own window').click()])
       await panel.waitFor({ state: 'detached' })
       return own
     }
@@ -5641,7 +6851,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(zoe, 'Guide').click()
     await panel.getByRole('heading', { name: 'Sound 12', exact: true }).evaluate(name => name.closest('li')!.scrollIntoView())
     await panel.locator('.reading').focus()
-    await reach('Open in a window', backwards)
+    await reach('Own window', backwards)
     const [low] = await Promise.all([zoe.waitForEvent('popup'), press('Enter')])
     await low.waitForFunction(() => document.querySelector('.reading')?.scrollTop)
     assert.equal(await low.evaluate(top), 'Sound 12')
@@ -5651,17 +6861,17 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(zoe, 'Guide').click()
     await panel.getByRole('heading', { name: 'Sound 12', exact: true }).evaluate(name => name.closest('li')!.scrollIntoView())
     await zoe.evaluate(() => { const { open } = window; window.open = () => { window.open = open; return null } })
-    await button(panel, 'Open in a window').click()
+    await button(panel, 'Own window').click()
     await panel.getByText('Your browser blocked the window.').waitFor()
     assert.equal(await zoe.evaluate(top), 'Sound 12', 'the notice takes room above the guide')
     await zoe.setViewportSize({ width: 320, height: 200 })
     await panel.locator('.reading').evaluate(reading => reading.scrollIntoView({ block: 'end' }))
     const visible = await panel.locator('.reading').evaluate(reading => Math.min(innerHeight, reading.getBoundingClientRect().bottom) - Math.max(reading.closest('.guide')!.getBoundingClientRect().top, reading.getBoundingClientRect().top))
     assert.ok(visible > 100, `${visible} pixels of the guide are in view`)
-    await button(panel, 'Close guide').click()
+    await button(panel, 'Close').click()
     await zoe.setViewportSize({ width: 1280, height: 800 })
     // Also in a later part of a map, which has parts of its own.
-    await button(zoe, 'Guide').click()
+    await button(await openGame(zoe, 'Echo'), 'Guide').click()
     const cliffs = () => { const { top } = document.querySelector('.reading')!.getBoundingClientRect(); return [...document.querySelectorAll('.this-map h3')].filter(name => name.getBoundingClientRect().top <= top + 1).at(-1)?.textContent }
     await panel.locator('.this-map > section', { hasText: 'Cliffs 1' }).evaluate(part => part.scrollIntoView())
     assert.equal(await zoe.evaluate(cliffs), 'Cliffs')
@@ -5670,13 +6880,16 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     assert.equal(await mapped.evaluate(cliffs), 'Cliffs')
     await mapped.close()
     // From the top it starts at the top.
-    await button(zoe, 'Guide').click()
+    await button(await openGame(zoe, 'Echo'), 'Guide').click()
     const whole = await detach()
     await whole.waitForFunction(() => document.styleSheets.length > 0)
     assert.equal(await whole.evaluate(() => document.querySelector('.reading')!.scrollTop), 0)
     await whole.close()
 
-    // A host who reads while friends play gets the page back when the next round counts down.
+    // A host who reads while friends play gets the page back when the next round counts down. Only a panel leaves the seconds in view.
+    await button(ada, 'Guide').click()
+    await button(guideOf(ada), 'Panel').click()
+    await button(guideOf(ada), 'Close').click()
     await openGame(zoe, 'Signal')
     await button(zoe, 'Add Double to the queue').click()
     await ada.getByRole('switch', { name: 'Start the next round automatically' }).check()
@@ -5685,7 +6898,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await playing(zoe)
     await ada.setViewportSize({ width: 720, height: 540 })
     await button(ada, 'Guide').click()
-    const over = ada.getByRole('complementary', { name: 'Guide' })
+    const over = guideOf(ada)
     await over.waitFor()
     for (let taps = 0; taps < 3; taps++) await game(zoe).getByText('Tap').click()
     await over.waitFor({ state: 'detached' })
@@ -5695,7 +6908,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     // The button of a wide window is still there when that gets narrow.
     await ada.setViewportSize({ width: 1280, height: 800 })
     await button(ada, 'History').click()
-    await ada.locator('.rail .party').click()
+    await toPage(ada, 'party')
     assert.ok(await button(ada, 'Guide').isEnabled())
     await ada.setViewportSize({ width: 720, height: 540 })
     await ada.evaluate(() => document.querySelector<HTMLElement>('.to-guide')!.click())
@@ -5706,23 +6919,302 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await over.waitFor()
   },
 
+  /** The row of tabs, with the keyboard alone and with the pointer. */
+  async tabs() {
+    const { open } = await serve(4, 'guides'), page = await open('Noor')
+    const { press, place, reach } = keyboard(page), all = page.locator('.documents')
+    await page.setViewportSize({ width: 1600, height: 900 })
+    const names = () => page.getByRole('tab').allTextContents()
+    /** What is in view, whether the keyboard is on its tab, and how many tabs the Tab key stops at. */
+    const now = async () => [await page.getByRole('tab', { selected: true }).textContent(), await page.evaluate(() => document.activeElement?.matches('[role=tab][aria-selected=true]') ?? false), await page.locator('[role=tab][tabindex="0"]').count()]
+    const said = (text: string) => all.getByRole('status').filter({ hasText: text }).first().waitFor({ state: 'attached' })
+
+    await toPage(page, 'games')
+    await reach('Signal')
+    await press('Enter')
+    const dialog = page.getByRole('dialog', { name: 'Signal' })
+    await dialog.waitFor()
+    assert.equal(await dialog.getAttribute('aria-modal'), 'true')
+    assert.ok(await page.evaluate(() => document.activeElement?.closest('.pane') && document.querySelector('.rail')!.closest('[inert]')), 'the keyboard is in the game and nothing behind it answers')
+    await reach('Guide')
+    await press('Enter')
+    await guideOf(page).waitFor()
+    assert.deepEqual(await names(), ['Signal', 'Signal guide'])
+    for (const name of ['Orbit', 'Echo']) await openGame(page, name)
+    assert.deepEqual(await names(), ['Signal', 'Signal guide', 'Orbit', 'Echo'])
+
+    // The arrows go round and show what they reach.
+    await reach('Echo', tabKey.replace('Tab', 'Shift+Tab'))
+    assert.deepEqual(await now(), ['Echo', true, 1])
+    for (const [key, name] of [['ArrowRight', 'Signal'], ['ArrowLeft', 'Echo'], ['Home', 'Signal'], ['End', 'Echo'], ['ArrowLeft', 'Orbit'], ['ArrowLeft', 'Signal guide']] as const) {
+      await press(key)
+      assert.deepEqual(await now(), [name, true, 1], key)
+      const shown = page.getByRole('tabpanel', { name, exact: true })
+      await shown.waitFor()
+      assert.equal(await page.getByRole('tab', { selected: true }).getAttribute('aria-controls'), await shown.getAttribute('id'))
+    }
+    await press('Enter')
+    assert.ok(await page.evaluate(() => !!document.activeElement?.closest('.pane')), 'Enter goes into it')
+    await reach('Signal guide', tabKey.replace('Tab', 'Shift+Tab'))
+
+    // Another order, which a screen reader hears too. Beyond the end it stays.
+    await press('Control+Shift+ArrowRight')
+    assert.deepEqual(await names(), ['Signal', 'Orbit', 'Signal guide', 'Echo'])
+    await said('Signal guide, 3 of 4')
+    await press('Control+Shift+ArrowRight', 'Control+Shift+ArrowRight')
+    assert.deepEqual([await names(), await now()], [['Signal', 'Orbit', 'Echo', 'Signal guide'], ['Signal guide', true, 1]])
+    const tab = (name: string) => page.getByRole('tab', { name, exact: true })
+    const middle = async (name: string) => { const { x, y, width, height } = (await tab(name).boundingBox())!; return [x + width / 2, y + height / 2] as const }
+    const [fromX, fromY] = await middle('Echo'), [toX] = await middle('Signal')
+    await page.mouse.move(fromX, fromY)
+    await page.mouse.down()
+    await page.mouse.move(toX - 10, fromY, { steps: 12 })
+    await page.mouse.up()
+    assert.deepEqual(await names(), ['Echo', 'Signal', 'Orbit', 'Signal guide'])
+    await said('Echo, 1 of 4')
+
+    // Each way to close one. The next one comes into view and gets the keyboard.
+    await tab('Signal').click({ button: 'middle' })
+    assert.deepEqual(await names(), ['Echo', 'Orbit', 'Signal guide'])
+    await tab('Orbit').click()
+    await press('Delete')
+    assert.deepEqual([await names(), await now()], [['Echo', 'Signal guide'], ['Signal guide', true, 1]])
+    await all.getByTitle('Close Signal guide').click()
+    assert.deepEqual([await names(), await now()], [['Echo'], ['Echo', true, 1]])
+    await press('Delete')
+    await all.waitFor({ state: 'detached' })
+    assert.ok(await page.evaluate(() => !!document.activeElement?.closest('.library')), 'without a tab the keyboard is back in the library')
+
+    // Many tabs scroll in their own row, and the one in view is there as a whole. In a small window a list takes the place of the row.
+    await page.setViewportSize({ width: 1080, height: 700 })
+    for (const name of ['Signal', 'Orbit', 'Echo']) { await openGame(page, name); if (name !== 'Orbit') await button(page, 'Guide').click() }
+    for (const key of ['Home', 'End']) {
+      await page.getByRole('tab', { selected: true }).focus()
+      await press(key)
+      assert.ok(await inView(page.getByRole('tab', { selected: true })), `${key} brings its tab into view`)
+      assert.ok(await inView(button(all, 'Close')))
+    }
+    await page.setViewportSize({ width: 390, height: 844 })
+    await all.and(page.locator('[data-at=whole]')).waitFor()
+    assert.equal(await page.getByRole('tab').count() + await page.getByRole('group', { name: 'Show in' }).count(), 0)
+    const chooser = all.locator('.chooser > button')
+    assert.equal(await chooser.textContent(), 'Echo guide5 open')
+    await chooser.focus()
+    await press('Enter')
+    await reach('Close Signal guide')
+    await press('Enter')
+    assert.equal(await chooser.textContent(), 'Echo guide4 open')
+    await all.getByRole('list', { name: 'Open' }).getByRole('button', { name: 'Orbit', exact: true }).click()
+    assert.deepEqual([await place(), await chooser.getAttribute('aria-expanded')], ['Orbit4 open', 'false'])
+    await page.locator('.pane .game-page[aria-label=Orbit]').waitFor()
+    await chooser.click()
+    await press('Escape')
+    assert.deepEqual([await chooser.getAttribute('aria-expanded'), await all.count()], ['false', 1], 'Escape closes the list first')
+    await button(all, 'Close').click()
+    await all.waitFor({ state: 'detached' })
+  },
+
+  /** Over the page, in its place and beside it. Whoever reads stays where they were. */
+  async placement() {
+    const { open } = await serve(4, 'guides'), page = await open('Noor')
+    const { press, place } = keyboard(page), all = page.locator('.documents')
+    const at = () => all.getAttribute('data-at')
+    /** The entry at the top of the guide. */
+    const top = () => page.evaluate(() => {
+      const edge = document.querySelector('.reading')!.getBoundingClientRect().top
+      return [...document.querySelectorAll('.reading li h3')].find(name => name.closest('li')!.getBoundingClientRect().bottom > edge + 2)?.textContent
+    })
+    await page.setViewportSize({ width: 1920, height: 1032 })
+    await button(await openGame(page, 'Echo'), 'Guide').click()
+    await button(all, 'Sounds').click()
+    await heading(page, 'Sound 12').evaluate(name => name.closest('li')!.scrollIntoView())
+    assert.equal(await top(), 'Sound 12')
+    const stays = async (what: string) => {
+      // What the next frame shows counts. Nobody sees the page before that.
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+      assert.equal(await top(), 'Sound 12', what)
+    }
+    const shows = (to: string) => all.and(page.locator(`[data-at=${to}]`)).waitFor()
+
+    for (const [name, to] of [['Page', 'page'], ['Panel', 'side'], ['Floating', 'window'], ['Panel', 'side']] as const) {
+      await button(all, name).click()
+      await shows(to)
+      assert.deepEqual([await button(all, name).getAttribute('aria-pressed'), await place()], ['true', name])
+      // The eye sees which one it is too, under the mouse that pressed it and after that.
+      for (const mouse of ['over it', 'away']) {
+        if (mouse === 'away') await page.mouse.move(0, 0)
+        const looks = (one: string) => button(all, one).evaluate(node => { const { backgroundColor, borderTopColor } = getComputedStyle(node); return [backgroundColor, borderTopColor] })
+        const chosen = await looks(name), other = await looks(name === 'Page' ? 'Panel' : 'Page')
+        assert.ok(chosen.every((color, index) => color !== other[index]), `${name} shows that it is chosen, mouse ${mouse}: ${chosen} beside ${other}`)
+      }
+      await stays(`to ${to}`)
+    }
+    // Another tab and back. Enter gives the keyboard to what had it in there.
+    await page.getByRole('tab', { name: 'Echo', exact: true }).click()
+    await page.getByRole('tab', { name: 'Echo guide' }).click()
+    await stays('another tab')
+    await press('Enter')
+    assert.equal(await place(), 'Sounds')
+    await stays('the keyboard')
+    // Too narrow for two, then a small window, and back to the side.
+    for (const [width, height, to] of [[1000, 800, 'page'], [390, 844, 'whole'], [700, 360, 'whole'], [1920, 1032, 'side']] as const) {
+      await page.setViewportSize({ width, height })
+      await shows(to)
+      await stays(`${width} x ${height}`)
+      assert.equal(await place(), 'Sounds', `the keyboard at ${width} x ${height}`)
+    }
+    // Closed and opened again.
+    await button(all, 'Close').click()
+    await all.waitFor({ state: 'detached' })
+    await openGame(page, 'Echo')
+    await page.getByRole('tab', { name: 'Echo guide' }).click()
+    await stays('closed and opened')
+    await page.reload()
+    await openGame(page, 'Signal')
+    assert.equal(await at(), 'side', 'this device keeps the place')
+
+    // Beside the library all of both answers. A press on another game opens it there too.
+    await page.locator('.library').getByRole('button', { name: 'Orbit', exact: true }).first().click()
+    await page.locator('.pane .game-page[aria-label=Orbit]').waitFor()
+    assert.ok(await inView(page.locator('.rail .games')))
+
+    // In the place of the library there is a way back to it.
+    await button(all, 'Page').click()
+    await shows('page')
+    assert.equal(await page.locator('.content').isVisible(), false)
+    assert.ok(await inView(page.locator('.rail .games')))
+    await button(all, 'Games').click()
+    await all.waitFor({ state: 'detached' })
+    assert.equal(await place(), 'Orbit')
+
+    // A window closes with Escape and a press beside it. The library keeps its place and the keyboard goes back.
+    await page.setViewportSize({ width: 1280, height: 420 })
+    const opener = page.locator('.library').getByRole('button', { name: 'Echo', exact: true }).first()
+    await opener.click()
+    await button(all, 'Floating').click()
+    await shows('window')
+    await button(all, 'Close').click()
+    await opener.scrollIntoViewIfNeeded()
+    const scrolled = () => page.evaluate(() => document.querySelector('.content .scroll')?.scrollTop)
+    const before = await scrolled()
+    for (const way of ['Escape', 'a press']) {
+      await opener.click()
+      await shows('window')
+      if (way === 'Escape') await press('Escape')
+      else await page.mouse.click(4, 200)
+      await all.waitFor({ state: 'detached' })
+      assert.deepEqual([await place(), await scrolled()], ['Echo', before], way)
+    }
+    // A selection that starts in it and ends beside it closes nothing.
+    await opener.click()
+    await shows('window')
+    const box = (await all.locator('.pitch').boundingBox())!
+    await page.mouse.move(box.x + 5, box.y + 5)
+    await page.mouse.down()
+    await page.mouse.move(4, 200)
+    await page.mouse.up()
+    assert.equal(await all.count(), 1)
+  },
+
+  /** The edge between the library and the panel. */
+  async splitter() {
+    const { open } = await serve(4, 'guides'), page = await open('Noor')
+    const { press } = keyboard(page), all = page.locator('.documents'), edge = page.getByRole('separator', { name: 'Width of the panel' })
+    await page.setViewportSize({ width: 1920, height: 1032 })
+    await openGame(page, 'Echo')
+    await button(all, 'Panel').click()
+    await edge.waitFor()
+    const at = async () => Number(await edge.getAttribute('aria-valuenow')), limit = async (name: string) => Number(await edge.getAttribute('aria-value' + name))
+    const rem = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize))
+    const widths = async () => { const [panel, library] = await Promise.all([all, page.locator('.content')].map(part => part.boundingBox())); return [panel!.width / rem, library!.width / rem, library!.x + library!.width - panel!.x] as const }
+    assert.deepEqual([await at(), await edge.getAttribute('aria-orientation')], [40, 'vertical'])
+    assert.ok((await edge.boundingBox())!.width >= 12, 'easy to take hold of')
+    await edge.focus()
+    await press('ArrowLeft', 'ArrowLeft')
+    assert.equal(await at(), 44)
+    await press('ArrowRight')
+    assert.equal(await at(), 42)
+    for (const [key, name] of [['Home', 'min'], ['End', 'max']] as const) {
+      await press(key)
+      assert.equal(await at(), await limit(name))
+      const [panel, library, over] = await widths()
+      assert.ok(panel >= 23.9 && library >= 38.6 && over <= 1, `${key} leaves both their room: ${panel} and ${library}`)
+    }
+    // The width follows the hand, and this device keeps it.
+    const { x, y, width } = (await edge.boundingBox())!, middle = x + width / 2
+    await page.mouse.move(middle, y + 400)
+    await page.mouse.down()
+    await page.mouse.move(1100, y + 400, { steps: 8 })
+    assert.ok(Math.abs((await all.boundingBox())!.x - 1100) <= 2, 'the panel follows the hand')
+    await page.mouse.up()
+    const kept = await at()
+    assert.ok(Math.abs((await all.boundingBox())!.x - 1100) <= 2)
+    await page.reload()
+    await openGame(page, 'Echo')
+    assert.equal(await at(), kept)
+    assert.ok(Math.abs((await all.boundingBox())!.x - 1100) <= 2, 'the same width after loading again')
+    await edge.dblclick()
+    assert.equal(await at(), 40)
+  },
+
+  /** What is open fits every window, at every size of the interface. */
+  async spacious() {
+    const { open } = await serve(4, 'guides'), page = await open('Noor'), all = page.locator('.documents')
+    // Another width can turn the row of tabs into a list, or back.
+    const settled = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+    for (const scale of [undefined, 75, 200]) {
+      await page.evaluate(scale => {
+        const profile = JSON.parse(localStorage.getItem('gamelobby.profile') ?? '{}')
+        localStorage.setItem('gamelobby.profile', JSON.stringify({ ...profile, name: 'Noor', scale }))
+      }, scale)
+      await page.setViewportSize({ width: 1920, height: 1032 })
+      await page.reload()
+      await button(await openGame(page, 'Echo'), 'Guide').click()
+      for (const [width, height] of [[3840, 1552], [2560, 1392], [1920, 1032], [1366, 720], [1200, 1552], [390, 844], [360, 640]] as const) {
+        await page.setViewportSize({ width, height })
+        await settled()
+        for (const to of ['Floating', 'Page', 'Panel']) {
+          const choice = button(all, to)
+          // A phone has one place, and the panel needs room for two.
+          if (await choice.count() ? await choice.isDisabled() : to !== 'Floating') continue
+          if (await choice.count()) await choice.click()
+          await settled()
+          for (const index of [0, 1]) {
+            if (await page.getByRole('tab').count()) await page.getByRole('tab').nth(index).click()
+            else {
+              await all.locator('.chooser > button').click()
+              await all.locator('.chooser li').nth(index).getByRole('button').first().click()
+            }
+            const where = `${to} at ${width} x ${height}, ${scale ?? 'usual'}, ${index ? 'guide' : 'game'}`
+            const out = await page.evaluate(() => {
+              const frame = document.querySelector('.frame')!.getBoundingClientRect()
+              return [...[...document.querySelectorAll('html, .pane, .reading, .strip')].map(node => node.scrollWidth - node.clientWidth), ...[...document.querySelectorAll('.pane :is(button, p, h2, h3, h4, dd, img)')].filter(node => node.checkVisibility()).map(node => node.getBoundingClientRect().right - frame.right)].filter(over => over > 1)
+            })
+            assert.deepEqual(out, [], where)
+            assert.ok(await inView(button(all, 'Close')), `Close, ${where}`)
+          }
+        }
+      }
+    }
+  },
+
   /** The host picks something else while this player reads. What they read stays where it is, and when it is gone the keyboard is still in the guide. */
   async guideFollows() {
     const { create } = await serve(4, 'guides')
     const ada = await create('Ada'), zoe = await invite(ada, 'Zoë')
-    const panel = zoe.getByRole('complementary', { name: 'Guide' }), { press, place } = keyboard(zoe)
+    const panel = guideOf(zoe), { press, place } = keyboard(zoe)
     const signal = 0, echo = 2
     const part = (name: string) => panel.getByRole('heading', { name, exact: true })
     const read = async () => { await button(zoe, 'Guide').click(); await panel.waitFor() }
     /** How far below the edge of the panel something begins. */
-    const below = (name: string) => part(name).evaluate(node => Math.round(node.getBoundingClientRect().top - node.closest('.guide-panel')!.getBoundingClientRect().top))
+    const below = (name: string) => part(name).evaluate(node => Math.round(node.getBoundingClientRect().top - node.closest('.reading')!.getBoundingClientRect().top))
     async function goTo(name: string) {
       await button(panel, name).click()
       assert.equal(await place(), name)
     }
     /** The keyboard did not fall out of the guide, so Escape closes it. */
     async function escapes(after: string) {
-      assert.equal(await zoe.evaluate(() => document.activeElement?.closest('.guide-panel') ? 'guide' : document.activeElement?.tagName), 'guide', after)
+      assert.equal(await zoe.evaluate(() => document.activeElement?.closest('.guide-panel, .documents') ? 'guide' : document.activeElement?.tagName), 'guide', after)
       await press('Escape')
       await panel.waitFor({ state: 'detached' })
     }
@@ -5752,7 +7244,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       await part('Moves').click()
       await chooseMap(ada, 'Double', echo)
       await part('Sounds').waitFor()
-      assert.equal(await zoe.evaluate(() => [...document.querySelectorAll('.guide-panel .guide, .guide-panel .reading')].some(node => node.scrollTop)), false, `another game starts at the top in ${at} window`)
+      assert.equal(await zoe.evaluate(() => [...document.querySelectorAll('.guide, .reading')].some(node => node.scrollTop)), false, `another game starts at the top in ${at} window`)
       await escapes(`after another game in ${at} window`)
 
       // The eye stays where it was as well, whatever happens above it.
@@ -5789,11 +7281,13 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       assert.ok(Math.abs(await below('Depth 9') - at9) <= 1, `another mode in ${at} window moves the page from ${at9} to ${await below('Depth 9')}`)
       await mode.selectOption({ label: 'Map default' })
       await part('Cliffs').waitFor()
-      // The option they read is gone, and another one has its name.
+      // The option they read is gone, and another one has its name. The list stands at the end, so it only reaches the top of a low window.
+      await zoe.setViewportSize({ width, height: Math.min(height, 500) })
       await part('Shallow').first().evaluate(name => name.closest('li')!.scrollIntoView())
       await mode.selectOption({ label: 'Quiet' })
       await part('Cliffs').waitFor({ state: 'detached' })
-      await zoe.waitForFunction(() => [...document.querySelectorAll('.guide-panel .guide, .guide-panel .reading')].every(node => !node.scrollTop))
+      await zoe.waitForFunction(() => [...document.querySelectorAll('.guide, .reading')].every(node => !node.scrollTop))
+      await zoe.setViewportSize({ width, height })
       await mode.selectOption({ label: 'Map default' })
       await part('Cliffs').waitFor()
       // A map that is gone leaves nothing to go on reading, so the guide starts again.
@@ -5807,7 +7301,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       if (at === 'a narrow') {
         await read()
         await part('Sounds').click()
-        assert.equal(await zoe.evaluate(() => document.querySelector('.guide-panel .reading')!.scrollTop), 0)
+        assert.equal(await zoe.evaluate(() => document.querySelector('.reading')!.scrollTop), 0)
         const first = await below('Sounds')
         await chooseMap(ada, 'Double', echo)
         await part('Double').waitFor()
@@ -5828,17 +7322,13 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
       assert.equal(await place(), 'Sounds')
       await press('Escape')
       await panel.waitFor({ state: 'detached' })
-      await zoe.locator('.rail .party').click()
+      await toPage(zoe, 'party')
     }
   },
 
   async keys({ open }) {
     const page = await open('Luc')
-    const toKeys = async () => {
-      await button(page, 'Settings').click()
-      await button(page, 'Controls and mouse').click()
-      await page.getByRole('navigation', { name: 'Controls for' }).getByRole('button', { name: /^Signal/ }).click()
-    }
+    const toKeys = () => toPart(page, 'Controls and mouse', 'Signal')
     await toKeys()
     const tap = page.getByRole('button', { name: /^Jump \(Tap\) in Signal/ })
     async function wheel(x: number, y: number) {
@@ -5848,7 +7338,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     }
     await tap.click()
     await page.keyboard.press('Escape')
-    assert.equal(await tap.textContent(), '', 'nothing of its own yet')
+    assert.equal(await tap.textContent(), 'Space', 'nothing of its own yet')
     await tap.click()
     await page.keyboard.press('KeyJ')
     assert.match(await tap.textContent() ?? '', /^J$/)
@@ -5883,9 +7373,276 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'dark')
     await toKeys()
     assert.equal(await tap.textContent(), 'Right mouse')
-    await button(page, 'Restore defaults').click()
-    assert.equal(await tap.textContent(), '')
+    await button(page, 'Restore game defaults').click()
+    assert.equal(await tap.textContent(), 'Space')
     assert.match(await tap.getAttribute('aria-label') ?? '', /Space$/)
+  },
+
+  /** Each part of Settings is one press away, with any hand and in any window, and opens where the player left it. */
+  async sections({ open }) {
+    const page = await open('Isa'), { press, reach, place } = keyboard(page)
+    const shown = (name: string) => page.locator('.part').getByRole('heading', { name, exact: true }).first().waitFor()
+    const current = (list: string) => page.getByRole('navigation', { name: list, exact: true }).locator('[aria-current]').allTextContents()
+    await reach('Settings')
+    await press('Enter')
+    for (const [name, title] of [['Controls and mouse', 'Shooters'], ['Game settings', 'Signal'], ['Downloads', 'Downloads'], ['General', 'General']] as const) {
+      await reach(name, name === 'General' ? 'Shift+' + tabKey : tabKey)
+      await press('Enter')
+      await shown(title)
+      assert.deepEqual([await place(), await current('Settings')], [name, [name]], 'the keyboard stays in the list')
+    }
+    // Every part keeps its own place, also while another page is open.
+    await toPart(page, 'Controls and mouse', 'Orbit')
+    await shown('Orbit')
+    await toPart(page, 'Game settings')
+    await shown('Signal')
+    await page.locator('.rail .games').click()
+    await heading(page, 'Games').waitFor()
+    await button(page, 'Settings').click()
+    await shown('Signal')
+    await button(page, 'Controls and mouse').click()
+    assert.deepEqual(await current('Controls for'), ['Orbit'])
+
+    // Another place starts at its top, however far the one before it was scrolled.
+    await page.setViewportSize({ width: 1280, height: 420 })
+    const scrolled = () => page.locator('.scroll').evaluate(node => node.scrollTop)
+    await page.locator('.scroll').evaluate(node => node.scrollTo(0, node.scrollHeight))
+    assert.ok(await scrolled() > 100, 'the page is long enough to scroll')
+    await page.locator('.sections').getByRole('button', { name: 'Signal' }).evaluate(node => (node as HTMLElement).click())
+    await shown('Signal')
+    assert.equal(await scrolled(), 0)
+    // In a low window everything scrolls together, and it still does.
+    await page.setViewportSize({ width: 640, height: 240 })
+    const whole = () => page.locator('.content').evaluate(node => node.scrollTop), where = page.getByRole('combobox', { name: 'Controls for' })
+    await page.locator('.content').evaluate(node => node.scrollTo(0, node.scrollHeight))
+    assert.ok(await whole() > 100, 'the low window is scrolled')
+    await where.evaluate((node: HTMLSelectElement) => { node.value = 'orbit'; node.dispatchEvent(new Event('change', { bubbles: true })) })
+    await shown('Orbit')
+    assert.equal(await whole(), 0)
+    await where.selectOption('Signal')
+
+    // A very wide window shows the long table in two halves beside each other, each below its own titles, and the keyboard goes down one and then the other.
+    const halves = page.locator('.part .table > .half'), look = () => halves.evaluateAll(all => all.map(half => ({ top: Math.round(half.getBoundingClientRect().top), titles: half.querySelector('.titles')!.checkVisibility() })))
+    await page.setViewportSize({ width: 3840, height: 1552 })
+    await page.waitForFunction(() => document.querySelector('.part .half')!.getBoundingClientRect().height > 0)
+    const [one, other, ...more] = await look()
+    assert.deepEqual([more.length, one!.titles, other!.titles, one!.top], [0, true, true, other!.top])
+    // Each half counts what the keyboard can reach in it, and says where the keyboard is among that.
+    const edges = (to?: 'last') => halves.evaluateAll((all, to) => all.map((half, index) => {
+      const stops = [...half.querySelectorAll<HTMLElement>('button, input, select')].filter(stop => stop.checkVisibility() && !stop.matches(':disabled') && stop.tabIndex >= 0)
+      if (to && !index) stops.at(-1)!.focus()
+      return [stops.indexOf(document.activeElement as HTMLElement), stops.length]
+    }), to)
+    const [[, count]] = await edges('last') as [[number, number], [number, number]], ends = async () => (await edges()).map(([at]) => at)
+    assert.ok(count > 2)
+    await page.keyboard.press(tabKey)
+    assert.deepEqual(await ends(), [-1, 0], 'from the end of the first half to the start of the second')
+    await page.keyboard.press(tabKey.replace('Tab', 'Shift+Tab'))
+    assert.deepEqual(await ends(), [count - 1, -1], 'and back')
+    await page.setViewportSize({ width: 1920, height: 1080 })
+    await page.waitForFunction(() => document.querySelector('.part .half')!.getBoundingClientRect().height === 0)
+    assert.deepEqual((await look()).map(({ titles }) => titles), [true, false])
+
+    // A narrow window has lists to choose from. The first setting is whole on the smallest phone, above the tabs, and in reach of a finger.
+    await page.setViewportSize({ width: 360, height: 640 })
+    const section = page.getByRole('combobox', { name: 'Section' })
+    assert.ok(!await button(page, 'General').isVisible())
+    for (const [name, first] of [['Downloads', '#ahead'], ['General', '#own-name'], ['Game settings', '#signal-player-badge'], ['Controls and mouse', '#own-aim']] as const) {
+      await section.focus()
+      await section.selectOption(name)
+      assert.ok(await section.evaluate(node => node === document.activeElement), 'the keyboard stays in the list')
+      const setting = page.locator(`.part ${first}`).first()
+      await setting.waitFor()
+      assert.ok(await inView(setting), `${name} shows its first setting`)
+    }
+    // No way back lies under the key beside it.
+    for (const width of [360, 320]) {
+      await page.setViewportSize({ width, height: 640 })
+      for (const column of ['every shooter', 'Signal']) {
+        const key = page.getByRole('button', { name: new RegExp(`^Jump \\(Tap\\) in ${column}`) })
+        await key.click()
+        await page.keyboard.press(column === 'Signal' ? 'KeyO' : 'KeyJ')
+        const undo = button(page, `Undo Jump (Tap) in ${column}`)
+        await undo.scrollIntoViewIfNeeded()
+        assert.ok(await inView(undo), `${await undo.getAttribute('aria-label')} is in reach at ${width}`)
+      }
+    }
+
+    // What the others see and what stays here are two groups, and say so.
+    await section.selectOption('Game settings')
+    const groups = (name: string) => page.getByRole('region', { name, exact: true })
+    await groups('What others see').getByText('Everyone you play with sees this.').waitFor()
+    await groups('Only on this device').getByText('Nobody else sees this.').waitFor()
+    assert.deepEqual([await groups('What others see').locator('[id^=signal]').evaluateAll(all => all.map(one => one.id).filter(id => id.endsWith('badge'))),
+      await groups('Only on this device').getByRole('spinbutton').evaluateAll(all => all.map(one => one.id))], [['signal-player-badge'], ['signal-local-volume']])
+    // From here to the keys of the same game, whatever that list showed last.
+    await page.getByRole('combobox', { name: 'Settings for' }).selectOption('Orbit')
+    await button(page, 'Keys and mouse in Orbit').click()
+    await shown('Orbit')
+    await page.locator('#own-boost').waitFor()
+  },
+
+  /** The tab of a game leads to its keys, and from there back to where the player was, with the keyboard alone. */
+  async tabControls() {
+    const { open } = await serve(4, 'guides'), page = await open('Noor')
+    const { press, place, reach, back } = keyboard(page), all = page.locator('.documents'), change = 'Change controls of Orbit'
+    const tap = page.getByRole('button', { name: /^Jump \(Tap\) in Orbit/ })
+    for (const [name, width, height] of [['Floating', 1600, 900], ['Page', 1600, 900], ['Panel', 1920, 1032], ['', 390, 844]] as const) {
+      const at = name || 'a small window', beside = name === 'Panel'
+      await page.setViewportSize({ width, height })
+      await openGame(page, 'Echo')
+      await openGame(page, 'Orbit')
+      if (name) await button(all, name).click()
+      await reach(change)
+      await press('Enter')
+      await page.locator('#own-title:focus').waitFor()
+      assert.equal(await place(), 'Orbit', at)
+      assert.equal(await all.count(), beside ? 1 : 0, `what covers Settings makes way in ${at}`)
+      assert.equal(await page.evaluate(() => !!document.querySelector('.shell[inert]')), false)
+      // A change on the way counts in the tab.
+      await tap.press('Enter')
+      await press(name === 'Page' ? 'KeyK' : 'KeyJ')
+      await tap.filter({ hasText: name === 'Page' ? 'K' : 'J' }).waitFor()
+      await back('Back to Orbit')
+      assert.ok(await inView(button(page, 'Back to Orbit')), `the way back shows in ${at}`)
+      await press('Enter')
+      await all.locator('.game-page[aria-label=Orbit]').waitFor()
+      await page.waitForFunction(name => document.activeElement?.getAttribute('aria-label') === name, change)
+      await all.locator('.keys-of kbd').getByText(name === 'Page' ? 'K' : 'J', { exact: true }).waitFor()
+      assert.equal(await page.locator('.rail [aria-current]').getAttribute('class'), 'games', `the library is behind it again in ${at}`)
+      // Escape closes it, and the keyboard goes to the game in the library.
+      await press('Escape')
+      await all.waitFor({ state: 'detached' })
+      assert.equal(await place(), 'Orbit', at)
+    }
+    // Whoever goes there by themselves has no such way back, and a tab that is closed meanwhile opens again.
+    await page.setViewportSize({ width: 1920, height: 1032 })
+    await openGame(page, 'Orbit')
+    await button(all, 'Panel').click()
+    await button(page, change).click()
+    await button(page, 'Back to Orbit').waitFor()
+    await toPage(page, 'games')
+    await toPage(page, 'settings')
+    assert.equal(await button(page, 'Back to Orbit').count(), 0)
+    await button(page, change).click()
+    await button(all, 'Close').click()
+    await button(page, 'Back to Orbit').click()
+    await all.locator('.game-page[aria-label=Orbit]').waitFor()
+  },
+
+  /** Settings tells what is here of every game and map, and each can come and go alone. */
+  async holdings({ open }) {
+    const page = await open('Isa')
+    await toDownloads(page)
+    const row = page.locator('.part .holding', { hasText: 'Signal' }), map = (name: string) => row.getByRole('listitem').filter({ hasText: name })
+    await row.getByText(/ MB, and 2 maps$/).waitFor()
+    const unfold = button(page, 'Maps in Signal')
+    assert.equal(await unfold.getAttribute('aria-expanded'), 'false')
+    await unfold.press('Enter')
+    assert.equal(await row.getByRole('listitem').count(), 2)
+    await button(page, 'Download Relay').press('Enter')
+    await map('Relay').getByText(/ here$/).waitFor()
+    await row.getByText(/ here, with 1 of 2 maps$/).waitFor()
+    await row.getByText('Downloaded', { exact: true }).waitFor()
+    const at = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.tagName)
+    assert.equal(await at(), 'Remove Relay', 'the keyboard stays with the map')
+    // The map goes, and the game stays. A press on the question that comes first changes nothing yet.
+    await page.keyboard.press('Enter')
+    await button(page, 'Remove?').waitFor()
+    await map('Relay').getByText(/ here$/).waitFor()
+    await page.keyboard.press('Enter')
+    await button(page, 'Download Relay').waitFor()
+    await row.getByText(/ here, without maps$/).waitFor()
+    assert.equal(await at(), 'Download Relay', 'the keyboard stays with the map')
+    await button(page, 'Remove Signal').press('Enter')
+    await button(page, 'Remove?').press('Enter')
+    await row.getByText(/ MB, and 2 maps$/).waitFor()
+    assert.equal(await at(), 'Download Signal', 'the keyboard stays with the game')
+    await page.getByRole('region', { name: 'Downloads' }).getByText('None', { exact: true }).waitFor()
+  },
+
+  /** In a low window the last game in the list of controls is still in reach. */
+  async settingsLow({ open }) {
+    const page = await open('Isa')
+    await toPart(page, 'Controls and mouse')
+    await page.setViewportSize({ width: 1280, height: 360 })
+    const last = page.locator('.sections nav').last().getByRole('button').last()
+    await last.scrollIntoViewIfNeeded()
+    assert.ok(await inView(last), 'the last game in the list')
+    await last.click()
+    assert.equal(await last.getAttribute('aria-current'), 'true')
+  },
+
+  /** The way to the keys of a game takes its own button away. */
+  async settingsToKeys({ open }) {
+    const page = await open('Isa')
+    await toPart(page, 'Game settings', 'Signal')
+    await button(page, 'Keys and mouse in Signal').press('Enter')
+    await page.waitForFunction(() => document.activeElement?.id === 'own-title')
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Signal')
+  },
+
+  /** A map that did not arrive says so, also while the list of maps is folded. */
+  async holdingsFailed({ open }) {
+    const page = await open('Isa')
+    await toDownloads(page)
+    const row = page.locator('.part .holding', { hasText: 'Signal' })
+    await button(page, 'Download Signal').click()
+    await row.getByText('Downloaded', { exact: true }).waitFor()
+    let fail = () => {}
+    const wait = new Promise<void>(done => { fail = done })
+    await page.route('**/files/**', async route => { await wait; await route.abort() })
+    await button(page, 'Maps in Signal').click()
+    await button(page, 'Download Double').click()
+    await button(page, 'Maps in Signal').click()
+    fail()
+    await row.getByRole('alert').filter({ hasText: 'Double: The download did not finish.' }).waitFor()
+    assert.equal(await row.getByText('Downloaded', { exact: true }).count(), 0)
+    await page.unroute('**/files/**')
+    await button(page, 'Try again: Double').press('Enter')
+    await row.getByText(/ here, with 1 of 2 maps$/).waitFor()
+    await row.getByText('Downloaded', { exact: true }).waitFor()
+    assert.ok(await row.evaluate(row => row.contains(document.activeElement)), 'the keyboard stays with the game')
+
+    // Of all maps together, the one that stopped it has a name here too.
+    await button(page, 'Remove Signal').click()
+    await button(page, 'Remove?').click()
+    await button(page, 'Download Signal').waitFor()
+    await page.route('**/play/signal/double/**', route => route.abort())
+    await toPage(page, 'games')
+    await page.locator('.library').getByRole('button', { name: 'Signal', exact: true }).first().click()
+    await page.getByRole('button', { name: /^Download all/ }).click()
+    await page.getByRole('alert').filter({ hasText: 'Double: The download did not finish.' }).waitFor()
+    await toDownloads(page)
+    await row.getByRole('alert').filter({ hasText: 'Double: The download did not finish.' }).waitFor()
+    await page.unroute('**/play/signal/double/**')
+    await button(page, 'Try again: every map in Signal').press('Enter')
+    await row.getByText('Downloaded', { exact: true }).waitFor()
+    await row.getByText(/ here, with 2 of 2 maps$/).waitFor()
+
+    // The first map stops the other one too, and then a new try brings both. Without the game itself no map is to blame, and the same button helps.
+    for (const game of [true, false]) {
+      await button(page, 'Remove Signal').click()
+      await button(page, 'Remove?').click()
+      await button(page, 'Download Signal').waitFor()
+      if (game) {
+        await button(page, 'Download Signal').click()
+        await row.getByText('Downloaded', { exact: true }).waitFor()
+      }
+      const maps = await page.evaluate(async () => (await (await fetch('/catalog.json')).json()).games.find((game: { id: string }) => game.id === 'signal').maps) as { id: string; name: string }[]
+      const files = `**/play/signal/${maps[0]!.id}/**`
+      await page.route(files, route => route.abort())
+      await toPage(page, 'games')
+      await page.locator('.library').getByRole('button', { name: 'Signal', exact: true }).first().click()
+      await page.getByRole('button', { name: /^Download (all|the rest)/ }).click()
+      const message = `${game ? `${maps[0]!.name}: ` : ''}The download did not finish.`
+      await page.getByRole('alert').filter({ hasText: message }).waitFor()
+      await toDownloads(page)
+      assert.equal(await row.getByRole('alert').innerText(), message)
+      await page.unroute(files)
+      await button(page, 'Try again: every map in Signal').press('Enter')
+      await row.getByText(/ here, with 2 of 2 maps$/).waitFor()
+    }
   },
 
   /** One choice for a kind reaches its games. A game can differ, and says so. */
@@ -5912,7 +7669,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     for (const name of ['Signal', 'Orbit']) {
       await go(name)
       await shows('Jump (Tap) in every shooter', 'J')
-      await shows(`Jump (Tap) in ${name}`, '')
+      await shows(`Jump (Tap) in ${name}, as in the first column`, 'J')
     }
     // The row says which shared control it is. What only this game has is a group by itself, with one key under its own name.
     const row = (id: string) => page.locator('.bind', { has: page.locator('#' + id) })
@@ -5939,8 +7696,8 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await go('Orbit')
     await shows('Jump (Tap) in Orbit', 'O')
     await page.getByText('Orbit starts with L.').waitFor()
-    await button(page, 'Reset Jump (Tap) to Wheel down').click()
-    await shows('Jump (Tap) in Orbit', '')
+    await button(page, 'Undo Jump (Tap) in Orbit').click()
+    await shows('Jump (Tap) in Orbit, as in the first column', 'Wheel down')
     await page.locator('#own-tap:focus').waitFor()
     assert.deepEqual(await local('orbit'), { base: { jump: 'WheelDown' }, own: { tap: null } }, 'only what the player chose is stored')
 
@@ -5949,7 +7706,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await page.getByText('This also changes Signal. What a game has of its own stays.').waitFor()
     await button(page, 'Use these for every shooter').click()
     await page.locator('#own-title:focus').waitFor()
-    await shows('Jump (Tap) in Orbit', '')
+    await shows('Jump (Tap) in Orbit, as in the first column', 'P')
     await shows('Jump (Tap) in every shooter', 'P')
     assert.equal(await button(page, 'Use these for every shooter').count(), 0)
     assert.deepEqual(await local('orbit'), { base: { jump: 'KeyP' }, own: { tap: null } })
@@ -6006,7 +7763,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await button(page, 'Preferences').click()
     await press('Jump (Tap):', 'KeyK')
     await hears({ tap: 'KeyK', lean: 'KeyB' })
-    await button(page, 'Follow every shooter').click()
+    await button(page, 'Use base').click()
     await hears({ tap: 'KeyL', boost: 'WheelDown' })
     // The button is gone. The keyboard is still in the panel, so Escape closes it.
     const sheet = page.getByRole('complementary', { name: 'Preferences' })
@@ -6014,7 +7771,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await page.keyboard.press('Escape')
     await sheet.waitFor({ state: 'detached' })
     await button(page, 'Preferences').click()
-    await button(page, 'Restore defaults').click()
+    await button(page, 'Restore game defaults').click()
     await hears({ tap: 'Space', lean: 'KeyL', aim: 1.25, boost: 'KeyB' })
     await page.locator('#match-title:focus').waitFor()
     await page.keyboard.press('Escape')
@@ -6115,14 +7872,14 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await page.keyboard.press('Tab')
     assert.deepEqual((await stored()).signal.local, { lean: 'KeyB' })
     await enter(aim(page, 'Signal'), '1.25')
-    await button(page, 'Reset Mouse sensitivity to 1.25').waitFor()
+    await button(page, 'Undo Mouse sensitivity in Signal').waitFor()
     assert.deepEqual((await stored()).signal.local, { lean: 'KeyB', aim: 1.25 })
 
     // Taking a choice back can make a conflict as well. Both pages tell where.
     await store({ '@shooter': { local: { jump: 'KeyJ' } }, orbit: { local: { boost: 'Space' } } })
     await page.reload()
     await settings(page, 'Signal')
-    await button(page, 'Reset Jump (Tap) for every shooter to the default of each game').click()
+    await button(page, 'Undo Jump (Tap) in every shooter').click()
     await page.getByText('Same key as Boost in Orbit.').waitFor()
     await button(page, 'See Shooters').click()
     await page.getByText('Same key as Boost in Orbit.').waitFor()
@@ -6143,7 +7900,7 @@ const scenarios: Record<string, (host: Host) => Promise<void>> = {
     await go(page, 'Orbit')
     await page.getByText('Orbit cannot use Wheel up and uses L.').waitFor()
     await go(page, 'Shooters')
-    await button(page, 'Reset Crouch for every shooter to the default of each game').click()
+    await button(page, 'Undo Crouch in every shooter').click()
     await page.getByText('L in Signal and L in Orbit.').waitFor()
     assert.deepEqual((await stored())['@shooter'].local, { crouch: null })
     await enter(aim(page, 'every shooter'), '2')

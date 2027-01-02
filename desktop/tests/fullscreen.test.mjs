@@ -11,6 +11,7 @@ test('a match takes the whole window', { skip: !windows }, async t => {
   const { page } = await app.attach()
   const F11 = 0x7a
   const full = () => page.evaluate(() => innerWidth === screen.width && innerHeight === screen.height)
+  const before = await page.evaluate(() => [innerWidth, innerHeight])
   const play = (playing, fullscreen) => page.evaluate(args => gamelobby.setPlaying(...args), [playing, fullscreen])
 
   assert.equal(await full(), false)
@@ -46,5 +47,5 @@ test('a match takes the whole window', { skip: !windows }, async t => {
   await until('fullscreen', full)
   await app.quit()
   const { bounds } = JSON.parse(await readFile(join(app.data, 'window.json'), 'utf8'))
-  assert.deepEqual([bounds.width, bounds.height], [1200, 800])
+  assert.deepEqual([bounds.width, bounds.height], before)
 })

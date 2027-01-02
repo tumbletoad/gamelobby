@@ -1,37 +1,36 @@
-/* The library: tabs, filters and one dense list */
+/* The library: tabs, search and filters. Its cards are in cards.css, and the page of a game is in detail.css. */
 
 .library {
-  --page: 1680px;
   container: library / inline-size;
-  padding-top: 20px;
 }
 
 .browse {
   display: flex;
   align-items: center;
-  gap: 8px 20px;
+  gap: 0.5rem 1.25rem;
 }
 
 .tabs {
   display: flex;
   flex: 1 0 auto;
-  gap: 2px;
+  gap: 0.125rem;
 }
 
 .tabs button {
   position: relative;
-  padding: 8px 12px;
+  padding: 0 0.75rem;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius);
   background: none;
   color: var(--dim);
   font: inherit;
   white-space: nowrap;
   cursor: pointer;
+  min-height: var(--control);
 }
 
 .tabs button:hover {
-  background: color-mix(in srgb, var(--text) 5%, transparent);
+  background: var(--veil);
   color: var(--text);
 }
 
@@ -42,45 +41,45 @@
 .tabs [aria-current]::after {
   content: '';
   position: absolute;
-  inset: auto 12px 2px;
-  height: 3px;
-  border-radius: 2px;
+  inset: auto 0.75rem 0.125rem;
+  height: 0.1875rem;
+  border-radius: 0.125rem;
   background: var(--accent);
 }
 
 .tabs button span {
-  margin-left: 6px;
+  font: var(--type-small);
+  margin-left: 0.375rem;
   color: var(--dim);
-  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
 .search {
   position: relative;
-  flex: 0 1 300px;
+  flex: 0 1 18.75rem;
   min-width: 0;
 }
 
 .search .icon {
   position: absolute;
-  inset: 8px auto auto 9px;
-  width: 16px;
-  height: 16px;
+  inset: calc((var(--control) - 1rem) / 2) auto auto 0.625rem;
+  width: 1rem;
+  height: 1rem;
   color: var(--dim);
   pointer-events: none;
 }
 
 .search .field {
   width: 100%;
-  padding-left: 32px;
+  padding-left: 2rem;
 }
 
 .finder {
   display: grid;
-  grid-template-columns: 216px minmax(0, 1fr);
+  grid-template-columns: 13.5rem minmax(0, 1fr);
   align-items: start;
-  gap: 24px;
-  margin-top: 16px;
+  gap: 1.5rem;
+  margin-top: 1rem;
 }
 
 /* The filters stay beside a long list and scroll by themselves. The list scrolls below the bar at the top and above the one at the bottom. */
@@ -88,9 +87,9 @@
   position: sticky;
   top: 0;
   overflow: auto;
-  max-height: calc(100dvh - var(--bar) - var(--told, 0px) - 26px);
-  margin-left: -8px;
-  padding: 2px 8px 0;
+  max-height: calc(100dvh - var(--bar) - var(--told, 0px) - var(--foot));
+  margin-left: -0.5rem;
+  padding: 0.125rem 0.5rem 0;
   overscroll-behavior: contain;
   scrollbar-width: thin;
 }
@@ -99,9 +98,23 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
+/* The only game there is gets the room of a list, up to where its picture would fill the window. */
+.one .finder .cards {
+  grid-template-columns: minmax(0, 90rem);
+}
+
+/* Its own name leads the page then. The rail says where this is, and a screen reader still hears it. */
+.one .browse h1 {
+  position: absolute;
+  overflow: hidden;
+  width: 0.125rem;
+  height: 0.125rem;
+  clip-path: inset(50%);
+}
+
 .refine fieldset {
   min-width: 0;
-  margin: 0 0 14px;
+  margin: 0 0 0.875rem;
   padding: 0;
   border: 0;
 }
@@ -109,16 +122,15 @@
 .refine legend {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: 0.5rem;
   width: 100%;
-  padding: 0 0 4px;
+  padding: 0 0 0.25rem;
   font-weight: 600;
 }
 
 .refine :is(legend, .check) small {
+  font: var(--type-small);
   color: var(--dim);
-  font-size: 12px;
-  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 
@@ -129,17 +141,17 @@
 .steps {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 0.25rem;
 }
 
 .steps label {
   position: relative;
-  flex: 1 0 34px;
-  max-width: 48px;
+  flex: 1 0 2.125rem;
+  max-width: 3rem;
 }
 
 .steps label:first-child {
-  flex-basis: 40px;
+  flex-basis: 2.5rem;
 }
 
 .steps input {
@@ -153,10 +165,11 @@
 }
 
 .steps span:not(.sr) {
-  display: block;
-  padding: 2px 0;
-  border: 1px solid var(--line);
-  border-radius: 4px;
+  display: grid;
+  place-items: center;
+  min-height: 2rem;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
   background: var(--card);
   text-align: center;
   font-variant-numeric: tabular-nums;
@@ -177,8 +190,7 @@
   outline-offset: 1px;
 }
 
-/* The head of the column says it too. */
-.finder:not(.few) .line .seats small,
+/* Only for who listens. */
 .sr {
   position: absolute;
   width: 1px;
@@ -191,22 +203,22 @@
 .check {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 26px;
-  margin: 0 -6px;
-  padding: 2px 6px;
-  border-radius: 4px;
+  gap: 0.5rem;
+  min-height: 1.875rem;
+  margin: 0 -0.375rem;
+  padding: 0.125rem 0.375rem;
+  border-radius: var(--radius-small);
   cursor: pointer;
 }
 
 .check:hover {
-  background: color-mix(in srgb, var(--text) 5%, transparent);
+  background: var(--veil);
 }
 
 .check input {
   flex: none;
-  width: 15px;
-  height: 15px;
+  width: 1rem;
+  height: 1rem;
   margin: 0;
   accent-color: var(--accent);
 }
@@ -223,8 +235,8 @@
 .bar {
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-height: 32px;
+  gap: 0.75rem;
+  min-height: var(--control);
 }
 
 .bar p {
@@ -238,7 +250,7 @@
 }
 
 .bar select {
-  margin-left: 6px;
+  margin-left: 0.375rem;
   color: var(--text);
 }
 
@@ -247,8 +259,8 @@
 }
 
 .bar .turn {
-  margin-left: -8px;
-  padding-inline: 8px;
+  margin-left: -0.5rem;
+  padding-inline: 0.5rem;
 }
 
 .turn .up {
@@ -263,18 +275,18 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  margin-top: 8px;
+  gap: 0.375rem;
+  margin-top: 0.5rem;
 }
 
 .chips button:not(.reset) {
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-height: 26px;
-  padding: 2px 6px 2px 10px;
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));
-  border-radius: 13px;
+  gap: 0.375rem;
+  min-height: 1.875rem;
+  padding: 0.125rem 0.375rem 0.125rem 0.625rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
   background: var(--tint);
   color: inherit;
   font: inherit;
@@ -283,204 +295,63 @@
 }
 
 .chips button:not(.reset):hover {
-  border-color: var(--accent);
+  background: var(--hover);
 }
 
 .chips .icon {
-  width: 14px;
-  height: 14px;
+  width: 0.875rem;
+  height: 0.875rem;
 }
 
-/* Every row shares these columns with the heads above them. */
-.library .list {
-  container: list / inline-size;
-  margin-top: 8px;
-}
-
-/* A column without room leaves with its width. */
-.heads,
-.line {
-  --platforms: 104px;
-  --seats: 76px;
-  --round: 92px;
-  --played: ;
-  display: grid;
-  grid-template-columns: 84px minmax(0, 1fr) var(--platforms) var(--seats) var(--round) 116px var(--played) 32px 24px;
-  align-items: center;
-  column-gap: 12px;
-  padding: 0 8px 0 6px;
-}
-
-.heads {
-  position: sticky;
-  z-index: 1;
-  top: 0;
-  min-height: 28px;
-  border: 1px solid transparent;
-  border-bottom-color: var(--line);
-  background: var(--surface);
-  color: var(--dim);
-  font-size: 12px;
-}
-
-.heads button {
+.marks,
+.mark-icons {
   display: flex;
-  align-items: center;
-  gap: 2px;
-  min-height: 27px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
 }
 
-.dated :is(.heads, .line) {
-  --played: 96px;
-}
-
-.heads .name {
-  grid-column: span 2;
-}
-
-.heads button:hover,
-.heads [aria-pressed='true'] {
-  color: var(--text);
-}
-
-.heads [aria-pressed='true'] {
-  font-weight: 600;
-}
-
-.heads .icon {
-  display: block;
-  width: 12px;
-  height: 12px;
-}
-
-.heads .up {
-  rotate: 180deg;
-}
-
-.library .list .game {
-  overflow: clip;
-  margin-top: 4px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-}
-
-.library .few .list .game {
-  border-color: var(--line);
-  background: var(--card);
-}
-
-.few .line {
-  --seats: 112px;
-}
-
-.line .seats small {
-  font-size: inherit;
-}
-
-.line {
-  position: relative;
-  min-height: 56px;
-  border-radius: 5px;
-}
-
-.game:not(.open) > .line:hover {
-  background: color-mix(in srgb, var(--text) 4%, transparent);
-}
-
-.library .list .open.game {
-  margin-block: 8px;
-  border-color: var(--line);
-  background: var(--card);
-  box-shadow: var(--lift);
-}
-
-.line > img {
-  width: 84px;
-  height: 47px;
-  border-radius: 4px;
-}
-
-.title {
-  min-width: 0;
-}
-
-.title h3 {
-  font-size: 15px;
-}
-
-/* One line of whole words. A tag without room drops to a second line, which nobody sees. */
-.title p {
-  display: flex;
+/* What a game runs on and what it is played with. */
+.marks {
   flex-wrap: wrap;
-  overflow: hidden;
-  height: 16px;
+  gap: 0.375rem;
 }
 
-.title p {
+.marks:not(.words) {
   color: var(--dim);
-  font-size: 12px;
-  line-height: 16px;
 }
 
-/* The name is the button, and the whole line is its target. */
-:is(.title, .tile) h3 button {
-  display: block;
-  overflow: hidden;
-  max-width: 100%;
-  padding: 0;
-  white-space: nowrap;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: inherit;
-  text-overflow: ellipsis;
-  cursor: pointer;
+.marks .icon {
+  width: 1.125rem;
+  height: 1.125rem;
 }
 
-:is(.title, .tile) h3 button::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: 5px;
+/* Silhouettes of systems carry more detail than the line drawings. */
+.icon.filled {
+  fill: currentColor;
+  stroke: none;
 }
 
-:is(.title, .tile) h3 button:focus-visible {
-  outline: 0;
+/* A keyboard and its mouse are one way to play. */
+.mark-icons .icon + .icon {
+  margin-left: -0.0625rem;
 }
 
-:is(.title, .tile) h3 button:focus-visible::after {
-  outline: 2px solid var(--text);
-  outline-offset: -2px;
+.marks.words {
+  gap: var(--space-1) var(--space-3);
 }
 
-.platforms {
+.marks.words li {
   display: flex;
-  gap: 4px;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.marks.words .icon {
   color: var(--dim);
-}
-
-.platforms .icon {
-  width: 16px;
-  height: 16px;
-}
-
-.line :is(.seats, .round, .size, .played) {
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
 .size {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 0.25rem;
   color: var(--dim);
 }
 
@@ -489,13 +360,9 @@
 }
 
 .size .icon {
-  width: 14px;
-  height: 14px;
+  width: 0.875rem;
+  height: 0.875rem;
   stroke-width: 2;
-}
-
-.line .played {
-  color: var(--dim);
 }
 
 .star:not(.button) {
@@ -503,11 +370,11 @@
   z-index: 1;
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: var(--control);
+  height: var(--control);
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius);
   background: none;
   color: var(--dim);
   cursor: pointer;
@@ -517,144 +384,21 @@
   color: var(--text);
 }
 
+/* A card cuts off what comes out of it. */
+.star:not(.button):focus-visible {
+  outline-offset: -2px;
+}
+
 .star[aria-pressed='true'] .icon {
   color: var(--gold);
   fill: currentColor;
 }
 
-.line > .icon {
-  width: 16px;
-  height: 16px;
-  color: var(--dim);
-}
-
-.open > .line > .icon {
-  rotate: 180deg;
-}
-
-/* One game, opened */
-
-.library .opened {
-  display: grid;
-  gap: 8px 32px;
-  padding: 10px 14px 16px;
-}
-
-.library .opened .about {
-  display: grid;
-  align-content: start;
-  gap: 12px;
-  overflow: visible;
-}
-
-.library .opened dl {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
-  gap: 6px 16px;
-  margin: 0;
-}
-
-.library .opened dt {
-  color: var(--dim);
-  font-size: 12px;
-  line-height: 16px;
-}
-
-.library .opened dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.library .opened .row {
-  flex-wrap: wrap;
-}
-
-.library .opened .maps {
-  display: block;
-  margin: 0;
-}
-
-.library .opened .map {
-  display: grid;
-  grid-template-columns: 76px minmax(0, 1fr) var(--size, 76px) auto auto;
-  align-items: center;
-  gap: 12px;
-  padding: 6px 0;
-  border: 0;
-  border-top: 1px solid var(--line);
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
-  cursor: default;
-}
-
-.library .opened .map:first-child {
-  border-top: 0;
-}
-
-.library .opened .map img {
-  width: 76px;
-  height: 43px;
-  border-radius: 4px;
-}
-
-/* A map that the filters leave out. */
-.library .opened .aside > img {
-  opacity: 0.45;
-}
-
-.library .opened .map > div > * {
-  display: block;
-}
-
-.library .opened .map small {
-  color: var(--dim);
-  font-size: 12px;
-  line-height: 16px;
-}
-
-.library .opened .map small.mistake {
-  color: var(--bad);
-}
-
-.library .opened .map em {
-  margin-left: 8px;
-  font-style: normal;
-}
-
-.library .opened .aside em:not(.mistake) {
-  display: block;
-  margin: 0;
-}
-
-.library .opened .map .queued {
-  color: var(--accent);
-}
-
-.library .opened .map .button {
-  min-width: 76px;
-}
-
-.library .opened .files {
-  display: flex;
-  justify-content: flex-end;
-  min-width: 32px;
-}
-
-/* Room to say that a part of a map is here. */
-.library .cached .map {
-  --size: 92px;
-}
-
-.library .cached .files {
-  min-width: 116px;
-}
-
 .storage {
-  margin-bottom: 12px;
-  padding: 8px 8px 12px 14px;
+  margin-bottom: 0.75rem;
+  padding: 0.5rem 0.5rem 0.75rem 0.875rem;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: var(--radius-large);
   background: var(--card);
 }
 
@@ -665,39 +409,38 @@
 }
 
 .storage b {
-  font-size: 18px;
-  font-weight: 600;
+  font: var(--type-section);
 }
 
 .storage ol {
   display: flex;
-  gap: 2px;
-  height: 22px;
-  margin: 4px 6px 0 0;
+  gap: 0.125rem;
+  height: 1.625rem;
+  margin: 0.25rem 0.375rem 0 0;
   padding: 0;
   list-style: none;
 }
 
 .storage li {
+  font: var(--type-small);
   flex: 1 1 0;
   container-type: inline-size;
   overflow: hidden;
   min-width: 0;
   background: color-mix(in srgb, var(--accent) 22%, var(--card));
-  font-size: 12px;
-  line-height: 22px;
+  line-height: 1.625rem;
   white-space: nowrap;
 }
 
 .storage li span {
   display: block;
   overflow: hidden;
-  padding: 0 6px;
+  padding: 0 0.375rem;
   text-overflow: ellipsis;
 }
 
 /* A piece of a word says nothing. */
-@container (max-width: 56px) {
+@container (max-width: 3.5rem) {
   .storage li span {
     display: none;
   }
@@ -708,112 +451,30 @@
 }
 
 .storage li:first-child {
-  border-radius: 4px 0 0 4px;
+  border-radius: 0.25rem 0 0 0.25rem;
 }
 
 .storage li:last-child {
-  border-radius: 0 4px 4px 0;
-}
-
-/* Shelves on the first tab */
-
-.shelf {
-  container: list / inline-size;
-  margin-top: 22px;
-}
-
-.shelf > header {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-}
-
-.shelf .reset {
-  margin-left: auto;
-}
-
-.tiles {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 12px;
-  margin-top: 8px;
-}
-
-.tile {
-  position: relative;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--card);
-}
-
-.tile:nth-child(n + 7) {
-  display: none;
-}
-
-.tile:hover {
-  box-shadow: var(--lift);
-}
-
-.tile.open {
-  border-color: var(--accent);
-}
-
-.tile img {
-  width: 100%;
-  height: auto;
-  aspect-ratio: 16 / 9;
-  border-radius: 6px 6px 0 0;
-}
-
-.tile > div {
-  padding: 8px 34px 9px 10px;
-}
-
-.tile p span {
-  white-space: nowrap;
-}
-
-.tile p {
-  color: var(--dim);
-  font-size: 12px;
-  line-height: 16px;
-}
-
-.tile .star {
-  position: absolute;
-  right: 3px;
-  bottom: 9px;
-}
-
-.shelf .opened {
-  margin-top: 10px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--card);
-}
-
-.library .opened .about h3 {
-  font-size: 18px;
-  line-height: 24px;
+  border-radius: 0 0.25rem 0.25rem 0;
 }
 
 .library .empty {
   display: grid;
   justify-items: center;
-  gap: 8px;
-  padding: 56px 16px;
+  gap: 0.5rem;
+  padding: 3.5rem 1rem;
   text-align: center;
 }
 
 .library .empty > .icon {
-  width: 32px;
-  height: 32px;
+  width: 2rem;
+  height: 2rem;
   color: var(--dim);
   stroke-width: 1;
 }
 
 .library .empty p {
-  max-width: 420px;
+  max-width: 26.25rem;
   color: var(--dim);
 }
 
@@ -825,34 +486,34 @@
 /* Party, before there is one */
 
 .start {
-  max-width: 820px;
+  max-width: 51.25rem;
 }
 
 .start > .entry {
-  max-width: 260px;
-  margin-top: 16px;
+  max-width: 16.25rem;
+  margin-top: 1rem;
 }
 
 .start .ways {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
-  gap: 16px;
-  margin-top: 20px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18.75rem), 1fr));
+  gap: 1rem;
+  margin-top: 1.25rem;
 }
 
 .start .ways > * {
   display: grid;
   align-content: start;
   justify-items: start;
-  gap: 4px;
-  padding: 16px 20px 20px;
+  gap: 0.25rem;
+  padding: 1rem 1.25rem 1.25rem;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-large);
   background: var(--card);
 }
 
 .start .ways :is(.button.primary, .row) {
-  margin-top: 10px;
+  margin-top: 0.625rem;
 }
 
 .start .row {
@@ -860,10 +521,10 @@
 }
 
 .question {
-  width: min(380px, calc(100vw - 32px));
-  padding: 20px;
+  width: min(23.75rem, calc(100vw - 2rem));
+  padding: 1.25rem;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-large);
   background: var(--card);
   color: inherit;
 }
@@ -873,29 +534,19 @@
 }
 
 .question h2 {
-  margin-bottom: 8px;
+  margin-bottom: 0.5rem;
 }
 
 .question .row {
-  margin-top: 14px;
+  margin-top: 0.875rem;
 }
 
-@container library (min-width: 1500px) {
-  .tiles {
-    grid-template-columns: repeat(8, minmax(0, 1fr));
-  }
+/* Less room: the filters fold away. */
 
-  .tile:nth-child(n) {
-    display: block;
-  }
-}
-
-/* Less room: first the filters fold away, then the columns that say least. */
-
-@container library (max-width: 980px) {
+@container library (max-width: 61.25rem) {
   .finder {
     grid-template-columns: minmax(0, 1fr);
-    gap: 8px;
+    gap: 0.5rem;
   }
 
   .bar .refine {
@@ -911,10 +562,10 @@
     order: 1;
     max-height: none;
     margin: 0;
-    columns: 3 200px;
-    padding: 12px 14px 0;
+    columns: 3 12.5rem;
+    padding: 0.75rem 0.875rem 0;
     border: 1px solid var(--line);
-    border-radius: 7px;
+    border-radius: var(--radius-large);
     background: var(--card);
   }
 
@@ -935,36 +586,24 @@
     margin-top: 0;
   }
 
-  .results > :is(.list, .empty) {
+  .results > :is(.cards, .empty, .silent) {
     order: 3;
     margin-top: 0;
   }
 }
 
-@container library (max-width: 760px) {
+@container library (max-width: 47.5rem) {
   /* The rail says where this is. A screen reader still hears it. */
   .browse h1 {
     position: absolute;
     overflow: hidden;
-    width: 2px;
-    height: 2px;
+    width: 0.125rem;
+    height: 0.125rem;
     clip-path: inset(50%);
-  }
-
-  .tabs button:first-child {
-    margin-left: -12px;
-  }
-
-  .tiles {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .tile:nth-child(n + 4) {
-    display: none;
   }
 }
 
-@container library (max-width: 520px) {
+@container library (max-width: 32.5rem) {
   .browse {
     flex-wrap: wrap;
   }
@@ -973,7 +612,7 @@
   .tabs button:first-child {
     flex: 1;
     margin: 0;
-    padding-inline: 4px;
+    padding-inline: 0.25rem;
   }
 
   .search {
@@ -985,7 +624,7 @@
   }
 
   .bar {
-    gap: 4px;
+    gap: 0.25rem;
   }
 
   .bar label {
@@ -1000,122 +639,23 @@
     width: 100%;
     margin-left: 0;
   }
-
-  .tiles {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .tile:nth-child(4) {
-    display: block;
-  }
 }
 
-/* The same for the rows, which have less room beside the filters. */
-
-@container list (min-width: 960px) {
-  .library .opened {
-    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
-  }
+/* A finger needs more than a mouse, whatever the scale. */
+:where([data-finger]) :is(.steps span:not(.sr), .chips button:not(.reset)) {
+  min-width: var(--control);
+  min-height: var(--control);
 }
 
-@container list (max-width: 920px) {
-  :is(.heads, .line) {
-    --platforms: ;
-  }
-
-  .line .platforms,
-  .heads .platforms {
-    display: none;
-  }
+:where([data-finger]) .steps label:nth-child(n) {
+  flex-basis: var(--control);
+  max-width: max(3rem, var(--control));
 }
 
-@container list (max-width: 760px) {
-  :is(.heads, .line) {
-    --round: ;
-  }
-
-  :is(.heads, .line) .round {
-    display: none;
-  }
-}
-
-@container list (max-width: 640px) {
-  .dated :is(.heads, .line) {
-    --played: ;
-  }
-
-  :is(.heads, .line) .played {
-    display: none;
-  }
-}
-
-@container list (max-width: 520px) {
-  .heads {
-    display: none;
-  }
-
-  .line {
-    grid-template-columns: 72px minmax(0, 1fr) 32px 20px;
-    column-gap: 8px;
-  }
-
-  .line .size {
-    grid-row: 2;
-    grid-column: 2;
-    margin: -2px 0 6px;
-    font-size: 12px;
-    line-height: 16px;
-  }
-
-  .line > :is(img, .star, .icon) {
-    grid-row: 1 / span 2;
-  }
-
-  .line .star {
-    grid-column: 3;
-  }
-
-  .title {
-    padding-top: 6px;
-  }
-
-  .line > img {
-    width: 72px;
-    height: 41px;
-  }
-
-  .line .seats {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-}
-
-@container list (max-width: 600px) {
-  .library .opened .map {
-    grid-template-columns: 64px minmax(0, 1fr) auto auto;
-    gap: 4px 12px;
-  }
-
-  .library .opened .map img {
-    width: 64px;
-    height: 36px;
-  }
-
-  .library .opened .map > div {
-    grid-column: 2 / -1;
-  }
-
-  .library .opened .map > .size {
-    grid-column: 1 / 3;
-    min-width: 0;
-    line-height: 16px;
-  }
-
-  .library .opened .files {
-    min-width: 0;
+@media (forced-colors: active) {
+  .tabs [aria-current]::after {
+    forced-color-adjust: none;
+    background: Highlight;
   }
 }
 
@@ -1128,98 +668,138 @@
 .servers .browse [role='status'] {
   margin-right: auto;
   color: var(--dim);
+  font-variant-numeric: tabular-nums;
 }
 
 .wishes {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 20px;
-  margin: 12px 0;
+  gap: var(--space-2) var(--space-6);
+  margin-block: var(--space-3);
 }
 
-.wishes label {
+.wishes label:not(.check) {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 0;
+  gap: var(--space-2);
+  color: var(--dim);
 }
 
 .wishes .field {
-  width: auto;
-  min-width: 0;
+  color: var(--text);
 }
 
-.server {
+.servers .list ul {
   display: grid;
-  grid-template-columns: 84px minmax(0, 1fr) minmax(0, 190px) 190px 130px;
-  align-items: center;
-  column-gap: 16px;
-  min-height: 62px;
-  padding: 6px 16px 6px 6px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 42rem), 1fr));
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+/* Every server decides by its own width how it is laid out. */
+.server {
+  container: server / inline-size;
+  overflow: clip;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-large);
   background: var(--card);
 }
 
+.server .line {
+  display: grid;
+  grid-template: 'art title places places' auto 'art title needs free' auto / 6rem minmax(0, 1fr) 6.5rem 7rem;
+  align-items: center;
+  column-gap: var(--space-3);
+  height: 100%;
+  min-height: 3.75rem;
+  padding-right: var(--space-3);
+}
+
 /* One column for the button, also beside a server without it. */
-.asks .server {
-  grid-template-columns: 84px minmax(0, 1fr) minmax(0, 190px) 190px 130px 88px;
+.asks .server .line {
+  grid-template: 'art title places places act' auto 'art title needs free act' auto / 6rem minmax(0, 1fr) 6.5rem 7rem 6rem;
+  padding-right: var(--space-2);
 }
 
-.asks .button {
-  justify-self: end;
-}
-
-.server + .server {
-  margin-top: 6px;
-}
-
+/* The words set the height. A picture of any shape fills it. */
 .server img {
-  width: 84px;
-  height: 48px;
-  border-radius: 4px;
-  object-fit: cover;
+  grid-area: art;
+  align-self: stretch;
+  width: 100%;
+  height: 100%;
+  contain: size;
 }
 
-.server .title p,
-.server .needs {
+.server .title {
+  grid-area: title;
+  min-width: 0;
+  padding-block: var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+.server h3 {
+  font: var(--type-card);
+}
+
+.server :is(.title p, .needs, .places p, .free) {
+  font: var(--type-small);
+}
+
+.server :is(.title p, .needs) {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 12px;
+  column-gap: var(--space-3);
   color: var(--dim);
-  font-size: 12px;
 }
 
-/* Which server it is counts as much as its mode, so nothing of this stays out of view. */
-.server .title p {
-  height: auto;
+.server .needs {
+  grid-area: needs;
+  align-self: start;
 }
 
 .server .needs span {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .server .needs .icon {
-  width: 14px;
-  height: 14px;
+  width: 0.875rem;
+  height: 0.875rem;
 }
 
 .server .places {
+  grid-area: places;
+  align-self: end;
   display: grid;
-  gap: 4px;
+  gap: 0.1875rem;
   font-variant-numeric: tabular-nums;
 }
 
 .server progress {
   width: 100%;
-  height: 4px;
+  height: 0.25rem;
 }
 
 .server .free {
+  grid-area: free;
+  align-self: start;
   text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.server .button {
+  grid-area: act;
+  justify-self: end;
+}
+
+/* Alone beside the name, where nobody counts the players. */
+@container server (min-width: 36.0625rem) {
+  .server .line:not(:has(.places)) .needs {
+    grid-row: 1 / -1;
+    align-self: center;
+  }
 }
 
 .server.full .free {
@@ -1231,95 +811,91 @@
 }
 
 .bring {
-  padding: 0 16px 14px;
+  padding: 0 1rem 0.875rem;
 }
 
 /* A visit that the party settles on. */
 .visit {
   border: 1px solid var(--accent);
-  border-radius: 8px;
+  border-radius: var(--radius-large);
   background: var(--card);
-  container: list / inline-size;
 }
 
 .visit > header {
-  padding: 12px 16px 4px;
+  padding: 0.75rem 1rem 0.5rem;
 }
 
 .visit .server {
-  margin: 0 10px;
+  margin-inline: 1rem;
   border: 0;
+  border-radius: 0;
+}
+
+.visit .server .line {
+  padding-right: 0;
+}
+
+.visit .server img {
+  border-radius: var(--radius-small);
 }
 
 .visit .row {
   flex-wrap: wrap;
-  gap: 8px 12px;
-  padding: 8px 16px 14px;
+  gap: var(--space-2) var(--space-3);
+  padding: 0.75rem 1rem 0.875rem;
 }
 
 .visit .row p {
-  flex: 1 1 160px;
+  flex: 1 1 12rem;
   color: var(--dim);
 }
 
-.visit .lead {
+.visit .acts {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
   margin-left: auto;
 }
 
-@container list (max-width: 760px) {
-  :is(.server, .asks .server) {
-    grid-template-columns: 84px minmax(0, 1fr) 150px;
-    row-gap: 4px;
+@container server (max-width: 36rem) {
+  :is(.server, .asks .server) .line {
+    grid-template: 'art title act' auto 'art places free' auto 'art needs needs' auto / 4.5rem minmax(0, 1fr) auto;
   }
 
-  .server img {
-    grid-row: 1 / span 2;
-  }
-
-  .server .needs {
-    grid-column: 2;
-    grid-row: 2;
+  .server :is(.places, .free, .needs:not(:empty)) {
+    padding-bottom: var(--space-1);
   }
 
   .server .free {
-    grid-column: 3;
-    grid-row: 2;
-  }
-
-  .server > .button {
-    grid-column: 1 / -1;
+    max-width: 7rem;
   }
 }
 
-@container library (max-width: 520px) {
-  .wishes label:not(.check) {
-    flex: 1 1 40%;
-    display: grid;
-    gap: 4px;
+@container server (max-width: 20rem) {
+  :is(.server, .asks .server) .line {
+    grid-template: 'title act' auto 'places free' auto 'needs needs' auto / minmax(0, 1fr) auto;
+    padding-left: var(--space-3);
   }
 
-  .wishes .field {
-    width: 100%;
-  }
-}
-
-@container list (max-width: 420px) {
-  :is(.server, .asks .server) {
-    grid-template-columns: minmax(0, 1fr) 130px;
-    padding: 10px 12px;
+  .visit .server .line {
+    padding-left: 0;
   }
 
   .server img {
     display: none;
   }
+}
 
-  .server .needs {
-    grid-column: 1;
+@container library (max-width: 32.5rem) {
+  .wishes label:not(.check) {
+    flex: 1 1 40%;
+    display: grid;
+    gap: var(--space-1);
   }
 
-  .server .free {
-    grid-column: 2;
+  .wishes .field {
+    width: 100%;
+    max-width: none;
   }
 }

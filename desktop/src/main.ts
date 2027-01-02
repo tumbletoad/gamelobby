@@ -7,6 +7,7 @@ import { createGuide } from './guide.ts'
 import { createInternet, newLocalKey, readPublisher, readSetup } from './internet.ts'
 import { createHandover, parseInvite, revision } from './invite.ts'
 import { createSaved } from './saved.ts'
+import { isBar } from './placement.ts'
 import { createLobby } from './server.ts'
 import { createSharing } from './sharing.ts'
 import { statusPage } from './status.ts'
@@ -84,6 +85,7 @@ function run() {
     guide.close()
     internet?.set(null)
     window.setPlaying(false, false)
+    window.setBar()
   })
   page.on('render-process-gone', (_, { reason }) => {
     if (reason !== 'clean-exit') void load(statusPage(`The page stopped. Reason: ${reason}.`))
@@ -136,6 +138,9 @@ function run() {
   ipcMain.on('show-guide', event => { if (trusted(event)) guide.show() })
   ipcMain.on('set-theme', (event, theme) => {
     if (trusted(event) && window.isTheme(theme)) window.setTheme(theme)
+  })
+  ipcMain.on('set-bar', (event, height) => {
+    if (trusted(event) && isBar(height)) window.setBar(height)
   })
   ipcMain.on('set-playing', (event, playing, fullscreen) => {
     if (trusted(event) && typeof playing === 'boolean' && typeof fullscreen === 'boolean') window.setPlaying(playing, fullscreen)

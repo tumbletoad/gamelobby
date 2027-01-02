@@ -2,7 +2,7 @@ import { app, BrowserWindow, nativeTheme, screen } from 'electron'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Theme } from '../bridge.ts'
-import { minimum, placement } from './placement.ts'
+import { firstSize, minimum, placement, sizes } from './placement.ts'
 
 // '1' never shows, maximizes or resizes the window to the screen.
 // 'desktop' also never shows it, but allows fullscreen because a private desktop holds the window.
@@ -26,18 +26,22 @@ export function createWindow(flags: string[]) {
   nativeTheme.themeSource = isTheme(saved.theme) ? saved.theme : 'system'
 
   let playing = false
+  let bar = 48
   let entered = false
   const text = () => nativeTheme.shouldUseDarkColors ? '#eef1ef' : '#1a1d1c'
   // Windows has no call to remove its buttons. Without color they show only under the cursor.
   const overlay = () => playing
     ? { color: '#00000000', symbolColor: '#00000000', height: 0 }
-    : { color: background(), symbolColor: text(), height: 48 }
+    : { color: background(), symbolColor: text(), height: bar }
+
+  /** On macOS, in the middle of the bar. */
+  const lights = () => ({ x: 18, y: Math.round((bar - 14) / 2) })
 
   const win = new BrowserWindow({
-    ...placement(saved.bounds, screen.getAllDisplays().map(d => d.workArea)),
+    ...placement(saved.bounds, screen.getAllDisplays().map(d => d.workArea), { minimum, preferred: firstSize(sizes.preferred, screen.getPrimaryDisplay().size) }),
     minWidth: minimum.width, minHeight: minimum.height,
     show: false, title: 'GameLobby', backgroundColor: background(),
-    titleBarStyle: 'hidden', titleBarOverlay: overlay(), trafficLightPosition: { x: 18, y: 17 },
+    titleBarStyle: 'hidden', titleBarOverlay: overlay(), trafficLightPosition: lights(),
     ...(process.platform === 'linux' && { icon: join(import.meta.dirname, 'icon.png') }),
     webPreferences: {
       preload: join(import.meta.dirname, 'preload.cjs'),
@@ -97,6 +101,13 @@ export function createWindow(flags: string[]) {
   let last = 'false false'
   return {
     win, show, isTheme,
+    /** Without a height it is as before the page spoke. */
+    setBar(height = 48) {
+      if (bar === height) return
+      bar = height
+      if (process.platform === 'darwin') win.setWindowButtonPosition(lights())
+      paint()
+    },
     setTheme(theme: Theme) { nativeTheme.themeSource = theme },
     /** Repeating a call is harmless. It does not undo the player's own F11. */
     setPlaying(now: boolean, fullscreen: boolean) {

@@ -1,10 +1,12 @@
-import type { Catalog, GuideSection, Match, Player, Setting, SharedKey } from '../../sdk/index'
+import type { Catalog, Game, GuideSection, Match, Player, Setting, SharedKey } from '../../sdk/index'
 import { defaults } from '../../sdk/index'
 import type { Room as EmptyRoom, SelectedRoom as Room } from '../../shared/protocol'
 import type { Internet } from '../../desktop/bridge'
 import { otherBuild, type State } from '../../web/lobby'
+import { isControl } from '../../web/bindings'
 import { loadAdvice } from '../../web/rules'
 import { firstView } from '../../web/library'
+import { noDocuments, open as openDocument, type Doc, type Place } from '../../web/documents'
 import { library } from './shelf'
 import { serverName, type ServerListing } from '../../shared/directory'
 import type { Proposal } from '../../shared/proposal'
@@ -121,14 +123,14 @@ const scores = { p0: 14, p1: 19, p2: 7, p3: 11 }
 const stats = Object.fromEntries(Object.entries(scores).map(([id, n]) => [id, { kills: n, deaths: 20 - n, damage: n * 137, accuracy: 20 + n, turns: n % 5, held: n * 9 }]))
 
 const alone: State = {
-  catalog, page: 'games', view: firstView, tuning: null, before: {}, link: 'offline', room: null, due: null, counted: '', selfId: '', invited: '', waiting: false, pasted: '', inviteUrl: '', hosting: false, problem: '', offer: '', progress: 0, preparation: null, started: false, prepared: false, raw: {}, ahead: null, saving: null, interrupted: null, paused: '', held: false,
-  profile: { name: 'Morgan', theme: 'light', fullscreen: true, ahead: 256, favorites: [], games: {} }, rounds: [], recording: true, cleared: false, unsaved: false, cores: [], kept: {}, keptBytes: 0, fleeting: false, ready: '', files: 0, desktop: null, sharing: null, network: '', guide: null, servers: null,
+  catalog, page: 'games', view: firstView, section: 'general', places: {}, origin: null, before: {}, link: 'offline', room: null, due: null, counted: '', selfId: '', invited: '', waiting: false, pasted: '', inviteUrl: '', hosting: false, problem: '', offer: '', progress: 0, preparation: null, started: false, prepared: false, raw: {}, ahead: null, saving: null, interrupted: null, paused: '', held: false,
+  profile: { name: 'Morgan', theme: 'light', fullscreen: true, ahead: 256, favorites: [], games: {} }, rounds: [], recording: true, cleared: false, unsaved: false, cores: [], kept: {}, keptBytes: 0, fleeting: false, ready: '', files: 0, desktop: null, sharing: null, network: '', guide: null, documents: noDocuments, servers: null,
   internet: null, created: false, guest: null, elsewhere: '', going: null, stranded: '', home: null
 }
 const inParty = (value: EmptyRoom, patch: Partial<State> = {}): State => ({
   ...alone, page: 'party', link: 'online', room: value, selfId: 'p0', inviteUrl: `http://192.168.1.20:4200/#join=${value.code}`, ...patch
 })
-const desktop = {} as State['desktop']
+const desktop = { version: '0.1.0' } as State['desktop']
 const team = room(4)
 const waiting = room(6, 'sluice', {
   seats: team.seats, sittingOut: ['p4', 'p5']
@@ -207,16 +209,20 @@ const many = library(catalog.games)
 const size = (id: string, count: number) => {
   const { coreBytes, maps } = many.games.find(game => game.id === id)!
   const own = maps.slice(0, count)
-  return { bytes: coreBytes + own.reduce((sum, map) => sum + map.bytes, 0), coreBytes, maps: own.map(map => map.id), mapBytes: Object.fromEntries(own.map(map => [map.id, map.bytes])) }
+  return { bytes: coreBytes + own.reduce((sum, map) => sum + map.bytes, 0), coreBytes, core: true, maps: own.map(map => map.id), mapBytes: Object.fromEntries(own.map(map => [map.id, map.bytes])) }
 }
 const day = 86_400_000
 const held: State['kept'] = {
   arena: size('arena', 2), 'apex-apricots': size('apex-apricots', 2), cairn: size('cairn', 3),
   'umami-court': size('umami-court', 0), metronome: size('metronome', 1)
 }
-const away: State['kept'] = { 'salt-road': { bytes: 124_000_000, coreBytes: 40_000_000, maps: ['harbour'], mapBytes: { harbour: 84_000_000 } }, 'night-bus': { bytes: 60_000_000, coreBytes: 60_000_000, maps: [], mapBytes: {} } }
-const browsing = (view: Partial<State['view']> = {}): State => ({
-  ...alone, catalog: many, view: { ...firstView, ...view }, profile: { ...alone.profile, favorites: ['cairn', 'apex-apricots', 'two-keys', 'checkmates', 'arena'] },
+const away: State['kept'] = { 'salt-road': { bytes: 124_000_000, coreBytes: 40_000_000, core: true, maps: ['harbour'], mapBytes: { harbour: 84_000_000 } }, 'night-bus': { bytes: 60_000_000, coreBytes: 60_000_000, core: true, maps: [], mapBytes: {} } }
+const withMaps = (count: number): Catalog => ({ ...catalog, games: [{ ...catalog.games[0]!, maps: Array.from({ length: count }, (_, n) => {
+  const { maps } = catalog.games[0]!, map = maps[n % maps.length]!
+  return { ...map, id: `${map.id}-${n}`, name: n ? `${map.name} ${n + 1}` : map.name }
+}) }] })
+const browsing = ({ open, ...view }: Partial<State['view']> & { open?: string } = {}): State => ({
+  ...alone, catalog: many, view: { ...firstView, ...view }, ...open && { documents: openDocument(noDocuments, { kind: 'game', id: open }) }, profile: { ...alone.profile, favorites: ['cairn', 'apex-apricots', 'two-keys', 'checkmates', 'arena'] },
   cores: ['arena', 'apex-apricots', 'cairn', 'umami-court', 'metronome'],
   kept: held, keptBytes: Object.values(held).reduce((sum, { bytes }) => sum + bytes, 0),
   rounds: (['Arena', 'Apex & Apricots', 'Cairn', 'Metronome'] as const).map((game, n) => ({ at: Date.now() - [1, 3, 20, 70][n]! * day, game, map: 'Anywhere', outcome: 'won' as const, score: 3, stats: [] }))
@@ -237,7 +243,17 @@ const foundry = { ...shooter, id: 'foundry', name: 'Foundry Nights', localSettin
   { id: 'mark', label: 'Mark a spot', kind: 'key', default: 'KeyT', description: 'Your team sees it through walls.' } as Setting] }
 export const tuned: Catalog = { ...shelf, games: [shooter, foundry, { ...shelf.games[1]!, controls: 'racing', localSettings: shooter.localSettings.filter(({ id }) => /forward|back|left|right|jump|volume/.test(id)) }, shelf.games[2]!] }
 const tuning = (place: string, games: State['profile']['games'] = {}, patch: Partial<State> = {}): State =>
-  ({ ...alone, page: 'settings', catalog: tuned, tuning: place, profile: { ...alone.profile, games }, ...patch })
+  ({ ...alone, page: 'settings', catalog: tuned, section: 'controls', places: { controls: place }, profile: { ...alone.profile, games }, ...patch })
+/** Long words, every kind of field for both sorts of settings, and as many games to choose from as a large library has. */
+const long = 'Umgebungsverdeckungsqualität'
+const fields = (kind: string): Setting[] => [
+  { id: 'title', label: `${long} ${kind}`, kind: 'choice', default: 'a', description: 'Wird erst nach einem Neustart der Runde übernommen.', options: [{ value: 'a', label: 'Automatisch', description: 'Richtet sich nach der Bildwiederholrate.' }, { value: 'b', label: 'Geschwindigkeitsbegrenzung aufgehoben' }] },
+  { id: 'shake', label: 'Bildschirmerschütterung', kind: 'number', default: 1000, min: 0, max: 10_000, step: 10, unit: 'Punkte' },
+  { id: 'hints', label: 'Hinweise für neue Spielerinnen und Spieler', kind: 'toggle', default: true, description: 'Nur in den ersten zehn Runden.' },
+  { id: 'scale', label: 'Maßstab', kind: 'number', default: 1, min: 0.5, max: 2, step: 0.25 }]
+const wordy: Catalog = { ...tuned, games: [...tuned.games, { ...foundry, id: 'wordy', name: 'Donaudampfschifffahrtsgesellschaft', playerSettings: fields('für alle'),
+  localSettings: [...fields('auf diesem Gerät'), ...foundry.localSettings.filter(isControl).map(field => ({ ...field, label: `${field.label} Geschwindigkeitsbegrenzung` }))] },
+  ...many.games.slice(1, 40).map((game, n): Game => ({ ...game, localSettings: [{ id: 'volume', label: 'Volume', kind: 'number', default: 80, min: 0, max: 100, step: 5, unit: '%' }, { id: 'go', label: 'Go', kind: 'key', default: `Key${String.fromCharCode(65 + n % 26)}` }] }))] }
 /** One shooter wants a key for its jump that somebody can hold. */
 const holdsJump = { catalog: { ...tuned, games: [shooter, { ...foundry, localSettings: foundry.localSettings.map((field): Setting => field.id === 'jump' ? { ...field, hold: true } as Setting : field) }] } }
 /** Jump went to the key that throws in every shooter, and one game keeps a few keys of its own. */
@@ -267,6 +283,11 @@ const answers: Proposal['answers'] = { p0: { choice: 'play', access: 'approved' 
 const proposed = (selfId: string, n: number, answers: Proposal['answers'], more: Partial<State> = {}): State => inParty({ ...room(5, 'heliostat'), proposal: { id: 'plan', server: listed[n]!, expiresAt: 0, answers } }, { selfId, catalog: { ...moded, games: moded.games.map(game => ({ ...game, spectators: true as const })) }, ...more })
 const pick = ({ room, link, selfId, servers }: State) => ({ room, link, selfId, ...servers && { servers } })
 
+/** Opened one after the other, so the last one is in view. */
+const documents = (place: Place, ...opened: string[]): State => ({ ...browsing({ tab: 'explore' }),
+  documents: opened.reduce((all, key) => { const [kind, id] = key.split('/'); return openDocument(all, { kind, id } as Doc) }, noDocuments),
+  profile: { ...browsing().profile, documents: { place } } })
+
 export const states: Record<string, State> = {
   'party-words': inParty({ ...team, gameSettings: { ...team.gameSettings, speed: 250, pace: 250, order: 'a', late: true } }, { catalog: words }),
   'modes-default': inParty(inMode(4, 'sluice', undefined), { ...hosting, catalog: moded }),
@@ -285,12 +306,29 @@ export const states: Record<string, State> = {
   'history-empty': { ...alone, page: 'history', desktop, recording: false, unsaved: true },
   'history-desktop': { ...alone, page: 'history', desktop, rounds },
   games: alone,
+  // The only game of a host, with one map and with many.
+  'games-one-map': { ...alone, catalog: withMaps(1) },
+  'games-many-maps': { ...alone, catalog: withMaps(12) },
   'games-desktop': { ...alone, desktop },
   'games-other-build': { ...alone, page: 'party', desktop, elsewhere: '192.168.1.20:4201', problem: otherBuild('192.168.1.20:4201') },
   shelf: { ...alone, catalog: shelf },
   'library-home': browsing(),
-  'library-home-open': browsing({ open: 'again/cairn' }),
+  'library-home-open': browsing({ open: 'cairn' }),
+  'documents-window': documents('window', 'game/cairn', 'guide/arena', 'game/arena'),
+  'documents-page': documents('page', 'game/cairn', 'guide/arena', 'game/arena'),
+  'documents-side': documents('side', 'game/cairn', 'guide/arena', 'game/arena'),
+  'documents-guide-window': documents('window', 'game/arena', 'guide/arena'),
+  'documents-guide-page': documents('page', 'game/arena', 'guide/arena'),
+  'documents-guide-side': documents('side', 'game/arena', 'guide/arena'),
+  // The last one is far down the row.
+  'documents-many': documents('window', ...many.games.slice(0, 14).map(({ id }) => `game/${id}`)),
+  'documents-alone': { ...documents('side', 'game/arena'), catalog },
+  'documents-party': { ...documents('window', 'guide/arena', 'game/apex-apricots'), ...pick(inParty(room(5))) },
   'library-home-party': { ...browsing(), ...pick(inParty(room(5))) },
+  // Nothing played, kept or liked yet.
+  'library-fresh': { ...alone, catalog: many },
+  'library-folded': { ...browsing(), profile: { ...browsing().profile, folded: ['again', 'new'] } },
+  'library-one-explore': { ...alone, view: { ...firstView, tab: 'explore' } },
   'library-explore': browsing({ tab: 'explore' }),
   'library-open': browsing({ tab: 'explore', open: 'apex-apricots' }),
   'library-filtered': browsing({ tab: 'explore', seats: 4, minutes: 20, picked: { feature: ['Co-op'], input: ['gamepad', 'touch'] }, sort: 'size' }),
@@ -374,8 +412,15 @@ export const states: Record<string, State> = {
   'invited-unwatchable': { ...alone, page: 'party', link: 'connecting', invited: 'QK7MX2RD', waiting: 'unwatchable' },
   'games-waiting': { ...alone, page: 'party', link: 'connecting', waiting: true, pasted: 'http://192.168.1.20:4200/#join=QK7MX2RD', desktop },
   settings: { ...alone, page: 'settings', desktop, sharing: { on: false, addresses: [], port: null, error: null } },
-  'settings-saving': { ...alone, page: 'settings', catalog: shelf, saving: { gameId: 'arena', party: false, progress: 0.42, state: 'busy' } },
-  'settings-failed': { ...alone, cores: ['arena'], page: 'settings', catalog: shelf, saving: { gameId: 'circuit', party: false, progress: 0, state: 'failed' } },
+  'settings-saving': { ...alone, page: 'settings', section: 'downloads', catalog: shelf, saving: { gameId: 'arena', party: false, progress: 0.42, state: 'busy' } },
+  'settings-failed': { ...alone, cores: ['arena'], page: 'settings', section: 'downloads', catalog: shelf, saving: { gameId: 'circuit', party: false, progress: 0, state: 'failed' } },
+  'settings-failed-map': { ...browsing(), page: 'settings', section: 'downloads', saving: { gameId: 'arena', mapId: 'sluice', party: false, progress: 0, state: 'failed' } },
+  'settings-from-tab': tuning('arena', habits, { raw: { arena: true }, origin: { gameId: 'arena', page: 'games' } }),
+  'settings-game': { ...alone, page: 'settings', section: 'games' },
+  'settings-words': { ...alone, page: 'settings', section: 'games', catalog: wordy, places: { games: 'wordy' }, profile: { ...alone.profile, games: { wordy: { player: { title: 'b' }, local: { shake: 2500 } } } } },
+  'settings-downloads': { ...browsing(), page: 'settings', section: 'downloads', kept: { ...held, ...away } },
+  'settings-downloads-app': { ...alone, page: 'settings', section: 'downloads', desktop },
+  'controls-words': { ...tuning('wordy', { wordy: { local: { jump: 'NumpadEnter', fire: 'NumpadEnter' } } }), catalog: wordy },
   'controls-fresh': tuning(''),
   'controls-kind': tuning('@shooter', habits),
   'controls-game': tuning('arena', habits, { raw: { arena: true } }),

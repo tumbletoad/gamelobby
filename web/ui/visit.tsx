@@ -7,6 +7,7 @@ import { findGame } from '../rules'
 import { names, visitCrowd, visitNeeds } from '../servers'
 import { Confirm } from './confirm'
 import { Button, Segments } from './controls'
+import { Icon } from './icons'
 import { Avatar, standing } from './members'
 import { ServerFacts } from './servers'
 
@@ -22,13 +23,13 @@ export function Visit({ lobby, state, room, proposal }: { lobby: Lobby; state: S
   return (
     <section class="visit" aria-labelledby="visit-title">
       <header><h2 id="visit-title">{leads ? 'Visit this server together' : `${leader} wants to visit a server`}</h2></header>
-      <div class="server"><ServerFacts server={server} catalog={catalog} named /></div>
+      <div class="server"><div class="line"><ServerFacts server={server} catalog={catalog} named /></div></div>
       <div class="row">
         <Segments name="visit" legend="Your answer" value={own?.choice ?? ''} options={ways.map(value => ({ value, label: choices[value] }))}
           onChange={choice => choice && lobby.answer(id, choice)} />
         <p role="status">{[needs, visitCrowd(room, proposal)].filter(Boolean).join(' ') || (leads ? 'Everyone is ready.'
           : own?.choice === 'pass' ? 'You’ll stay in the party while the others visit.' : `${leader} can take you over.`)}</p>
-        {(leads || stranded) && <div class="lead">
+        {(leads || stranded) && <div class="acts">
           {stranded && <Button disabled={!online} onClick={event => {
             // This button goes away. The answer it repeats is where the keyboard belongs then.
             (event.currentTarget as Element).closest('.visit')?.querySelector<HTMLInputElement>('input:checked')?.focus({ preventScroll: true })
@@ -53,6 +54,7 @@ export function Going({ lobby, going: { server, access } }: { lobby: Lobby; goin
   return (
     <div class="unsaved">
       <div class="notice">
+        <Icon name={access ? server.password ? 'lock' : 'account' : 'servers'} />
         <p ref={words} role="status" tabIndex={-1}>{!access ? `Joining ${name}` : server.password ? `${name} asks for a password.` : `${name} asks you to sign in.`}</p>
         {access && <Button kind="primary" onClick={() => window.open(access, '_blank', 'noopener,noreferrer')}>{server.password ? 'Enter password' : 'Sign in'}</Button>}
         <Button kind="quiet" onClick={lobby.stay}>Cancel</Button>
@@ -88,22 +90,23 @@ export function Away({ lobby, state, room, visiting: { server, members } }: { lo
   return (
     <section class="visit" aria-labelledby="visit-title">
       <header><h2 id="visit-title">{`${names(gone.map(({ name }) => name))} ${gone.length === 1 ? 'is' : 'are'} on a server`}</h2></header>
-      <div class="server"><ServerFacts server={server} catalog={state.catalog} past named /></div>
+      <div class="server"><div class="line"><ServerFacts server={server} catalog={state.catalog} past named /></div></div>
       <div class="row">
         <p>The party stays together. Everyone comes back here.</p>
-        {room.hostId === state.selfId && <div class="lead"><Confirm ask="Bring everyone back?" disabled={state.link !== 'online'} onConfirm={lobby.bringBack}>Bring everyone back</Confirm></div>}
+        {room.hostId === state.selfId && <div class="acts"><Confirm ask="Bring everyone back?" disabled={state.link !== 'online'} onConfirm={lobby.bringBack}>Bring everyone back</Confirm></div>}
       </div>
     </section>
   )
 }
 
 /** On every other page, because an invitation does not last long. */
-export function VisitAsked({ lobby, room, stranded }: { lobby: Lobby; room: Room; stranded: boolean }) {
+export function VisitAsked({ room, stranded, onOpen }: { room: Room; stranded: boolean; onOpen: () => void }) {
   return (
     <div class="unsaved">
       <div class="notice">
+        <Icon name="servers" />
         <p role="status">{stranded ? 'You are not on the server yet, and the party waits for you.' : `${room.players.find(({ id }) => id === room.hostId)?.name} wants to visit a server with the party.`}</p>
-        <Button onClick={() => lobby.show('party')}>{stranded ? 'Open party' : 'Answer'}</Button>
+        <Button onClick={onOpen}>{stranded ? 'Open party' : 'Answer'}</Button>
       </div>
     </div>
   )

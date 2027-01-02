@@ -30,16 +30,16 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 4px;
-  padding: 10px 12px 10px 20px;
+  gap: 0.25rem;
+  padding: 0.625rem 0.75rem 0.625rem 1.25rem;
   border-bottom: 1px solid var(--line);
 }
 
 .guide h1 {
+  font: var(--type-section);
+  font-family: var(--family-page);
   flex: 1;
   min-width: 0;
-  font-size: 20px;
-  line-height: 28px;
 }
 
 .guide h1 span {
@@ -49,15 +49,15 @@
 
 .guide > .notice {
   flex: none;
-  margin: 12px 20px 0;
+  margin: 0.75rem 1.25rem 0;
 }
 
 .reading {
   position: relative;
   flex: 1 0 0;
-  min-height: 120px;
+  min-height: 7.5rem;
   overflow: auto;
-  padding: 16px 20px 32px;
+  padding: 1rem 1.25rem 2rem;
 }
 
 .reading:focus-visible {
@@ -67,69 +67,91 @@
 .reading nav {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  margin: 0 0 16px -8px;
+  gap: 0.25rem;
+  margin: 0 0 1rem -0.5rem;
 }
 
 .reading nav button {
-  padding: 4px 8px;
+  padding: 0.25rem 0.5rem;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius);
   background: none;
   color: var(--accent);
   font: inherit;
   text-align: left;
   cursor: pointer;
+  min-height: 2rem;
+}
+
+:where([data-finger]) .reading nav button {
+  min-width: var(--control);
+  min-height: var(--control);
 }
 
 .reading nav button:hover {
-  background: color-mix(in srgb, var(--text) 7%, transparent);
+  background: var(--veil);
 }
 
 .parts {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 28px;
-  max-width: 720px;
+  gap: 1.75rem;
+  max-width: 45rem;
   overflow-wrap: break-word;
 }
 
+/* About 65 characters, which is as far as an eye goes back without losing its line. */
+.parts :is(p, dd) {
+  max-width: 58ch;
+}
+
+.parts .scene {
+  display: block;
+  width: 100%;
+  max-width: 34rem;
+  height: auto;
+  margin-bottom: 0.75rem;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius);
+  object-fit: cover;
+}
+
 .parts > div {
-  scroll-margin-top: 16px;
+  scroll-margin-top: 1rem;
 }
 
 .parts h2 + p,
 .parts h3 + p {
-  margin-top: 4px;
+  margin-top: 0.25rem;
 }
 
 /* What counts on this map only. */
 .this-map {
-  padding: 14px 16px 16px;
+  padding: 0.875rem 1rem 1rem;
   border-left: 3px solid var(--accent);
-  border-radius: 4px 8px 8px 4px;
+  border-radius: var(--radius-small) var(--radius-large) var(--radius-large) var(--radius-small);
   background: var(--tint);
 }
 
 .this-map > section {
-  margin-top: 12px;
+  margin-top: 0.75rem;
 }
 
 .entries li {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 2px 16px;
-  padding: 12px 0;
+  gap: 0.125rem 1rem;
+  padding: 0.75rem 0;
   border-top: 1px solid var(--line);
 }
 
 .entries {
-  margin-top: 8px;
+  margin-top: 0.5rem;
 }
 
 .entries :is(h3, h4) {
+  font: var(--type-body);
   margin: 0;
-  font-size: 14px;
   font-weight: 600;
 }
 
@@ -143,7 +165,7 @@
 
 /* The pictures have a column of their own, also beside an entry without one. */
 .pictured li {
-  grid-template-columns: 72px minmax(0, 1fr);
+  grid-template-columns: 4.5rem minmax(0, 1fr);
   grid-template-rows: auto 1fr;
 }
 
@@ -153,39 +175,39 @@
 
 .pictured img {
   grid-area: 1 / 1 / span 2;
-  width: 72px;
-  height: 72px;
-  border-radius: 6px;
+  width: 4.5rem;
+  height: 4.5rem;
+  border-radius: 0.375rem;
   object-fit: contain;
 }
 
 .entries dl {
   display: grid;
-  gap: 6px;
-  margin: 8px 0 0;
+  gap: 0.375rem;
+  margin: 0.5rem 0 0;
 }
 
 /* The same width for every key, so what they do lines up from one entry to the next. */
 .entries dl div {
   display: grid;
-  grid-template-columns: 96px minmax(0, 1fr);
-  gap: 10px;
+  grid-template-columns: 6rem minmax(0, 1fr);
+  gap: 0.625rem;
 }
 
 .entries dd {
   margin: 0;
 }
 
-@container guide (min-width: 640px) {
+@container guide (min-width: 40rem) {
   .reading {
-    padding: 24px 28px 40px;
+    padding: 1.5rem 1.75rem 2.5rem;
   }
 
   .reading:has(nav) {
     display: grid;
-    grid-template-columns: 148px minmax(0, 1fr);
+    grid-template-columns: 9.25rem minmax(0, 1fr);
     align-content: start;
-    gap: 28px;
+    gap: 1.75rem;
   }
 
   .reading nav {
@@ -194,55 +216,54 @@
     flex-direction: column;
     align-self: start;
     flex-wrap: nowrap;
-    margin: 0 0 0 -8px;
+    margin: 0 0 0 -0.5rem;
   }
 
   .pictured li {
-    grid-template-columns: 96px minmax(0, 1fr);
+    grid-template-columns: 6rem minmax(0, 1fr);
   }
 
   .pictured img {
-    width: 96px;
-    height: 96px;
+    width: 6rem;
+    height: 6rem;
   }
 
   /* Names in one column and what they mean in the next. */
   .entries:not(.pictured) li {
-    grid-template-columns: 120px minmax(0, 1fr);
+    grid-template-columns: 7.5rem minmax(0, 1fr);
   }
 }
 
-@container guide (min-width: 900px) {
+@container guide (min-width: 56.25rem) {
   .reading:has(nav) {
-    grid-template-columns: 180px minmax(0, 720px);
+    grid-template-columns: 11.25rem minmax(0, 45rem);
     justify-content: center;
-    gap: 40px;
+    gap: 2.5rem;
   }
 }
 
 /* Below this width the keys would leave no room for what they do. */
-@container guide (max-width: 340px) {
+@container guide (max-width: 21.25rem) {
   .guide header {
-    padding-inline: 12px;
+    padding-inline: 0.75rem;
   }
 
   .guide h1 {
-    font-size: 16px;
-    line-height: 22px;
+    font: var(--type-card);
   }
 
   .reading {
-    padding: 12px 12px 24px;
+    padding: 0.75rem 0.75rem 1.5rem;
   }
 
   .this-map {
-    padding-inline: 10px;
+    padding-inline: 0.625rem;
   }
 
   .pictured li,
   .entries dl div {
     grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
+    gap: 0.25rem;
   }
 
   .pictured li > *,
@@ -252,10 +273,10 @@
 }
 
 /* Room for both. The page or the game moves over and nothing is covered. While the game holds the mouse it has all of the window. */
-@media (min-width: 1080px) {
+@container app (min-width: 67.5rem) {
   .reading-guide:not([hidden]),
   .reading-guide:not([hidden]) ~ iframe {
-    --beside: clamp(380px, 36vw, 440px);
+    --beside: clamp(23.75rem, 36vw, 27.5rem);
   }
 
   .guide-panel {
@@ -273,7 +294,7 @@
 }
 
 /* No room beside it, so it covers the page. What lies under it, also the game, is out of reach for the keyboard until it closes. */
-@media (max-width: 1079.98px) {
+@container app (max-width: 67.49875rem) {
   .guide-panel {
     left: 0;
     border-left: 0;
@@ -291,7 +312,7 @@
 }
 
 /* Four buttons leave too little for the scores. The two that have a clear icon keep only that. */
-@media (max-width: 860px) {
+@container app (max-width: 53.75rem) {
   .matchbar:has(.to-guide) :is(.to-guide, #open-preferences) {
     gap: 0;
   }
@@ -304,21 +325,21 @@
   }
 }
 
-@media (max-width: 520px) {
+@container app (max-width: 32.5rem) {
   .matchbar:has(.to-guide) .button:not(.asking) {
-    padding-inline: 8px;
+    padding-inline: 0.5rem;
   }
 }
 
 /* The list of sections is taller than the page. */
-@media (max-height: 480px) {
+@container app (max-height: 30rem) {
   .reading nav {
     position: static;
   }
 }
 
 /* A long name would leave nothing to read below it. */
-@media (max-height: 360px) {
+@container app (max-height: 22.5rem) {
   .guide h1 {
     overflow: hidden;
     text-overflow: ellipsis;

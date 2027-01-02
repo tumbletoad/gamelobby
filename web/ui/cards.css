@@ -1,0 +1,645 @@
+/* Games as cards: the grid, one card and the sections of the first page */
+
+/* The library and Settings use the whole width, in the same frame. */
+.page:is(.library, .preferences) {
+  max-width: none;
+  padding: 1rem 1.25rem 1.5rem;
+}
+
+.cards,
+.home {
+  /* A card gets no narrower than this, so it decides how many stand beside each other. */
+  --card-width: 27rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--card-width)), 1fr));
+  gap: var(--space-2);
+}
+
+.cards {
+  grid-auto-rows: minmax(8rem, auto);
+}
+
+.home,
+.home .cards {
+  --card-width: 29rem;
+}
+
+/* Every card decides by its own width what it shows. */
+.game {
+  position: relative;
+  display: grid;
+  container: card / inline-size;
+  overflow: clip;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-large);
+  background: var(--card);
+  /* Room for the line around it. */
+  scroll-margin: var(--space-1);
+}
+
+.game:hover {
+  border-color: var(--edge);
+}
+
+.face {
+  --art: clamp(34%, 14.25rem, 40%);
+  display: grid;
+  /* The last column is only for the star and the button to play, so nothing can slide under them. */
+  grid-template: var(--control) minmax(0, 1fr) / var(--art) minmax(0, 1fr) var(--control);
+  column-gap: var(--space-2);
+  padding-right: 0.375rem;
+}
+
+/* The words and the grid set the height. A picture of any shape fills it. */
+.face > img {
+  grid-row: 1 / -1;
+  width: 100%;
+  height: 100%;
+  contain: size;
+}
+
+.face > .words {
+  grid-row: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  padding: 0.25rem 0 0.25rem 0.375rem;
+}
+
+.face > .star {
+  grid-area: 1 / 3;
+}
+
+.face > .play {
+  position: relative;
+  z-index: 1;
+  grid-area: 2 / 3;
+  align-self: end;
+  width: var(--control);
+  min-height: var(--control);
+  margin-bottom: 0.375rem;
+  padding: 0;
+}
+
+.face h3 {
+  font: var(--type-card);
+}
+
+/* The name is the button, and the whole card is its target. */
+.face h3 button {
+  display: block;
+  overflow: hidden;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.face h3 button::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.face h3 button:focus-visible {
+  outline: 0;
+}
+
+.game:has(h3 button:focus-visible) {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+
+/* One line of whole words. A tag without room drops to a second line, which nobody sees. */
+.kind {
+  display: flex;
+  flex-wrap: wrap;
+  overflow: hidden;
+  height: 1.1875rem;
+  color: var(--dim);
+  font: var(--type-small);
+  white-space: pre;
+}
+
+/* What matters about this game now stays whole, and its genre makes way. */
+.kind:is(.told, .mistake) {
+  flex-wrap: nowrap;
+}
+
+.kind:is(.told, .mistake) > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kind > :nth-child(2):last-child {
+  flex: none;
+}
+
+.kind .now {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* Only where a whole sentence fits. */
+.idea {
+  display: none;
+  font: var(--type-small);
+}
+
+/* Every fact has a place of its own, also beside a game that leaves one out. */
+.facts-of {
+  display: flex;
+  flex-wrap: wrap;
+  overflow: hidden;
+  gap: 0.125rem 0.5rem;
+  margin-top: 0.375rem;
+  font: var(--type-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.fact {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  white-space: nowrap;
+}
+
+.fact .icon,
+.played-on .icon {
+  width: 1.0625rem;
+  height: 1.0625rem;
+}
+
+.fact .icon {
+  color: var(--dim);
+}
+
+.fact.mistake .icon {
+  color: inherit;
+}
+
+.seats {
+  min-width: 4rem;
+}
+
+.fact.size {
+  flex: 1 0 100%;
+  gap: 0.25rem;
+  color: var(--dim);
+}
+
+.fact.size.here {
+  color: var(--text);
+}
+
+/* A filled mark and a word, so nobody has to tell them apart by color. */
+.fact.size.here .icon {
+  padding: 0.125rem;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  stroke-width: 2.5;
+}
+
+.played-on {
+  display: grid;
+  grid-template-columns: 7.25rem minmax(0, 1fr);
+  overflow: hidden;
+  height: 1.125rem;
+  margin-top: 0.25rem;
+}
+
+.played-on .marks {
+  flex-wrap: nowrap;
+}
+
+/* A game that says only one of both has the whole line for it. */
+.played-on .marks:only-child {
+  grid-column: 1 / -1;
+}
+
+.played-on .marks + .marks {
+  padding-left: 0.5rem;
+  border-left: 1px solid var(--line);
+}
+
+/* A download that runs, along the edge of its card */
+.game > progress {
+  position: absolute;
+  inset: auto 0 0;
+  width: 100%;
+  height: 0.25rem;
+}
+
+/* The party plays it, or its details are open. */
+.game.chosen {
+  border-color: var(--accent);
+}
+
+.game.open {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+  background: var(--tint);
+}
+
+/* The large card at the start of the first section */
+
+.game.large {
+  grid-area: span 2 / span var(--span);
+}
+
+/* The only game there is shows most of its picture. */
+@container library (min-width: 90rem) {
+  .one .finder .large .face > img {
+    min-height: 24rem;
+  }
+}
+
+/* One row, as high as the words of the large card */
+.cards.flat {
+  grid-template-rows: auto;
+}
+
+.flat .game.large {
+  grid-row: auto;
+}
+
+.flat .large .face > img {
+  min-height: 14rem;
+}
+
+.large .face {
+  --art: 52%;
+  grid-template-rows: var(--control) minmax(0, 1fr) auto;
+  column-gap: var(--space-4);
+}
+
+.large .words {
+  grid-area: 1 / 2 / 3 / 3;
+  padding-left: 0;
+  padding-bottom: 0;
+}
+
+.large h3 {
+  font: var(--type-page);
+}
+
+.large h3 button {
+  white-space: normal;
+}
+
+.large .kind {
+  display: block;
+  height: auto;
+  font: var(--type-body);
+  white-space: normal;
+}
+
+.large .idea {
+  display: block;
+  margin-top: var(--space-2);
+  font: var(--type-body);
+}
+
+.large .facts-of {
+  gap: var(--space-1) var(--space-3);
+  margin-top: var(--space-3);
+  font: var(--type-body);
+}
+
+.large .fact.size {
+  flex: none;
+}
+
+.large .seats {
+  min-width: 0;
+}
+
+.large .played-on {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  height: auto;
+  margin-top: var(--space-2);
+}
+
+.large .marks + .marks {
+  padding-left: var(--space-3);
+}
+
+.large .play {
+  grid-area: 3 / 2;
+  justify-self: start;
+  width: auto;
+  margin: var(--space-3) 0 var(--space-4);
+  padding-inline: var(--space-4);
+}
+
+/* The first page. Its sections stand on the columns of their cards. */
+
+.home {
+  row-gap: 1.125rem;
+  margin-top: var(--space-3);
+}
+
+.home > * {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+/* It only tells how many cards fit. */
+.home > [aria-hidden] {
+  height: 0;
+  margin-bottom: -1.125rem;
+}
+
+.shelf > header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 0.375rem -0.25rem;
+}
+
+.shelf h2 button {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 2rem;
+  padding: 0 0.375rem 0 0.125rem;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.shelf h2 button:hover {
+  background: var(--veil);
+}
+
+.shelf h2 [aria-expanded='false'] .icon {
+  rotate: -90deg;
+}
+
+.shelf header small {
+  color: var(--dim);
+  font: var(--type-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.shelf header .reset {
+  min-height: 2rem;
+  padding-inline: 0.375rem;
+}
+
+/* Above and below a list */
+
+.library .chips {
+  margin: 0;
+}
+
+.results {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.results .storage {
+  margin: 0;
+}
+
+.silent {
+  padding: var(--space-2) 0;
+  color: var(--dim);
+}
+
+/* The filters */
+
+.library .finder {
+  grid-template-columns: 14.5rem minmax(0, 1fr);
+  gap: 1.25rem;
+  margin-top: var(--space-3);
+}
+
+.library .finder.few {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.library .steps {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.library .steps label {
+  max-width: none;
+}
+
+.check .name {
+  flex: 1;
+  min-width: 0;
+}
+
+.check .mark-icons {
+  flex: none;
+  color: var(--dim);
+}
+
+.check .mark-icons .icon {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+/* A narrow window moves the search down before it breaks the name of the page. */
+.browse h1 {
+  flex: none;
+}
+
+/* Filled, like the other choices of the library */
+.browse .tabs [aria-current] {
+  background: var(--tint);
+  font-weight: 600;
+}
+
+.browse .tabs [aria-current]::after {
+  display: none;
+}
+
+.browse .tabs button span {
+  font-weight: 400;
+}
+
+.library .search {
+  flex: 1 1 18.75rem;
+  max-width: 27rem;
+  margin-left: auto;
+}
+
+/* A finger has nothing to read under it, so the whole card belongs to the name. */
+:where([data-finger]) .face h3 button::after {
+  z-index: 1;
+}
+
+:where([data-finger]) .check,
+:where([data-finger]) .silent .reset,
+:where([data-finger]) .shelf h2 button,
+:where([data-finger]) .shelf header .reset {
+  min-height: var(--control);
+}
+
+:where([data-finger]) .library .steps {
+  grid-template-columns: repeat(auto-fill, minmax(var(--control), 1fr));
+}
+
+/* A wide card shows more of its picture, and has a line for what the game is about. */
+@container card (min-width: 32rem) {
+  .face {
+    --art: clamp(34%, 14.25rem, 45%);
+  }
+}
+
+@container card (min-width: 46rem) {
+  .game:not(.large) .idea {
+    display: block;
+  }
+}
+
+/* A large card without room beside its picture has its words below it. */
+@container card (max-width: 36rem) {
+  .large .face {
+    grid-template: auto var(--control) minmax(0, 1fr) auto / minmax(0, 1fr) var(--control);
+    padding: 0 0.375rem 0 var(--space-3);
+  }
+
+  .flat .large .face > img,
+  .large .face > img {
+    grid-area: 1 / 1 / 2 / 3;
+    width: calc(100% + var(--space-3) + 0.375rem);
+    height: auto;
+    min-height: 0;
+    max-height: 45vh;
+    aspect-ratio: 16 / 9;
+    contain: none;
+    margin-left: calc(-1 * var(--space-3));
+  }
+
+  .large .words {
+    grid-area: 2 / 1 / 4 / 2;
+    padding-top: var(--space-2);
+  }
+
+  .large .face > .star {
+    grid-area: 2 / 2;
+  }
+
+  .large .play {
+    grid-area: 4 / 1;
+  }
+}
+
+/* A small card keeps its name, its players and its round. */
+@container card (max-width: 24rem) {
+  .game:not(.large) .face {
+    --art: 38%;
+    column-gap: 0.25rem;
+  }
+
+  .game:not(.large) .words {
+    padding-left: 0.25rem;
+  }
+
+  .game:not(.large) .seats {
+    min-width: 3.75rem;
+  }
+
+  .game:not(.large) .facts-of {
+    column-gap: 0.25rem;
+  }
+
+  .game:not(.large) .played-on {
+    grid-template-columns: 6rem minmax(0, 1fr);
+  }
+
+  .game:not(.large) .played-on .marks {
+    gap: 0.25rem;
+  }
+
+  .game:not(.large) .played-on .icon {
+    width: 1rem;
+    height: 1rem;
+  }
+
+  .game:not(.large) .played-on .marks + .marks {
+    padding-left: 0.25rem;
+  }
+}
+
+/* Too narrow for a column of its own, so the controls follow the systems. */
+@container card (max-width: 21.5rem) {
+  .game:not(.large) .played-on {
+    display: flex;
+    flex-wrap: wrap;
+    height: auto;
+  }
+}
+
+/* The round takes the line of the size, and a long genre or a note takes a second line instead of the tags. */
+@container card (max-width: 20rem) {
+  .game:not(.large) .kind {
+    display: block;
+    height: auto;
+    white-space: normal;
+  }
+
+  .game:not(.large) .kind:not(.told) > :nth-child(n + 2) {
+    display: none;
+  }
+
+  .game:not(.large) .fact.size {
+    display: none;
+  }
+
+  .game:not(.large) .round {
+    flex: 1 0 100%;
+  }
+}
+
+/* The filters fold away behind their button, and the cards get narrower before they stand in one column. */
+@container library (max-width: 61.25rem) {
+  .library .cards,
+  .library .home {
+    --card-width: 22rem;
+  }
+
+  .library .finder {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+
+  .results {
+    display: contents;
+  }
+
+  .library .storage {
+    order: 0;
+  }
+}
+
+@container library (max-width: 32.5rem) {
+  .browse .tabs button span {
+    margin-left: 0.25rem;
+  }
+
+  .search {
+    max-width: none;
+  }
+}
