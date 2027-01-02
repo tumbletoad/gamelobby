@@ -357,7 +357,7 @@ try {
         if (advice) {
           const status = page.locator('#launch-status')
           if (!(await status.innerText()).endsWith(advice)) faults.push(`${label}: visitor cannot tell how to play`)
-          if (size === 'phone' && name !== 'server-blind' && await status.evaluate(text => text.getBoundingClientRect().height > 2.5 * parseFloat(getComputedStyle(text).lineHeight))) faults.push(`${label}: says more than two lines beside one button`)
+          if (size === 'phone' && name !== 'server-blind' && await page.locator('.launch > .row').evaluate(row => row.getBoundingClientRect().width > row.firstElementChild.getBoundingClientRect().width + 1)) faults.push(`${label}: one button takes room from the words beside it`)
         }
         if (/^server-|-visiting$/.test(name)) {
           if (name === 'server-watcher-lost' && !await page.getByText('Reconnecting to the server.').count()) faults.push(`${label}: reserves a place for a spectator`)

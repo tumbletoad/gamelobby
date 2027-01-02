@@ -491,6 +491,7 @@
 
 .table h3 {
   font: var(--type-card);
+  overflow-wrap: anywhere;
   padding: 1rem 1rem 0.375rem;
 }
 
@@ -621,6 +622,7 @@
 /* In a narrow window a key is as wide as its column, and stays off the way back. */
 .two .cell .key {
   min-width: 0;
+  padding-inline: 0.25rem;
 }
 
 .two .cell :is(.number, .number .field) {

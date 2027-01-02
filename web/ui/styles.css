@@ -677,6 +677,11 @@ select.field {
   font-variant-numeric: tabular-nums;
 }
 
+/* Beside a slider, where a long one still gets one line. */
+.setting .unit {
+  font: var(--type-small);
+}
+
 .unit {
   min-width: 1.5rem;
   overflow-wrap: anywhere;
@@ -2657,6 +2662,29 @@ kbd {
   .main .stage > div > .mistake {
     order: 1;
     flex-basis: 100%;
+  }
+
+  /* Above a result all of them take one line, also in a wide font. */
+  .main:has(.board .segments) .stage .actions {
+    gap: 0.375rem;
+  }
+
+  .main:has(.board .segments) .stage .actions .button {
+    padding-inline: 0.5rem;
+    font-size: 0.84375rem;
+  }
+
+  .main:has(.board .segments) .stage .actions .icon {
+    display: none;
+  }
+
+  /* A round that goes on shows its scores under two lines of words as well. */
+  .scroll > .page:has(.scores) {
+    padding-top: 0.25rem;
+  }
+
+  .page:has(.scores) .columns {
+    margin-top: 0.25rem;
   }
 
   /* The result needs the room more than a picture of the map that was just played. */
