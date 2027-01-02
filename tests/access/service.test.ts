@@ -154,6 +154,22 @@ test('the served reply parser accepts only bounded, continuous steps and explici
   assert.deepEqual(await parse(response(pass), code, 0), pass)
   assert.deepEqual(await parse(response(approved), pass, 0), approved)
   assert.deepEqual(await parse(response(approved), { ...code, password: false }, 0), approved)
+  const full = { ...pass, step: 'full', turn: 4, remaining: 29_000 }
+  const waiting = { ...full, step: 'reconnecting', turn: 5 }
+  assert.deepEqual(await parse(response(full), pass, 0), full)
+  assert.deepEqual(await parse(response(waiting), full, 0), waiting)
+  assert.deepEqual(await parse(response(approved), waiting, 0), approved)
+  assert(!await parse(response({ ...full, remaining: 31_000 }), pass, 0))
+  assert(!await parse(response({ ...full, turn: 3 }), code, 0))
+  assert(!await parse(response({ ...waiting, step: 'password', retry: true }), full, 0))
+  assert(!await parse(response({ ...waiting, retry: true }), full, 0))
+  const changed = { reason: 'changed' }
+  assert.deepEqual(await parse(response(changed, 410), pass, 0), changed)
+  assert(!await parse(response(changed, 410), undefined, 0))
+  assert(!await parse(response({ reason: 'unknown' }, 410), pass, 0))
+  assert(!await parse(response({ ...changed, extra: true }, 410), pass, 0))
+  assert(!await parse(response(approved, 410), pass, 0))
+  assert(!await parse(response(changed), pass, 0))
   const retry = { ...code, retry: true, turn: 3 }
   assert.deepEqual(await parse(response(retry), code, 3), retry)
   assert(!await parse(response(retry), code, 4))
@@ -241,6 +257,49 @@ test('one claim and a fixed role, no extra fields, stale submissions or duplicat
   assert.deepEqual(await send('password', 2, password), { step: 'approved' })
   await send('password', 2, password, 410)
   assert.deepEqual(attempts, [[undefined, 'wrong'], [undefined, password]])
+})
+
+test('waiting on a place never collects another password or extends the first approval', async t => {
+  const { open } = await local(t, false)
+  const values: (string | undefined)[] = []
+  const checks: Check[] = []
+  const now = Date.now()
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const { send } = await open({ approve: async (_account, value, check) => {
+    values.push(value)
+    checks.push(check)
+    return 'full' as const
+  } })
+  const full = await send('password', 1, password)
+  assert.equal(full.step, 'full')
+  assert(full.remaining <= 30_000)
+  t.mock.timers.tick(22_000)
+  const again = await send('full', 2, '')
+  assert(again.remaining <= 8_000)
+  t.mock.timers.tick(8_001)
+  await send('full', 3, '', 410)
+  assert.deepEqual(values, [password, undefined])
+  assert(checks.every(check => !check.current() && check.signal.aborted))
+})
+
+test('a visit waiting on the host still respects the original link deadline and revokes its account', async t => {
+  const { open, accounts, mail } = await local(t)
+  let token: string | undefined
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const { send } = await open({ server: { ...server, accountsOnly: true, password: false },
+    approve: async account => {
+      token = account
+      return 'reconnecting' as const
+    } })
+  await send('email', 1, email)
+  t.mock.timers.tick(85_000)
+  const wait = await send('code', 2, mail[0])
+  assert.equal(wait.step, 'reconnecting')
+  assert(wait.remaining > 0 && wait.remaining <= 5_000)
+  assert(accounts.resolve(token))
+  t.mock.timers.tick(5_001)
+  await send('reconnecting', 3, '', 410)
+  assert(!accounts.resolve(token))
 })
 
 test('sign-in alone approves once, with a resolvable private session and no password', async t => {

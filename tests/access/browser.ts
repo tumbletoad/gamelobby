@@ -30,8 +30,8 @@ async function retry(page: Page, value: string, message: string) {
   assert.deepEqual(await positions(), before)
 }
 
-async function check(page: Page, name: string) {
-  assert(await page.evaluate(() => {
+async function check(page: Page, name: string, editing = false) {
+  assert(await page.evaluate(editing => {
     const root = document.documentElement
     const heading = document.querySelector('h1')!
     if (document.querySelector('form')!.hidden) {
@@ -39,13 +39,19 @@ async function check(page: Page, name: string) {
           document.title !== heading.textContent + ' · GameLobby') return false
     } else {
       const warning = document.querySelector('footer')!.getBoundingClientRect()
-      if (warning.height <= 0 || warning.bottom > root.clientHeight || document.getElementById('limit')!.hidden) return false
+      const timer = document.getElementById('limit')!
+      if (warning.height <= 0 || warning.bottom > root.clientHeight || timer.hidden ||
+          timer.getAttribute('aria-live') !== 'off' || !/^\d+ seconds? left$/.test(timer.textContent!) ||
+          !document.title.startsWith(heading.textContent!)) return false
+      if (!document.activeElement?.getAttribute('aria-describedby')?.includes('rule')) return false
     }
     return root.scrollWidth <= root.clientWidth && !location.hash && !location.search &&
-      !sessionStorage.length && !localStorage.length && !document.querySelector('input')?.value &&
-      !/@|fixture password|\d{8}|[\w-]{43}/.test(document.body.innerText)
-  }))
-  if (screenshots && engine !== 'webkit') {
+      !sessionStorage.length && !localStorage.length &&
+      document.querySelector('input')?.value === (editing ? 'test@localhost' : '') &&
+      !/test@localhost|@example.invalid|fixture password|\d{8}|[\w-]{43}/.test(document.body.innerText)
+  }, editing))
+  // Even the synthetic input address stays out of saved captures.
+  if (screenshots && engine !== 'webkit' && !editing) {
     await page.screenshot({ path: '.audit/access/' + engine + '-' + name + '.png', fullPage: true })
   }
 }
@@ -54,9 +60,11 @@ async function signIn(page: Page, address: string, mail: string[], mode?: string
   await page.getByLabel('Email address').waitFor()
   if (mode) {
     await check(page, mode + '-email')
-    // Valid in an HTML email field, outside the operator's mailbox alphabet.
-    await retry(page, 'test!invalid@example.invalid', 'Check the email address.')
-    await check(page, mode + '-email-retry')
+    // Valid in an HTML email field, outside the operator's mailbox rules.
+    await retry(page, 'test@localhost', 'name@example.test')
+    await check(page, mode + '-email-retry', true)
+    await retry(page, 'test@localhost', 'One try left.')
+    await check(page, mode + '-email-last', true)
   }
   const deliveries = mail.length
   await enter(page, address)
@@ -66,7 +74,8 @@ async function signIn(page: Page, address: string, mail: string[], mode?: string
   if (mode) {
     assert.equal(await page.locator('#value').getAttribute('title'), 'Enter exactly eight digits.')
     await check(page, mode + '-code')
-    await retry(page, code === '00000000' ? '11111111' : '00000000', 'That code didn’t work.')
+    const wrong = code === '00000000' ? '11111111' : '00000000'
+    for (let i = 1; i <= 4; i++) await retry(page, wrong, i === 4 ? 'One try left.' : 'That code didn’t work.')
     await check(page, mode + '-code-retry')
   }
   await enter(page, code)
@@ -99,6 +108,14 @@ async function run() {
       requests.add(req.method + ' ' + req.url)
       access.handle(req, res)
     })
+    stage = 'JavaScript disabled'
+    const simple = await browser.newContext({ javaScriptEnabled: false })
+    const basic = await simple.newPage()
+    await basic.goto(route)
+    const fallback = await basic.locator('body').innerText()
+    assert(fallback.includes('JavaScript') && !fallback.includes('Checking'))
+    assert(await basic.locator('form').isHidden())
+    await simple.close()
     for (const compact of [false, true]) {
       const mode = compact ? 'narrow' : 'regular'
       stage = mode
@@ -151,18 +168,23 @@ async function run() {
       stage = mode + ' retry'
       await retry(page, 'wrong', 'Access denied.')
       await check(page, mode + '-retry')
+      await retry(page, 'wrong', 'One try left.')
+      await check(page, mode + '-last')
       await enter(page, 'fixture password')
       await page.getByRole('heading', { name: 'Visit approved' }).waitFor()
       await page.locator('h1:focus').waitFor()
       assert.equal(approved, compact ? 2 : 1)
       if (token) accounts.handle({ type: 'revoke' }, token)
       await check(page, mode + '-approved')
+      assert((await page.locator('#note').innerText()).includes((compact ? 'Watch' : 'Play') + ' on Server aaaaaa'))
       await page.reload()
       await page.getByRole('heading', { name: 'This link is no longer active' }).waitFor()
       await page.getByText('This link was already used', { exact: false }).waitFor()
       await check(page, mode + '-expired')
+      await page.close()
       const used = await open(key, 410)
       await used.getByRole('heading', { name: 'This link is no longer active' }).waitFor()
+      await used.close()
 
       for (const allow of [true, false]) {
         stage = mode + (allow ? '-account-approved' : '-account-declined')
@@ -182,6 +204,28 @@ async function run() {
         await check(accountPage, stage)
         await accountPage.close()
       }
+      stage = mode + '-place'
+      let tries = 0
+      const wait = await open(access.issue({
+        server: { ...server, accountsOnly: false }, choice: 'play', signal: life.signal,
+        approve: async (_account, password) => {
+          assert(tries === 0 ? password === 'fixture password' : password === undefined)
+          return ++tries === 1 ? 'full' as const : tries === 2 ? 'reconnecting' as const : true
+        }
+      }))
+      await wait.getByLabel('Server password').waitFor()
+      await enter(wait, 'fixture password')
+      const retryPlace = wait.getByRole('button', { name: 'Try again' })
+      await wait.getByText('The server is full.', { exact: false }).waitFor()
+      assert(await wait.locator('input').isHidden())
+      await check(wait, mode + '-full')
+      await retryPlace.press('Enter')
+      await wait.getByText('The host is reconnecting.', { exact: false }).waitFor()
+      await check(wait, mode + '-reconnecting')
+      await retryPlace.press('Enter')
+      await wait.getByRole('heading', { name: 'Visit approved' }).waitFor()
+      assert.equal(tries, 3)
+      await wait.close()
       if (compact) {
         stage = 'cancellation during approval'
         const cancel = new AbortController()
@@ -207,14 +251,31 @@ async function run() {
         assert(attempt.signal.aborted && !attempt.current())
         await pending.getByRole('heading', { name: 'This link is no longer active' }).waitFor()
         await check(pending, 'cancelled')
+        await pending.close()
+
+        stage = 'changed destination'
+        const rotated = new AbortController()
+        const changed = await open(access.issue({
+          server: { ...server, accountsOnly: false }, choice: 'watch', signal: rotated.signal,
+          approve: async () => { rotated.abort('changed'); return false }
+        }))
+        await changed.getByLabel('Server password').waitFor()
+        await enter(changed, 'fixture password')
+        await changed.getByRole('heading', { name: 'The server changed' }).waitFor()
+        await check(changed, 'changed')
+        await changed.close()
 
         stage = 'local timeout'
         await context.clock.install()
         const idle = await open(access.issue({
           server, choice: 'play', signal: life.signal, approve: async () => false
         }))
-        await idle.getByText('90-second limit').waitFor()
-        await context.clock.fastForward(90_001)
+        const timer = idle.locator('#limit')
+        await timer.waitFor()
+        await retry(idle, 'test@localhost', 'name@example.test')
+        await context.clock.fastForward(15_000)
+        assert(Number.parseInt(await timer.innerText()) <= 75)
+        await context.clock.fastForward(75_001)
         await idle.getByRole('heading', { name: 'This link timed out' }).waitFor()
         await check(idle, 'timed-out')
       }
