@@ -48,10 +48,12 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
   const community = typeof visits === 'object' ? visits : undefined
   if (community && community.catalog.revision !== catalog.revision) throw new Error('Different operator release')
   const localMembers = new Set<string>()
-  const startGroup: StartGroup | undefined = typeof visits === 'function' ? visits : community && (request =>
-    request.members.every(member => localMembers.has(member.id))
-      ? community.startGroup(request)
-      : 'Everyone must open the local lobby before visiting a server together.')
+  const startGroup: StartGroup | undefined = visits && (request => {
+    if (!request.members.every(member => localMembers.has(member.id))) {
+      return 'Everyone must open the local lobby before visiting a server together.'
+    }
+    return typeof visits === 'function' ? visits(request) : visits.startGroup(request)
+  })
   const visitors = community && visitorListener(community)
   const rooms = new Map<string, Party>()
   // Only the desktop has a switchable listener in front of this server.
@@ -95,7 +97,7 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
       // The forwarder preserves the Host header. A browser needs this origin again on every launch.
       const port = Number(/:(\d+)$/.exec(request.headers.host ?? '')?.[1] ?? 80)
       connect(ws, undefined, desktopMarker(request), port === request.socket.localPort ? undefined : port,
-        community && localVisitor(request, community))
+        !!visits && localVisitor(request, community))
     })
   })
   const refresh = setInterval(() => {
@@ -203,7 +205,7 @@ export function attachRooms(server: Server, catalog: Catalog, source: AuthorityS
         if (command.type === 'create' || command.type === 'join' || command.type === 'resume') {
           return error('Leave your current room first.')
         }
-        if (community && !local && isVisitCommand(command)) return error('Public server visits are unavailable here.')
+        if (visits && !local && isVisitCommand(command)) return error('Public server visits are unavailable here.')
         return seat.party.act(seat.member.id, command)
       }
       if (command.type === 'resume') {

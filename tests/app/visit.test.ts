@@ -25,7 +25,7 @@ class Route {
   static OPEN = 1
   static all: Route[] = []
   readyState = 0
-  sent: { type: string }[] = []
+  sent: { type: string; request?: number }[] = []
   onopen!: () => void
   onclose!: (event: { code: number }) => void
   onmessage!: (event: { data: string }) => void
@@ -77,7 +77,9 @@ async function joined(lobby: InstanceType<typeof Lobby>, home: Route, id: string
   server.state(there, inside)
   return server
 }
-const told = (route: Route, from = 0) => route.sent.slice(from).filter(({ type }) => type === 'answer' || type === 'back')
+// Request numbers belong to the transport. Compare the choices visible to the party.
+const told = (route: Route, from = 0) => route.sent.slice(from)
+  .filter(({ type }) => type === 'answer' || type === 'back').map(({ request, ...choice }) => choice)
 
 test('whoever watches keeps the guide beside the round, and whoever waits has it in the lobby', async t => {
   const { lobby } = await party(t)

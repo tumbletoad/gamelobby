@@ -10,11 +10,11 @@ export interface CommunityVisits extends Community {
   acceptVisit(socket: WebSocket): void
 }
 
-/** A proposal on /ws must meet the same local origin rules as its separate /visit socket. */
-export function localVisitor(req: IncomingMessage, community: CommunityVisits) {
+/** Proposals require the local lobby origin even when the group service handles tickets directly. */
+export function localVisitor(req: IncomingMessage, community?: CommunityVisits) {
   const { headers, headersDistinct } = req
   const origin = 'http://' + headers.host
-  return localLobby(req) && community.origin !== origin && headersDistinct.origin?.length === 1 &&
+  return localLobby(req) && community?.origin !== origin && headersDistinct.origin?.length === 1 &&
     headers.origin === origin && (headers['sec-fetch-site'] ?? 'same-origin') === 'same-origin' &&
     headers.authorization === undefined && headers['proxy-authorization'] === undefined &&
     headers['content-length'] === undefined && headers['transfer-encoding'] === undefined &&

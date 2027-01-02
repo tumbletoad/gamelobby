@@ -94,6 +94,8 @@ real WebSockets, a private party, a local directory and synthetic email delivery
 
 Create one [group service](groups.ts) with `createGroups(catalog, hosting)` for the operator.
 Pass `groups.start` as the fifth argument of `attachRooms` on the private lobby.
+Bind the lobby to `127.0.0.1`. Every member must connect or resume from that exact lobby
+origin, just as when the full operator handles the visit.
 The leader chooses a [listing](../directory/README.md). Each visitor sends an individual answer
 over their private room connection. See the [party messages](../../docs/networking.md#visit-a-public-server-with-friends).
 

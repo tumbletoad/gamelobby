@@ -78,8 +78,34 @@ async function setup(t: TestContext, count = 3, map = 'solo', password?: string)
     assert.equal(guest.token, '')
     return { entry, guest, session }
   }
-  return { ...party, home, propose, answer, approve, visitor, visitors, owner, pipe, server, published, groups, hosting, desktop }
+  return { ...party, home, propose, answer, approve, visitor, visitors, owner, pipe, lobbyServer: party.server, server, published, groups, hosting, desktop }
 }
+
+test('a direct group service declines visits from a wildcard lobby', async t => {
+  const { connect, host, lobbyServer, server } = await setup(t, 1)
+  const bound = lobbyServer.address()
+  assert(bound && typeof bound === 'object')
+  // Only the reported address changes. All traffic stays on loopback.
+  t.mock.method(lobbyServer, 'address', () => ({ ...bound, address: '0.0.0.0' }))
+  const member = await connect('http://' + host)
+  member.send({ type: 'create', name: 'Local' })
+  await member.state('lobby')
+  await member.rejected({ type: 'propose', server })
+})
+
+test('a direct group service rechecks every member on resume before issuing invitations', async t => {
+  const { clients, connect, host, leader, server, home, propose } = await setup(t, 2)
+  const other = await connect()
+  other.send({ type: 'resume', token: clients[1].token })
+  clients[1] = other
+  await home()
+  await leader.rejected({ type: 'propose', server })
+  const local = await connect('http://' + host)
+  local.send({ type: 'resume', token: other.token })
+  clients[1] = local
+  await home()
+  await propose()
+})
 
 test('the leader can stay home, send friends together and recall them without losing anyone’s private seat', async t => {
   const { clients, leader, server, propose, home, owner, approve, code, visitors } = await setup(t)
@@ -174,10 +200,10 @@ test('failed access is private and can be retried, cancellation revokes the outs
 })
 
 test('a change in membership, profile or connection invalidates pending visits', async t => {
-  const { clients, connect, leader, propose, approve, code, home, server } = await setup(t, 1)
+  const { clients, connect, host, leader, propose, approve, code, home, server } = await setup(t, 1)
   let id = await propose()
   const first = await approve(leader, id)
-  const other = await connect()
+  const other = await connect('http://' + host)
   other.send({ type: 'join', name: 'Guest', code })
   clients.push(other)
   assert(!(await home()).proposal)
@@ -193,7 +219,7 @@ test('a change in membership, profile or connection invalidates pending visits',
   assert(!(await leader.state()).proposal)
   assert(third.entry.signal.aborted)
   await leader.rejected({ type: 'propose', server })
-  const restored = await connect()
+  const restored = await connect('http://' + host)
   restored.send({ type: 'resume', token: other.token })
   clients[1] = restored
   await home()
@@ -266,7 +292,7 @@ test('a full party can change one role and retry without leaving anyone behind',
 })
 
 test('a private reconnect keeps the visit, a leadership change transfers recall without expelling anyone', async t => {
-  const { leader, clients, connect, propose, home, owner, approve, visitors } = await setup(t, 2)
+  const { leader, clients, connect, host, propose, home, owner, approve, visitors } = await setup(t, 2)
   const id = await propose()
   const a = await approve(leader, id)
   const b = await approve(clients[1], id)
@@ -276,7 +302,7 @@ test('a private reconnect keeps the visit, a leadership change transfers recall 
   const other = clients[1]
   other.socket.terminate()
   assert.deepEqual((await leader.state()).visiting, visiting)
-  const restored = await connect()
+  const restored = await connect('http://' + host)
   restored.send({ type: 'resume', token: other.token })
   clients[1] = restored
   assert.deepEqual((await home()).visiting, visiting)
